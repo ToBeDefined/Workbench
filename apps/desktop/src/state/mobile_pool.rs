@@ -193,55 +193,6 @@ impl Store {
         });
     }
 
-    pub fn run_adhoc_mobile_verify(
-        &self,
-        cwd: &str,
-        platform: &str,
-        assert_text: &str,
-        steps_text: &str,
-    ) {
-        let cwd_s = if cwd.trim().is_empty() {
-            self.launch_cwd.get().trim().to_string()
-        } else {
-            cwd.trim().to_string()
-        };
-        if cwd_s.is_empty() {
-            self.set_notice("请先填写移动工程目录（cwd）", "warn");
-            return;
-        }
-        let plat = if platform == "android" {
-            "android"
-        } else {
-            "ios"
-        };
-        let p = json!({
-            "background": true,
-            "cwd": cwd_s,
-            "spec": {
-                "platform": plat,
-                "skipBuild": false,
-                "steps": build_mobile_steps_from_text(assert_text, steps_text),
-            }
-        });
-        if self.mobile_busy.get() {
-            return;
-        }
-        self.mobile_busy.set(true);
-        self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
-            st.mobile_busy.set(false);
-            match res {
-                Ok(_) => {
-                    st.set_notice(
-                        "移动验证已在后台开始：自动申请设备、构建装机并执行 UI 步骤",
-                        "ok",
-                    );
-                    st.schedule_mobile_refresh();
-                }
-                Err(e) => st.set_notice(format!("操作失败: {e}"), "bad"),
-            }
-        });
-    }
-
     pub fn run_mobile_for_task(&self) {
         if self.mobile_busy.get() {
             return;

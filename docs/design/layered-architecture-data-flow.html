@@ -4,6 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Workstation · 分层架构与数据交互设计稿（UI / 逻辑 / 数据分离）</title>
+<link rel="stylesheet" href="./assets/prototype-a11y.css"/>
 <style>
   :root {
     --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
@@ -186,6 +187,7 @@
 </script>
 </head>
 <body>
+<a class="skip-link" href="#main-content">跳到主要内容</a>
 <header class="top">
   <div class="brand">
     <div class="brand-mark">W</div>
@@ -195,7 +197,7 @@
     </div>
     <span class="pill ok" style="margin-left:6px">✓ Phase 0–3 已落地实施并全量验证</span>
   </div>
-  <nav class="nav">
+  <nav class="nav" aria-label="页面章节导航">
     <a href="#sec-audit">现状审计</a>
     <a href="#sec-layers">四层架构</a>
     <a href="#sec-mvi">单向数据流</a>
@@ -204,12 +206,12 @@
     <a href="#sec-contract">数据契约</a>
     <a href="#sec-windows">多窗口隔离</a>
     <a href="#sec-roadmap">迁移与守护</a>
-    <button class="btn sm" id="btnTheme" type="button">切换白肤 Porcelain</button>
+    <button class="btn sm" id="btnTheme" type="button" aria-pressed="false">切换白肤 Porcelain</button>
     <a class="btn sm" href="../architecture/layered-architecture-and-data-flow-design.md">主设计文档 .md</a>
   </nav>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
   <!-- HERO -->
   <section class="doc-sec" id="sec-top">
     <div class="grid-4">
@@ -296,9 +298,9 @@
     <p class="sec-desc">左侧点击任意一层或边界（也可切换查看 Cargo Crate 依赖图），右侧查看该层的严格职责、禁止事项、允许/禁止依赖、现状证据与 Before / After 代码对比。</p>
     <div class="explorer">
       <div>
-        <div class="seg" style="margin-bottom:10px;width:100%;display:flex">
-          <button type="button" id="expTabLayers" class="active" style="flex:1">四层职责栈</button>
-          <button type="button" id="expTabCrates" style="flex:1">Cargo Crate 依赖图</button>
+        <div class="seg" role="tablist" aria-label="架构浏览器视图切换" style="margin-bottom:10px;width:100%;display:flex">
+          <button type="button" id="expTabLayers" class="active" role="tab" aria-selected="true" style="flex:1">四层职责栈</button>
+          <button type="button" id="expTabCrates" role="tab" aria-selected="false" style="flex:1">Cargo Crate 依赖图</button>
         </div>
         <div id="layerStack">
           <div class="layer-card" data-layer="pres">
@@ -579,14 +581,14 @@
         <div class="sim-head"><b style="font-size:14px">④ 父任务状态唯一派生实验台（替代 42 处手写 patch_task）</b><span class="pill ok">纯函数</span></div>
         <p class="muted mt8" style="font-size:12px;margin-bottom:10px">固定总节点数 = 4（其余节点均为 done/skipped）。调整剩余事实，实时观察 <code>derive_workflow_status</code> 输出——<b>只要有 pending 节点，父状态绝不可能为 done</b>。</p>
         <div style="display:flex;flex-direction:column;gap:8px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">pending 节点数</span><div class="seg" id="dvPending"><button data-v="0">0</button><button data-v="1" class="active">1</button><button data-v="2">2</button></div></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">running 节点数</span><div class="seg" id="dvRunning"><button data-v="0" class="active">0</button><button data-v="1">1</button></div></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">未决门禁 open_gates</span><div class="seg" id="dvGates"><button data-v="0" class="active">0</button><button data-v="1">1</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">pending 节点数</span><div class="seg" id="dvPending"><button type="button" data-v="0" aria-pressed="false">0</button><button type="button" data-v="1" class="active" aria-pressed="true">1</button><button type="button" data-v="2" aria-pressed="false">2</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">running 节点数</span><div class="seg" id="dvRunning"><button type="button" data-v="0" class="active" aria-pressed="true">0</button><button type="button" data-v="1" aria-pressed="false">1</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">未决门禁 open_gates</span><div class="seg" id="dvGates"><button type="button" data-v="0" class="active" aria-pressed="true">0</button><button type="button" data-v="1" aria-pressed="false">1</button></div></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">其它执行事实</span><div class="seg" id="dvFlags">
-            <button data-flag="loopRunning" class="active">loopRunning</button>
-            <button data-flag="failure">failure</button>
-            <button data-flag="cancel">cancel</button>
-            <button data-flag="paused">pausedByUser</button>
+            <button type="button" data-flag="loopRunning" class="active" aria-pressed="true">loopRunning</button>
+            <button type="button" data-flag="failure" aria-pressed="false">failure</button>
+            <button type="button" data-flag="cancel" aria-pressed="false">cancel</button>
+            <button type="button" data-flag="paused" aria-pressed="false">pausedByUser</button>
           </div></div>
         </div>
         <div class="verdict mt12" id="dvResult"></div>
@@ -735,8 +737,9 @@ pub enum FieldPatch&lt;T&gt; {
   </section>
 </main>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="./assets/prototype-a11y.js"></script>
 <script>
 'use strict';
 /* =========================================================================
@@ -1548,7 +1551,11 @@ const MVI_INFO = {
 let currentLayerKey = 'app_desktop';
 function renderLayerDetail(key) {
   currentLayerKey = key;
-  document.querySelectorAll('.layer-card').forEach(el => el.classList.toggle('active', el.dataset.layer === key));
+  document.querySelectorAll('.layer-card').forEach(el => {
+    const active = el.dataset.layer === key;
+    el.classList.toggle('active', active);
+    el.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
   const info = LAYER_INFO[key];
   if (!info) return;
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1618,23 +1625,35 @@ function renderCrateSvg() {
 
   boxes.forEach(b => {
     const fs = b.t.length > 18 ? 11.5 : 12.5;
-    s += `<g style="cursor:pointer" data-crate-click="${b.t.split(' ')[0]}"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" fill="var(--card)" stroke="${b.c}" stroke-width="1.6"/><text x="${b.x + 11}" y="${b.y + 21}" fill="var(--text)" font-size="${fs}" font-weight="700" font-family="SF Mono, monospace">${b.t}</text><text x="${b.x + 11}" y="${b.y + 38}" fill="var(--text2)" font-size="10.5">${b.s}</text><text x="${b.x + 11}" y="${b.y + 54}" fill="var(--muted)" font-size="9.5" font-family="SF Mono, monospace">${b.d}</text></g>`;
+    s += `<g style="cursor:pointer" tabindex="0" role="button" aria-label="查看 crate ${b.t} 详情" data-crate-click="${b.t.split(' ')[0]}"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" fill="var(--card)" stroke="${b.c}" stroke-width="1.6"/><text x="${b.x + 11}" y="${b.y + 21}" fill="var(--text)" font-size="${fs}" font-weight="700" font-family="SF Mono, monospace">${b.t}</text><text x="${b.x + 11}" y="${b.y + 38}" fill="var(--text2)" font-size="10.5">${b.s}</text><text x="${b.x + 11}" y="${b.y + 54}" fill="var(--muted)" font-size="9.5" font-family="SF Mono, monospace">${b.d}</text></g>`;
   });
   document.getElementById('crateSvg').innerHTML = s;
   document.querySelectorAll('[data-crate-click]').forEach(el => {
-    el.addEventListener('click', () => {
+    const openCrate = () => {
       const name = el.getAttribute('data-crate-click');
       const map = { 'workstation-domain': 'domain', 'workstation-application': 'app_core', 'workstation-server': 'app_core', 'workstation-infrastructure': 'infra_core', 'workstation-desktop-core': 'app_desktop', 'apps/desktop': 'pres', 'workstation-protocol': 'wire' };
       const k = map[name] || 'domain';
       switchExplorerTab('layers');
       renderLayerDetail(k);
-    });
+    };
+    el.addEventListener('click', openCrate);
+    if (window.PrototypeA11y) {
+      window.PrototypeA11y.makeActivatable(el, { label: '查看 crate ' + el.getAttribute('data-crate-click') + ' 详情' });
+    }
   });
+  if (window.PrototypeA11y && !renderCrateSvg._boundKey) {
+    renderCrateSvg._boundKey = true;
+    window.PrototypeA11y.bindKeyboardActivation(document.getElementById('crateSvg'), '[data-crate-click]');
+  }
 }
 function switchExplorerTab(which) {
   const isLayers = which === 'layers';
-  document.getElementById('expTabLayers').classList.toggle('active', isLayers);
-  document.getElementById('expTabCrates').classList.toggle('active', !isLayers);
+  const tabLayers = document.getElementById('expTabLayers');
+  const tabCrates = document.getElementById('expTabCrates');
+  tabLayers.classList.toggle('active', isLayers);
+  tabCrates.classList.toggle('active', !isLayers);
+  tabLayers.setAttribute('aria-selected', isLayers ? 'true' : 'false');
+  tabCrates.setAttribute('aria-selected', !isLayers ? 'true' : 'false');
   document.getElementById('layerStack').style.display = isLayers ? '' : 'none';
   document.getElementById('crateGraphBox').style.display = isLayers ? 'none' : '';
 }
@@ -1642,7 +1661,11 @@ function switchExplorerTab(which) {
 let currentMviKey = 'reducer';
 function renderMviDetail(key) {
   currentMviKey = key;
-  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => g.classList.toggle('active', g.dataset.mvi === key));
+  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => {
+    const active = g.dataset.mvi === key;
+    g.classList.toggle('active', active);
+    g.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
   const d = MVI_INFO[key];
   document.getElementById('mviDetail').innerHTML = `<b class="acc-t" style="font-size:13.5px">${d[0]}</b><div class="text2" style="font-size:12.5px;margin-top:4px">${d[1]}</div>`;
 }
@@ -1678,6 +1701,8 @@ function applyRaceAct(ev) {
 }
 function resetRace() {
   if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; }
+  const playBtn = document.getElementById('racePlayBtn');
+  if (playBtn) playBtn.setAttribute('aria-pressed', 'false');
   raceState.legacy = createLegacyModel();
   raceState.sync = createSyncModel('v0-初稿', 1);
   raceState.server = createServer('v0-初稿', 1);
@@ -1761,7 +1786,7 @@ function baseV1Nodes() {
 }
 const m3State = {
   base: baseV1Nodes(), local: baseV1Nodes(), remote: baseV1Nodes(),
-  baseVer: 1, remoteVer: 1, strategy: 'merge3', resolutions: {}, banner: ''
+  baseVer: 1, remoteVer: 1, strategy: 'merge3', activePreset: null, resolutions: {}, banner: ''
 };
 function findNode(arr, id) { return arr.find(n => n.id === id); }
 function m3Mutate(act) {
@@ -1799,6 +1824,7 @@ function m3Mutate(act) {
 function m3Preset(name) {
   m3Mutate('reset');
   m3State.strategy = 'merge3';
+  m3State.activePreset = name;
   if (name === 'addBoth') { m3Mutate('remoteAddX'); m3Mutate('localAdd'); }
   else if (name === 'sameField') { m3Mutate('remoteEditTimeout'); m3Mutate('localEditTimeout'); }
   else if (name === 'deleteEdit') { m3Mutate('localDelB'); m3Mutate('remoteEditTimeout'); }
@@ -1843,7 +1869,14 @@ function renderM3NodeCard(n, opts) {
 }
 
 function renderM3() {
-  document.querySelectorAll('#m3StrategySeg button').forEach(b => b.classList.toggle('active', b.dataset.m3Strat === m3State.strategy));
+  document.querySelectorAll('#m3StrategySeg button').forEach(b => {
+    const on = b.dataset.m3Strat === m3State.strategy;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-m3-preset]').forEach(b => {
+    b.setAttribute('aria-pressed', b.dataset.m3Preset === m3State.activePreset ? 'true' : 'false');
+  });
   // Three columns
   const bIds = m3State.base.map(n => n.id);
   const colBase = `<div class="card well"><div class="m-col-head"><span>Base 基准快照 v${m3State.baseVer}</span><span class="pill muted">上次一致版本</span></div><div class="m-col mt8">${m3State.base.map(n => renderM3NodeCard(n)).join('') || '<div class="muted">空图</div>'}</div></div>`;
@@ -1958,7 +1991,11 @@ function m3ApplyToRemote() {
  * ========================================================================= */
 let patchMode = 'keep';
 function renderPatch() {
-  document.querySelectorAll('#patchSeg button').forEach(b => b.classList.toggle('active', b.dataset.patch === patchMode));
+  document.querySelectorAll('#patchSeg button').forEach(b => {
+    const on = b.dataset.patch === patchMode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   const baseObj = { nodeId: 'B' };
   if (patchMode === 'keep') {
     document.getElementById('patchJsonTag').textContent = 'field omitted';
@@ -2007,6 +2044,7 @@ function renderErrorCase() {
   document.querySelectorAll('[data-err]').forEach(b => {
     const on = b.dataset.err === errMode;
     b.classList.toggle('primary', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
   const c = ERR_CASES[errMode];
   document.getElementById('errLegacy').textContent = c.legacy;
@@ -2024,13 +2062,26 @@ document.getElementById('eventJson').textContent = JSON.stringify(EVENT_JSON, nu
 
 const dvState = { pendingNodes: 1, runningNodes: 0, openGateCount: 0, loopRunning: true, failureSummary: null, cancelRequested: false, pausedByUser: false, totalNodes: 4 };
 function renderDv() {
-  document.querySelectorAll('#dvPending button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.pendingNodes));
-  document.querySelectorAll('#dvRunning button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.runningNodes));
-  document.querySelectorAll('#dvGates button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.openGateCount));
+  document.querySelectorAll('#dvPending button').forEach(b => {
+    const on = Number(b.dataset.v) === dvState.pendingNodes;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('#dvRunning button').forEach(b => {
+    const on = Number(b.dataset.v) === dvState.runningNodes;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('#dvGates button').forEach(b => {
+    const on = Number(b.dataset.v) === dvState.openGateCount;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   document.querySelectorAll('#dvFlags button').forEach(b => {
     const f = b.dataset.flag;
     const val = f === 'loopRunning' ? dvState.loopRunning : f === 'failure' ? !!dvState.failureSummary : f === 'cancel' ? dvState.cancelRequested : dvState.pausedByUser;
     b.classList.toggle('active', val);
+    b.setAttribute('aria-pressed', val ? 'true' : 'false');
   });
   const facts = { ...dvState, activeExecutingNodes: dvState.runningNodes };
   const r = deriveWorkflowStatus(facts);
@@ -2145,7 +2196,17 @@ function showToast(msg, isBad) {
 
 function setTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
-  document.getElementById('btnTheme').textContent = theme === 'glacier' ? '切换白肤 Porcelain' : '切换暗肤 Glacier';
+  const btn = document.getElementById('btnTheme');
+  btn.textContent = theme === 'glacier' ? '切换白肤 Porcelain' : '切换暗肤 Glacier';
+  btn.setAttribute('aria-pressed', theme === 'porcelain' ? 'true' : 'false');
+}
+
+function syncDefaultButtonAria() {
+  document.querySelectorAll('button').forEach(b => {
+    if (!b.hasAttribute('aria-pressed') && !b.hasAttribute('aria-selected')) {
+      b.setAttribute('aria-pressed', 'false');
+    }
+  });
 }
 
 /* Bind static handlers */
@@ -2165,37 +2226,85 @@ function initPage() {
     setTheme(cur === 'glacier' ? 'porcelain' : 'glacier');
   });
   document.querySelectorAll('[data-goto-layer]').forEach(tr => {
-    tr.addEventListener('click', () => {
+    const firstCell = tr.querySelector('td');
+    const label = firstCell ? '跳转查看 ' + firstCell.textContent.trim() + ' 根治方案' : '跳转查看架构层方案';
+    const activateRow = () => {
       switchExplorerTab('layers');
       renderLayerDetail(tr.getAttribute('data-goto-layer'));
       document.getElementById('sec-layers').scrollIntoView({ behavior: 'smooth' });
-    });
+    };
+    tr.addEventListener('click', activateRow);
+    if (window.PrototypeA11y) {
+      window.PrototypeA11y.makeActivatable(tr, { label });
+    }
   });
-  document.querySelectorAll('.layer-card[data-layer]').forEach(el => el.addEventListener('click', () => renderLayerDetail(el.dataset.layer)));
+  document.querySelectorAll('.layer-card[data-layer]').forEach(el => {
+    const titleEl = el.querySelector('.lc-title');
+    const label = titleEl ? '查看架构层：' + titleEl.textContent.trim() : '查看架构层详情';
+    const activateLayer = () => renderLayerDetail(el.dataset.layer);
+    el.addEventListener('click', activateLayer);
+    if (window.PrototypeA11y) {
+      window.PrototypeA11y.makeActivatable(el, { label });
+    }
+  });
   document.querySelectorAll('[data-layer-btn]').forEach(el => el.addEventListener('click', () => renderLayerDetail(el.getAttribute('data-layer-btn'))));
   document.getElementById('expTabLayers').addEventListener('click', () => switchExplorerTab('layers'));
   document.getElementById('expTabCrates').addEventListener('click', () => switchExplorerTab('crates'));
 
-  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => g.addEventListener('click', () => renderMviDetail(g.dataset.mvi)));
+  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => {
+    const titleEl = g.querySelector('text');
+    const label = titleEl ? '查看 MVI 节点：' + titleEl.textContent.trim() : '查看 MVI 节点详情';
+    const activateMvi = () => renderMviDetail(g.dataset.mvi);
+    g.addEventListener('click', activateMvi);
+    if (window.PrototypeA11y) {
+      window.PrototypeA11y.makeActivatable(g, { label });
+    }
+  });
+
+  if (window.PrototypeA11y) {
+    window.PrototypeA11y.bindKeyboardActivation(document, '[data-goto-layer], .layer-card[data-layer], #mviSvg .mvi-node');
+  }
 
   document.getElementById('raceResetBtn').addEventListener('click', resetRace);
-  document.getElementById('raceNextBtn').addEventListener('click', () => { if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; } raceStepOnce(); });
+  document.getElementById('raceNextBtn').addEventListener('click', () => {
+    if (raceState.timer) {
+      clearInterval(raceState.timer);
+      raceState.timer = null;
+      document.getElementById('racePlayBtn').setAttribute('aria-pressed', 'false');
+    }
+    raceStepOnce();
+  });
   document.getElementById('racePlayBtn').addEventListener('click', () => {
-    if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; document.getElementById('racePlayBtn').textContent = '▶ 一键演示「在途打字丢失」'; return; }
+    const playBtn = document.getElementById('racePlayBtn');
+    if (raceState.timer) {
+      clearInterval(raceState.timer);
+      raceState.timer = null;
+      playBtn.textContent = '▶ 一键演示「在途打字丢失」';
+      playBtn.setAttribute('aria-pressed', 'false');
+      return;
+    }
     if (raceState.stepIdx >= RACE_SCRIPT.length) resetRace();
-    document.getElementById('racePlayBtn').textContent = '⏸ 暂停演示';
+    playBtn.textContent = '⏸ 暂停演示';
+    playBtn.setAttribute('aria-pressed', 'true');
     raceStepOnce();
     raceState.timer = setInterval(() => {
       if (raceState.stepIdx >= RACE_SCRIPT.length) {
         clearInterval(raceState.timer); raceState.timer = null;
-        document.getElementById('racePlayBtn').textContent = '↻ 重新演示「在途打字丢失」';
+        playBtn.textContent = '↻ 重新演示「在途打字丢失」';
+        playBtn.setAttribute('aria-pressed', 'false');
         return;
       }
       raceStepOnce();
     }, 1600);
   });
   document.querySelectorAll('[data-race-act]').forEach(b => b.addEventListener('click', () => {
-    if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; document.getElementById('racePlayBtn').textContent = '▶ 一键演示「在途打字丢失」'; }
+    if (raceState.timer) {
+      clearInterval(raceState.timer);
+      raceState.timer = null;
+      const playBtn = document.getElementById('racePlayBtn');
+      playBtn.textContent = '▶ 一键演示「在途打字丢失」';
+      playBtn.setAttribute('aria-pressed', 'false');
+    }
     const act = b.getAttribute('data-race-act');
     if (act === 'type') {
       const cur = raceState.sync.local;
@@ -2208,8 +2317,10 @@ function initPage() {
 
   document.querySelectorAll('[data-m3-preset]').forEach(b => b.addEventListener('click', () => m3Preset(b.getAttribute('data-m3-preset'))));
   document.querySelectorAll('[data-m3-strat]').forEach(b => b.addEventListener('click', () => { m3State.strategy = b.getAttribute('data-m3-strat'); m3State.banner = '已切换合并策略对比。'; renderM3(); }));
-  document.querySelectorAll('[data-m3-act]').forEach(b => b.addEventListener('click', () => { m3Mutate(b.getAttribute('data-m3-act')); renderM3(); }));
+  document.querySelectorAll('[data-m3-act]').forEach(b => b.addEventListener('click', () => { m3State.activePreset = null; m3Mutate(b.getAttribute('data-m3-act')); renderM3(); }));
   document.getElementById('m3ApplyBtn').addEventListener('click', m3ApplyToRemote);
+
+  syncDefaultButtonAria();
 
   document.querySelectorAll('#patchSeg button').forEach(b => b.addEventListener('click', () => { patchMode = b.dataset.patch; renderPatch(); }));
   document.querySelectorAll('[data-err]').forEach(b => b.addEventListener('click', () => { errMode = b.dataset.err; renderErrorCase(); }));
