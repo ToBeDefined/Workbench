@@ -92,8 +92,8 @@ test("04 new task composer modal launches a real task on workstation-server", as
   // (toggling composer_advanced_open preserves the entered launch_verify signal).
   await app.press("id:btn-composer-advanced");
   await app.wait(300);
-  await app.waitFor("role:button[启动 Super-agent]", { timeout: 10_000 });
-  await app.press("role:button[启动 Super-agent]");
+  await app.waitFor("id:btn-launch-submit", { timeout: 10_000 });
+  await app.press("id:btn-launch-submit");
   await app.waitFor("text:/任务已启动|发起失败/", { timeout: 20_000 });
   await app.wait(800);
   await app.screenshot(`${SHOTS}/08-after-composer-launch.png`);

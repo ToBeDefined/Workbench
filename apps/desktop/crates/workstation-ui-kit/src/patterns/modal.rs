@@ -32,6 +32,8 @@ pub fn modal_card(
                     .flex_row()
                     .items_center()
                     .justify_center()
+                    .py(px(16.0))
+                    .px(px(16.0))
                     .child(
                         view()
                             .absolute()

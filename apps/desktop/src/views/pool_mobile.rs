@@ -706,7 +706,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
         st_open,
         "modal-shot-zoom",
         820.0,
-        780.0,
+        620.0,
         move || st_dismiss.shot_zoom_open.set(false),
         move || {
             let st_close_in = st_close.clone();
@@ -723,7 +723,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
                 ))
                 .child(
                     view()
-                        .h(px(620.0))
+                        .h(px(500.0))
                         .items_center()
                         .justify_center()
                         .p(px(10.0))
