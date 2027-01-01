@@ -184,6 +184,7 @@ pub struct Store {
     pub timeline_oldest_seq: Signal<i64>,
     pub timeline_loading_older: Signal<bool>,
     pub stream_text: Signal<String>,
+    pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
 
