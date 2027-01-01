@@ -75,6 +75,11 @@ impl Store {
         self.after_studio_doc_change(true);
     }
 
+    pub fn studio_toggle_inspector_advanced(&self) {
+        let next = !self.wf_studio.inspector_advanced_open.get();
+        self.wf_studio.inspector_advanced_open.set(next);
+    }
+
     pub fn studio_set_sel_title(&self, v: &str) {
         self.wf_studio.sel_title.set(v.to_string());
         self.studio_edit_selected_canvas_field("field:title", |n| n.title = v.to_string());

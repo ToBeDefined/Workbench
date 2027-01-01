@@ -15,11 +15,13 @@ impl Store {
     }
 
     pub(super) fn clear_studio_history(&self) {
-        let mut h = self.infra.studio_history.lock().unwrap();
-        h.undo.clear();
-        h.redo.clear();
-        self.wf_studio.undo_epoch.update(|n| *n += 1);
+        {
+            let mut h = self.infra.studio_history.lock().unwrap();
+            h.undo.clear();
+            h.redo.clear();
+        }
         *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
+        self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
     pub(crate) fn push_studio_undo(&self, tag: &str) {

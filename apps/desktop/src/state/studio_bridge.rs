@@ -500,6 +500,10 @@ impl Store {
             patch.modals.contains_key(&ModalKind::RemoveNode),
         );
         set_modal_sig(
+            &s.cancel_node_open,
+            patch.modals.contains_key(&ModalKind::CancelLiveNode),
+        );
+        set_modal_sig(
             &s.discard_confirm_open,
             patch.modals.contains_key(&ModalKind::Discard),
         );

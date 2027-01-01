@@ -21,6 +21,7 @@ EXPECTED_UI_MODULES = [
     "views/ui/ui-format.luau",
     "views/ui/ui-primitives.luau",
     "views/ui/ui-reconciler.luau",
+    "views/ui/ui-contract.luau",
     "views/shared.luau",
     "views/launch.luau",
     "views/attention.luau",
@@ -35,7 +36,7 @@ EXPECTED_UI_MODULES = [
 ]
 
 BAD_OUTPUT_MARKERS = ["plugin failed to load", "runtime error:", "WARN tern_plugins"]
-EXCLUDED_COPY_NAMES = {"node_modules", "dist", ".git", "shots", "tern.d.luau", ".workbench-local"}
+EXCLUDED_COPY_NAMES = {"node_modules", "dist", ".git", "shots", "tern.d.luau", ".workstation-local"}
 
 
 def resolve_tern_bin(explicit: str | None) -> Path:
@@ -62,10 +63,10 @@ def find_luau_lsp(explicit: str | None) -> Path | None:
             raise RuntimeError(f"luau-lsp specified not found: {p}")
         return p
     candidates = [
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/luau-lsp",
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/bin/luau-lsp",
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/current/luau-lsp",
-        REPO_ROOT / ".workbench-local/bin/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/bin/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/current/luau-lsp",
+        REPO_ROOT / ".workstation-local/bin/luau-lsp",
     ]
     for c in candidates:
         if c.is_file():
@@ -90,9 +91,9 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
         return ("luau", p)
 
     lune_candidates = [
-        REPO_ROOT / ".workbench-local/tools/lune/lune",
-        REPO_ROOT / ".workbench-local/tools/lune/bin/lune",
-        REPO_ROOT / ".workbench-local/bin/lune",
+        REPO_ROOT / ".workstation-local/tools/lune/lune",
+        REPO_ROOT / ".workstation-local/tools/lune/bin/lune",
+        REPO_ROOT / ".workstation-local/bin/lune",
     ]
     for c in lune_candidates:
         if c.is_file():
@@ -102,8 +103,8 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
         return ("lune", Path(on_path_lune))
 
     luau_candidates = [
-        REPO_ROOT / ".workbench-local/tools/luau/luau",
-        REPO_ROOT / ".workbench-local/bin/luau",
+        REPO_ROOT / ".workstation-local/tools/luau/luau",
+        REPO_ROOT / ".workstation-local/bin/luau",
     ]
     for c in luau_candidates:
         if c.is_file():
@@ -115,7 +116,7 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
 
     raise RuntimeError(
         "Headless Luau runtime not found (expected lune or luau on PATH, under "
-        f"{REPO_ROOT}/.workbench-local/tools/lune/lune, or set LUNE_BIN / LUAU_BIN)."
+        f"{REPO_ROOT}/.workstation-local/tools/lune/lune, or set LUNE_BIN / LUAU_BIN)."
     )
 
 
@@ -632,7 +633,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
         print(str(e), file=sys.stderr)
         return 2
     if not lsp_bin:
-        print(f"luau-lsp not found; typecheck cannot run. Place at {REPO_ROOT}/.workbench-local/tools/luau-lsp/luau-lsp, on PATH, or set LUAU_LSP_PATH.", file=sys.stderr)
+        print(f"luau-lsp not found; typecheck cannot run. Place at {REPO_ROOT}/.workstation-local/tools/luau-lsp/luau-lsp, on PATH, or set LUAU_LSP_PATH.", file=sys.stderr)
         return 2
 
     tern_bin: Path | None = None

@@ -2,19 +2,20 @@ use crate::primitives::field_label;
 use crate::tokens as t;
 use nsh_core::prelude::*;
 
-fn text_field_inner(
-    label: &str,
+fn text_field_inner_on_change(
+    label: impl IntoReactive<SharedString>,
     value: Signal<String>,
     placeholder: &str,
     test_id: &str,
     multiline: bool,
     height: f32,
+    on_change: impl Fn(&str) + 'static,
 ) -> Input {
     nsh_base::input()
-        .label(label.to_string())
+        .label(label)
         .value(value)
         .placeholder(placeholder.to_string())
-        .on_change(move |s: &str| value.set(s.to_string()))
+        .on_change(on_change)
         .multiline(multiline)
         .w_full()
         .h(px(height))
@@ -38,6 +39,76 @@ fn text_field_inner(
                 .ring_color(t::focus_ring())
         })
         .test_id(test_id)
+}
+
+fn text_field_inner(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+) -> Input {
+    text_field_inner_on_change(
+        label.to_string(),
+        value,
+        placeholder,
+        test_id,
+        multiline,
+        height,
+        move |s: &str| value.set(s.to_string()),
+    )
+}
+
+/// Callback-driven text field for pure-MVI views that dispatch intents
+/// instead of mutating a `Signal<String>` directly. Requires an explicit
+/// programmatic label (static or reactive) for assistive technologies.
+pub fn text_field_on_change(
+    label: impl IntoReactive<SharedString>,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+    on_change: impl Fn(&str) + 'static,
+) -> Input {
+    text_field_inner_on_change(
+        label,
+        value,
+        placeholder,
+        test_id,
+        multiline,
+        height,
+        on_change,
+    )
+}
+
+/// Callback-driven labeled text field for pure-MVI views. Renders a persistent
+/// visible `field_label` above the input and associates the same text as its
+/// programmatic accessible label.
+pub fn labeled_text_field_on_change(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+    on_change: impl Fn(&str) + 'static,
+) -> View {
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(5.0))
+        .child(field_label(label.to_string()))
+        .child(text_field_inner_on_change(
+            label.to_string(),
+            value,
+            placeholder,
+            test_id,
+            multiline,
+            height,
+            on_change,
+        ))
 }
 
 pub fn labeled_text_field(
