@@ -541,3 +541,580 @@ fn mobile_load_state_errors_scoped_selection_and_device_busy_guards() {
         assert!(st.mobile_device_busy_action("ios:UDID-2").is_none());
     });
 }
+
+struct RecordingRpcTransport {
+    calls: Arc<Mutex<Vec<String>>>,
+    inflight: Arc<AtomicUsize>,
+    max_concurrent: Arc<AtomicUsize>,
+    delay_ms: u64,
+    tpl_head_version: Arc<AtomicUsize>,
+    tpl_returned_versions: Arc<AtomicUsize>,
+    instance_supported: Arc<AtomicBool>,
+    mission_mode: Arc<Mutex<String>>,
+    history_delay_by_task: Arc<Mutex<std::collections::HashMap<String, u64>>>,
+}
+
+impl RecordingRpcTransport {
+    fn new(delay_ms: u64) -> Self {
+        Self {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            inflight: Arc::new(AtomicUsize::new(0)),
+            max_concurrent: Arc::new(AtomicUsize::new(0)),
+            delay_ms,
+            tpl_head_version: Arc::new(AtomicUsize::new(10)),
+            tpl_returned_versions: Arc::new(AtomicUsize::new(10)),
+            instance_supported: Arc::new(AtomicBool::new(true)),
+            mission_mode: Arc::new(Mutex::new("workflow".to_string())),
+            history_delay_by_task: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    fn record(&self, method: &str) {
+        self.calls.lock().unwrap().push(method.to_string());
+    }
+}
+
+impl RpcTransport for RecordingRpcTransport {
+    fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        self.record(method);
+        let cur = self.inflight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_concurrent.fetch_max(cur, Ordering::SeqCst);
+        let extra_delay = if method == "workflow.history" {
+            let tid = params
+                .get("taskId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            self.history_delay_by_task
+                .lock()
+                .unwrap()
+                .get(tid)
+                .copied()
+                .unwrap_or(self.delay_ms)
+        } else {
+            self.delay_ms
+        };
+        if extra_delay > 0 {
+            std::thread::sleep(Duration::from_millis(extra_delay));
+        }
+        self.inflight.fetch_sub(1, Ordering::SeqCst);
+
+        match method {
+            "workflow.getTemplate" => {
+                let hv = self.tpl_head_version.load(Ordering::SeqCst) as i64;
+                let ret = self.tpl_returned_versions.load(Ordering::SeqCst) as i64;
+                let versions: Vec<Value> = (1..=ret)
+                    .rev()
+                    .map(|v| json!({ "version": v, "note": format!("v{v}"), "createdAt": 1000 + v, "nodeCount": 1 }))
+                    .collect();
+                Ok(json!({
+                    "template": {
+                        "id": params.get("id").and_then(Value::as_str).unwrap_or("tpl-1"),
+                        "name": "Template One",
+                        "description": "",
+                        "category": "custom",
+                        "tags": [],
+                        "builtin": false,
+                        "headVersion": hv,
+                        "updatedAt": 2000,
+                        "publishedSpec": {
+                            "name": "Template One",
+                            "maxParallel": 3,
+                            "nodes": [{ "id": "n1", "title": "N1", "kind": "command", "command": "echo hi" }]
+                        },
+                        "layout": {}
+                    },
+                    "versions": versions
+                }))
+            }
+            "workflow.listTemplateVersions" => {
+                let hv = self.tpl_head_version.load(Ordering::SeqCst) as i64;
+                let versions: Vec<Value> = (1..=hv)
+                    .rev()
+                    .map(|v| json!({ "version": v, "note": format!("v{v}"), "createdAt": 1000 + v, "nodeCount": 1 }))
+                    .collect();
+                Ok(json!({ "versions": versions }))
+            }
+            "workflow.getGraph" => {
+                let tid = params
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("task-1");
+                let supported = self.instance_supported.load(Ordering::SeqCst);
+                Ok(json!({
+                    "taskId": tid,
+                    "supported": supported,
+                    "graphVersion": 3,
+                    "maxParallel": 3,
+                    "name": "Live Flow",
+                    "nodes": if supported {
+                        json!([{ "id": "n1", "nodeId": "n1", "title": "N1", "kind": "command", "status": "pending", "dependsOn": [] }])
+                    } else {
+                        json!([])
+                    }
+                }))
+            }
+            "workflow.history" => {
+                let tid = params
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("task-1");
+                Ok(json!({
+                    "versions": [{
+                        "graphVersion": if tid == "task-a" { 1 } else { 2 },
+                        "reason": format!("history-for-{tid}"),
+                        "createdAt": 1000
+                    }]
+                }))
+            }
+            "workstation.mission" => {
+                let tid = params
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("task-wf");
+                let mode = self.mission_mode.lock().unwrap().clone();
+                Ok(json!({
+                    "task": {
+                        "id": tid,
+                        "title": "WF Mission",
+                        "objective": "obj",
+                        "status": "running",
+                        "mode": mode,
+                        "driverKind": "omp-rpc",
+                        "cwd": "/tmp",
+                        "effectiveCwd": "/tmp",
+                        "isolationMode": "in-place",
+                        "autonomyProfile": "A2",
+                        "attempt": 1,
+                        "maxAttempts": 4
+                    },
+                    "mode": mode,
+                    "phaseText": "running"
+                }))
+            }
+            "context.events" => Ok(json!({"events": []})),
+            "bridge.subscribe" | "live.subscribe" => Ok(json!({"ok": true})),
+            _ => Ok(json!({})),
+        }
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "recording-mock".into()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://recording".into()
+    }
+    fn close(&self) {}
+}
+
+fn read_on_perf<R: Send + 'static>(
+    app: &mut Headless,
+    f: impl FnOnce(&Store) -> R + Send + 'static,
+) -> R {
+    let out: Arc<Mutex<Option<R>>> = Arc::new(Mutex::new(None));
+    let out_c = out.clone();
+    run_on_perf(app, move |st| {
+        *out_c.lock().unwrap() = Some(f(st));
+    });
+    out.lock().unwrap().take().expect("read_on_perf ran")
+}
+
+fn pump_until(app: &mut Headless, max_ms: u64, cond: impl FnMut(&Store) -> bool + Send + 'static) {
+    // Poll using small sleeps and pump_perf until condition is met or timeout.
+    let start = Instant::now();
+    let cond = Arc::new(Mutex::new(cond));
+    while start.elapsed() < Duration::from_millis(max_ms) {
+        pump_perf(app);
+        let c = cond.clone();
+        let done = read_on_perf(app, move |st| (c.lock().unwrap())(st));
+        if done {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn workflow_studio_rpc_dedup_and_parallel_scheduling() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+    cfg.viewport = Size::new(px(800.0), px(600.0));
+    cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = Headless::start(cfg).expect("start headless harness");
+    app.first_render().expect("first render");
+
+    let tr = Arc::new(RecordingRpcTransport::new(10));
+    let tr_clone = tr.clone();
+    run_on_perf(&mut app, move |st| {
+        st.infra.transport.lock().unwrap().replace(tr_clone);
+    });
+
+    // 1. Template load with 10 versions (<= 20): 1 RPC (workflow.getTemplate), 0 listTemplateVersions.
+    tr.calls.lock().unwrap().clear();
+    tr.tpl_head_version.store(10, Ordering::SeqCst);
+    tr.tpl_returned_versions.store(10, Ordering::SeqCst);
+    let t0 = Instant::now();
+    run_on_perf(&mut app, |st| st.load_studio_template("tpl-10"));
+    pump_until(&mut app, 500, |st| {
+        st.wf_studio.versions.get_untracked().len() == 10 && !st.wf_studio.busy.get_untracked()
+    });
+    let tpl_10_ms = t0.elapsed().as_millis();
+    let calls_10 = tr.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls_10,
+        vec!["workflow.getTemplate".to_string()],
+        "template with <=20 versions must not issue workflow.listTemplateVersions"
+    );
+
+    // 1b. studio_refresh_head_version_only with 10 versions: 1 RPC, populates versions.
+    tr.calls.lock().unwrap().clear();
+    run_on_perf(&mut app, |st| {
+        st.wf_studio.versions.set(Vec::new());
+        st.studio_refresh_head_version_only();
+    });
+    pump_until(&mut app, 500, |st| {
+        st.wf_studio.versions.get_untracked().len() == 10
+    });
+    assert_eq!(
+        *tr.calls.lock().unwrap(),
+        vec!["workflow.getTemplate".to_string()],
+        "head sync with <=20 versions must populate versions without listTemplateVersions"
+    );
+
+    // 2. Template load with 25 versions (> 20 returned): dispatches listTemplateVersions.
+    tr.calls.lock().unwrap().clear();
+    tr.tpl_head_version.store(25, Ordering::SeqCst);
+    tr.tpl_returned_versions.store(20, Ordering::SeqCst);
+    run_on_perf(&mut app, |st| st.load_studio_template("tpl-25"));
+    pump_until(&mut app, 500, |st| {
+        st.wf_studio.versions.get_untracked().len() == 25
+    });
+    assert_eq!(
+        *tr.calls.lock().unwrap(),
+        vec![
+            "workflow.getTemplate".to_string(),
+            "workflow.listTemplateVersions".to_string()
+        ],
+        "template with >20 versions must fetch extended versions"
+    );
+
+    // 3. load_studio_instance dispatches workflow.getGraph and workflow.history concurrently in 1 RTT.
+    tr.calls.lock().unwrap().clear();
+    tr.max_concurrent.store(0, Ordering::SeqCst);
+    tr.instance_supported.store(true, Ordering::SeqCst);
+    let t_inst = Instant::now();
+    run_on_perf(&mut app, |st| st.load_studio_instance("task-inst-1"));
+    pump_until(&mut app, 500, |st| {
+        !st.wf_studio.busy.get_untracked() && !st.wf_studio.graph_history.get_untracked().is_empty()
+    });
+    let inst_ms = t_inst.elapsed().as_millis();
+    assert!(
+        tr.max_concurrent.load(Ordering::SeqCst) >= 2,
+        "load_studio_instance must dispatch workflow.getGraph and workflow.history concurrently"
+    );
+
+    // 3b. Rapid instance switch ignores stale slower history response.
+    tr.history_delay_by_task
+        .lock()
+        .unwrap()
+        .insert("task-a".to_string(), 60);
+    tr.history_delay_by_task
+        .lock()
+        .unwrap()
+        .insert("task-b".to_string(), 5);
+    run_on_perf(&mut app, |st| {
+        st.load_studio_instance("task-a");
+        st.load_studio_instance("task-b");
+    });
+    std::thread::sleep(Duration::from_millis(90));
+    pump_perf(&mut app);
+    run_on_perf(&mut app, |st| {
+        let hist = st.wf_studio.graph_history.get_untracked();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].reason, "history-for-task-b");
+    });
+
+    // 3c. supported == false clears graph_history.
+    tr.history_delay_by_task.lock().unwrap().clear();
+    tr.instance_supported.store(false, Ordering::SeqCst);
+    run_on_perf(&mut app, |st| st.load_studio_instance("task-unsupported"));
+    pump_until(&mut app, 500, |st| {
+        !st.wf_studio.busy.get_untracked() && !st.wf_studio.instance_supported.get_untracked()
+    });
+    run_on_perf(&mut app, |st| {
+        assert!(
+            st.wf_studio.graph_history.get_untracked().is_empty(),
+            "graph_history must be cleared when workflow.getGraph returns supported=false"
+        );
+    });
+
+    // 4. Cached workflow task switch dispatches workstation.mission + workflow.getGraph concurrently (1 graph RPC).
+    tr.calls.lock().unwrap().clear();
+    tr.max_concurrent.store(0, Ordering::SeqCst);
+    tr.instance_supported.store(true, Ordering::SeqCst);
+    *tr.mission_mode.lock().unwrap() = "workflow".to_string();
+    let t_wf = Instant::now();
+    run_on_perf(&mut app, |st| {
+        let mut ov = Overview::default();
+        ov.missions.push(TaskSummary {
+            id: "task-wf-cached".to_string(),
+            mode: "workflow".to_string(),
+            ..TaskSummary::default()
+        });
+        st.overview.set(Arc::new(ov));
+        st.selected_id.set("task-wf-cached".to_string());
+        st.wf_graph_nodes.set(Vec::new());
+        st.wf_graph_supported.set(false);
+        st.refresh_ledger();
+    });
+    pump_until(&mut app, 500, |st| {
+        st.wf_graph_supported.get_untracked()
+            && st.ledger.get_untracked().task.id == "task-wf-cached"
+    });
+    let wf_ms = t_wf.elapsed().as_millis();
+    let wf_calls = tr.calls.lock().unwrap().clone();
+    assert_eq!(
+        wf_calls
+            .iter()
+            .filter(|m| m.as_str() == "workflow.getGraph")
+            .count(),
+        1,
+        "cached workflow task switch must issue exactly 1 workflow.getGraph RPC, got {wf_calls:?}"
+    );
+    assert!(
+        tr.max_concurrent.load(Ordering::SeqCst) >= 2,
+        "cached workflow task switch must run workstation.mission and workflow.getGraph concurrently"
+    );
+
+    // 4b. Uncached workflow task still falls back to loading workflow.getGraph in mission callback.
+    tr.calls.lock().unwrap().clear();
+    run_on_perf(&mut app, |st| {
+        st.overview.set(Arc::new(Overview::default()));
+        st.selected_id.set("task-wf-uncached".to_string());
+        st.wf_graph_nodes.set(Vec::new());
+        st.wf_graph_supported.set(false);
+        st.refresh_ledger();
+    });
+    pump_until(&mut app, 500, |st| {
+        st.wf_graph_supported.get_untracked()
+            && st.ledger.get_untracked().task.id == "task-wf-uncached"
+    });
+    assert_eq!(
+        tr.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.as_str() == "workflow.getGraph")
+            .count(),
+        1,
+        "uncached workflow task must fall back to loading workflow.getGraph"
+    );
+
+    // 4c. Stale cached workflow task whose mode changed to non-workflow clears wf_graph_supported & wf_graph_nodes.
+    *tr.mission_mode.lock().unwrap() = "autonomy".to_string();
+    run_on_perf(&mut app, |st| {
+        let mut ov = Overview::default();
+        ov.missions.push(TaskSummary {
+            id: "task-mode-changed".to_string(),
+            mode: "workflow".to_string(),
+            ..TaskSummary::default()
+        });
+        st.overview.set(Arc::new(ov));
+        st.selected_id.set("task-mode-changed".to_string());
+        st.wf_graph_nodes.set(Vec::new());
+        st.wf_graph_supported.set(false);
+        st.refresh_ledger();
+    });
+    pump_until(&mut app, 500, |st| {
+        st.ledger.get_untracked().task.id == "task-mode-changed"
+    });
+    run_on_perf(&mut app, |st| {
+        assert!(!st.wf_graph_supported.get_untracked());
+        assert!(st.wf_graph_nodes.get_untracked().is_empty());
+    });
+
+    println!(
+        "RPC BENCHMARK (10ms/RPC mock): tpl_10_ms={tpl_10_ms}ms inst_load_ms={inst_ms}ms wf_task_switch_ms={wf_ms}ms"
+    );
+}
+
+struct ShotMockTransport {
+    rpc_calls: Arc<AtomicUsize>,
+    payloads: Arc<Mutex<std::collections::HashMap<String, (String, u64)>>>,
+}
+
+impl RpcTransport for ShotMockTransport {
+    fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        if method == "mobile.artifact" {
+            self.rpc_calls.fetch_add(1, Ordering::SeqCst);
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let entry = self.payloads.lock().unwrap().get(&path).cloned();
+            if let Some((b64, delay_ms)) = entry {
+                if delay_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                }
+                return Ok(json!({ "path": path, "base64": b64 }));
+            }
+            return Err(RpcError::new("NOT_FOUND", "shot missing"));
+        }
+        Ok(json!({}))
+    }
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "shot-mock".into()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://shot".into()
+    }
+    fn close(&self) {}
+}
+
+#[test]
+fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+    cfg.viewport = Size::new(px(800.0), px(600.0));
+    cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = Headless::start(cfg).expect("start headless harness");
+    app.first_render().expect("first render");
+
+    let rpc_calls = Arc::new(AtomicUsize::new(0));
+    let payloads = Arc::new(Mutex::new(std::collections::HashMap::new()));
+
+    // 1. 12 MB payload for off-thread decode + timing check.
+    let big_bytes = vec![0x89u8; 12 * 1024 * 1024];
+    let big_b64 = STANDARD.encode(&big_bytes);
+    let small_a_b64 = STANDARD.encode(b"fake-png-bytes-alpha-unique-1");
+    let small_b_b64 = STANDARD.encode(b"fake-png-bytes-beta-unique-2");
+
+    {
+        let mut p = payloads.lock().unwrap();
+        p.insert("shots/big.png".to_string(), (big_b64, 0));
+        p.insert("shots/slow_a.png".to_string(), (small_a_b64, 60));
+        p.insert("shots/fast_b.png".to_string(), (small_b_b64, 0));
+        p.insert(
+            "shots/bad.png".to_string(),
+            ("!!!not-valid-base64!!!".to_string(), 0),
+        );
+    }
+
+    let tr = Arc::new(ShotMockTransport {
+        rpc_calls: rpc_calls.clone(),
+        payloads: payloads.clone(),
+    });
+    run_on_perf(&mut app, move |st| {
+        st.infra.transport.lock().unwrap().replace(tr);
+        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.mobile_shot_uri.set(String::new());
+    });
+
+    // Dispatch on UI thread must return immediately (off-thread decode).
+    let ui_dispatch_us = read_on_perf(&mut app, |st| {
+        let t0 = Instant::now();
+        st.select_mobile_shot("shots/big.png");
+        t0.elapsed().as_micros()
+    });
+    pump_until(&mut app, 3000, |st| {
+        !st.mobile_shot_uri.get_untracked().is_empty()
+    });
+    let first_uri = read_on_perf(&mut app, |st| st.mobile_shot_uri.get_untracked());
+    assert!(first_uri.starts_with("file://"));
+    assert_eq!(rpc_calls.load(Ordering::SeqCst), 1);
+    let first_file = std::path::PathBuf::from(first_uri.trim_start_matches("file://"));
+    assert!(first_file.exists());
+    let mtime_before = std::fs::metadata(&first_file).unwrap().modified().unwrap();
+    println!(
+        "SCREENSHOT 12MB OFF-THREAD BENCHMARK: ui_dispatch_us={ui_dispatch_us}us file={}",
+        first_file.display()
+    );
+
+    // 2. Second selection hits memory cache with ZERO RPC calls.
+    run_on_perf(&mut app, |st| {
+        st.mobile_shot_uri.set(String::new());
+        st.select_mobile_shot("shots/big.png");
+    });
+    pump_until(&mut app, 1000, |st| {
+        !st.mobile_shot_uri.get_untracked().is_empty()
+    });
+    assert_eq!(
+        rpc_calls.load(Ordering::SeqCst),
+        1,
+        "second selection of cached screenshot must issue 0 RPC calls"
+    );
+
+    // 3. Clearing memory cache still hits disk cache and skips std::fs::write (mtime unchanged).
+    std::thread::sleep(Duration::from_millis(20));
+    run_on_perf(&mut app, |st| {
+        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.mobile_shot_uri.set(String::new());
+        st.select_mobile_shot("shots/big.png");
+    });
+    pump_until(&mut app, 3000, |st| {
+        !st.mobile_shot_uri.get_untracked().is_empty()
+    });
+    let mtime_after = std::fs::metadata(&first_file).unwrap().modified().unwrap();
+    assert_eq!(
+        mtime_before, mtime_after,
+        "disk cache hit must skip rewriting existing shot-<hash>.png"
+    );
+
+    // 4. Rapid selection drops stale slow response.
+    run_on_perf(&mut app, |st| {
+        st.mobile_shot_uri.set(String::new());
+        st.select_mobile_shot("shots/slow_a.png");
+        st.select_mobile_shot("shots/fast_b.png");
+    });
+    std::thread::sleep(Duration::from_millis(90));
+    pump_perf(&mut app);
+    let expected_b_hash = hex::encode(&Sha256::digest(b"fake-png-bytes-beta-unique-2")[..8]);
+    let final_uri = read_on_perf(&mut app, |st| st.mobile_shot_uri.get_untracked());
+    assert!(
+        final_uri.contains(&expected_b_hash),
+        "rapid selection must display latest shot_b, got {final_uri}"
+    );
+
+    // 5. Invalid base64 sets exact notice.
+    run_on_perf(&mut app, |st| {
+        st.notice.set(String::new());
+        st.select_mobile_shot("shots/bad.png");
+    });
+    pump_until(&mut app, 1000, |st| !st.notice.get_untracked().is_empty());
+    let bad_notice = read_on_perf(&mut app, |st| st.notice.get_untracked());
+    assert_eq!(bad_notice, "截图 base64 解码失败");
+
+    // 6. Missing transport preserves BRIDGE_UNAVAILABLE error code and exact notice.
+    run_on_perf(&mut app, |st| {
+        st.infra.transport.lock().unwrap().take();
+        st.infra.shot_path_cache.lock().unwrap().clear();
+        st.notice.set(String::new());
+        st.select_mobile_shot("shots/uncached.png");
+    });
+    pump_until(&mut app, 1000, |st| !st.notice.get_untracked().is_empty());
+    let missing_notice = read_on_perf(&mut app, |st| st.notice.get_untracked());
+    assert_eq!(
+        missing_notice, "加载截图失败: 未连接",
+        "missing transport must preserve exact rpc_silent notice"
+    );
+    match crate::state::mobile_pool::resolve_mobile_shot_blocking(
+        "shots/uncached.png",
+        None,
+        None,
+        &std::env::temp_dir(),
+    ) {
+        Err(crate::state::mobile_pool::ShotLoadError::Rpc(err)) => {
+            assert_eq!(err.code, "BRIDGE_UNAVAILABLE");
+            assert_eq!(err.message, "未连接");
+        }
+        other => panic!("expected BRIDGE_UNAVAILABLE Rpc error, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_file(&first_file);
+}

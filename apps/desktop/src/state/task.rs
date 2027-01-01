@@ -137,6 +137,19 @@ impl Store {
         }
         let tid_check = tid.clone();
         let req_seq = self.infra.mission_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let cached_is_wf = self
+            .overview
+            .get_untracked()
+            .missions
+            .iter()
+            .any(|m| m.id == tid && m.mode == "workflow");
+        let should_load_graph = self.ctx_subtab.get_untracked() == "dag"
+            || self.wf_graph_supported.get_untracked()
+            || self.wf_graph_nodes.get_untracked().is_empty();
+        let prefetched_wf_graph = cached_is_wf && should_load_graph;
+        if prefetched_wf_graph {
+            self.refresh_workflow_graph();
+        }
         self.rpc_silent::<Mission, _>(
             "workstation.mission",
             json!({"taskId": tid}),
@@ -176,14 +189,26 @@ impl Store {
                         }
                         st.infra.dirty_mission.store(false, Ordering::SeqCst);
                         if is_wf {
-                            if st.ctx_subtab.get_untracked() == "dag"
-                                || st.wf_graph_supported.get_untracked()
-                                || st.wf_graph_nodes.get_untracked().is_empty()
+                            if !prefetched_wf_graph
+                                && (st.ctx_subtab.get_untracked() == "dag"
+                                    || st.wf_graph_supported.get_untracked()
+                                    || st.wf_graph_nodes.get_untracked().is_empty())
                             {
                                 st.refresh_workflow_graph();
                             }
-                        } else if st.wf_graph_supported.get_untracked() {
-                            st.wf_graph_supported.set(false);
+                        } else {
+                            if st.wf_graph_supported.get_untracked() {
+                                st.wf_graph_supported.set(false);
+                            }
+                            if !st.wf_graph_nodes.get_untracked().is_empty() {
+                                st.wf_graph_nodes.set(Vec::new());
+                            }
+                            if prefetched_wf_graph {
+                                st.infra.wf_graph_req_seq.fetch_add(1, Ordering::SeqCst);
+                                if !st.wf_graph_error.get_untracked().is_empty() {
+                                    st.wf_graph_error.set(String::new());
+                                }
+                            }
                         }
                     }
                     Err(e) => {
@@ -451,6 +476,7 @@ impl Store {
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
         self.mobile_runs.set(Vec::new());
+        self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
         self.mobile_sel_run.set(0);
         self.mobile_sel_shot.set(0);
         self.mobile_shot_uri.set(String::new());

@@ -119,6 +119,9 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_all_shot_req: Mutex<String>,
+    pub shot_req_seq: AtomicU64,
+    pub all_shot_req_seq: AtomicU64,
+    pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<TimelineRawStore>,
     pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
@@ -132,6 +135,7 @@ pub struct StoreInfra {
     pub studio_coalesce: Mutex<(String, u64)>,
     pub studio_autosave_due_ms: AtomicU64,
     pub studio_layout_due_ms: AtomicU64,
+    pub studio_local_val_due_ms: AtomicU64,
     pub studio_last_poll_ms: AtomicU64,
     pub studio_last_val_edit_ms: AtomicU64,
     pub studio_last_val_req_ms: AtomicU64,
@@ -141,6 +145,7 @@ pub struct StoreInfra {
     pub studio_req_seq: AtomicU64,
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
+    pub studio_history_seq: AtomicU64,
 }
 
 #[derive(Clone)]
