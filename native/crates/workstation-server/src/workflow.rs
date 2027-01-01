@@ -2289,17 +2289,17 @@ mod tests {
     }
 
     async fn wait_for_overview_reason(
-        push_rx: &mut tokio::sync::broadcast::Receiver<(String, Value)>,
+        push_rx: &mut tokio::sync::broadcast::Receiver<Arc<(String, Value)>>,
         task_id: &str,
         reason: &str,
     ) {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 match push_rx.recv().await {
-                    Ok((ch, data))
-                        if ch == "overview"
-                            && data.get("reason").and_then(Value::as_str) == Some(reason)
-                            && data.get("taskId").and_then(Value::as_str) == Some(task_id) =>
+                    Ok(item)
+                        if item.0 == "overview"
+                            && item.1.get("reason").and_then(Value::as_str) == Some(reason)
+                            && item.1.get("taskId").and_then(Value::as_str) == Some(task_id) =>
                     {
                         return;
                     }
