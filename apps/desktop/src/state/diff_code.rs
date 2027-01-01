@@ -367,8 +367,12 @@ impl Store {
     }
 
     pub fn toggle_diff_review(&self) {
-        self.diff_review_confirm_clear.set(false);
         self.diff_review_open.set(!self.diff_review_open.get());
+        self.diff_review_confirm_clear.set(false);
+    }
+
+    pub fn set_diff_review_confirm_clear(&self, confirm: bool) {
+        self.diff_review_confirm_clear.set(confirm);
     }
 
     pub fn close_diff_review(&self) {
