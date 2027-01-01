@@ -1,7 +1,8 @@
-use super::{dyn_btn, section_title, studio_input};
+use super::{dyn_btn, section_title};
 use crate::state::Store;
 use crate::theme as t;
 use crate::types::WorkflowTemplateSummary;
+use crate::ui_copy;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
@@ -197,18 +198,21 @@ fn tpl_library_view(st: Store, window_id: &str) -> View {
                     view()
                         .flex_row()
                         .gap(px(6.0))
-                        .items_center()
-                        .child(view().flex_1().child(studio_input(
-                            st.wf_studio.tpl_search,
-                            "搜索模板名称或标签…",
-                            "input-studio-tpl-search",
-                            false,
-                            30.0,
-                            {
-                                let c = st.clone();
-                                move |q| c.studio_set_tpl_search(q)
-                            },
-                        )))
+                        .items_end()
+                        .child(view().flex_1().min_w(px(0.0)).child(
+                            k::labeled_text_field_on_change(
+                                ui_copy::STUDIO_FIELD_TPL_SEARCH,
+                                st.wf_studio.tpl_search,
+                                "搜索模板名称或标签…",
+                                "input-studio-tpl-search",
+                                false,
+                                30.0,
+                                {
+                                    let c = st.clone();
+                                    move |q| c.studio_set_tpl_search(q)
+                                },
+                            ),
+                        ))
                         .child(dyn_btn(
                             "+ 新建",
                             k::BtnKind::Primary,

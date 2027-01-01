@@ -1094,12 +1094,21 @@ fn review_drawer(
                                         .flex_1()
                                         .number_of_lines(1),
                                     )
-                                    .child(k::btn_small(
-                                        "✕",
-                                        k::BtnKind::Ghost,
-                                        &rem_tid,
-                                        move || st_r.remove_diff_review_comment(&cid),
-                                    )),
+                                    .child(
+                                        k::icon_button(
+                                            Some(
+                                                k::icon_glyph("✕", t::text_sec(), 11.5)
+                                                    .into_element(),
+                                            ),
+                                            "",
+                                            "移除该条评审意见",
+                                            k::BtnKind::Ghost,
+                                            &rem_tid,
+                                            move || st_r.remove_diff_review_comment(&cid),
+                                        )
+                                        .px(px(6.0))
+                                        .py(px(3.0)),
+                                    ),
                             )
                             .child(
                                 text(move || k::sh(item.get().body))

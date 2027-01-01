@@ -442,6 +442,10 @@ impl Store {
             modal_map.contains_key(&ModalKind::RemoveNode),
         );
         set_modal_sig(
+            &s.cancel_node_open,
+            modal_map.contains_key(&ModalKind::CancelLiveNode),
+        );
+        set_modal_sig(
             &s.discard_confirm_open,
             modal_map.contains_key(&ModalKind::Discard),
         );

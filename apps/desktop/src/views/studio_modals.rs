@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::state::studio_bridge::StudioTextInput;
 use crate::theme as t;
+use crate::ui_copy;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 use workstation_desktop_core::ModalKind;
@@ -20,6 +21,7 @@ pub fn studio_modals_for_window(st: Store, window_id: &str) -> Vec<AnyElement> {
         launch_modal(st.clone(), win.clone()),
         apply_confirm_modal(st.clone(), win.clone()),
         remove_node_modal(st.clone(), win.clone()),
+        cancel_live_node_modal(st.clone(), win.clone()),
         discard_modal(st.clone(), win.clone()),
         merge_conflict_modal(st, win),
     ]
@@ -84,7 +86,7 @@ fn save_as_body(st: Store, win: String) -> View {
                         ))
                         .child(
                             view().flex_col().gap(px(5.0))
-                                .child(field_label("分类 category"))
+                                .child(field_label(ui_copy::STUDIO_MODAL_SAVE_CATEGORY))
                                 .child(k::select_pills(
                                     &[("custom", "自定义"), ("delivery", "交付"), ("ios", "iOS"), ("android", "Android"), ("fullstack", "多仓"), ("review", "审查")],
                                     s.save_as_cat.read_only(),
@@ -95,7 +97,7 @@ fn save_as_body(st: Store, win: String) -> View {
                                 )),
                         )
                         .child(k::labeled_text_field(
-                            "描述 description",
+                            ui_copy::STUDIO_MODAL_SAVE_DESC,
                             s.save_as_desc,
                             "说明这条工作流适合什么场景、节点如何协作、有哪些前置约定",
                             "studio-input-save-desc",
@@ -103,7 +105,7 @@ fn save_as_body(st: Store, win: String) -> View {
                             60.0,
                         ))
                         .child(k::labeled_text_field(
-                            "标签 tags（逗号分隔，便于检索）",
+                            ui_copy::STUDIO_MODAL_SAVE_TAGS,
                             s.save_as_tags,
                             "例如：iOS, 独立验收, 并行审查",
                             "studio-input-save-tags",
@@ -196,7 +198,7 @@ fn publish_body(st: Store, win: String) -> View {
                                 let s = s.clone();
                                 move || {
                                     k::sh(format!(
-                                        "即将发布版本：v{}（当前已发布 headVersion = v{}）",
+                                        "即将发布版本：v{}（当前已发布版本：v{}）",
                                         s.current_tpl_head_version.get() + 1,
                                         s.current_tpl_head_version.get()
                                     ))
@@ -229,7 +231,7 @@ fn publish_body(st: Store, win: String) -> View {
                                 )),
                         )
                         .child(k::labeled_text_field(
-                            "版本备注 note（记录本次改了什么、为什么改）",
+                            ui_copy::STUDIO_MODAL_PUBLISH_NOTE,
                             s.publish_note,
                             "例如：增加安全扫描并行分支，调整验收自动重试为 2 次",
                             "studio-input-publish-note",
@@ -284,7 +286,7 @@ fn launch_body(st: Store, win: String) -> View {
     view()
         .flex_col()
         .h(px(580.0))
-        .child(k::modal_header("以此图新建工作流任务", "把当前画布的 DAG 作为初始工作流创建新任务；agent goal 中的 {{goal}} 自动替换为下方总目标", {
+        .child(k::modal_header("以此图新建工作流任务", ui_copy::STUDIO_MODAL_LAUNCH_SUBTITLE, {
             let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::Launch, &close_win)
         }, "studio-launch-close"))
         .child(
@@ -295,7 +297,7 @@ fn launch_body(st: Store, win: String) -> View {
                         .gap(px(11.0))
                         .p(px(20.0))
                         .child(k::labeled_text_field(
-                            "任务总目标 Goal *（注入 {{goal}}，也是子节点共享的整体上下文）",
+                            ui_copy::STUDIO_MODAL_LAUNCH_GOAL,
                             s.launch_goal,
                             "例如：为订单详情页新增优惠券叠加计算并通过 iOS 模拟器验收",
                             "studio-launch-goal",
@@ -306,7 +308,7 @@ fn launch_body(st: Store, win: String) -> View {
                             view().flex_row().gap(px(12.0))
                                 .child(
                                     k::labeled_text_field(
-                                        "工程目录 CWD",
+                                        ui_copy::STUDIO_MODAL_LAUNCH_CWD,
                                         s.launch_cwd,
                                         "/Users/you/Git/project",
                                         "studio-launch-cwd",
@@ -328,7 +330,7 @@ fn launch_body(st: Store, win: String) -> View {
                                 ),
                         )
                         .child(k::labeled_text_field(
-                            "父任务独立验收命令 verifyCommands（每行一条；未写 command 的节点继承它）",
+                            ui_copy::STUDIO_MODAL_LAUNCH_VERIFY,
                             s.launch_verify,
                             "cargo test\n./verify.sh",
                             "studio-launch-verify",
@@ -415,7 +417,7 @@ fn apply_body(st: Store, win: String) -> View {
     view()
         .flex_col()
         .h(px(580.0))
-        .child(k::modal_header("确认应用图变更到实例", "服务端按当前线上图做原子合并（删除自动 bypass、CAS 版本保护、单事务生效）", {
+        .child(k::modal_header("确认应用图变更到实例", ui_copy::STUDIO_MODAL_APPLY_SUBTITLE, {
             let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::ApplyConfirm, &close_win)
         }, "studio-apply-close"))
         .child(
@@ -515,6 +517,88 @@ fn remove_body(st: Store, win: String) -> View {
             k::btn_small("确认从画布移除", k::BtnKind::Danger, "studio-confirm-remove-node", {
                 let c = st.clone(); move || c.studio_confirm_remove_node()
             }).into_element(),
+        ]))
+}
+
+fn cancel_live_node_modal(st: Store, win: String) -> AnyElement {
+    let st_open = st.clone();
+    let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::CancelLiveNode, &win_for_open),
+        "modal-studio-cancel-node",
+        540.0,
+        420.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::CancelLiveNode, &win_dismiss),
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || cancel_live_node_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
+}
+
+fn cancel_live_node_body(st: Store, win: String) -> View {
+    let s = st.wf_studio.clone();
+    let close_win = win.clone();
+    let cancel_win = win.clone();
+    view()
+        .flex_col()
+        .child(k::modal_header(
+            "确认取消运行中的节点",
+            "取消操作会立即中止该节点当前执行，节点将进入已取消待恢复态（可随时重新运行）",
+            {
+                let c = st.clone();
+                move || c.studio_close_modal_in_window(ModalKind::CancelLiveNode, &close_win)
+            },
+            "studio-cancel-node-close",
+        ))
+        .child(
+            view().p(px(20.0)).child(
+                view()
+                    .p(px(12.0))
+                    .rounded(px(9.0))
+                    .bg(t::well())
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        text({
+                            let title_sig = s.cancel_node_title;
+                            move || k::sh(format!("目标节点：{}", title_sig.get()))
+                        })
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t::text()),
+                    )
+                    .child(k::text_label(
+                        "下游依赖该节点的步骤将暂停等待，直至你重新运行或手动调整编排图。",
+                        11.5,
+                        t::text_sec(),
+                    )),
+            ),
+        )
+        .child(footer_row(vec![
+            k::btn_small(
+                "返回",
+                k::BtnKind::Secondary,
+                "studio-cancel-node-cancel",
+                {
+                    let c = st.clone();
+                    move || c.studio_close_modal_in_window(ModalKind::CancelLiveNode, &cancel_win)
+                },
+            )
+            .into_element(),
+            k::btn_small(
+                "确认取消运行",
+                k::BtnKind::Danger,
+                "studio-confirm-cancel-node",
+                {
+                    let c = st.clone();
+                    move || c.studio_confirm_cancel_live_node()
+                },
+            )
+            .into_element(),
         ]))
 }
 
@@ -704,7 +788,7 @@ fn merge_conflict_body(st: Store) -> View {
         .h(px(580.0))
         .child(k::modal_header(
             "三方合并冲突裁决",
-            "双方修改已做字段级 merge3 合并；剩余分歧绝不静默丢弃，请逐项选择保留哪一侧",
+            ui_copy::STUDIO_MODAL_MERGE_SUBTITLE,
             {
                 let c = st.clone();
                 move || c.studio_close_modal_core(ModalKind::MergeConflict)

@@ -243,7 +243,7 @@ impl Store {
     fn apply_diff_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::SetDiffShowAll { target, show_all } => match target {
-                DiffTarget::Task => self.diff_all_files.set(show_all),
+                DiffTarget::Task => self.set_diff_all_files(show_all),
                 DiffTarget::Mr => self.mr_all_files.set(show_all),
             },
             DesktopIntent::SetDiffLayout { target, layout } => match target {
@@ -251,10 +251,7 @@ impl Store {
                 DiffTarget::Mr => self.mr_diff_layout.set(layout),
             },
             DesktopIntent::SelectDiffFile { target, index } => match target {
-                DiffTarget::Task => {
-                    self.diff_all_files.set(false);
-                    self.diff_sel.set(index);
-                }
+                DiffTarget::Task => self.select_diff_file(index),
                 DiffTarget::Mr => {
                     self.mr_all_files.set(false);
                     self.mr_diff_sel.set(index);
