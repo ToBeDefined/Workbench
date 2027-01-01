@@ -31,8 +31,10 @@ pub use mission::{
     TaskSummary, TimelineItem, Verification, VerificationInner, WorkUnit,
 };
 pub use resources::{
-    DeviceLease, DoctorCheck, DoctorReport, MobileDevice, MobileDevicesResponse, MobileRun,
-    MobileRunsResponse, MobileStepResult, PoolSlot, Resources, SystemHealth, WorktreeEntry,
+    DeviceLease, DoctorCheck, DoctorReport, InstructionFileItem, McpServerEntry, McpServerListResp,
+    McpServerSummaryItem, MobileDevice, MobileDevicesResponse, MobileRun, MobileRunsResponse,
+    MobileStepResult, PoolSlot, Resources, SystemHealth, TaskCommandsResp, TaskInstructionsResp,
+    WorktreeEntry,
 };
 pub use status::{status_label_zh, status_tone};
 pub use workflow::{

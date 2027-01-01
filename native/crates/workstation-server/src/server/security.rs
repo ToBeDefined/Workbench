@@ -82,7 +82,7 @@ fn reject_remote_relative_subpath(raw: &str, label: &str) -> RpcResult<()> {
 
 pub(super) fn reject_remote_mobile_build_override(
     auth: &ConnAuth,
-    spec: &crate::mobile::MobileVerifySpec,
+    spec: &workstation_domain::MobileVerifySpec,
 ) -> RpcResult<()> {
     if auth.full {
         return Ok(());
@@ -255,6 +255,43 @@ pub(super) fn reject_remote_pool_reset_cmd(
     Ok(())
 }
 
+pub(super) fn reject_remote_mcp_stdio(
+    auth: &ConnAuth,
+    transport: &str,
+    command: Option<&str>,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    let is_stdio = transport.trim().eq_ignore_ascii_case("stdio")
+        || command.map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if is_stdio {
+        return Err(RpcError::forbidden(
+            "stdio MCP server configuration is not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    Ok(())
+}
+
+pub(super) fn reject_remote_launch_mcp_stdio(
+    auth: &ConnAuth,
+    mcp_servers: &[serde_json::Value],
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    for entry in mcp_servers {
+        if crate::mcp::is_stdio_acp_entry(entry) {
+            return Err(RpcError::forbidden(
+                "stdio mcpServers overrides are not allowed on remote sessions (requires local UDS auth.full)",
+            )
+            .with_reason("local_only"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check_remote_verify_commands(
     auth: &ConnAuth,
     commands: &[String],
@@ -265,8 +302,11 @@ pub(super) fn check_remote_verify_commands(
         return Ok(());
     }
     for cmd in commands {
-        let (decision, analysis) =
-            crate::policy::evaluate_shell_with_analysis(cmd, cwd, autonomy_profile);
+        let (decision, analysis) = workstation_application::policy::evaluate_shell_with_analysis(
+            cmd,
+            cwd,
+            autonomy_profile,
+        );
         if !decision.allowed_without_gate || !analysis.parse_ok {
             return Err(RpcError::forbidden(format!(
                 "command '{}' blocked by shell policy on remote session (risk={}): {}",
@@ -326,7 +366,7 @@ mod tests {
         .unwrap()
     }
 
-    fn mobile_spec(build_command: Option<&str>) -> crate::mobile::MobileVerifySpec {
+    fn mobile_spec(build_command: Option<&str>) -> workstation_domain::MobileVerifySpec {
         serde_json::from_value(json!({
             "platform": "ios",
             "appBundleId": "com.example.app",
