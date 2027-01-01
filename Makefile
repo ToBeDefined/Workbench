@@ -52,6 +52,7 @@ test: build
 
 preflight: fmt-check lint-scripts
 	bash scripts/lint-workflows.sh
+	bash apps/desktop/scripts/test-build-app.sh
 	bash scripts/architecture-guard.sh
 	bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
 	bash scripts/desktop-purity-check.sh source

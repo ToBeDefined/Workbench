@@ -18,8 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  LUNE_VERSION: "0.11.2"
-  LUAU_LSP_VERSION: "1.71.0"
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -97,7 +95,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/workstation-preflight-tools
-          key: preflight-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-${{ env.ACTIONLINT_VERSION }}-ruff-${{ env.RUFF_VERSION }}-lune-${{ env.LUNE_VERSION }}-luau-lsp-${{ env.LUAU_LSP_VERSION }}
+          key: preflight-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-${{ env.ACTIONLINT_VERSION }}-ruff-${{ env.RUFF_VERSION }}-${{ hashFiles('scripts/install-luau-tools.sh') }}
 
       - name: Install pinned preflight tools (Linux)
         if: steps.cache-preflight-tools.outputs.cache-hit != 'true'
@@ -126,15 +124,7 @@ jobs:
           cp "${tmp_dir}/ruff/ruff" "${TOOLS_DIR}/ruff"
           chmod +x "${TOOLS_DIR}/ruff"
 
-          curl -fsSL -o "${tmp_dir}/lune.zip" \
-            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/lune-${LUNE_VERSION}-linux-x86_64.zip"
-          unzip -oq "${tmp_dir}/lune.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/lune"
-
-          curl -fsSL -o "${tmp_dir}/luau-lsp.zip" \
-            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
-          unzip -oq "${tmp_dir}/luau-lsp.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/luau-lsp"
+          bash scripts/install-luau-tools.sh "$TOOLS_DIR"
 
       - name: Configure preflight tools PATH
         run: |
@@ -160,19 +150,7 @@ jobs:
           key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
-        run: |
-          set -euo pipefail
-          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
-          RUSTC_VERSION_LINE="$(rustc --version)"
-          echo "$RUSTC_VERSION_LINE"
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
-          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
-          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
-            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
-            exit 1
-          fi
+        run: bash scripts/verify-rust-toolchain.sh --with-components
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -197,6 +175,9 @@ jobs:
 
       - name: Check shell & Python script syntax and lint
         run: bash scripts/lint-scripts.sh --strict
+
+      - name: Test build-app.sh caller-relative signing paths
+        run: bash apps/desktop/scripts/test-build-app.sh
 
       - name: Check Rust formatting across workspaces
         run: |
@@ -271,19 +252,7 @@ jobs:
           key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
-        run: |
-          set -euo pipefail
-          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
-          RUSTC_VERSION_LINE="$(rustc --version)"
-          echo "$RUSTC_VERSION_LINE"
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
-          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
-          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
-            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
-            exit 1
-          fi
+        run: bash scripts/verify-rust-toolchain.sh --with-components
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -400,9 +369,7 @@ jobs:
           key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
-        run: |
-          rustc --version
-          cargo --version
+        run: bash scripts/verify-rust-toolchain.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
