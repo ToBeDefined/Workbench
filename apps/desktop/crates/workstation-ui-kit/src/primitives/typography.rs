@@ -23,12 +23,28 @@ pub fn mono_label(s: impl Into<SharedString>, size: f32, color: AdaptiveColor) -
         .font_family(t::typography::FONT_MONO_COMPACT)
 }
 
-pub fn heading(s: impl Into<SharedString>, size: f32) -> Text {
+pub fn heading_level_for_size(size: f32) -> u32 {
+    if size >= 15.0 {
+        1
+    } else if size >= 13.5 {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn heading_level(s: impl Into<SharedString>, size: f32, level: u32) -> Text {
     text(s.into())
+        .role(AccessibilityRole::Header)
+        .accessibility_level(level)
         .text_size(px(size))
         .text_color(t::text())
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(px(size * t::typography::LINE_HEIGHT_TIGHT))
+}
+
+pub fn heading(s: impl Into<SharedString>, size: f32) -> Text {
+    heading_level(s, size, heading_level_for_size(size))
 }
 
 pub fn text_label_dyn(
@@ -74,5 +90,16 @@ mod tests {
     fn shared_string_helpers_preserve_text() {
         assert_eq!(sh("workstation").as_ref(), "workstation");
         assert_eq!(some_sh("ready").as_deref(), Some("ready"));
+    }
+
+    #[test]
+    fn heading_level_maps_font_sizes_to_semantic_outline() {
+        assert_eq!(heading_level_for_size(18.0), 1);
+        assert_eq!(heading_level_for_size(15.0), 1);
+        assert_eq!(heading_level_for_size(14.9), 2);
+        assert_eq!(heading_level_for_size(14.0), 2);
+        assert_eq!(heading_level_for_size(13.5), 2);
+        assert_eq!(heading_level_for_size(13.4), 3);
+        assert_eq!(heading_level_for_size(12.0), 3);
     }
 }

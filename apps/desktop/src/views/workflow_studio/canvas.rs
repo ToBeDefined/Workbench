@@ -983,14 +983,17 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     // Ports positioned so their centers sit exactly on the card's left/right edge midpoints.
     let _ = kind_tone;
 
+    let port_size = k::MIN_POINTER_TARGET_PX;
+    let port_half = port_size * 0.5;
+
     let port_in = k::icon_btn("输入连接端口", &format!("studio-port-in-{}", id_in), {
         let stc = st.clone();
         move || stc.studio_port_in_press(&id_in)
     })
     .absolute()
-    .left(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .left(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(
@@ -1017,9 +1020,9 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         },
     )
     .absolute()
-    .right(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .right(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(

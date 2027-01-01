@@ -14,6 +14,7 @@ pub fn select_pills(
         .collect();
     let on_change = Arc::new(on_change);
     let mut row = view()
+        .role(AccessibilityRole::Group)
         .flex_row()
         .items_center()
         .gap(px(3.0))
@@ -36,6 +37,11 @@ pub fn select_pills(
             format!("{test_prefix}{v}")
         };
         let item = nsh_base::button()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .min_h(px(t::MIN_POINTER_TARGET_PX))
+            .min_w(px(t::MIN_POINTER_TARGET_PX))
             .px(px(10.0))
             .py(px(t::spacing::XS))
             .rounded(px(7.5))
@@ -81,6 +87,16 @@ pub fn select_pills(
     row
 }
 
+pub fn select_pills_labeled(
+    group_label: impl Into<SharedString>,
+    options: &[(&str, &str)],
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    select_pills(options, selected, on_change, test_prefix).label(group_label.into())
+}
+
 pub fn select_pills_dynamic(
     options_fn: impl Fn() -> Vec<(String, String)> + 'static,
     selected: Signal<String>,
@@ -90,6 +106,7 @@ pub fn select_pills_dynamic(
     let on_change = Arc::new(on_change);
     let prefix = test_prefix.to_string();
     view()
+        .role(AccessibilityRole::Group)
         .flex_row()
         .items_center()
         .gap(px(3.0))
@@ -113,6 +130,11 @@ pub fn select_pills_dynamic(
                     format!("{prefix}{v}")
                 };
                 let item = nsh_base::button()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .min_h(px(t::MIN_POINTER_TARGET_PX))
+                    .min_w(px(t::MIN_POINTER_TARGET_PX))
                     .px(px(10.0))
                     .py(px(t::spacing::XS))
                     .rounded(px(7.5))
@@ -155,4 +177,14 @@ pub fn select_pills_dynamic(
                 item.into_element()
             },
         ))
+}
+
+pub fn select_pills_dynamic_labeled(
+    group_label: impl Into<SharedString>,
+    options_fn: impl Fn() -> Vec<(String, String)> + 'static,
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    select_pills_dynamic(options_fn, selected, on_change, test_prefix).label(group_label.into())
 }

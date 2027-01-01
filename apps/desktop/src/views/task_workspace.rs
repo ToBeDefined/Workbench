@@ -712,43 +712,48 @@ fn session_tab(st: Store) -> View {
         .h_full()
         .flex_col()
         .gap(px(10.0))
-        .child(when(
-            move || st_lerr_c.ledger_state.get().is_error(),
-            move || {
-                let msg = st_lerr_b
-                    .ledger_state
-                    .get()
-                    .error_message()
-                    .unwrap_or("加载任务详情失败")
-                    .to_string();
-                let st_retry = st_lerr_b.clone();
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
-                    .bg(t::tone_bg("bad"))
-                    .border(px(1.0))
-                    .border_color(t::bad().opacity(0.35))
-                    .test_id("ledger-error-banner")
-                    .child(k::text_label(
-                        format!("任务详情加载失败：{msg}"),
-                        11.5,
-                        t::bad(),
-                    ))
-                    .child(k::btn_small(
-                        "重试",
-                        k::BtnKind::Secondary,
-                        "btn-ledger-retry",
-                        move || st_retry.refresh_ledger(),
-                    ))
-                    .into_element()
-            },
-        ))
+        .child(
+            k::live_alert()
+                .w_full()
+                .test_id("ledger-error-live")
+                .child(when(
+                    move || st_lerr_c.ledger_state.get().is_error(),
+                    move || {
+                        let msg = st_lerr_b
+                            .ledger_state
+                            .get()
+                            .error_message()
+                            .unwrap_or("加载任务详情失败")
+                            .to_string();
+                        let st_retry = st_lerr_b.clone();
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(9.0))
+                            .bg(t::tone_bg("bad"))
+                            .border(px(1.0))
+                            .border_color(t::bad().opacity(0.35))
+                            .test_id("ledger-error-banner")
+                            .child(k::text_label(
+                                format!("任务详情加载失败：{msg}"),
+                                11.5,
+                                t::bad(),
+                            ))
+                            .child(k::btn_small(
+                                "重试",
+                                k::BtnKind::Secondary,
+                                "btn-ledger-retry",
+                                move || st_retry.refresh_ledger(),
+                            ))
+                            .into_element()
+                    },
+                )),
+        )
         .child(when(
             move || {
                 let l = st_ng.ledger.get();
@@ -1688,10 +1693,10 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 .into_element()
                             },
                         ))
-                        .child(when(
+                        .child(k::live_status().child(when(
                             move || st_badge.busy_gate.get() == gate.get().id,
                             || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                        )),
+                        ))),
                 )
                 .child(when(
                     move || {

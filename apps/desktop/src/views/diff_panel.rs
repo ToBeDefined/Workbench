@@ -79,8 +79,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_stage.clone();
                     let st_op = st_stage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "暂存",
+                        Some("暂存中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Ok,
                         &format!("{p_stage}btn-stage-file"),
                         move || {
@@ -89,13 +91,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -115,8 +110,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_unstage.clone();
                     let st_op = st_unstage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "取消暂存",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Secondary,
                         &format!("{p_unstage}btn-unstage-file"),
                         move || {
@@ -125,13 +122,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -147,8 +137,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "丢弃",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Danger,
                         &format!("{p_disc}btn-discard-file"),
                         move || {
@@ -158,13 +150,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -677,7 +662,7 @@ fn file_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .child(when(
                     move || {
                         let f = item.get();
@@ -687,16 +672,15 @@ fn file_row(
                         let st_c = st_stage.clone();
                         let st_op = st_stage_op.clone();
                         let tid = format!("{p_st}row-stage-{}", idx.get());
-                        row_action_btn("暂存", "ok", &tid, move || {
-                            st_c.stage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "暂存",
+                            "ok",
+                            move || st_op.diff_mutating.get(),
+                            &tid,
+                            move || {
+                                st_c.stage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -706,16 +690,15 @@ fn file_row(
                         let st_c = st_unstage.clone();
                         let st_op = st_unstage_op.clone();
                         let tid = format!("{p_un}row-unstage-{}", idx.get());
-                        row_action_btn("撤暂存", "muted", &tid, move || {
-                            st_c.unstage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "撤暂存",
+                            "muted",
+                            move || st_op.diff_mutating.get(),
+                            &tid,
+                            move || {
+                                st_c.unstage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -723,18 +706,17 @@ fn file_row(
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
                     let tid = format!("{p_di}row-discard-{}", idx.get());
-                    row_action_btn("丢弃", "bad", &tid, move || {
-                        let f = item.get();
-                        let untracked = f.status == "added" && !f.staged;
-                        st_c.request_discard_diff_file(&f.path, untracked);
-                    })
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
+                    k::action_chip_async(
+                        "丢弃",
+                        "bad",
+                        move || st_op.diff_mutating.get(),
+                        &tid,
+                        move || {
+                            let f = item.get();
+                            let untracked = f.status == "added" && !f.staged;
+                            st_c.request_discard_diff_file(&f.path, untracked);
+                        },
+                    )
                 }),
         );
     }
@@ -754,37 +736,6 @@ fn mini_badge(label: &str, tone: &str) -> View {
         .child(
             text(label.to_string())
                 .text_size(px(9.2))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || t::tone_color(&tone_fg))
-                .number_of_lines(1),
-        )
-}
-
-fn row_action_btn(
-    label: &str,
-    tone: &str,
-    test_id: &str,
-    on_press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
-    let tone_bg = tone.to_string();
-    let tone_fg = tone.to_string();
-    nsh_base::button()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .bg(move || t::tone_bg(&tone_bg))
-        .hover(|s| s.opacity(0.85))
-        .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(t::focus_ring())
-                .border_color(t::focus_ring())
-        })
-        .on_press(on_press)
-        .test_id(test_id)
-        .child(
-            text(label.to_string())
-                .text_size(px(9.8))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || t::tone_color(&tone_fg))
                 .number_of_lines(1),
@@ -985,9 +936,22 @@ fn review_drawer(
                             &format!("{prefix_s}btn-clear-review"),
                             move || st_clear.clear_diff_review_comments(),
                         ))
-                        .child(
-                            k::btn_small(
-                                "发送评审",
+                        .child({
+                            let st_send_txt = st_send_op.clone();
+                            k::async_action_button_small(
+                                move || {
+                                    if st_send_txt.diff_review_sending.get() {
+                                        k::sh("发送中…")
+                                    } else {
+                                        k::sh("发送评审")
+                                    }
+                                },
+                                None,
+                                move || {
+                                    st_send_op.diff_review_sending.get()
+                                        || (st_send_lbl.diff_review_queue.get().is_empty()
+                                            && st_send_lbl.diff_review_input.get().trim().is_empty())
+                                },
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
@@ -997,17 +961,7 @@ fn review_drawer(
                                     st_send.submit_diff_review_comments(&p);
                                 },
                             )
-                            .opacity(move || {
-                                if st_send_op.diff_review_sending.get()
-                                    || (st_send_lbl.diff_review_queue.get().is_empty()
-                                        && st_send_lbl.diff_review_input.get().trim().is_empty())
-                                {
-                                    0.55_f32
-                                } else {
-                                    1.0_f32
-                                }
-                            }),
-                        ),
+                        }),
                 ),
         )
         .child(

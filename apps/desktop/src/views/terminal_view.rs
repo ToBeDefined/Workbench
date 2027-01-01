@@ -212,52 +212,61 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         )
                     },
                 )))
-                .child(when(
-                    move || !term_status.get().is_running(),
-                    move || {
-                        let tone_bg = term_status;
-                        let tone_bd = term_status;
-                        let tone_fg = term_status;
-                        let msg_sig = term_status;
-                        view()
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .mt(px(4.0))
-                            .rounded(px(8.0))
-                            .bg(move || t::tone_bg(tone_bg.get().tone()))
-                            .border(px(1.0))
-                            .border_color(move || t::tone_color(tone_bd.get().tone()).opacity(0.28))
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .test_id("term-exit-banner")
-                            .child(
-                                text(move || k::sh(msg_sig.get().banner_message()))
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || t::tone_color(tone_fg.get().tone()))
-                                    .flex_1()
-                                    .number_of_lines(2),
-                            )
-                            .child(k::btn_small(
-                                "重启 Shell",
-                                k::BtnKind::Primary,
-                                "btn-term-banner-restart",
-                                move || {
-                                    slot_banner_restart.with(|s| {
-                                        if let Some(p) = s.take() {
-                                            p.stop();
-                                        }
-                                    });
-                                    term_status.set(TerminalStatus::Running);
-                                    local_session.update(|n| *n += 1);
-                                },
-                            ))
-                            .into_element()
-                    },
-                )),
+                .child(
+                    k::live_region_for_tone(move || k::is_assertive_tone(term_status.get().tone()))
+                        .w_full()
+                        .test_id("term-exit-live")
+                        .child(when(
+                            move || !term_status.get().is_running(),
+                            move || {
+                                let tone_bg = term_status;
+                                let tone_bd = term_status;
+                                let tone_fg = term_status;
+                                let msg_sig = term_status;
+                                view()
+                                    .w_full()
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .mt(px(4.0))
+                                    .rounded(px(8.0))
+                                    .bg(move || t::tone_bg(tone_bg.get().tone()))
+                                    .border(px(1.0))
+                                    .border_color(move || {
+                                        t::tone_color(tone_bd.get().tone()).opacity(0.28)
+                                    })
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .test_id("term-exit-banner")
+                                    .child(
+                                        text(move || k::sh(msg_sig.get().banner_message()))
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                t::tone_color(tone_fg.get().tone())
+                                            })
+                                            .flex_1()
+                                            .number_of_lines(2),
+                                    )
+                                    .child(k::btn_small(
+                                        "重启 Shell",
+                                        k::BtnKind::Primary,
+                                        "btn-term-banner-restart",
+                                        move || {
+                                            slot_banner_restart.with(|s| {
+                                                if let Some(p) = s.take() {
+                                                    p.stop();
+                                                }
+                                            });
+                                            term_status.set(TerminalStatus::Running);
+                                            local_session.update(|n| *n += 1);
+                                        },
+                                    ))
+                                    .into_element()
+                            },
+                        )),
+                ),
         )
 }
 

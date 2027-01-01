@@ -124,45 +124,13 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
 
 fn cat_chip(val: &str, label: &str, st: Store) -> nsh_base::ButtonElement {
     let v = val.to_string();
-    let v_bg = val.to_string();
-    let v_bd = val.to_string();
-    let v_tx = val.to_string();
     let v_sel = val.to_string();
     let cat = st.wf_studio.tpl_category;
-    k::interactive_row(&format!("studio-cat-filter-{}", val), move || {
-        st.studio_set_tpl_category(&v)
-    })
-    .px(px(8.0))
-    .py(px(3.5))
-    .rounded(px(7.0))
-    .selected(move || cat.get() == v_sel)
-    .bg(move || {
-        if cat.get() == v_bg {
-            t::seg_active()
-        } else {
-            t::hover_tint(0.0)
-        }
-    })
-    .border(px(1.0))
-    .border_color(move || {
-        if cat.get() == v_bd {
-            t::accent().opacity(0.5)
-        } else {
-            t::hairline()
-        }
-    })
-    .child(
-        text(label.to_string())
-            .text_size(px(10.8))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(move || {
-                if cat.get() == v_tx {
-                    t::accent_soft()
-                } else {
-                    t::text_muted()
-                }
-            })
-            .number_of_lines(1),
+    k::chip_button(
+        label.to_string(),
+        move || cat.get() == v_sel,
+        &format!("studio-cat-filter-{}", val),
+        move || st.studio_set_tpl_category(&v),
     )
 }
 

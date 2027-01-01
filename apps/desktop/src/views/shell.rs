@@ -288,9 +288,13 @@ fn main_router(st: Store) -> AnyElement {
 fn disconnected_banner(st: Store) -> AnyElement {
     let st_cond = st.clone();
     let st_body = st.clone();
-    when(
-        move || !st_cond.connected.get(),
-        move || {
+    k::live_alert()
+        .w_full()
+        .flex_none()
+        .test_id("banner-disconnected-live")
+        .child(when(
+            move || !st_cond.connected.get(),
+            move || {
             let st_ep = st_body.clone();
             let st_err_cond = st_body.clone();
             let st_err_txt = st_body.clone();
@@ -434,9 +438,9 @@ fn disconnected_banner(st: Store) -> AnyElement {
                         ),
                 )
                 .into_element()
-        },
-    )
-    .into_element()
+            },
+        ))
+        .into_element()
 }
 
 fn status_strip(st: Store) -> View {
@@ -524,35 +528,38 @@ fn toast_overlay(st: Store) -> AnyElement {
     let st_txt = st.clone();
     let st_close = st.clone();
     let st_col = st.clone();
-    when(
-        move || st_cond.toast_visible.get(),
-        move || {
-            let st_t = st_txt.clone();
-            let st_c = st_close.clone();
-            let st_d = st_col.clone();
-            let st_top = st_col.clone();
-            let st_badge_bg = st_col.clone();
-            let st_badge_bd = st_col.clone();
-            let st_badge_txt = st_col.clone();
-            let st_badge_col = st_col.clone();
-            let m = motion().entering(MotionPreset::SlideInDown);
-            view()
-                .absolute()
-                .top(move || {
-                    if !st_top.connected.get() {
-                        px(148.0)
-                    } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task")
-                    {
-                        px(164.0)
-                    } else {
-                        px(54.0)
-                    }
-                })
-                .right(px(20.0))
-                .z_index(3000)
-                .max_w(px(560.0))
-                .test_id("toast-overlay")
-                .bind_motion(&m)
+    let st_tone = st.clone();
+    let st_top = st.clone();
+    k::live_region_for_tone(move || k::is_assertive_tone(&st_tone.notice_tone.get()))
+        .absolute()
+        .top(move || {
+            if !st_top.connected.get() {
+                px(148.0)
+            } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task") {
+                px(164.0)
+            } else {
+                px(54.0)
+            }
+        })
+        .right(px(20.0))
+        .z_index(3000)
+        .max_w(px(560.0))
+        .test_id("toast-live-region")
+        .child(when(
+            move || st_cond.toast_visible.get(),
+            move || {
+                let st_t = st_txt.clone();
+                let st_c = st_close.clone();
+                let st_d = st_col.clone();
+                let st_badge_bg = st_col.clone();
+                let st_badge_bd = st_col.clone();
+                let st_badge_txt = st_col.clone();
+                let st_badge_col = st_col.clone();
+                let m = motion().entering(MotionPreset::SlideInDown);
+                view()
+                    .max_w(px(560.0))
+                    .test_id("toast-overlay")
+                    .bind_motion(&m)
                 .child(
                     card()
                         .flex_row()
@@ -608,9 +615,9 @@ fn toast_overlay(st: Store) -> AnyElement {
                         )),
                 )
                 .into_element()
-        },
-    )
-    .into_element()
+            },
+        ))
+        .into_element()
 }
 
 fn detached_windows(st: Store) -> AnyElement {
