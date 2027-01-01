@@ -283,4 +283,117 @@ do
 	eq(st.capabilitiesError, nil, "older daemon fallback does not surface error")
 end
 
+-- 7. task-slice: direct taskId tail query in fetchTaskActivity (zero thread.list), launch_submit, stale guard, overview coalescing
+do
+	local calls = {}
+	local pendingEvents = {}
+	local pendingOverview = {}
+	local fakeStore = { instances = {}, byState = {}, rpcSeq = 0, bridgeConnected = true, closed = false }
+	function fakeStore:requestSnapshot() end
+
+	local nowMs = 1000
+	local tSlice = taskSliceMod.create({
+		store = fakeStore,
+		nowFn = function() return nowMs end,
+		bridgeRequest = function(method, params, cb)
+			table.insert(calls, { method = method, params = params })
+			if method == "thread.list" then
+				error("REGRESSION: fetchTaskActivity must not call thread.list")
+			end
+			if method == "context.events" then
+				table.insert(pendingEvents, { params = params, cb = cb })
+				return true
+			end
+			if method == "workstation.launch" then
+				if cb then
+					cb({ taskId = "task-launched", threadId = "thr-launched-1" }, nil)
+				end
+				return true
+			end
+			if method == "workstation.overview" then
+				table.insert(pendingOverview, { params = params, cb = cb })
+				return true
+			end
+			if cb then cb({ ok = true }, nil) end
+			return true
+		end,
+		safeToast = function() end,
+		renderNow = function() end,
+		scheduleRender = function() end,
+		scheduleStateRender = function() end,
+	})
+
+	local st = {
+		activeTab = "overview",
+		selectedTab = "overview",
+		selectedTaskId = nil,
+		launchForm = { goal = "Ship tail query", cwd = "/tmp/repo", mode = "workflow", driverKind = "omp-rpc" },
+		tasks = {},
+		gates = {},
+	}
+	local inst = { state = st, closed = false }
+	fakeStore.instances["p1"] = inst
+	fakeStore.byState[st] = inst
+
+	-- 7a. select_task queries context.events directly with taskId, tail=true, limit=20 (never thread.list or limit=200).
+	truthy(tSlice.handleIntent(st, inst, { kind = "select_task", taskId = "task-A" }, nil), "select_task handled")
+	eq(#pendingEvents, 1, "select_task dispatched exactly one context.events RPC")
+	eq(pendingEvents[1].params.taskId, "task-A", "context.events uses taskId directly")
+	eq(pendingEvents[1].params.tail, true, "context.events uses tail=true")
+	eq(pendingEvents[1].params.limit, 20, "context.events uses limit=20")
+	eq(pendingEvents[1].params.threadId, nil, "context.events omits threadId")
+	eq(pendingEvents[1].params.afterSeq, nil, "context.events omits afterSeq")
+
+	-- 7b. Out-of-order response for task-A arriving after selecting task-B must not overwrite task-B's activity.
+	truthy(tSlice.handleIntent(st, inst, { kind = "select_task", taskId = "task-B" }, nil), "second select_task handled")
+	eq(#pendingEvents, 2, "second select_task dispatched context.events for task-B")
+	eq(pendingEvents[2].params.taskId, "task-B", "second context.events targets task-B")
+
+	pendingEvents[2].cb({
+		events = {
+			{ seq = 499, type = "tool_started", payload = { toolName = "cargo" } },
+			{ seq = 500, type = "message_completed", payload = { text = "done-500" } },
+		},
+	}, nil)
+	eq(st.taskActivity.taskId, "task-B", "task-B activity applied")
+	eq(#st.taskActivity.events, 2, "task-B has 2 events in ascending order")
+	eq(st.taskActivity.events[1].text, "工具 · cargo", "first event summarized")
+	eq(st.taskActivity.events[2].text, "done-500", "latest event (seq 500) preserved at tail")
+
+	-- Stale task-A response arrives late -> ignored.
+	pendingEvents[1].cb({
+		events = {
+			{ seq = 1, type = "message_completed", payload = { text = "stale-A" } },
+		},
+	}, nil)
+	eq(st.taskActivity.taskId, "task-B", "stale task-A response did not overwrite task-B")
+	eq(st.taskActivity.events[2].text, "done-500", "task-B events preserved after stale response")
+
+	-- 7c. launch_submit uses tail=true, limit=20 and preserves res.threadId on state.taskActivity.
+	local eventsBeforeLaunch = #pendingEvents
+	truthy(tSlice.handleIntent(st, inst, { kind = "launch_submit" }, nil), "launch_submit handled")
+	eq(#pendingEvents, eventsBeforeLaunch + 1, "launch_submit dispatched context.events")
+	local launchEvReq = pendingEvents[#pendingEvents]
+	eq(launchEvReq.params.taskId, "task-launched", "launch_submit queries context.events by taskId")
+	eq(launchEvReq.params.tail, true, "launch_submit queries with tail=true")
+	eq(launchEvReq.params.limit, 20, "launch_submit queries with limit=20")
+	launchEvReq.cb({ events = { { seq = 1, type = "prompt_sent", payload = { text = "go" } } } }, nil)
+	eq(st.taskActivity.taskId, "task-launched", "launch_submit set taskActivity.taskId")
+	eq(st.taskActivity.threadId, "thr-launched-1", "launch_submit preserved res.threadId on taskActivity")
+
+	-- 7d. refreshOverviewAggregate single-flight coalesces concurrent calls even when force=true.
+	-- Note: launch_submit already started an overview request that is still pending in pendingOverview.
+	local ovCountFromLaunch = #pendingOverview
+	eq(ovCountFromLaunch, 1, "launch_submit queued 1 workstation.overview request")
+	tSlice.refreshOverviewAggregate(st, inst, true)
+	eq(#pendingOverview, 1, "refreshOverviewAggregate coalesced concurrent in-flight call while launch overview pending")
+	pendingOverview[1].cb({ attention = { items = { { id = "a1" } } }, missions = { { id = "m1" } } }, nil)
+	eq(#st.attentionItems, 1, "overview response applied after completion")
+	tSlice.refreshOverviewAggregate(st, inst, true)
+	tSlice.refreshOverviewAggregate(st, inst, true)
+	eq(#pendingOverview, 2, "refreshOverviewAggregate allows 1 new forced call once idle and coalesces duplicate")
+	pendingOverview[2].cb({ attention = { items = { { id = "a2" } } }, missions = {} }, nil)
+	eq(st.attentionItems[1].id, "a2", "second overview response applied")
+end
+
 return { ok = true }

@@ -112,7 +112,7 @@ mkdir -p "$BIN_DIR" "$WORKSTATION_HOME_DIR/sessions" "$WORKSTATION_HOME_DIR/over
 chmod 700 "$WORKSTATION_HOME_DIR" "$BACKUP_DIR"
 
 echo "==> [1/5] Building release Rust binaries (workstation-server, workstation, workstation-stdio-bridge)"
-cargo build --release --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
+cargo build --release --locked --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
 install -m 755 "$REPO/native/target/release/workstation-server" "$BIN_DIR/workstation-server"
 install -m 755 "$REPO/native/target/release/workstation" "$BIN_DIR/workstation"
 install -m 755 "$REPO/native/target/release/workstation-stdio-bridge" "$BIN_DIR/workstation-stdio-bridge"
@@ -299,7 +299,7 @@ if [ "${WORKSTATION_SKIP_LAUNCHCTL:-0}" != "1" ]; then
   READY=0
   for _ in $(seq 1 60); do
     if [ -S "$SOCK" ]; then
-      if "$BIN_DIR/workstation" --socket "$SOCK" doctor 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get('checks') else 1)" 2>/dev/null; then
+      if "$BIN_DIR/workstation" --json --socket "$SOCK" doctor 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get('checks') else 1)" 2>/dev/null; then
         READY=1
         break
       fi

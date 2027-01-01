@@ -37,7 +37,7 @@ echo "==> [guard 5/6] Cross-platform design tokens sync check & unit tests (desi
 PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/design-system/sync_tokens.py" --check
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$REPO/design-system" -p "test_*.py"
 
-echo "==> [guard 6/6] Rust toolchain pinning & Cargo MSRV consistency"
+echo "==> [guard 6/6] Rust toolchain pinning, Cargo MSRV consistency & release manifest version parity"
 PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO" <<'PY'
 import pathlib, re, sys, tomllib
 
@@ -138,5 +138,7 @@ print(
     f"{len(native_crates)} native crates and {len(desktop_manifests)} desktop manifests"
 )
 PY
+
+PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/check-version-parity.py"
 
 echo "ARCHITECTURE_GUARD_PASSED"

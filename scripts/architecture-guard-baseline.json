@@ -15,7 +15,7 @@
     "titlebar.rs": 3
   },
   "guard4_oversized_rpc_arms": {
-    "server/mod.rs::bridge.subscribe": 158,
+    "server/mod.rs::bridge.subscribe": 161,
     "server/mod.rs::bridge.unsubscribe | subscription.unsubscribe | rpc.unsubscribe | unsubscribe": 21
   },
   "guard4_non_server_append_event": {

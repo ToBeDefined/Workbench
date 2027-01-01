@@ -249,6 +249,24 @@ not-a-crate-line
                 ag.check_guard3_views(root, baseline)
             self.assertIn("mod.rs", str(ctx.exception))
 
+            # Raw nsh_base::input is rejected in views
+            _write(root / "apps/desktop/src/views/mod.rs", "pub fn bad_input() { nsh_base::input(); }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, baseline)
+            self.assertIn("nsh_base::input", str(ctx.exception))
+
+            # Glyph-only button without .accessibility_label(...) is rejected, with it passes
+            _write(root / "apps/desktop/src/views/mod.rs", 'pub fn bad_btn() { k::btn_small("+"); }\n')
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, baseline)
+            self.assertIn("glyph-only button", str(ctx.exception))
+
+            _write(
+                root / "apps/desktop/src/views/mod.rs",
+                'pub fn ok_btn() { k::btn_small("+").accessibility_label("Add"); }\n',
+            )
+            ag.check_guard3_views(root, baseline)
+
     def test_parse_rpc_arms_handles_single_and_multi_pattern_arms(self) -> None:
         sample = """
 fn dispatch(method: &str) {

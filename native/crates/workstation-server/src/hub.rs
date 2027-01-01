@@ -2,6 +2,7 @@ use crate::types::EventEnvelope;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{broadcast, mpsc};
 
@@ -17,8 +18,8 @@ pub struct ClientHandle {
 pub struct Hub {
     clients: Mutex<HashMap<u64, ClientHandle>>,
     next_id: AtomicU64,
-    pub event_tx: broadcast::Sender<EventEnvelope>,
-    pub push_tx: broadcast::Sender<(String, Value)>,
+    pub event_tx: broadcast::Sender<Arc<EventEnvelope>>,
+    pub push_tx: broadcast::Sender<Arc<(String, Value)>>,
     pub(crate) device_cache: crate::read_model::DeviceCache,
 }
 
@@ -35,7 +36,7 @@ impl Hub {
         }
     }
 
-    pub fn register(
+    pub(crate) fn register(
         &self,
         tx: mpsc::Sender<Value>,
         scopes: Vec<String>,
@@ -58,20 +59,20 @@ impl Hub {
         id
     }
 
-    pub fn unregister(&self, id: u64) {
+    pub(crate) fn unregister(&self, id: u64) {
         self.clients.lock().remove(&id);
     }
 
-    pub fn client_count(&self) -> usize {
+    pub(crate) fn client_count(&self) -> usize {
         self.clients.lock().len()
     }
 
     pub fn publish_event(&self, ev: EventEnvelope) {
-        let _ = self.event_tx.send(ev);
+        let _ = self.event_tx.send(Arc::new(ev));
     }
 
     pub fn publish_push(&self, channel: &str, data: Value) {
-        let _ = self.push_tx.send((channel.to_string(), data));
+        let _ = self.push_tx.send(Arc::new((channel.to_string(), data)));
     }
 }
 
@@ -81,7 +82,7 @@ impl Default for Hub {
     }
 }
 
-pub fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
+pub(crate) fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
     if full {
         return true;
     }

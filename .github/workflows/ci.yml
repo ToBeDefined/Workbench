@@ -92,7 +92,7 @@ jobs:
 
       - name: Cache pinned preflight tools (actionlint, ruff, lune, luau-lsp)
         id: cache-preflight-tools
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/workstation-preflight-tools
           key: preflight-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-${{ env.ACTIONLINT_VERSION }}-ruff-${{ env.RUFF_VERSION }}-${{ hashFiles('scripts/install-luau-tools.sh') }}
@@ -140,7 +140,7 @@ jobs:
         run: bash scripts/lint-workflows.sh --strict
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -167,11 +167,10 @@ jobs:
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
 
-      - name: Run desktop purity & Tern manifest checks
+      - name: Run desktop purity checks
         run: |
           bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
           bash scripts/desktop-purity-check.sh source
-          PYTHONDONTWRITEBYTECODE=1 python3 scripts/tern-manifest-check.py
 
       - name: Check shell & Python script syntax and lint
         run: bash scripts/lint-scripts.sh --strict
@@ -184,14 +183,8 @@ jobs:
           cargo fmt --manifest-path native/Cargo.toml --all -- --check
           cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
-      - name: Run headless Tern Luau unit specs and luau-lsp typecheck
-        run: |
-          set -euo pipefail
-          for spec_path in clients/tern-plugin/tests/*_spec.luau; do
-            spec_rel="tests/$(basename "$spec_path")"
-            python3 clients/tern-plugin/scripts/verify.py --unit-headless "$spec_rel"
-          done
-          python3 clients/tern-plugin/scripts/verify.py --mode typecheck
+      - name: Run headless Tern Luau checks (manifest, unit specs, luau-lsp typecheck)
+        run: bash scripts/check-tern-luau.sh --strict
 
       - name: Run Clippy on Linux-compatible workspaces
         run: |
@@ -234,7 +227,7 @@ jobs:
     name: Full macOS verification
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -242,7 +235,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -283,11 +276,12 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_LLVM_COV_VERSION: '0.9.4'
+      CARGO_LLVM_COV_SHA256: 'd01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain (with llvm-tools-preview)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -307,19 +301,24 @@ jobs:
 
       - name: Cache cargo-llvm-cov binary
         id: cache-llvm-cov
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}
+          key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}-${{ env.CARGO_LLVM_COV_SHA256 }}
 
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.cargo/bin"
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="$tmp_dir/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
           curl -fsSL \
             "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xzf - -C "$HOME/.cargo/bin"
+            -o "$archive"
+          echo "${CARGO_LLVM_COV_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/cargo-llvm-cov"
 
       - name: Verify cargo-llvm-cov
@@ -350,7 +349,7 @@ jobs:
     name: Desktop headless E2E (macOS)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       NSH_CLI_VERSION: 'v0.11.1'
@@ -359,7 +358,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -378,16 +377,16 @@ jobs:
           cache-on-failure: true
 
       - name: Cache pinned nsh CLI binary
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .workbench-local/tools/nsh-0.11.1
-          key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}
+          key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}-${{ hashFiles('apps/desktop/scripts/setup-nsh-cli.sh') }}
 
       - name: Install pinned nsh CLI
         run: bash apps/desktop/scripts/setup-nsh-cli.sh
 
       - name: Cache NSH macOS dev host and generated workspace
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/desktop/.nsh/rust

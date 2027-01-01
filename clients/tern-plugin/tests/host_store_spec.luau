@@ -1167,10 +1167,145 @@ do
 		offline = false,
 	})
 	omniUi.update(omniFake.ui, omniOnModel)
-	eq(omniFake.nodes["omni-conn"].text, "Core 在线 · 自主闭环", "omni header renders online copy when connected")
+	eq(omniFake.nodes["omni-conn"].text, "工作台在线 · 自主闭环", "omni header renders online copy when connected")
 	truthy(omniFake.nodes["omni-submit"].attrs.disabled ~= "true", "omni submit button enabled when online")
 	truthy(string.find(omniFake.nodes["omni-submit"].classes or "", "is-disabled", 1, true) == nil, "omni submit button clears is-disabled when online")
 	eq(omniFake.nodes["omni-submit"].binds.click, true, "omni submit button binds click when online")
+end
+
+-- Multi-pane reconnect (K = 4 panes across C = 3 channels) & multi-pane mount deduplication.
+do
+	local timersMp = makeFakeTimers()
+	local mbMp = makeMockBridge()
+	local stMp = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timersMp.setTimer,
+		cancelTimer = timersMp.cancelTimer,
+		now = function() return timersMp.now end,
+		bridge = mbMp,
+	})
+	stMp:setBridgeConnected(true)
+
+	-- Mount K = 4 panes across C = 3 distinct channels: "mission", "mission:task=t-1", "mission:task=t-2".
+	local s1 = stMp:initBlock(freshState(), makeCx(1001), {}, nil)
+	local s2 = stMp:initBlock(freshState(), makeCx(1002), { "t-1" }, nil)
+	local s3 = stMp:initBlock(freshState(), makeCx(1003), { "t-2" }, nil)
+	local s4 = stMp:initBlock(freshState(), makeCx(1004), { "t-1" }, nil)
+
+	-- Verify channelRefs has exactly 3 channels.
+	local chanCount = 0
+	for _ in pairs(stMp.channelRefs) do
+		chanCount += 1
+	end
+	eq(chanCount, 3, "4 panes span 3 channels (mission, t-1, t-2)")
+
+	-- Disconnect, then reconnect and record exact RPC counts during reconnect.
+	stMp:setBridgeConnected(false)
+	timersMp.advance(2000)
+
+	local reconnSubscribes = {}
+	local reconnCounts = { ["task.list"] = 0, ["workstation.overview"] = 0, ["system.capabilities"] = 0 }
+	mbMp.responder = function(method, params, cb)
+		if method == "bridge.subscribe" then
+			table.insert(reconnSubscribes, params)
+			cb({ ok = true }, nil)
+			return true
+		elseif method == "task.list" then
+			reconnCounts["task.list"] += 1
+			cb({ tasks = { { id = "t-reconn", title = "Reconnected", status = "running" } }, gates = {} }, nil)
+			return true
+		elseif method == "workstation.overview" then
+			reconnCounts["workstation.overview"] += 1
+			cb({ attention = { items = { { id = "att-reconn" } } }, missions = { { id = "m-reconn" } } }, nil)
+			return true
+		elseif method == "system.capabilities" then
+			reconnCounts["system.capabilities"] += 1
+			cb({
+				schemaVersion = 1,
+				capabilities = { { id = "gitops", name = "GitOps" } },
+				drivers = { { id = "omp-rpc", label = "omp RPC", available = true } },
+			}, nil)
+			return true
+		end
+		return false
+	end
+
+	stMp:setBridgeConnected(true)
+	eq(#reconnSubscribes, 3, "reconnect sends exactly C = 3 bridge.subscribe calls")
+	for i, subParams in ipairs(reconnSubscribes) do
+		eq(subParams.snapshotMethod, nil, "reconnect bridge.subscribe #" .. tostring(i) .. " omits snapshotMethod")
+		eq(subParams.snapshotParams, nil, "reconnect bridge.subscribe #" .. tostring(i) .. " omits snapshotParams")
+	end
+	eq(reconnCounts["task.list"], 1, "reconnect across 4 panes issues exactly 1 task.list RPC")
+	eq(reconnCounts["workstation.overview"], 1, "reconnect across 4 panes issues exactly 1 workstation.overview RPC")
+	eq(reconnCounts["system.capabilities"], 1, "reconnect across 4 panes issues exactly 1 system.capabilities RPC")
+
+	-- All 4 panes received the broadcast snapshot, overview, and capabilities.
+	for idx, paneState in ipairs({ s1, s2, s3, s4 }) do
+		eq(#paneState.tasks, 1, "pane " .. tostring(idx) .. " received broadcast snapshot tasks")
+		eq(paneState.tasks[1].id, "t-reconn", "pane " .. tostring(idx) .. " got reconnected task")
+		eq(#paneState.attentionItems, 1, "pane " .. tostring(idx) .. " received broadcast overview attention")
+		eq(paneState.capabilitiesLoaded, true, "pane " .. tostring(idx) .. " received broadcast capabilities")
+	end
+	stMp:closeAll()
+
+	-- Multi-pane mount within throttle window: second pane reuses cached capabilities and coalesces snapshot & overview.
+	local timersMount = makeFakeTimers()
+	local mbMount = makeMockBridge()
+	local pendingSnap = {}
+	local mountCounts = { ["task.list"] = 0, ["workstation.overview"] = 0, ["system.capabilities"] = 0 }
+	mbMount.responder = function(method, _params, cb)
+		if method == "task.list" then
+			mountCounts["task.list"] += 1
+			table.insert(pendingSnap, cb)
+			return true
+		elseif method == "workstation.overview" then
+			mountCounts["workstation.overview"] += 1
+			cb({ attention = { items = { { id = "att-1" } } }, missions = { { id = "m-1" } } }, nil)
+			return true
+		elseif method == "system.capabilities" then
+			mountCounts["system.capabilities"] += 1
+			cb({
+				schemaVersion = 1,
+				capabilities = { { id = "gitops", name = "GitOps" } },
+				drivers = { { id = "omp-rpc", label = "omp RPC", available = true } },
+			}, nil)
+			return true
+		end
+		return false
+	end
+
+	local stMount = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timersMount.setTimer,
+		cancelTimer = timersMount.cancelTimer,
+		now = function() return timersMount.now end,
+		bridge = mbMount,
+	})
+	stMount:setBridgeConnected(true)
+
+	local m1 = stMount:initBlock(freshState(), makeCx(1101), {}, nil)
+	eq(mountCounts["task.list"], 1, "first pane mount issues 1 task.list")
+	eq(mountCounts["workstation.overview"], 1, "first pane mount issues 1 workstation.overview")
+	eq(mountCounts["system.capabilities"], 1, "first pane mount issues 1 system.capabilities")
+
+	-- Mount second pane within 1500ms throttle window while first snapshot is still in flight.
+	timersMount.advance(200)
+	local m2 = stMount:initBlock(freshState(), makeCx(1102), {}, nil)
+	eq(mountCounts["task.list"], 1, "second pane mount coalesces in-flight task.list snapshot")
+	eq(mountCounts["workstation.overview"], 1, "second pane mount skips forced workstation.overview within throttle window")
+	eq(mountCounts["system.capabilities"], 1, "second pane mount reuses cached capabilities without extra RPC")
+	eq(m2.capabilitiesLoaded, true, "second pane immediately hydrated with cached capabilities")
+	eq(#m2.attentionItems, 1, "second pane immediately hydrated with existing overview attentionItems")
+
+	-- Completing the single coalesced snapshot hydrates both panes.
+	pendingSnap[1]({ tasks = { { id = "t-shared", title = "Shared", status = "running" } }, gates = {} }, nil)
+	eq(#m1.tasks, 1, "pane 1 hydrated from coalesced snapshot")
+	eq(#m2.tasks, 1, "pane 2 hydrated from coalesced snapshot")
+	eq(m2.tasks[1].id, "t-shared", "pane 2 received shared snapshot task")
+	stMount:closeAll()
 end
 
 return { ok = true }

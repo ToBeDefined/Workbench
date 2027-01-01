@@ -477,6 +477,7 @@ def check_guard3_views(
         "rpc_silent(",
         "rpc(",
         "banner.get().contains(",
+        "nsh_base::input",
         "rusqlite",
         "reqwest",
         "tokio::",
@@ -502,6 +503,8 @@ def check_guard3_views(
         "overview.update(",
         "workflow_nodes.update(",
     )
+    glyph_btn_re = re.compile(r'(?:k::btn_small|dyn_btn)\(\s*"([^"]*)"')
+    readable_label_re = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 
     non_studio_counts: dict[str, int] = {}
     for f in all_view_files:
@@ -519,6 +522,15 @@ def check_guard3_views(
                     f"ARCH_GUARD_FAIL: views/{rel} directly mutates business Signal '{forbidden}' "
                     "(route through Store/Intent)"
                 )
+        for m in glyph_btn_re.finditer(txt):
+            label = m.group(1)
+            if not readable_label_re.search(label):
+                snippet = txt[m.start() : m.start() + 500]
+                if ".accessibility_label(" not in snippet:
+                    raise SystemExit(
+                        f"ARCH_GUARD_FAIL: views/{rel} has glyph-only button {label!r} without .accessibility_label(...) "
+                        "(use k::icon_button or provide an accessible label)"
+                    )
         if f not in pure_view_set:
             count = txt.count(".set(") + txt.count(".update(")
             if count > 0:
@@ -539,7 +551,8 @@ def check_guard3_views(
     non_studio_files_count = len(all_view_files) - len(pure_view_files)
     print(
         f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs pure MVI; "
-        f"all {len(all_view_files)} desktop views covered ({non_studio_files_count} non-studio views "
+        f"all {len(all_view_files)} desktop views clean of raw nsh_base::input, unlabeled glyph buttons, "
+        f"and RPC/IO/domain/business-Signal mutations ({non_studio_files_count} non-studio views "
         f"ratcheted at {non_studio_total} Signal mutations)"
     )
 

@@ -8,6 +8,13 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
+struct MinimapJumpItem {
+    id: String,
+    title: String,
+    selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct StudioCardItem {
     pub id: String,
     pub title: String,
@@ -156,7 +163,8 @@ fn studio_edges_painter(st: Store) -> Painter {
     let pan_y = vp.pan_y;
     let z = vp.zoom.max(0.2) as f32;
     let positions = s.positions.get();
-    let nodes = s.nodes.get();
+    let _ = s.topology_epoch.get();
+    let nodes = s.nodes.get_untracked();
     let selected_edge = s.selected_edge.get();
     let connect_from = s.connect_from.get();
     let cursor_g = s.cursor_g.get();
@@ -226,7 +234,8 @@ fn minimap_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
     let pal = t::current();
     let positions = s.positions.get();
-    let nodes = s.nodes.get();
+    let _ = s.topology_epoch.get();
+    let nodes = s.nodes.get_untracked();
     let mut p = Painter::new();
 
     // Compute graph bounds of all nodes and map into a 136x76 box.
@@ -272,24 +281,17 @@ pub(super) fn canvas_area(st: Store) -> View {
     let items_src = {
         let s = s.clone();
         move || {
-            let nodes = s.nodes.get();
+            let _ = s.card_render_epoch.get();
+            let nodes = s.nodes.get_untracked();
             let sel = s.selected_node.get();
             let cf = s.connect_from.get();
             let is_inst = s.mode.get() == "instance";
             let rt = s.runtime_map.get();
-            let val = s.validation.get();
-            let mut err_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-            let mut warn_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-            for e in &val.errors {
-                if let Some(id) = &e.node_id {
-                    err_ids.insert(id.clone());
-                }
-            }
-            for w in &val.warnings {
-                if let Some(id) = &w.node_id {
-                    warn_ids.insert(id.clone());
-                }
-            }
+            let (err_list, warn_list) = s.validation_badges.get();
+            let err_ids: std::collections::HashSet<&str> =
+                err_list.iter().map(String::as_str).collect();
+            let warn_ids: std::collections::HashSet<&str> =
+                warn_list.iter().map(String::as_str).collect();
 
             nodes
                 .iter()
@@ -383,8 +385,9 @@ pub(super) fn canvas_area(st: Store) -> View {
                         connect_src: cf == n.id,
                         status_text,
                         status_tone,
-                        has_issue_err: err_ids.contains(&n.id),
-                        has_issue_warn: !err_ids.contains(&n.id) && warn_ids.contains(&n.id),
+                        has_issue_err: err_ids.contains(n.id.as_str()),
+                        has_issue_warn: !err_ids.contains(n.id.as_str())
+                            && warn_ids.contains(n.id.as_str()),
                     }
                 })
                 .collect::<Vec<StudioCardItem>>()
@@ -478,6 +481,8 @@ pub(super) fn canvas_area(st: Store) -> View {
                     .w_full()
                     .h_full()
                     .test_id("studio-canvas-drawing")
+                    .role(AccessibilityRole::Region)
+                    .label(k::sh("工作流编排画布"))
                     .on_press({
                         let st_c = st.clone();
                         move |e: &PressEvent| {
@@ -510,6 +515,29 @@ pub(super) fn canvas_area(st: Store) -> View {
                         move || {
                             let st_mm = cb.clone();
                             let st_cv = cb.clone();
+                            let st_fit = cb.clone();
+                            let jump_items_src = {
+                                let s = cb.wf_studio.clone();
+                                move || {
+                                    let sel = s.selected_node.get();
+                                    s.nodes
+                                        .get()
+                                        .into_iter()
+                                        .map(|n| {
+                                            let title = if n.title.trim().is_empty() {
+                                                n.id.clone()
+                                            } else {
+                                                n.title
+                                            };
+                                            MinimapJumpItem {
+                                                selected: sel == n.id,
+                                                id: n.id,
+                                                title,
+                                            }
+                                        })
+                                        .collect::<Vec<MinimapJumpItem>>()
+                                }
+                            };
                             view()
                                 .absolute()
                                 .right(px(14.0))
@@ -520,12 +548,148 @@ pub(super) fn canvas_area(st: Store) -> View {
                                 .border(px(1.0))
                                 .border_color(t::border())
                                 .shadow_sm()
+                                .flex_row()
+                                .items_stretch()
+                                .gap(px(6.0))
+                                .test_id("studio-minimap-overlay")
+                                .role(AccessibilityRole::Region)
+                                .label(k::sh("工作流缩略图与节点跳转"))
+                                .child(
+                                    view()
+                                        .w(px(112.0))
+                                        .h(px(76.0))
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .overflow_hidden()
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .flex_none()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    text("缩略图")
+                                                        .text_size(px(10.0))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(t::text_muted())
+                                                        .number_of_lines(1),
+                                                )
+                                                .child(
+                                                    k::icon_button(
+                                                        None,
+                                                        "适应",
+                                                        "缩略图适应画布",
+                                                        k::BtnKind::Ghost,
+                                                        "studio-minimap-fit",
+                                                        move || st_fit.studio_fit_canvas(),
+                                                    )
+                                                    .px(px(4.0))
+                                                    .py(px(1.0)),
+                                                ),
+                                        )
+                                        .child(
+                                            scroll()
+                                                .flex_1()
+                                                .w_full()
+                                                .child(
+                                                    view()
+                                                        .w_full()
+                                                        .flex_col()
+                                                        .gap(px(2.0))
+                                                        .role(AccessibilityRole::Group)
+                                                        .label(k::sh("缩略图节点跳转列表"))
+                                                        .child(each(
+                                                            jump_items_src,
+                                                            |item: &MinimapJumpItem| {
+                                                                item.id.clone()
+                                                            },
+                                                            {
+                                                                let st_jump = cb.clone();
+                                                                move |item: ReadSignal<
+                                                                    MinimapJumpItem,
+                                                                >,
+                                                                      _|
+                                                                      -> AnyElement {
+                                                                    let nid = item.get().id.clone();
+                                                                    let st_j = st_jump.clone();
+                                                                    k::interactive_row(
+                                                                        &format!(
+                                                                            "studio-minimap-jump-{}",
+                                                                            nid
+                                                                        ),
+                                                                        move || {
+                                                                            st_j.studio_focus_node_on_canvas(
+                                                                                &nid,
+                                                                            )
+                                                                        },
+                                                                    )
+                                                                    .w_full()
+                                                                    .px(px(4.0))
+                                                                    .py(px(1.5))
+                                                                    .rounded(px(4.0))
+                                                                    .bg(move || {
+                                                                        if item.get().selected {
+                                                                            t::seg_active()
+                                                                        } else {
+                                                                            t::hover_tint(0.0)
+                                                                        }
+                                                                    })
+                                                                    .border(px(1.0))
+                                                                    .border_color(move || {
+                                                                        if item.get().selected {
+                                                                            t::accent_soft()
+                                                                        } else {
+                                                                            t::hover_tint(0.0)
+                                                                        }
+                                                                    })
+                                                                    .selected(move || {
+                                                                        item.get().selected
+                                                                    })
+                                                                    .accessibility_label(
+                                                                        move || {
+                                                                            Some(k::sh(format!(
+                                                                                "定位到节点 {}",
+                                                                                item.get().title
+                                                                            )))
+                                                                        },
+                                                                    )
+                                                                    .child(
+                                                                        text(move || {
+                                                                            k::sh(
+                                                                                item.get()
+                                                                                    .title
+                                                                                    .clone(),
+                                                                            )
+                                                                        })
+                                                                        .text_size(px(9.5))
+                                                                        .text_color(move || {
+                                                                            if item.get().selected {
+                                                                                t::accent_soft()
+                                                                            } else {
+                                                                                t::text_sec()
+                                                                            }
+                                                                        })
+                                                                        .truncate()
+                                                                        .whitespace_nowrap()
+                                                                        .number_of_lines(1),
+                                                                    )
+                                                                    .into_element()
+                                                                }
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
                                 .child(
                                     canvas(move || minimap_painter(st_cv.clone()))
                                         .w(px(136.0))
                                         .h(px(76.0))
                                         .cursor_pointer()
                                         .test_id("studio-minimap")
+                                        .role(AccessibilityRole::Image)
+                                        .label(k::sh("工作流画布缩略图"))
                                         .on_press(move |e: &PressEvent| {
                                             minimap_jump(&st_mm, e.position.x.0, e.position.y.0);
                                         }),
@@ -547,8 +711,9 @@ fn canvas_bottom_strip(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
-        .px(px(12.0))
+        .gap(px(6.0))
+        .px(px(8.0))
+        .test_id("studio-canvas-bottom-strip")
         .bg(t::bg_side())
         .border_t(px(1.0))
         .border_color(t::hairline())
@@ -715,16 +880,146 @@ fn canvas_bottom_strip(st: Store) -> View {
                 )),
         )
         .child(
-            k::btn_small(
-                "缩略图",
-                k::BtnKind::Ghost,
-                "btn-studio-toggle-minimap",
-                {
-                    let c = st.clone();
-                    move || c.studio_toggle_minimap()
-                },
-            )
-            .flex_none(),
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    view()
+                        .flex_none()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.0))
+                        .role(AccessibilityRole::Group)
+                        .label(k::sh("画布平移控制"))
+                        .child(
+                            k::icon_button(
+                                None,
+                                "←",
+                                "向左平移画布",
+                                k::BtnKind::Ghost,
+                                "btn-studio-pan-left",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_pan_by(64.0, 0.0)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        )
+                        .child(
+                            k::icon_button(
+                                None,
+                                "↑",
+                                "向上平移画布",
+                                k::BtnKind::Ghost,
+                                "btn-studio-pan-up",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_pan_by(0.0, 64.0)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        )
+                        .child(
+                            k::icon_button(
+                                None,
+                                "↓",
+                                "向下平移画布",
+                                k::BtnKind::Ghost,
+                                "btn-studio-pan-down",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_pan_by(0.0, -64.0)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        )
+                        .child(
+                            k::icon_button(
+                                None,
+                                "→",
+                                "向右平移画布",
+                                k::BtnKind::Ghost,
+                                "btn-studio-pan-right",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_pan_by(-64.0, 0.0)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        )
+                        .child(
+                            k::icon_button(
+                                None,
+                                "◎",
+                                "居中适应画布",
+                                k::BtnKind::Ghost,
+                                "btn-studio-pan-fit",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_fit_canvas()
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_none()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.0))
+                        .role(AccessibilityRole::Group)
+                        .label(k::sh("连线切换控制"))
+                        .child(
+                            k::icon_button(
+                                None,
+                                "‹",
+                                "上一条连线",
+                                k::BtnKind::Ghost,
+                                "btn-studio-edge-prev",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_cycle_edge(-1)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        )
+                        .child(
+                            k::icon_button(
+                                None,
+                                "›",
+                                "下一条连线",
+                                k::BtnKind::Ghost,
+                                "btn-studio-edge-next",
+                                {
+                                    let c = st.clone();
+                                    move || c.studio_cycle_edge(1)
+                                },
+                            )
+                            .px(px(4.0))
+                            .py(px(2.0)),
+                        ),
+                )
+                .child(
+                    k::btn_small(
+                        "缩略图",
+                        k::BtnKind::Ghost,
+                        "btn-studio-toggle-minimap",
+                        {
+                            let c = st.clone();
+                            move || c.studio_toggle_minimap()
+                        },
+                    )
+                    .flex_none(),
+                ),
         )
 }
 
@@ -810,6 +1105,10 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     })
     .shadow_sm()
     .selected(move || item.get().selected)
+    .accessibility_label(move || {
+        let it = item.get();
+        Some(k::sh(format!("节点 {} ({})", it.title, it.kind_label)))
+    })
     // Left kind color bar (inside rounded card, non-interactive).
     .child(
         view()
@@ -832,11 +1131,56 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .w_full()
             .min_w(px(0.0))
             .flex_col()
-            .pl(move || px(if vp_sig.get().zoom < 0.55 { 8.0 } else { 14.0 }))
-            .pr(move || px(if vp_sig.get().zoom < 0.55 { 6.0 } else { 10.0 }))
-            .pt(move || px(if vp_sig.get().zoom < 0.55 { 5.0 } else { 9.0 }))
-            .pb(move || px(if vp_sig.get().zoom < 0.55 { 4.0 } else { 8.0 }))
-            .gap(move || px(if vp_sig.get().zoom < 0.55 { 2.0 } else { 4.0 }))
+            .pl(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    8.0
+                } else if z < 0.8 {
+                    11.0
+                } else {
+                    14.0
+                })
+            })
+            .pr(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    6.0
+                } else if z < 0.8 {
+                    8.0
+                } else {
+                    10.0
+                })
+            })
+            .pt(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    4.0
+                } else if z < 0.8 {
+                    6.0
+                } else {
+                    9.0
+                })
+            })
+            .pb(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    3.0
+                } else if z < 0.8 {
+                    5.0
+                } else {
+                    8.0
+                })
+            })
+            .gap(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    2.0
+                } else if z < 0.8 {
+                    3.0
+                } else {
+                    4.0
+                })
+            })
             .child(
                 view()
                     .w_full()
@@ -932,29 +1276,40 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .whitespace_nowrap()
                     .max_w(move || {
                         let z = vp_sig.get().zoom;
-                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
+                        let pad = if z < 0.55 {
+                            14.0
+                        } else if z < 0.8 {
+                            20.0
+                        } else {
+                            26.0
+                        };
                         px(((m::NODE_W * z) as f32 - pad).max(40.0))
                     }),
             )
-            .child(
-                text(move || k::sh(item.get().subline.clone()))
-                    .text_size(px(10.8))
-                    .font_family(if item.get().kind == "command" {
-                        "SF Mono, Menlo, monospace"
-                    } else {
-                        "SF Pro Text, sans-serif"
-                    })
-                    .text_color(t::text_muted())
-                    .truncate()
-                    .whitespace_nowrap()
-                    .max_w(move || {
-                        let z = vp_sig.get().zoom;
-                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
-                        px(((m::NODE_W * z) as f32 - pad).max(40.0))
-                    }),
-            )
+            .child(when(
+                move || vp_sig.get().zoom >= 0.8,
+                move || {
+                    text(move || k::sh(item.get().subline.clone()))
+                        .text_size(px(10.8))
+                        .font_family(if item.get().kind == "command" {
+                            "SF Mono, Menlo, monospace"
+                        } else {
+                            "SF Pro Text, sans-serif"
+                        })
+                        .text_color(t::text_muted())
+                        .truncate()
+                        .whitespace_nowrap()
+                        .max_w(move || {
+                            let z = vp_sig.get().zoom;
+                            px(((m::NODE_W * z) as f32 - 26.0).max(40.0))
+                        })
+                        .into_element()
+                },
+            ))
             .child(
                 view()
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -982,15 +1337,17 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
 
     // Ports positioned so their centers sit exactly on the card's left/right edge midpoints.
     let _ = kind_tone;
+    let port_size = k::MIN_POINTER_TARGET_PX;
+    let port_half = port_size * 0.5;
 
     let port_in = k::icon_btn("输入连接端口", &format!("studio-port-in-{}", id_in), {
         let stc = st.clone();
         move || stc.studio_port_in_press(&id_in)
     })
     .absolute()
-    .left(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .left(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(
@@ -1017,9 +1374,9 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         },
     )
     .absolute()
-    .right(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .right(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(

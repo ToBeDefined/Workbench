@@ -14,7 +14,7 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
     pub fn new(reader: R) -> Self {
         Self::with_limit(reader, DEFAULT_MAX_LINE)
     }
-    pub fn with_limit(reader: R, max_line: usize) -> Self {
+    pub(crate) fn with_limit(reader: R, max_line: usize) -> Self {
         Self {
             reader: BufReader::with_capacity(READ_BUF_CAPACITY, reader),
             max_line,
@@ -83,11 +83,11 @@ pub fn response_err_rpc(id: &Value, e: &crate::types::RpcError) -> Value {
     json!({ "id": id, "error": e.to_value() })
 }
 
-pub fn response_ok(id: &Value, result: Value) -> Value {
+pub(crate) fn response_ok(id: &Value, result: Value) -> Value {
     json!({ "id": id, "result": result })
 }
 
-pub fn response_err(
+pub(crate) fn response_err(
     id: &Value,
     code: &str,
     message: &str,
@@ -100,7 +100,7 @@ pub fn response_err(
     })
 }
 
-pub fn notification(channel: &str, data: Value) -> Value {
+pub(crate) fn notification(channel: &str, data: Value) -> Value {
     json!({ "type": "push", "channel": channel, "data": data })
 }
 

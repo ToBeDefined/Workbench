@@ -17,6 +17,7 @@ impl Store {
         }
         let s = &self.wf_studio;
         s.mode.set("instance".into());
+        s.instance_task_id.set(task_id.to_string());
         self.wf_studio.busy.set(true);
         let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let tid = task_id.to_string();
@@ -40,12 +41,12 @@ impl Store {
                             return;
                         }
                         st.apply_instance_graph_resp(&g, true);
-                        st.refresh_studio_graph_history();
                     }
                     Err(e) => st.set_notice(format!("加载实例工作流图失败: {}", e.message), "bad"),
                 }
             },
         );
+        self.refresh_studio_graph_history();
     }
 
     pub fn apply_instance_graph_resp(&self, g: &WfGraphResp, reset_view: bool) {
@@ -70,7 +71,10 @@ impl Store {
             .set(g.source_template_version.unwrap_or(0));
         s.instance_supported.set(g.supported);
         if !g.supported {
+            self.infra.studio_history_seq.fetch_add(1, Ordering::SeqCst);
+            s.graph_history.set(Vec::new());
             s.nodes.set(Vec::new());
+            self.bump_studio_topology_and_cards();
             s.baseline_nodes.set(Vec::new());
             s.server_nodes_snapshot.set(Vec::new());
             s.positions.set(HashMap::new());
@@ -170,13 +174,16 @@ impl Store {
         if tid.is_empty() {
             return;
         }
+        let my_seq = self.infra.studio_history_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let tid_c = tid.clone();
         self.rpc_silent::<GraphHistoryResp, _>(
             "workflow.history",
             json!({ "taskId": tid, "limit": 30 }),
             15,
             move |st, res| {
-                if st.wf_studio.instance_task_id.get() != tid_c {
+                if st.infra.studio_history_seq.load(Ordering::SeqCst) != my_seq
+                    || st.wf_studio.instance_task_id.get() != tid_c
+                {
                     return;
                 }
                 if let Ok(r) = res {
@@ -187,6 +194,7 @@ impl Store {
     }
 
     pub fn studio_request_apply_instance(&self, start: bool) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         let validation = s.validation.get();
         if let Err(err) = check_apply_preconditions(
@@ -272,6 +280,7 @@ impl Store {
         reset_downstream: bool,
         confirmed: bool,
     ) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         let busy_applying = {
             self.wf_studio
@@ -443,6 +452,7 @@ impl Store {
     }
 
     pub fn studio_open_launch_modal(&self) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         let v = s.validation.get();
         if !v.ok {
@@ -469,6 +479,7 @@ impl Store {
     }
 
     pub fn studio_confirm_launch(&self) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         if s.busy.get() {
             return;
@@ -602,7 +613,7 @@ impl Store {
                     if doc_epoch == st.infra.studio_doc_epoch.load(Ordering::SeqCst)
                         && let Ok(parsed) = serde_json::from_value::<WorkflowValidation>(v)
                     {
-                        st.wf_studio.validation.set(parsed);
+                        st.set_studio_validation(parsed);
                     }
                     if show_feedback { st.set_notice("服务端预检已完成（含目录验收命令探测）", "ok"); }
                 } else if show_feedback {
@@ -621,6 +632,15 @@ impl Store {
         }
         let now = now_ms();
         let dragging = self.infra.studio_drag.lock().unwrap().is_some();
+
+        // 0. Debounced local preflight validation for lightweight inspector text edits.
+        let local_val_due = self.infra.studio_local_val_due_ms.load(Ordering::SeqCst);
+        if !dragging && local_val_due > 0 && now >= local_val_due {
+            self.infra
+                .studio_local_val_due_ms
+                .store(0, Ordering::SeqCst);
+            self.studio_recompute_local_validation();
+        }
 
         // 1. Debounced template draft autosave (never touches builtin or unpublished in-memory id).
         let autosave_due = self.infra.studio_autosave_due_ms.load(Ordering::SeqCst);
@@ -699,6 +719,39 @@ impl Store {
                 Err(e) => st.set_notice(format!("重跑失败: {}", e.message), "bad"),
             }
         });
+    }
+
+    pub fn studio_request_cancel_live_node(&self, node_id: &str) {
+        let s = &self.wf_studio;
+        let tid = s.instance_task_id.get();
+        if tid.is_empty() || s.busy.get() || node_id.is_empty() {
+            return;
+        }
+        let Some(row) = s.runtime_map.get().get(node_id).cloned() else {
+            return;
+        };
+        if !matches!(row.status.as_str(), "running" | "queued") {
+            return;
+        }
+        let title = s
+            .nodes
+            .get()
+            .into_iter()
+            .find(|n| n.id == node_id)
+            .map(|n| n.title)
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| node_id.to_string());
+        s.cancel_node_id.set(node_id.to_string());
+        s.cancel_node_title.set(title);
+        self.studio_open_modal_core(ModalKind::CancelLiveNode);
+    }
+
+    pub fn studio_confirm_cancel_live_node(&self) {
+        let node_id = self.wf_studio.cancel_node_id.get();
+        self.studio_close_modal_core(ModalKind::CancelLiveNode);
+        if !node_id.is_empty() {
+            self.studio_cancel_live_node(&node_id);
+        }
     }
 
     pub fn studio_cancel_live_node(&self, node_id: &str) {
