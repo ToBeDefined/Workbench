@@ -192,14 +192,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "device.release" => {
                     need_scope(auth, "local:control")?;
-                    let did = params
-                        .get("deviceId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let (did, tid) = parse_device_release_params(&params)?;
                     state.store.release_device(did, tid).await?;
                     Ok(json!({ "ok": true }))
                 }
@@ -363,7 +356,7 @@ async fn handle_pool_import(
     Ok(json!({ "slots": slots }))
 }
 
-async fn handle_pool_release(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+fn parse_pool_release_params(params: &Value) -> RpcResult<(&str, &str, bool)> {
     let slot_id = params
         .get("slotId")
         .and_then(Value::as_str)
@@ -372,21 +365,14 @@ async fn handle_pool_release(state: &Arc<AppState>, params: &Value) -> RpcResult
     if task_id.is_empty() {
         return Err(RpcError::invalid("taskId required to release a held slot"));
     }
-    state
-        .store
-        .release_pool_slot(
-            slot_id,
-            task_id,
-            params
-                .get("quarantine")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        )
-        .await?;
-    Ok(json!({ "ok": true }))
+    let quarantine = params
+        .get("quarantine")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok((slot_id, task_id, quarantine))
 }
 
-async fn handle_device_acquire(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+fn parse_device_acquire_params(params: &Value) -> RpcResult<(&str, &str, i64)> {
     let did = params
         .get("deviceId")
         .and_then(Value::as_str)
@@ -395,17 +381,37 @@ async fn handle_device_acquire(state: &Arc<AppState>, params: &Value) -> RpcResu
         .get("taskId")
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-    let lease = state
+    let ttl_ms = params
+        .get("ttlMs")
+        .and_then(Value::as_i64)
+        .unwrap_or(30 * 60_000);
+    Ok((did, tid, ttl_ms))
+}
+
+fn parse_device_release_params(params: &Value) -> RpcResult<(&str, &str)> {
+    let did = params
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
+    let tid = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+    Ok((did, tid))
+}
+
+async fn handle_pool_release(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let (slot_id, task_id, quarantine) = parse_pool_release_params(params)?;
+    state
         .store
-        .acquire_device(
-            did,
-            tid,
-            params
-                .get("ttlMs")
-                .and_then(Value::as_i64)
-                .unwrap_or(30 * 60_000),
-        )
+        .release_pool_slot(slot_id, task_id, quarantine)
         .await?;
+    Ok(json!({ "ok": true }))
+}
+
+async fn handle_device_acquire(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let (did, tid, ttl_ms) = parse_device_acquire_params(params)?;
+    let lease = state.store.acquire_device(did, tid, ttl_ms).await?;
     Ok(json!({ "lease": lease }))
 }
 
@@ -478,11 +484,20 @@ async fn handle_analyze_command(state: &Arc<AppState>, params: &Value) -> RpcRes
     }))
 }
 
-async fn handle_policy_add_rule(
-    state: &Arc<AppState>,
-    auth: &ConnAuth,
-    params: &Value,
-) -> RpcResult<Value> {
+#[derive(Debug)]
+struct PolicyAddRuleInput<'a> {
+    scope: &'a str,
+    workspace_root: Option<&'a str>,
+    program: String,
+    prefix_tokens: Vec<String>,
+    max_risk_class: &'a str,
+    created_by: &'a str,
+}
+
+fn parse_policy_add_rule_input<'a>(
+    auth: &'a ConnAuth,
+    params: &'a Value,
+) -> RpcResult<PolicyAddRuleInput<'a>> {
     if !auth.full {
         return Err(
             RpcError::forbidden("policy rule mutation is only allowed on local UDS")
@@ -538,15 +553,31 @@ async fn handle_policy_add_rule(
     } else {
         auth.principal.as_str()
     };
+    Ok(PolicyAddRuleInput {
+        scope,
+        workspace_root,
+        program,
+        prefix_tokens,
+        max_risk_class,
+        created_by,
+    })
+}
+
+async fn handle_policy_add_rule(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let input = parse_policy_add_rule_input(auth, params)?;
     let rule = state
         .store
         .add_policy_rule(
-            scope,
-            workspace_root,
-            &program,
-            prefix_tokens,
-            max_risk_class,
-            created_by,
+            input.scope,
+            input.workspace_root,
+            &input.program,
+            input.prefix_tokens,
+            input.max_risk_class,
+            input.created_by,
         )
         .await?;
     Ok(json!({ "rule": rule }))
@@ -613,6 +644,41 @@ async fn handle_auth_create_token(
         .await
 }
 
+struct RemoteStepUpGuard<'a> {
+    ip_key: &'a str,
+    principal_key: String,
+    code: &'a str,
+    secret: &'a str,
+}
+
+fn validate_remote_step_up_guard<'a>(
+    state: &'a AppState,
+    params: &'a Value,
+    auth: &'a ConnAuth,
+) -> RpcResult<RemoteStepUpGuard<'a>> {
+    need_scope(auth, "gate:resolve")?;
+    let ip_key = auth.peer.strip_prefix("ws:").unwrap_or(&auth.peer);
+    let principal_key = format!("stepup:{}", auth.principal);
+    if state.auth.is_ip_locked(ip_key) || state.auth.is_ip_locked(&principal_key) {
+        return Err(
+            RpcError::new("RATE_LIMITED", "too many failed step-up attempts").with_reason("locked"),
+        );
+    }
+    let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
+    let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
+        RpcError::new(
+            "STEP_UP_UNAVAILABLE",
+            "TOTP step-up secret not configured on server",
+        )
+    })?;
+    Ok(RemoteStepUpGuard {
+        ip_key,
+        principal_key,
+        code,
+        secret,
+    })
+}
+
 async fn handle_auth_step_up(
     state: &Arc<AppState>,
     params: &Value,
@@ -631,28 +697,14 @@ async fn handle_auth_step_up(
             )
             .await;
     }
-    need_scope(auth, "gate:resolve")?;
-    let ip_key = auth.peer.strip_prefix("ws:").unwrap_or(&auth.peer);
-    let principal_key = format!("stepup:{}", auth.principal);
-    if state.auth.is_ip_locked(ip_key) || state.auth.is_ip_locked(&principal_key) {
-        return Err(
-            RpcError::new("RATE_LIMITED", "too many failed step-up attempts").with_reason("locked"),
-        );
-    }
-    let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
-    let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
-        RpcError::new(
-            "STEP_UP_UNAVAILABLE",
-            "TOTP step-up secret not configured on server",
-        )
-    })?;
-    if !state.auth.verify_totp(secret, code).await {
-        state.auth.record_auth_failure(ip_key);
-        state.auth.record_auth_failure(&principal_key);
+    let guard = validate_remote_step_up_guard(state, params, auth)?;
+    if !state.auth.verify_totp(guard.secret, guard.code).await {
+        state.auth.record_auth_failure(guard.ip_key);
+        state.auth.record_auth_failure(&guard.principal_key);
         return Err(RpcError::forbidden("invalid or replayed TOTP code"));
     }
-    state.auth.record_auth_success(ip_key);
-    state.auth.record_auth_success(&principal_key);
+    state.auth.record_auth_success(guard.ip_key);
+    state.auth.record_auth_success(&guard.principal_key);
     state
         .auth
         .create_token(
@@ -665,11 +717,10 @@ async fn handle_auth_step_up(
         .await
 }
 
-async fn handle_workstation_launch(
-    state: &Arc<AppState>,
+fn parse_workstation_launch_request(
     params: &Value,
     auth: &ConnAuth,
-) -> RpcResult<Value> {
+) -> RpcResult<(LaunchRequest, String)> {
     let mut req: LaunchRequest = serde_json::from_value(params.clone())
         .map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
     if req.goal.trim().is_empty() {
@@ -693,14 +744,6 @@ async fn handle_workstation_launch(
     if let Some(ms) = &req.mobile {
         reject_remote_mobile_build_override(auth, ms)?;
     }
-    let raw_cwd = req
-        .cwd
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(".");
-    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, raw_cwd).await?;
-    req.cwd = Some(canon_cwd.to_string_lossy().into_owned());
     if req.isolation_mode.is_none() {
         req.isolation_mode = Some("auto".into());
     }
@@ -710,6 +753,23 @@ async fn handle_workstation_launch(
     if req.driver_kind.is_none() {
         req.driver_kind = Some("omp-rpc".into());
     }
+    Ok((req, mode))
+}
+
+async fn handle_workstation_launch(
+    state: &Arc<AppState>,
+    params: &Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
+    let (mut req, mode) = parse_workstation_launch_request(params, auth)?;
+    let raw_cwd = req
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(".");
+    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, raw_cwd).await?;
+    req.cwd = Some(canon_cwd.to_string_lossy().into_owned());
 
     // Auto-detect verify commands if empty for non-session modes, caching the result
     // so workflow preflight validation does not probe the workspace a second time.
@@ -1602,5 +1662,490 @@ mod tests {
             !dirty.exists(),
             "existing reset_cmd must be preserved across pool.import through symlinked root"
         );
+    }
+
+    #[test]
+    fn system_pure_helpers_validate_launch_policy_pool_and_device_params() {
+        let local = local_test_auth();
+        let remote = remote_test_auth(&["task:submit"]);
+
+        // workstation.launch validation and defaults.
+        let (req, mode) =
+            parse_workstation_launch_request(&json!({ "goal": "ship feature" }), &local).unwrap();
+        assert_eq!(mode, "autonomy");
+        assert_eq!(req.isolation_mode.as_deref(), Some("auto"));
+        assert_eq!(req.autonomy_profile.as_deref(), Some("A2"));
+        assert_eq!(req.driver_kind.as_deref(), Some("omp-rpc"));
+
+        assert_eq!(
+            parse_workstation_launch_request(&json!({ "goal": "   " }), &local)
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+        assert_eq!(
+            parse_workstation_launch_request(&json!({ "goal": "ok", "mode": "bogus" }), &local)
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+        let remote_verify = parse_workstation_launch_request(
+            &json!({ "goal": "ok", "verifyCommands": ["echo hi"] }),
+            &remote,
+        )
+        .unwrap_err();
+        assert_eq!(remote_verify.code, "POLICY_DENIED");
+        assert_eq!(remote_verify.reason_code.as_deref(), Some("local_only"));
+
+        let remote_drv = parse_workstation_launch_request(
+            &json!({ "goal": "ok", "driverCommand": "/tmp/evil" }),
+            &remote,
+        )
+        .unwrap_err();
+        assert_eq!(remote_drv.code, "POLICY_DENIED");
+        assert_eq!(remote_drv.reason_code.as_deref(), Some("local_only"));
+
+        // policy.addRule parsing and local_only guard.
+        let rule_params = json!({ "commandPrefix": "cargo test", "workspaceRoot": "/tmp/ws" });
+        let rule_in = parse_policy_add_rule_input(&local, &rule_params).unwrap();
+        assert_eq!(rule_in.scope, "workspace");
+        assert_eq!(rule_in.program, "cargo");
+        assert_eq!(rule_in.prefix_tokens, vec!["test"]);
+        assert_eq!(rule_in.max_risk_class, "medium");
+
+        let remote_rule = parse_policy_add_rule_input(
+            &remote_test_auth(&["local:control"]),
+            &json!({ "commandPrefix": "cargo test" }),
+        )
+        .unwrap_err();
+        assert_eq!(remote_rule.code, "POLICY_DENIED");
+        assert_eq!(remote_rule.reason_code.as_deref(), Some("local_only"));
+
+        assert_eq!(
+            parse_policy_add_rule_input(&local, &json!({}))
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+
+        // pool.release / device.acquire / device.release param parsing.
+        assert_eq!(
+            parse_pool_release_params(
+                &json!({ "slotId": "s1", "taskId": "t1", "quarantine": true })
+            )
+            .unwrap(),
+            ("s1", "t1", true)
+        );
+        assert_eq!(
+            parse_pool_release_params(&json!({ "slotId": "s1" }))
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+        assert_eq!(
+            parse_device_acquire_params(&json!({ "deviceId": "d1", "taskId": "t1" })).unwrap(),
+            ("d1", "t1", 30 * 60_000)
+        );
+        assert_eq!(
+            parse_device_acquire_params(&json!({ "deviceId": "d1" }))
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+        assert_eq!(
+            parse_device_release_params(&json!({ "deviceId": "d1", "taskId": "t1" })).unwrap(),
+            ("d1", "t1")
+        );
+        assert_eq!(
+            parse_device_release_params(&json!({ "taskId": "t1" }))
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+    }
+
+    #[tokio::test]
+    async fn system_methods_enforce_scopes_validation_remote_guards_and_happy_paths() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local, dispatch_remote,
+        };
+
+        let (dir, state) = AppState::for_test().await;
+
+        // Table-driven missing scope rejection across all 26 scoped system methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("system.health", json!({}), &["task:read"]),
+            ("server.info", json!({}), &["task:read"]),
+            ("workstation.launch", json!({}), &["task:read"]),
+            ("workstation.mission", json!({}), &["gate:read"]),
+            ("workstation.resources", json!({}), &["task:read"]),
+            ("events.subscribe", json!({}), &["gate:read"]),
+            ("pool.list", json!({}), &["task:read"]),
+            ("pool.import", json!({}), &["local:read"]),
+            ("pool.release", json!({}), &["local:read"]),
+            ("device.list", json!({}), &["task:read"]),
+            ("device.acquire", json!({}), &["local:read"]),
+            ("device.release", json!({}), &["local:read"]),
+            ("verify.run", json!({}), &["task:read"]),
+            ("tools.exec", json!({}), &["task:read"]),
+            ("policy.analyzeCommand", json!({}), &["task:read"]),
+            ("policy.listRules", json!({}), &["task:read"]),
+            ("policy.addRule", json!({}), &["local:read"]),
+            ("policy.deleteRule", json!({}), &["local:read"]),
+            ("driver.list", json!({}), &["task:read"]),
+            ("doctor", json!({}), &["task:read"]),
+            ("auth.createToken", json!({}), &["local:control"]),
+            ("auth.createInvite", json!({}), &["local:control"]),
+            ("auth.stepUp", json!({}), &["task:read"]),
+            ("settings.get", json!({}), &["local:read"]),
+            ("settings.set", json!({}), &["settings:read"]),
+        ];
+        assert_missing_scopes_rejected(&SYSTEM_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters for all parameter-validating methods.
+        let invalid_cases = [
+            ("workstation.launch", json!({})),
+            ("workstation.launch", json!({ "goal": "   " })),
+            ("workstation.mission", json!({})),
+            ("pool.import", json!({ "paths": [] })),
+            ("pool.release", json!({})),
+            ("pool.release", json!({ "slotId": "s1" })),
+            ("device.acquire", json!({})),
+            ("device.release", json!({})),
+            ("verify.run", json!({})),
+            ("policy.addRule", json!({})),
+            ("policy.deleteRule", json!({})),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&SYSTEM_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        for (method, params) in [
+            ("workstation.mission", json!({ "taskId": "missing_task" })),
+            ("verify.run", json!({ "taskId": "missing_task" })),
+        ] {
+            let err = dispatch_local(&SYSTEM_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "NOT_FOUND", None);
+        }
+
+        // Remote guards & path redaction.
+        let remote_overview = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:read"],
+            "workstation.overview",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(remote_overview["missions"].as_array().unwrap().len(), 0);
+        assert_eq!(remote_overview["openGates"].as_array().unwrap().len(), 0);
+
+        let remote_info = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:read"],
+            "server.info",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(remote_info["ok"], true);
+        assert!(remote_info.get("socketPath").is_none());
+        assert!(remote_info.get("home").is_none());
+
+        let remote_caps = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &[],
+            "system.capabilities",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(remote_caps["engine"], "rust-workstation-server");
+        for drv in remote_caps["drivers"].as_array().unwrap() {
+            assert!(drv.get("binaryPath").is_none() || drv["binaryPath"].is_null());
+        }
+
+        let remote_drivers = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:read"],
+            "driver.list",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert!(remote_drivers["drivers"].is_array());
+
+        let remote_token = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:control"],
+            "auth.createToken",
+            json!({}),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_token, "POLICY_DENIED", Some("local_only"));
+
+        let remote_invite = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:control"],
+            "auth.createInvite",
+            json!({}),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_invite, "POLICY_DENIED", Some("local_only"));
+
+        let remote_stepup = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["gate:resolve"],
+            "auth.stepUp",
+            json!({ "totpCode": "000000" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_stepup, "STEP_UP_UNAVAILABLE", None);
+
+        let remote_del_rule = dispatch_remote(
+            &SYSTEM_CAPABILITY,
+            &state,
+            &["local:control"],
+            "policy.deleteRule",
+            json!({ "id": "r1" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_del_rule, "POLICY_DENIED", Some("local_only"));
+
+        // Full in-process SQLite-backed happy paths.
+        let local_info = dispatch_local(&SYSTEM_CAPABILITY, &state, "server.info", json!({}))
+            .await
+            .unwrap();
+        assert!(local_info.get("socketPath").is_some());
+
+        let schemas = dispatch_local(&SYSTEM_CAPABILITY, &state, "system.schemas", json!({}))
+            .await
+            .unwrap();
+        assert!(schemas.is_object());
+
+        let caps = dispatch_local(&SYSTEM_CAPABILITY, &state, "system.capabilities", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(caps["capabilities"].as_array().unwrap().len(), 5);
+
+        let launch_ws = tempfile::tempdir().unwrap();
+        let launched = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "workstation.launch",
+            json!({
+                "goal": "in-process launch test",
+                "cwd": launch_ws.path().to_string_lossy(),
+                "autoStart": false
+            }),
+        )
+        .await
+        .unwrap();
+        let tid = launched["taskId"].as_str().unwrap().to_string();
+        assert_eq!(launched["started"], false);
+
+        let overview = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "workstation.overview",
+            json!({ "limit": 20 }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(overview["missions"].as_array().unwrap().len(), 1);
+
+        let mission = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "workstation.mission",
+            json!({ "taskId": tid }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mission["task"]["id"], tid);
+
+        let resources = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "workstation.resources",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert!(resources.is_object());
+
+        let sub = dispatch_local(&SYSTEM_CAPABILITY, &state, "events.subscribe", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(sub["subscribed"], true);
+
+        // Pool import -> list -> acquire -> release.
+        let slot_dir = launch_ws.path().join("slot_a");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let imported = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "pool.import",
+            json!({ "paths": [slot_dir.to_string_lossy()], "labels": ["a"] }),
+        )
+        .await
+        .unwrap();
+        let slot_id = imported["slots"][0]["id"].as_str().unwrap().to_string();
+        let pool_list = dispatch_local(&SYSTEM_CAPABILITY, &state, "pool.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(pool_list["slots"].as_array().unwrap().len(), 1);
+        state
+            .store
+            .acquire_pool_slot(&tid, Some(slot_id.clone()), 60_000)
+            .await
+            .unwrap();
+        let released = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "pool.release",
+            json!({ "slotId": slot_id, "taskId": tid }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(released["ok"], true);
+
+        // Device list -> acquire -> release.
+        let dev_list = dispatch_local(&SYSTEM_CAPABILITY, &state, "device.list", json!({}))
+            .await
+            .unwrap();
+        assert!(dev_list["devices"].is_array());
+        let dev_acq = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "device.acquire",
+            json!({ "deviceId": "sim-ios-1", "taskId": tid, "ttlMs": 60_000 }),
+        )
+        .await
+        .unwrap();
+        assert!(dev_acq.get("lease").is_some());
+        let dev_rel = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "device.release",
+            json!({ "deviceId": "sim-ios-1", "taskId": tid }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dev_rel["ok"], true);
+
+        // tools.exec & policy.analyzeCommand / addRule / listRules / deleteRule.
+        let exec_res = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "tools.exec",
+            json!({ "command": "ls -la", "cwd": dir.path().to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+        assert!(exec_res.get("riskClass").is_some());
+
+        let analyzed = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "policy.analyzeCommand",
+            json!({ "command": "cargo test", "cwd": dir.path().to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+        assert!(analyzed.get("allowedWithoutGate").is_some());
+
+        let added_rule = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "policy.addRule",
+            json!({
+                "commandPrefix": "cargo test",
+                "workspaceRoot": dir.path().to_string_lossy()
+            }),
+        )
+        .await
+        .unwrap();
+        let rule_id = added_rule["rule"]["id"].as_str().unwrap().to_string();
+
+        let listed_rules =
+            dispatch_local(&SYSTEM_CAPABILITY, &state, "policy.listRules", json!({}))
+                .await
+                .unwrap();
+        assert!(
+            listed_rules["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == rule_id)
+        );
+
+        let deleted_rule = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "policy.deleteRule",
+            json!({ "id": rule_id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(deleted_rule["ok"], true);
+
+        // driver.list, doctor, auth.createToken, auth.createInvite, auth.stepUp.
+        let drv_list = dispatch_local(&SYSTEM_CAPABILITY, &state, "driver.list", json!({}))
+            .await
+            .unwrap();
+        assert!(!drv_list["drivers"].as_array().unwrap().is_empty());
+
+        let doc = dispatch_local(&SYSTEM_CAPABILITY, &state, "doctor", json!({}))
+            .await
+            .unwrap();
+        assert!(doc["checks"].is_array());
+
+        let tok = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "auth.createToken",
+            json!({ "principalId": "alice", "scopes": ["task:read"] }),
+        )
+        .await
+        .unwrap();
+        assert!(tok.get("token").is_some());
+
+        let inv = dispatch_local(
+            &SYSTEM_CAPABILITY,
+            &state,
+            "auth.createInvite",
+            json!({ "principalId": "bob", "scopes": ["task:read"] }),
+        )
+        .await
+        .unwrap();
+        assert!(inv.get("token").is_some());
+
+        let step = dispatch_local(&SYSTEM_CAPABILITY, &state, "auth.stepUp", json!({}))
+            .await
+            .unwrap();
+        assert!(step.get("token").is_some());
+
+        let unknown = dispatch_local(&SYSTEM_CAPABILITY, &state, "system.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
     }
 }
