@@ -412,3 +412,132 @@ fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
         );
     });
 }
+
+#[test]
+fn lifecycle_busy_guards_duplicates_isolates_tasks_and_clears_on_error() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+    cfg.viewport = Size::new(px(800.0), px(600.0));
+    cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = Headless::start(cfg).expect("start headless harness");
+    app.first_render().expect("first render");
+
+    // 1. Per-task busy acquisition, duplicate rejection, and multi-task isolation
+    run_on_perf(&mut app, |st| {
+        assert!(st.try_begin_lifecycle_action("task_a", "verify"));
+        assert!(!st.try_begin_lifecycle_action("task_a", "pause"));
+        assert_eq!(st.task_lifecycle_busy_action("task_a"), Some("verify"));
+        assert!(st.is_task_lifecycle_busy("task_a"));
+
+        // Different task is independent
+        assert!(st.try_begin_lifecycle_action("task_b", "pause"));
+        assert_eq!(st.task_lifecycle_busy_action("task_b"), Some("pause"));
+
+        st.finish_lifecycle_action("task_a");
+        assert!(!st.is_task_lifecycle_busy("task_a"));
+        assert_eq!(st.task_lifecycle_busy_action("task_b"), Some("pause"));
+        st.finish_lifecycle_action("task_b");
+        assert!(!st.is_task_lifecycle_busy("task_b"));
+    });
+
+    // 2. Error-path cleanup when transport fails (BRIDGE_UNAVAILABLE / RPC error)
+    run_on_perf(&mut app, |st| {
+        st.infra
+            .transport
+            .lock()
+            .unwrap()
+            .replace(Arc::new(FailingBridgeTransport { last_err: None }));
+        st.run_verify("task_err");
+    });
+    pump_perf(&mut app);
+    run_on_perf(&mut app, |st| {
+        assert!(
+            !st.is_task_lifecycle_busy("task_err"),
+            "lifecycle_busy must clear on RPC error"
+        );
+    });
+
+    // 3. Error-path cleanup when no transport is configured
+    run_on_perf(&mut app, |st| {
+        st.infra.transport.lock().unwrap().take();
+        st.interrupt_turn("task_none");
+        st.pause_or_resume_task("task_none", true);
+        st.retry_task("task_none");
+        st.set_task_archived("task_none", true);
+        assert!(
+            !st.is_task_lifecycle_busy("task_none"),
+            "lifecycle_busy must clear immediately when transport is absent"
+        );
+    });
+}
+
+#[test]
+fn mobile_load_state_errors_scoped_selection_and_device_busy_guards() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+    cfg.viewport = Size::new(px(800.0), px(600.0));
+    cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = Headless::start(cfg).expect("start headless harness");
+    app.first_render().expect("first render");
+
+    // 1. RPC failures record LoadState::Error for both mobile_devices and mobile_all_runs
+    run_on_perf(&mut app, |st| {
+        st.infra
+            .transport
+            .lock()
+            .unwrap()
+            .replace(Arc::new(FailingBridgeTransport { last_err: None }));
+        st.mobile_devices.set(Vec::new());
+        st.mobile_all_runs.set(Vec::new());
+        st.load_mobile_devices();
+        st.load_recent_mobile_runs();
+    });
+    pump_perf(&mut app);
+    run_on_perf(&mut app, |st| {
+        assert!(
+            st.mobile_devices_state.get_untracked().is_error(),
+            "mobile_devices_state must record Error on RPC failure"
+        );
+        assert!(
+            st.mobile_all_runs_state.get_untracked().is_error(),
+            "mobile_all_runs_state must record Error on RPC failure"
+        );
+    });
+
+    // 2. Scoped screenshot selection stays isolated between Task Verify and Pool
+    run_on_perf(&mut app, |st| {
+        st.mobile_shot_uri.set("file:///tmp/task-shot.png".into());
+        st.mobile_sel_run.set(1);
+        st.mobile_sel_shot.set(2);
+
+        st.mobile_all_shot_uri
+            .set("file:///tmp/pool-shot.png".into());
+        st.mobile_all_sel_run.set(0);
+        st.mobile_all_sel_shot.set(0);
+
+        // Reconciling empty task runs clears only Task Verify state, leaving Pool intact
+        st.reconcile_mobile_selection(false, &[]);
+        assert!(st.mobile_shot_uri.get_untracked().is_empty());
+        assert_eq!(st.mobile_sel_run.get_untracked(), 0);
+        assert_eq!(st.mobile_sel_shot.get_untracked(), 0);
+        assert_eq!(
+            st.mobile_all_shot_uri.get_untracked(),
+            "file:///tmp/pool-shot.png"
+        );
+    });
+
+    // 3. Per-device busy guard rejects duplicates and clears on error
+    run_on_perf(&mut app, |st| {
+        assert!(st.try_begin_mobile_device_action("ios:UDID-1", "boot"));
+        assert!(!st.try_begin_mobile_device_action("ios:UDID-1", "shutdown"));
+        assert!(st.try_begin_mobile_device_action("ios:UDID-2", "shutdown"));
+        st.finish_mobile_device_action("ios:UDID-1");
+        st.finish_mobile_device_action("ios:UDID-2");
+
+        st.infra.transport.lock().unwrap().take();
+        st.boot_mobile("ios:UDID-1");
+        st.shutdown_mobile("ios:UDID-2");
+        assert!(st.mobile_device_busy_action("ios:UDID-1").is_none());
+        assert!(st.mobile_device_busy_action("ios:UDID-2").is_none());
+    });
+}
