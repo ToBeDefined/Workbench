@@ -829,26 +829,44 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     )
     .child(
         view()
+            .w_full()
+            .min_w(px(0.0))
             .flex_col()
-            .pl(px(14.0))
-            .pr(px(10.0))
-            .pt(px(9.0))
-            .pb(px(8.0))
-            .gap(px(4.0))
+            .pl(move || px(if vp_sig.get().zoom < 0.55 { 8.0 } else { 14.0 }))
+            .pr(move || px(if vp_sig.get().zoom < 0.55 { 6.0 } else { 10.0 }))
+            .pt(move || px(if vp_sig.get().zoom < 0.55 { 5.0 } else { 9.0 }))
+            .pb(move || px(if vp_sig.get().zoom < 0.55 { 4.0 } else { 8.0 }))
+            .gap(move || px(if vp_sig.get().zoom < 0.55 { 2.0 } else { 4.0 }))
             .child(
                 view()
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .child(k::pill(
+                    .gap(px(4.0))
+                    .child(when(
+                        {
+                            let s = st.wf_studio.clone();
+                            move || !(s.mode.get() == "instance" && vp_sig.get().zoom < 0.48)
+                        },
                         {
                             let it = item;
-                            move || k::sh(it.get().kind_label.clone())
+                            move || {
+                                view()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .child(k::pill(
+                                        move || k::sh(it.get().kind_label.clone()),
+                                        kind_tone,
+                                    ))
+                                    .into_element()
+                            }
                         },
-                        kind_tone,
                     ))
                     .child(
                         view()
+                            .flex_none()
                             .flex_row()
                             .items_center()
                             .gap(px(5.0))
@@ -874,6 +892,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                 {
                                     move || {
                                         view()
+                                            .flex_none()
                                             .flex_row()
                                             .items_center()
                                             .gap(px(4.0))
@@ -895,6 +914,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                                     let it = item;
                                                     move || t::tone_color(&it.get().status_tone)
                                                 })
+                                                .whitespace_nowrap()
                                                 .number_of_lines(1),
                                             )
                                             .into_element()
@@ -910,7 +930,11 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .text_color(t::text())
                     .truncate()
                     .whitespace_nowrap()
-                    .max_w(move || px(((m::NODE_W * vp_sig.get().zoom) as f32 - 26.0).max(40.0))),
+                    .max_w(move || {
+                        let z = vp_sig.get().zoom;
+                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
+                        px(((m::NODE_W * z) as f32 - pad).max(40.0))
+                    }),
             )
             .child(
                 text(move || k::sh(item.get().subline.clone()))
@@ -923,7 +947,11 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .text_color(t::text_muted())
                     .truncate()
                     .whitespace_nowrap()
-                    .max_w(move || px(((m::NODE_W * vp_sig.get().zoom) as f32 - 26.0).max(40.0))),
+                    .max_w(move || {
+                        let z = vp_sig.get().zoom;
+                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
+                        px(((m::NODE_W * z) as f32 - pad).max(40.0))
+                    }),
             )
             .child(
                 view()
