@@ -19,15 +19,7 @@ pub fn tree_hash_semaphore() -> &'static Arc<Semaphore> {
     SEM.get_or_init(|| Arc::new(Semaphore::new(TREE_HASH_MAX_CONCURRENCY)))
 }
 
-pub struct CommandOutcome {
-    pub command: String,
-    pub exit_code: i64,
-    pub timed_out: bool,
-    pub cancelled: bool,
-    pub duration_ms: i64,
-    pub stdout: String,
-    pub stderr: String,
-}
+pub use workstation_application::ports::CommandOutcome;
 
 pub(crate) fn shell_quote(s: &str) -> String {
     if !s.is_empty()
@@ -519,9 +511,13 @@ pub async fn run_shell_capture_with_policy(
     use std::sync::atomic::Ordering;
     let started = std::time::Instant::now();
     let cwd_str = cwd.to_string_lossy();
-    let (decision, analysis) =
-        crate::policy::evaluate_shell_with_analysis(cmd_str, &cwd_str, autonomy_profile);
-    let parse_blocked = !analysis.parse_ok && crate::policy::autonomy_rank(autonomy_profile) < 3;
+    let (decision, analysis) = workstation_application::policy::evaluate_shell_with_analysis(
+        cmd_str,
+        &cwd_str,
+        autonomy_profile,
+    );
+    let parse_blocked =
+        !analysis.parse_ok && workstation_application::policy::autonomy_rank(autonomy_profile) < 3;
     if !decision.allowed_without_gate || parse_blocked {
         return CommandOutcome {
             command: cmd_str.to_string(),

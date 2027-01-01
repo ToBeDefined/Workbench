@@ -341,7 +341,7 @@ async fn handle_pool_import(
     reject_remote_pool_reset_cmd(auth, reset_cmd.as_deref())?;
     let paths = resolve_pool_import_paths(state, auth, &raw_paths).await?;
     if let Some(cmd) = reset_cmd.as_deref() {
-        crate::policy::validate_pool_reset_command(cmd, &paths[0])
+        workstation_application::policy::validate_pool_reset_command(cmd, &paths[0])
             .map_err(|reason| RpcError::forbidden(reason).with_reason("command_policy_denied"))?;
     }
     let slots = state
@@ -472,7 +472,8 @@ async fn handle_analyze_command(state: &Arc<AppState>, params: &Value) -> RpcRes
         .store
         .list_active_policy_rules_for_workspace(cwd)
         .await;
-    let (dec, _, matched_rule) = crate::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
+    let (dec, _, matched_rule) =
+        workstation_application::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
     Ok(json!({
         "allowedWithoutGate": dec.allowed_without_gate,
         "riskClass": dec.risk_class,
@@ -527,7 +528,8 @@ fn parse_policy_add_rule_input<'a>(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        crate::policy::parse_command_prefix_rule(cmd_prefix).map_err(RpcError::invalid)?
+        workstation_application::policy::parse_command_prefix_rule(cmd_prefix)
+            .map_err(RpcError::invalid)?
     } else {
         let prog = params
             .get("program")
@@ -544,7 +546,8 @@ fn parse_policy_add_rule_input<'a>(
                     .collect()
             })
             .unwrap_or_default();
-        crate::policy::validate_policy_rule_spec(prog, &tokens).map_err(RpcError::invalid)?
+        workstation_application::policy::validate_policy_rule_spec(prog, &tokens)
+            .map_err(RpcError::invalid)?
     };
     let created_by = if auth.principal.is_empty() {
         "user"
