@@ -348,6 +348,22 @@ impl TaskGateAppService {
             .await
     }
 
+    pub async fn context_instructions(
+        &self,
+        task_id: Option<String>,
+        thread_id: Option<String>,
+    ) -> Result<Value, AppError> {
+        self.port.context_instructions(task_id, thread_id).await
+    }
+
+    pub async fn context_commands(
+        &self,
+        task_id: Option<String>,
+        thread_id: Option<String>,
+    ) -> Result<Value, AppError> {
+        self.port.context_commands(task_id, thread_id).await
+    }
+
     pub async fn events_history(
         &self,
         q: EventsHistoryQuery,
@@ -861,6 +877,18 @@ impl SystemOpsAppService {
         })?;
         self.port.setting_set(key, value).await?;
         Ok(json!({ "ok": true }))
+    }
+
+    pub async fn mcp_list(&self, params: Value) -> Result<Value, AppError> {
+        self.port.mcp_list(params).await
+    }
+
+    pub async fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
+        self.port.mcp_upsert(params, actor).await
+    }
+
+    pub async fn mcp_delete(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
+        self.port.mcp_delete(params, actor).await
     }
 }
 
@@ -1511,6 +1539,20 @@ mod tests {
         ) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
+        fn context_instructions(
+            &self,
+            _task_id: Option<String>,
+            _thread_id: Option<String>,
+        ) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({}))))
+        }
+        fn context_commands(
+            &self,
+            _task_id: Option<String>,
+            _thread_id: Option<String>,
+        ) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({}))))
+        }
         fn resolve_task_id_by_thread(&self, _thread_id: &str) -> BoxFuture<'_, Option<String>> {
             Box::pin(std::future::ready(Ok(None)))
         }
@@ -1805,6 +1847,15 @@ mod tests {
         }
         fn setting_set(&self, _key: &str, _value: &str) -> BoxFuture<'_, ()> {
             Box::pin(std::future::ready(Ok(())))
+        }
+        fn mcp_list(&self, _params: Value) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({ "servers": [] }))))
+        }
+        fn mcp_upsert(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({}))))
+        }
+        fn mcp_delete(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
         }
     }
 

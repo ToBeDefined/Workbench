@@ -308,6 +308,16 @@ pub trait TaskGatePort: Send + Sync {
         thread_id: Option<String>,
         target_driver: &str,
     ) -> BoxFuture<'_, Value>;
+    fn context_instructions(
+        &self,
+        task_id: Option<String>,
+        thread_id: Option<String>,
+    ) -> BoxFuture<'_, Value>;
+    fn context_commands(
+        &self,
+        task_id: Option<String>,
+        thread_id: Option<String>,
+    ) -> BoxFuture<'_, Value>;
     fn resolve_task_id_by_thread(&self, thread_id: &str) -> BoxFuture<'_, Option<String>>;
     fn recent_events_page(
         &self,
@@ -426,6 +436,9 @@ pub trait SystemOpsPort: Send + Sync {
     fn step_up(&self, params: Value, actor: &ActorContext, peer: &str) -> BoxFuture<'_, Value>;
     fn setting_get(&self, key: &str) -> BoxFuture<'_, Option<String>>;
     fn setting_set(&self, key: &str, value: &str) -> BoxFuture<'_, ()>;
+    fn mcp_list(&self, params: Value) -> BoxFuture<'_, Value>;
+    fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn mcp_delete(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
 }
 
 pub trait GitOpsPort: Send + Sync {

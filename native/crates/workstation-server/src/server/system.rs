@@ -37,6 +37,9 @@ const METHODS: &[&str] = &[
     "auth.stepUp",
     "settings.get",
     "settings.set",
+    "mcp.list",
+    "mcp.upsert",
+    "mcp.delete",
 ];
 
 impl RpcCapabilityModule for SystemCapability {
@@ -351,6 +354,30 @@ impl RpcCapabilityModule for SystemCapability {
                         .await
                         .map_err(RpcError::from)
                 }
+
+                "mcp.list" => {
+                    need_scope(auth, "settings:read")?;
+                    state
+                        .app_runtime
+                        .system
+                        .mcp_list(params)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "mcp.upsert" => state
+                    .app_runtime
+                    .system
+                    .mcp_upsert(params, &actor)
+                    .await
+                    .map_err(RpcError::from),
+
+                "mcp.delete" => state
+                    .app_runtime
+                    .system
+                    .mcp_delete(params, &actor)
+                    .await
+                    .map_err(RpcError::from),
 
                 _ => Err(
                     RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))

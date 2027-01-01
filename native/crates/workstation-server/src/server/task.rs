@@ -27,6 +27,8 @@ const METHODS: &[&str] = &[
     "gate.resolve",
     "context.preview",
     "context.events",
+    "context.instructions",
+    "context.commands",
     "events.history",
     "thread.switchDriver",
 ];
@@ -266,6 +268,29 @@ impl RpcCapabilityModule for TaskCapability {
                         .app_runtime
                         .task_gate
                         .events_history(q, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "context.instructions" => {
+                    need_scope(auth, "task:read")?;
+                    state
+                        .app_runtime
+                        .task_gate
+                        .context_instructions(
+                            opt_str(&params, "taskId"),
+                            opt_str(&params, "threadId"),
+                        )
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "context.commands" => {
+                    need_scope(auth, "task:read")?;
+                    state
+                        .app_runtime
+                        .task_gate
+                        .context_commands(opt_str(&params, "taskId"), opt_str(&params, "threadId"))
                         .await
                         .map_err(RpcError::from)
                 }

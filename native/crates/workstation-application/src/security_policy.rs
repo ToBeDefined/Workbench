@@ -346,6 +346,25 @@ pub fn reject_remote_pool_reset_cmd(
     Ok(())
 }
 
+pub fn reject_remote_mcp_stdio(
+    actor: &ActorContext,
+    transport: &str,
+    command: Option<&str>,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    let is_stdio = transport.trim().eq_ignore_ascii_case("stdio")
+        || command.map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if is_stdio {
+        return Err(AppError::forbidden_with_reason(
+            "stdio MCP server configuration is not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
