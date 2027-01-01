@@ -156,28 +156,7 @@ jobs:
           echo "${install_dir}" >> "${GITHUB_PATH}"
 
       - name: Check shell & Python script syntax and lint
-        run: |
-          set -euo pipefail
-          sh_files=(".githooks/pre-commit")
-          while IFS= read -r -d '' f; do
-            sh_files+=("$f")
-          done < <(git ls-files -z '*.sh')
-          for f in "${sh_files[@]}"; do
-            bash -n "$f"
-            if command -v shellcheck >/dev/null 2>&1; then
-              shellcheck "$f"
-            fi
-          done
-          pycache_dir="$(mktemp -d)"
-          trap 'rm -rf "$pycache_dir"' EXIT
-          py_files=()
-          while IFS= read -r -d '' f; do
-            py_files+=("$f")
-            PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$f"
-          done < <(git ls-files -z '*.py')
-          if [ "${#py_files[@]}" -gt 0 ]; then
-            ruff check "${py_files[@]}"
-          fi
+        run: bash scripts/lint-scripts.sh --strict
 
       - name: Check Rust formatting across workspaces
         run: |
