@@ -133,6 +133,40 @@ impl RpcTransport for RecordingTransport {
                     .get("taskId")
                     .and_then(Value::as_str)
                     .unwrap_or("task_1");
+                let mode = params.get("mode").and_then(Value::as_str).unwrap_or("full");
+                let selected_path = params.get("selectedPath").and_then(Value::as_str);
+                if tid == "task_multi" {
+                    let f1_loaded =
+                        mode == "full" || (mode == "summary" && selected_path == Some("src/a.rs"));
+                    let f2_loaded =
+                        mode == "full" || (mode == "summary" && selected_path == Some("src/b.rs"));
+                    return Ok(json!({
+                        "files": [
+                            {
+                                "path": "src/a.rs",
+                                "oldContent": if f1_loaded { "a_old\n" } else { "" },
+                                "newContent": if f1_loaded { "a_new\n" } else { "" },
+                                "additions": 1,
+                                "deletions": 1,
+                                "status": "modified",
+                                "staged": false,
+                                "unstaged": true
+                            },
+                            {
+                                "path": "src/b.rs",
+                                "oldContent": if f2_loaded { "b_old\n" } else { "" },
+                                "newContent": if f2_loaded { "b_new\n" } else { "" },
+                                "additions": 2,
+                                "deletions": 0,
+                                "status": "modified",
+                                "staged": false,
+                                "unstaged": true
+                            }
+                        ],
+                        "patch": if mode == "summary" { "" } else { "diff --git a/src/a.rs b/src/a.rs\n+a_new\n" },
+                        "summary": {"additions": 3, "deletions": 1, "files": 2, "isGitRepo": true, "cwd": "/tmp"}
+                    }));
+                }
                 Ok(json!({
                     "files": [{
                         "path": format!("src/{tid}.rs"),
@@ -148,6 +182,24 @@ impl RpcTransport for RecordingTransport {
                     "summary": {"additions": 1, "deletions": 1, "files": 1, "isGitRepo": true, "cwd": "/tmp"}
                 }))
             }
+            "repo.diffFile" => {
+                let path = params
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("src/a.rs");
+                Ok(json!({
+                    "path": path,
+                    "oldPath": path,
+                    "status": "modified",
+                    "oldContent": format!("old:{path}\n"),
+                    "newContent": format!("new:{path}\n"),
+                    "additions": 1,
+                    "deletions": 1,
+                    "staged": false,
+                    "unstaged": true
+                }))
+            }
+            "repo.stage" => Ok(json!({"ok": true})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             _ => Ok(json!({})),
         }
@@ -662,4 +714,93 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
     run_on_store(&mut app, |st| st.refresh_all());
     pump(&mut app, 5, 80);
     assert_eq!(app.count_calls("repo.diff"), 3);
+}
+
+#[test]
+fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage() {
+    let mut app = start_store_harness();
+    app.state.lock().unwrap().calls.clear();
+
+    // 1) Initial load uses mode="summary" and fetches selected file lazily via repo.diffFile.
+    run_on_store(&mut app, |st| {
+        st.selected_id.set("task_multi".to_string());
+        st.diff_all_files.set(false);
+        st.load_diff();
+    });
+    pump(&mut app, 6, 80);
+
+    let first_diff_params = app
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .find(|(m, _)| m == "repo.diff")
+        .map(|(_, p)| p.clone())
+        .expect("expected repo.diff call");
+    assert_eq!(first_diff_params["mode"], "summary");
+    assert_eq!(
+        app.count_calls("repo.diffFile"),
+        1,
+        "initial summary load with unloaded first file should call repo.diffFile once"
+    );
+    run_on_store(&mut app, |st| {
+        let files = st.diff_files.get();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].old_content, "old:src/a.rs\n");
+        assert_eq!(
+            files[1].old_content, "",
+            "unselected file must stay unloaded"
+        );
+    });
+
+    // 2) Selecting second file calls repo.diffFile for src/b.rs.
+    run_on_store(&mut app, |st| st.select_diff_file(1));
+    pump(&mut app, 5, 80);
+    assert_eq!(app.count_calls("repo.diffFile"), 2);
+    run_on_store(&mut app, |st| {
+        assert_eq!(st.diff_files.get()[1].new_content, "new:src/b.rs\n");
+    });
+
+    // Re-selecting already loaded file 0 does NOT call repo.diffFile again.
+    run_on_store(&mut app, |st| st.select_diff_file(0));
+    pump(&mut app, 3, 50);
+    assert_eq!(app.count_calls("repo.diffFile"), 2);
+
+    // 3) Staging refreshes via summary mode and preserves cached file content without extra repo.diffFile.
+    run_on_store(&mut app, |st| st.stage_diff_file("src/a.rs"));
+    pump(&mut app, 6, 80);
+    assert_eq!(app.count_calls("repo.stage"), 1);
+    assert_eq!(
+        app.count_calls("repo.diffFile"),
+        2,
+        "staging must preserve cached file contents without re-fetching repo.diffFile"
+    );
+    run_on_store(&mut app, |st| {
+        assert_eq!(st.diff_files.get()[1].new_content, "new:src/b.rs\n");
+    });
+
+    // 4) Toggling to all-files triggers repo.diff with mode="patch".
+    run_on_store(&mut app, |st| st.set_diff_all_files(true));
+    pump(&mut app, 5, 80);
+    let saw_patch_mode =
+        app.state.lock().unwrap().calls.iter().any(|(m, p)| {
+            m == "repo.diff" && p.get("mode").and_then(Value::as_str) == Some("patch")
+        });
+    assert!(
+        saw_patch_mode,
+        "toggling all-files must call repo.diff with mode=patch"
+    );
+    run_on_store(&mut app, |st| {
+        assert!(st.diff_patch.get().contains("diff --git a/src/a.rs"));
+    });
+
+    // 5) Non-interactive MR signals do not trigger repo.diffFile.
+    let diff_file_before_mr = app.count_calls("repo.diffFile");
+    run_on_store(&mut app, |st| {
+        st.mr_all_files.set(false);
+        st.mr_diff_sel.set(0);
+    });
+    pump(&mut app, 3, 50);
+    assert_eq!(app.count_calls("repo.diffFile"), diff_file_before_mr);
 }

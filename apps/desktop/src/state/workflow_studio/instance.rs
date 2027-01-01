@@ -709,6 +709,39 @@ impl Store {
         });
     }
 
+    pub fn studio_request_cancel_live_node(&self, node_id: &str) {
+        let s = &self.wf_studio;
+        let tid = s.instance_task_id.get();
+        if tid.is_empty() || s.busy.get() || node_id.is_empty() {
+            return;
+        }
+        let Some(row) = s.runtime_map.get().get(node_id).cloned() else {
+            return;
+        };
+        if !matches!(row.status.as_str(), "running" | "queued") {
+            return;
+        }
+        let title = s
+            .nodes
+            .get()
+            .into_iter()
+            .find(|n| n.id == node_id)
+            .map(|n| n.title)
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| node_id.to_string());
+        s.cancel_node_id.set(node_id.to_string());
+        s.cancel_node_title.set(title);
+        self.studio_open_modal_core(ModalKind::CancelLiveNode);
+    }
+
+    pub fn studio_confirm_cancel_live_node(&self) {
+        let node_id = self.wf_studio.cancel_node_id.get();
+        self.studio_close_modal_core(ModalKind::CancelLiveNode);
+        if !node_id.is_empty() {
+            self.studio_cancel_live_node(&node_id);
+        }
+    }
+
     pub fn studio_cancel_live_node(&self, node_id: &str) {
         let s = &self.wf_studio;
         let tid = s.instance_task_id.get();
