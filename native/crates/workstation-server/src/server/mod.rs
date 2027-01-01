@@ -919,96 +919,10 @@ fn spawn_events_catchup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::bridge_subscriptions::SubMap;
     use base64::Engine;
     use ed25519_dalek::{Signer, SigningKey};
     use std::future::Future;
     use std::pin::Pin;
-
-    async fn replay_events_catchup(
-        state: &Arc<AppState>,
-        task_filter: &Option<String>,
-        ev_state: &Arc<StdMutex<EventSubState>>,
-        channel: &str,
-        out_tx: &mpsc::Sender<Value>,
-        include_gates: bool,
-        include_evidence: bool,
-    ) -> RpcResult<()> {
-        let (_stop_tx, mut stop_rx) = watch::channel(false);
-        BridgeSubscriptionCoordinator::replay_events_catchup(
-            state,
-            None,
-            task_filter,
-            ev_state,
-            channel,
-            out_tx,
-            &mut stop_rx,
-            include_gates,
-            include_evidence,
-        )
-        .await
-    }
-
-    async fn drain_pending_and_activate_live(
-        ev_state: &Arc<StdMutex<EventSubState>>,
-        channel: &str,
-        out_tx: &mpsc::Sender<Value>,
-    ) -> RpcResult<()> {
-        let (_stop_tx, mut stop_rx) = watch::channel(false);
-        BridgeSubscriptionCoordinator::drain_pending_and_activate_live(
-            None,
-            ev_state,
-            channel,
-            out_tx,
-            &mut stop_rx,
-        )
-        .await
-        .map(|_| ())
-    }
-
-    async fn handle_bridge_local(
-        state: &Arc<AppState>,
-        subs: &SubMap,
-        out_tx: &mpsc::Sender<Value>,
-        method: &str,
-        params: Value,
-        auth: &ConnAuth,
-    ) -> RpcResult<Value> {
-        let (_stop_tx, mut stop_rx) = watch::channel(false);
-        BridgeSubscriptionCoordinator::handle_bridge_local(
-            state,
-            subs,
-            out_tx,
-            &mut stop_rx,
-            method,
-            params,
-            auth,
-        )
-        .await
-    }
-
-    async fn handle_generic_subscribe(
-        state: &Arc<AppState>,
-        subs: &SubMap,
-        req_id: &Value,
-        method: &str,
-        params: Value,
-        out_tx: &mpsc::Sender<Value>,
-        auth: &ConnAuth,
-    ) -> RpcResult<Value> {
-        let (_stop_tx, mut stop_rx) = watch::channel(false);
-        BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            state,
-            subs,
-            req_id,
-            method,
-            params,
-            out_tx,
-            &mut stop_rx,
-            auth,
-        )
-        .await
-    }
 
     const B64_URL: base64::engine::GeneralPurpose =
         base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -1476,7 +1390,7 @@ mod tests {
         let (_stop_tx, mut stop_rx) = watch::channel(false);
         // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
         let ev_state = EventSubState::new_buffering(2);
-        replay_events_catchup(
+        BridgeSubscriptionCoordinator::replay_events_catchup(
             &state,
             None,
             &Some(task.id.clone()),
@@ -1507,7 +1421,7 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
         let ev_state_closed = EventSubState::new_buffering(0);
-        let err = replay_events_catchup(
+        let err = BridgeSubscriptionCoordinator::replay_events_catchup(
             &state,
             None,
             &Some(task.id),
@@ -1540,9 +1454,15 @@ mod tests {
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(16);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
         assert!(
-            drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
-                .await
-                .unwrap()
+            BridgeSubscriptionCoordinator::drain_pending_and_activate_live(
+                None,
+                &ev_state,
+                "live-ch",
+                &out_tx,
+                &mut stop_rx,
+            )
+            .await
+            .unwrap()
         );
 
         let mut seqs = Vec::new();
@@ -1557,9 +1477,15 @@ mod tests {
 
         // Calling again when already live (pending == None) is a no-op
         assert!(
-            drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
-                .await
-                .unwrap()
+            BridgeSubscriptionCoordinator::drain_pending_and_activate_live(
+                None,
+                &ev_state,
+                "live-ch",
+                &out_tx,
+                &mut stop_rx,
+            )
+            .await
+            .unwrap()
         );
 
         // Closed channel during live handoff returns INTERNAL error
@@ -1572,7 +1498,7 @@ mod tests {
             .push((1, json!({ "seq": 1 })));
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
-        let err = drain_pending_and_activate_live(
+        let err = BridgeSubscriptionCoordinator::drain_pending_and_activate_live(
             None,
             &ev_state_closed,
             "live-ch",
@@ -1598,7 +1524,7 @@ mod tests {
         let remote_read_auth = auth_with(&["task:read", "local:read"], false);
 
         // bridge.ping, bridge.status, bridge.resync, unknown method
-        let ping = handle_bridge_local(
+        let ping = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1612,7 +1538,7 @@ mod tests {
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["subscriptions"], 0);
 
-        let status = handle_bridge_local(
+        let status = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1625,7 +1551,7 @@ mod tests {
         .unwrap();
         assert_eq!(status["connected"], true);
 
-        let resync = handle_bridge_local(
+        let resync = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1638,7 +1564,7 @@ mod tests {
         .unwrap();
         assert_eq!(resync["resynced"], 0);
 
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1652,7 +1578,7 @@ mod tests {
         assert_eq!(err.code, "METHOD_NOT_FOUND");
 
         // Rejection of nested bridge.* and other *.subscribe methods
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1665,7 +1591,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, "INVALID_INPUT");
 
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1679,7 +1605,7 @@ mod tests {
         assert_eq!(err.code, "POLICY_DENIED");
 
         // Remote wildcard and custom topic denials (local_only)
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1693,7 +1619,7 @@ mod tests {
         assert_eq!(err.code, "POLICY_DENIED");
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
 
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1708,7 +1634,7 @@ mod tests {
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
 
         // snapshotMethod: bridge.* rejected
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1723,7 +1649,7 @@ mod tests {
 
         // snapshotMethod: fail-closed when caller lacks scope for snapshotMethod
         let minimal_auth = auth_with(&["task:read"], false);
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1744,7 +1670,7 @@ mod tests {
         assert!(out_rx.try_recv().is_err());
 
         // Authorized snapshotMethod + events.subscribe pushes snapshot and registers subscription
-        let sub_res = handle_bridge_local(
+        let sub_res = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1768,7 +1694,7 @@ mod tests {
         assert_eq!(snap_frame["data"]["kind"], "snapshot");
 
         // Unsubscribe by subscriptionId
-        let unsub1 = handle_bridge_local(
+        let unsub1 = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1783,7 +1709,7 @@ mod tests {
         assert!(!subs.lock().contains_key("sub-1"));
 
         // Subscribe again and unsubscribe by channel name
-        handle_bridge_local(
+        BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1798,7 +1724,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let unsub2 = handle_bridge_local(
+        let unsub2 = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1813,7 +1739,7 @@ mod tests {
         assert!(subs.lock().is_empty());
 
         // Unsubscribe missing returns unsubscribed: false
-        let unsub_miss = handle_bridge_local(
+        let unsub_miss = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &out_tx,
@@ -1834,7 +1760,7 @@ mod tests {
             .unwrap();
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
-        let err = handle_bridge_local(
+        let err = BridgeSubscriptionCoordinator::handle_bridge_local(
             &state,
             &subs,
             &closed_tx,
@@ -1862,7 +1788,7 @@ mod tests {
 
         // Missing task:read rejected
         let no_scope_auth = auth_with(&[], false);
-        let err = handle_generic_subscribe(
+        let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
             &state,
             &subs,
             &json!(1),
@@ -1879,7 +1805,7 @@ mod tests {
 
         // overview.subscribe registers topic sub and pushes initial overview snapshot
         let read_auth = auth_with(&["task:read"], false);
-        let ov_res = handle_generic_subscribe(
+        let ov_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
             &state,
             &subs,
             &json!(2),
@@ -1904,7 +1830,7 @@ mod tests {
         assert!(ov_frame["data"].is_object());
 
         // Generic events subscribe activates live mode (pending == None)
-        let ev_res = handle_generic_subscribe(
+        let ev_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
             &state,
             &subs,
             &json!(3),
@@ -1933,7 +1859,7 @@ mod tests {
             .unwrap();
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
-        let err = handle_generic_subscribe(
+        let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
             &state,
             &subs,
             &json!(4),
