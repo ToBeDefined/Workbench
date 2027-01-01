@@ -125,8 +125,11 @@ pub async fn run_stdio_bridge(socket: String) {
     .await;
 }
 
-pub async fn run_stdio_bridge_with_io<R, W, S, F, Fut>(mut stdin: R, mut stdout: W, mut connect: F)
-where
+pub(crate) async fn run_stdio_bridge_with_io<R, W, S, F, Fut>(
+    mut stdin: R,
+    mut stdout: W,
+    mut connect: F,
+) where
     R: AsyncBufRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin,
     S: AsyncRead + AsyncWrite + Unpin,

@@ -4,7 +4,6 @@
 use crate::workflow::WorkflowSpec;
 use workstation_domain::validate::{PreflightContext, PreflightIssue, preflight_validate_nodes};
 
-pub use workstation_domain::{valid_node_id, valid_node_kind};
 pub use workstation_protocol::{ValidationIssue, WorkflowStats, WorkflowValidation};
 
 #[derive(Debug, Clone)]

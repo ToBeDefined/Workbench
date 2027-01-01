@@ -10,14 +10,6 @@ pub fn notice_tone_prefix(tone: &str) -> &'static str {
     }
 }
 
-pub fn dot(hex: u32, size: f32) -> View {
-    view()
-        .size(px(size))
-        .rounded_full()
-        .bg(t::ac(hex))
-        .flex_none()
-}
-
 pub fn dot_tone(tone: &str, size: f32) -> View {
     view()
         .size(px(size))

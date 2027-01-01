@@ -393,10 +393,11 @@ where
             }
         }
         let mut cwd_warned = 0;
-        for i in 0..nodes.len() {
+        let mut resolved_cwds: Vec<Option<String>> = vec![None; nodes.len()];
+        'cwd_pairs: for i in 0..nodes.len() {
             for j in (i + 1)..nodes.len() {
                 if cwd_warned >= 8 {
-                    break;
+                    break 'cwd_pairs;
                 }
                 let (a, b) = (&nodes[i], &nodes[j]);
                 if a.id == b.id {
@@ -407,9 +408,13 @@ where
                 {
                     continue;
                 }
-                if resolve_cwd(a.cwd.as_deref(), ctx.base_cwd)
-                    == resolve_cwd(b.cwd.as_deref(), ctx.base_cwd)
-                {
+                if resolved_cwds[i].is_none() {
+                    resolved_cwds[i] = Some(resolve_cwd(a.cwd.as_deref(), ctx.base_cwd));
+                }
+                if resolved_cwds[j].is_none() {
+                    resolved_cwds[j] = Some(resolve_cwd(b.cwd.as_deref(), ctx.base_cwd));
+                }
+                if resolved_cwds[i] == resolved_cwds[j] {
                     cwd_warned += 1;
                     warnings.push(issue(
                         "parallel_cwd_contention",
@@ -697,5 +702,44 @@ mod tests {
         let r_to = preflight_validate_nodes(&[cmd, ag], &ctx_no_parent, resolve_cwd_lexical);
         assert!(r_to.ok);
         assert_eq!(r_to.stats.estimated_timeout_sec, 5400);
+    }
+
+    #[test]
+    fn preflight_validate_resolves_cwd_at_most_once_per_node_on_parallel_graph() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut parallel = Vec::new();
+        for i in 0..15 {
+            let mut n = node(&format!("p{i}"), "command", &[]);
+            n.cwd = Some(format!("/repo/dir-{}", i % 5));
+            parallel.push(n);
+        }
+        let ctx = PreflightContext {
+            max_parallel: 4,
+            base_cwd: "/repo",
+            parent_verify: &[],
+            detected_cmds: &[],
+            has_parent_mobile: false,
+            mode: "instance",
+        };
+        let calls = AtomicUsize::new(0);
+        let r = preflight_validate_nodes(&parallel, &ctx, |node_cwd, base_cwd| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            resolve_cwd_lexical(node_cwd, base_cwd)
+        });
+        assert!(r.ok);
+        let total_calls = calls.load(Ordering::SeqCst);
+        assert!(
+            total_calls <= parallel.len(),
+            "resolve_cwd must be called at most N={} times, got {}",
+            parallel.len(),
+            total_calls
+        );
+        let contention_warnings = r
+            .warnings
+            .iter()
+            .filter(|w| w.code == "parallel_cwd_contention")
+            .count();
+        assert_eq!(contention_warnings, 8);
     }
 }

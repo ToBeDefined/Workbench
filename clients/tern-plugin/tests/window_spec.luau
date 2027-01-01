@@ -157,6 +157,8 @@ local guarded = {
 	{ id = "traversal", path = "../outside.ts", line = 14, title = "bad", text = "bad" },
 	{ id = "zero-line", path = "src/zero.ts", line = 0, title = "bad", text = "bad" },
 	{ id = "float-line", path = "src/float.ts", line = 1.5, title = "bad", text = "bad" },
+	{ id = "inf-line", path = "src/inf.ts", line = math.huge, title = "bad", text = "bad" },
+	{ id = "nul-path", path = "src/bad\0file.ts", line = 16, title = "bad", text = "bad" },
 	{ id = "outside-abs", path = "/Users/tbd/Git/FutuClient2/other.ts", line = 15, title = "bad", text = "bad" },
 }
 local gAnn = annotate.toAnnotations(guarded, repoRoot, source)
