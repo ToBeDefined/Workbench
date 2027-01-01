@@ -206,6 +206,8 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at: None,
+            worktree_repo_root: None,
+            worktree_path: None,
         }
     }
 

@@ -291,11 +291,32 @@ impl Supervisor {
                 .store
                 .patch_task(
                     &task_id,
-                    json!({ "effectiveCwd": prepared.effective_cwd, "status": "ready" }),
+                    json!({
+                        "effectiveCwd": prepared.effective_cwd,
+                        "workspaceMode": prepared.workspace_mode,
+                        "worktreeRepoRoot": prepared.worktree_repo_root,
+                        "worktreePath": prepared.worktree_path,
+                        "status": "ready"
+                    }),
                 )
                 .await
                 .ok();
-            state.store.append_event(Some(task_id.clone()), None, "workspace_prepared", json!({ "mode": prepared.workspace_mode, "effectiveCwd": prepared.effective_cwd, "poolSlotId": prepared.pool_slot_id })).await.ok();
+            state
+                .store
+                .append_event(
+                    Some(task_id.clone()),
+                    None,
+                    "workspace_prepared",
+                    json!({
+                        "mode": prepared.workspace_mode,
+                        "effectiveCwd": prepared.effective_cwd,
+                        "poolSlotId": prepared.pool_slot_id,
+                        "worktreeRepoRoot": prepared.worktree_repo_root,
+                        "worktreePath": prepared.worktree_path
+                    }),
+                )
+                .await
+                .ok();
             *rt.workspace.lock() = Some(prepared);
             ws = rt.workspace.lock().clone();
         }

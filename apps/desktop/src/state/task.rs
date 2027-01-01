@@ -703,13 +703,39 @@ impl Store {
                     st.refresh_ledger();
                 }
                 Err(e) => {
-                    st.set_notice(
-                        format!("{}失败: {e}", if archived { "归档" } else { "恢复" }),
-                        "bad",
-                    );
+                    let msg = e.to_string();
+                    if archived && msg.contains("WORKTREE_DIRTY") {
+                        st.set_notice(
+                            "归档被阻止：Worktree 存在未提交或未合并改动，请先清理或在资源页强制移除",
+                            "warn",
+                        );
+                    } else {
+                        st.set_notice(
+                            format!("{}失败: {msg}", if archived { "归档" } else { "恢复" }),
+                            "bad",
+                        );
+                    }
                 }
             },
         );
+    }
+
+    pub fn open_task_worktree_in_finder(&self) {
+        let ledger = self.ledger.get();
+        let task = &ledger.task;
+        let target = task
+            .worktree_path
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&task.effective_cwd);
+        self.open_path_in_finder(target);
+    }
+
+    pub fn remove_task_worktree(&self, task_id: &str, force: bool) {
+        if task_id.is_empty() {
+            return;
+        }
+        self.remove_worktree("", Some(task_id), force);
     }
 
     pub fn checkpoint_by_id(&self, checkpoint_id: &str) -> Option<Checkpoint> {

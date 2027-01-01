@@ -765,3 +765,218 @@ async fn lifecycle_rpcs_require_task_submit_scope() {
 
     env.stop().await;
 }
+
+fn init_git_repo_sync(repo: &Path) {
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "test@example.com"][..],
+        &["config", "user.name", "Test User"][..],
+        &["add", "."][..],
+        &["commit", "-m", "init"][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {:?} failed", args);
+    }
+}
+
+#[tokio::test]
+async fn worktree_metadata_persistence_dirty_protection_cleanup_inventory_and_prune() {
+    let env = TestEnv::start(false).await;
+    init_git_repo_sync(&env.repo);
+
+    // 1. Launch single-repo task with isolationMode = "auto" -> creates worktree & persists metadata
+    let launched = env
+        .launch(json!({
+            "mode": "autonomy",
+            "isolationMode": "auto",
+            "verifyCommands": ["./verify.sh"],
+            "autoStart": true,
+        }))
+        .await
+        .expect("launch worktree task");
+    let tid = launched["taskId"].as_str().unwrap().to_string();
+    let mission = env.wait_status(&tid, &["done"], 20).await;
+    let task = &mission["task"];
+    assert_eq!(task["workspaceMode"].as_str(), Some("worktree"));
+    let wt_path_str = task["worktreePath"]
+        .as_str()
+        .expect("worktreePath must be persisted on TaskRecord")
+        .to_string();
+    let wt_repo_root = task["worktreeRepoRoot"]
+        .as_str()
+        .expect("worktreeRepoRoot must be persisted on TaskRecord")
+        .to_string();
+    assert_eq!(
+        std::fs::canonicalize(&wt_repo_root).unwrap(),
+        std::fs::canonicalize(&env.repo).unwrap()
+    );
+    let wt_path = PathBuf::from(&wt_path_str);
+    assert!(wt_path.exists(), "worktree dir must exist on disk");
+
+    // 2. Fake omp wrote result.txt + .fake-calls -> worktree is dirty
+    let res = env
+        .rpc
+        .request("workstation.resources", json!({}), 10_000)
+        .await
+        .expect("workstation.resources");
+    let wts = res["worktrees"]
+        .as_array()
+        .expect("worktrees array in resources");
+    let entry = wts
+        .iter()
+        .find(|w| w["taskId"].as_str() == Some(tid.as_str()))
+        .expect("task worktree must appear in workstation.resources");
+    assert_eq!(entry["clean"].as_bool(), Some(false));
+    assert_eq!(entry["orphan"].as_bool(), Some(false));
+    assert!(entry["dirtyCount"].as_i64().unwrap_or(0) >= 1);
+
+    // 3. Archiving dirty worktree without force must fail with WORKTREE_DIRTY and leave task unarchived
+    let dirty_err = env
+        .rpc
+        .request(
+            "task.archive",
+            json!({ "taskId": tid, "archived": true }),
+            10_000,
+        )
+        .await
+        .expect_err("archiving dirty worktree without force must fail");
+    assert_eq!(dirty_err.code, "WORKTREE_DIRTY");
+    assert!(wt_path.exists(), "dirty worktree must not be deleted");
+
+    // 4. Archiving with keepWorktree: true succeeds while keeping worktree on disk
+    let keep_resp = env
+        .rpc
+        .request(
+            "task.archive",
+            json!({ "taskId": tid, "archived": true, "keepWorktree": true }),
+            10_000,
+        )
+        .await
+        .expect("archive with keepWorktree must succeed");
+    assert_eq!(keep_resp["archived"].as_bool(), Some(true));
+    assert!(wt_path.exists(), "keepWorktree must preserve worktree");
+
+    // Restore, clean worktree, then archive -> removes worktree & clears worktreePath
+    env.rpc
+        .request(
+            "task.archive",
+            json!({ "taskId": tid, "archived": false }),
+            10_000,
+        )
+        .await
+        .expect("restore task");
+    for args in [&["reset", "--hard", "HEAD"][..], &["clean", "-fd"][..]] {
+        let st = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&wt_path)
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let clean_archive = env
+        .rpc
+        .request(
+            "task.archive",
+            json!({ "taskId": tid, "archived": true }),
+            10_000,
+        )
+        .await
+        .expect("clean archive must remove worktree");
+    assert_eq!(
+        clean_archive["worktreeCleanup"]["removed"].as_bool(),
+        Some(true)
+    );
+    assert!(
+        clean_archive["task"]["worktreePath"].is_null(),
+        "worktreePath must be cleared after removal"
+    );
+    assert!(
+        !wt_path.exists(),
+        "clean worktree must be removed on archive"
+    );
+
+    // 5. Launch a second worktree task, test task.delete WORKTREE_DIRTY protection and force: true
+    let launched2 = env
+        .launch(json!({
+            "mode": "autonomy",
+            "isolationMode": "worktree",
+            "verifyCommands": ["./verify.sh"],
+            "autoStart": true,
+        }))
+        .await
+        .expect("launch second worktree task");
+    let tid2 = launched2["taskId"].as_str().unwrap().to_string();
+    let mission2 = env.wait_status(&tid2, &["done"], 20).await;
+    let wt_path2 = PathBuf::from(mission2["task"]["worktreePath"].as_str().unwrap());
+    assert!(wt_path2.exists());
+
+    let del_err = env
+        .rpc
+        .request("task.delete", json!({ "taskId": tid2 }), 10_000)
+        .await
+        .expect_err("deleting dirty worktree without force must fail");
+    assert_eq!(del_err.code, "WORKTREE_DIRTY");
+    assert!(wt_path2.exists());
+
+    let del_force = env
+        .rpc
+        .request(
+            "task.delete",
+            json!({ "taskId": tid2, "force": true }),
+            10_000,
+        )
+        .await
+        .expect("forced delete must succeed");
+    assert_eq!(del_force["deleted"].as_bool(), Some(true));
+    assert_eq!(
+        del_force["worktreeCleanup"]["removed"].as_bool(),
+        Some(true)
+    );
+    assert!(!wt_path2.exists(), "forced delete must remove worktree");
+
+    // 6. Create an orphan worktree under <home>/worktrees/orphan_wt and verify inventory, remove, and prune
+    let home = env._tmp.path().join("home");
+    let orphan_wt = home.join("worktrees").join("orphan_wt");
+    workstation_server::gitops::create_worktree(&env.repo, &orphan_wt)
+        .await
+        .expect("create orphan worktree");
+
+    let res2 = env
+        .rpc
+        .request("workstation.resources", json!({}), 10_000)
+        .await
+        .expect("workstation.resources with orphan");
+    let orphan_entry = res2["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["path"].as_str() == Some(orphan_wt.to_string_lossy().as_ref()))
+        .expect("orphan worktree must appear in resources inventory");
+    assert_eq!(orphan_entry["orphan"].as_bool(), Some(true));
+    assert_eq!(orphan_entry["clean"].as_bool(), Some(true));
+
+    let rm_resp = env
+        .rpc
+        .request(
+            "worktree.remove",
+            json!({ "path": orphan_wt.to_string_lossy() }),
+            10_000,
+        )
+        .await
+        .expect("worktree.remove on clean orphan must succeed");
+    assert_eq!(rm_resp["removed"].as_bool(), Some(true));
+    assert!(!orphan_wt.exists());
+
+    let prune_resp = env
+        .rpc
+        .request("worktree.prune", json!({}), 10_000)
+        .await
+        .expect("worktree.prune must succeed");
+    assert_eq!(prune_resp["ok"].as_bool(), Some(true));
+
+    env.stop().await;
+}

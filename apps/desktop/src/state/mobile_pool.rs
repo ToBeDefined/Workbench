@@ -2,7 +2,11 @@ use super::*;
 
 impl Store {
     pub fn refresh_resources(&self) {
-        if self.resources.get().pool_slots.is_empty() && !self.resources_state.get().is_loading() {
+        let cur = self.resources.get();
+        if cur.pool_slots.is_empty()
+            && cur.worktrees.is_empty()
+            && !self.resources_state.get().is_loading()
+        {
             self.resources_state.set(LoadState::Loading);
         }
         self.rpc_silent::<Resources, _>(
@@ -11,7 +15,8 @@ impl Store {
             15,
             |st, res| match res {
                 Ok(r) => {
-                    let is_empty = r.pool_slots.is_empty() && r.devices.is_empty();
+                    let is_empty =
+                        r.pool_slots.is_empty() && r.devices.is_empty() && r.worktrees.is_empty();
                     st.resources.set(r);
                     st.resources_state.set(if is_empty {
                         LoadState::Empty
@@ -24,6 +29,81 @@ impl Store {
                 }
             },
         );
+    }
+
+    pub fn open_path_in_finder(&self, path: &str) {
+        let target = path.trim().to_string();
+        if target.is_empty() {
+            self.set_notice("工作区路径为空，无法打开", "warn");
+            return;
+        }
+        let target_clone = target.clone();
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("open")
+                .arg(&target_clone)
+                .spawn();
+            #[cfg(not(target_os = "macos"))]
+            let _ = std::process::Command::new("xdg-open")
+                .arg(&target_clone)
+                .spawn();
+        });
+        self.set_notice(format!("已在 Finder 打开：{target}"), "info");
+    }
+
+    pub fn remove_worktree(&self, path: &str, task_id: Option<&str>, force: bool) {
+        let mut params = json!({ "force": force });
+        if let Some(tid) = task_id.filter(|s| !s.trim().is_empty()) {
+            params["taskId"] = json!(tid);
+        } else if !path.trim().is_empty() {
+            params["path"] = json!(path.trim());
+        } else {
+            self.set_notice("缺少 Worktree 路径或任务 ID", "warn");
+            return;
+        }
+        self.rpc_silent::<Value, _>("worktree.remove", params, 30, move |st, res| match res {
+            Ok(_) => {
+                st.set_notice(
+                    if force {
+                        "已强制移除 Worktree 并清理 Git 元数据"
+                    } else {
+                        "已移除干净 Worktree 并清理 Git 元数据"
+                    },
+                    "ok",
+                );
+                st.refresh_resources();
+                st.refresh_overview();
+                st.refresh_ledger();
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("WORKTREE_DIRTY") {
+                    st.set_notice(
+                        "Worktree 存在未提交或未合并改动，请先提交/清理或点击「强制移除」",
+                        "warn",
+                    );
+                } else {
+                    st.set_notice(format!("移除 Worktree 失败: {msg}"), "bad");
+                }
+            }
+        });
+    }
+
+    pub fn prune_worktrees(&self) {
+        self.rpc_do::<Value, _>("worktree.prune", json!({}), 30, |st, res| {
+            let repos = res
+                .get("prunedRepos")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            st.set_notice(
+                format!("已执行 git worktree prune（涉及 {repos} 个仓库）"),
+                "ok",
+            );
+            st.refresh_resources();
+            st.refresh_overview();
+            st.refresh_ledger();
+        });
     }
 
     pub fn import_pool(&self) {

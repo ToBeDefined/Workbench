@@ -32,7 +32,7 @@ pub use mission::{
 };
 pub use resources::{
     DeviceLease, DoctorCheck, DoctorReport, MobileDevice, MobileDevicesResponse, MobileRun,
-    MobileRunsResponse, MobileStepResult, PoolSlot, Resources, SystemHealth,
+    MobileRunsResponse, MobileStepResult, PoolSlot, Resources, SystemHealth, WorktreeEntry,
 };
 pub use status::{status_label_zh, status_tone};
 pub use workflow::{

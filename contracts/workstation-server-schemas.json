@@ -4097,6 +4097,20 @@
       },
       "workspaceMode": {
         "type": "string"
+      },
+      "worktreePath": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "worktreeRepoRoot": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -7794,6 +7808,80 @@
       "warnings"
     ],
     "title": "WorkflowValidation",
+    "type": "object"
+  },
+  "worktreeEntry": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "aheadOfRepoHead": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "clean": {
+        "type": "boolean"
+      },
+      "detached": {
+        "type": "boolean"
+      },
+      "dirtyCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "exists": {
+        "type": "boolean"
+      },
+      "orphan": {
+        "type": "boolean"
+      },
+      "path": {
+        "type": "string"
+      },
+      "repoRoot": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskStatus": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskTitle": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "untrackedCount": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "aheadOfRepoHead",
+      "clean",
+      "detached",
+      "dirtyCount",
+      "exists",
+      "orphan",
+      "path",
+      "untrackedCount"
+    ],
+    "title": "WorktreeEntry",
     "type": "object"
   }
 }

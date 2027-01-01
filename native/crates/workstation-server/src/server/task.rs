@@ -189,7 +189,11 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("archived")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
-                    state.supervisor.archive_task(state, tid, archived).await
+                    let opts = crate::supervisor::WorktreeCleanupOptions::from_rpc_params(&params);
+                    state
+                        .supervisor
+                        .archive_task(state, tid, archived, opts)
+                        .await
                 }
 
                 "task.delete" => {
@@ -199,7 +203,8 @@ impl RpcCapabilityModule for TaskCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    state.supervisor.delete_task(state, tid).await
+                    let opts = crate::supervisor::WorktreeCleanupOptions::from_rpc_params(&params);
+                    state.supervisor.delete_task(state, tid, opts).await
                 }
 
                 "prompt.submit" => {

@@ -365,6 +365,10 @@ pub struct TaskRecord {
     pub repeat_fail_count: i64,
     #[serde(default)]
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    pub worktree_repo_root: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

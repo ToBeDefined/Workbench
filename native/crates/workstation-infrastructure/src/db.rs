@@ -632,6 +632,8 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
+    ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tasks_archived_updated ON tasks(archived_at, updated_at DESC);",
     )?;
@@ -859,6 +861,8 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("worktree_repo_root"));
+        assert!(task_cols.contains("worktree_path"));
 
         let spec_cols = table_columns(&conn, "task_specs");
         assert!(spec_cols.contains("source_template_id"));
