@@ -78,19 +78,13 @@ impl RpcCapabilityModule for MobileCapability {
                 }
                 "mobile.boot" => {
                     need_scope(auth, "local:control")?;
-                    let dk = params
-                        .get("deviceKey")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
+                    let dk = parse_device_key(&params)?;
                     let tools = crate::mobile::MobileToolBins::from(&state.config);
                     Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
                 }
                 "mobile.shutdown" => {
                     need_scope(auth, "local:control")?;
-                    let dk = params
-                        .get("deviceKey")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
+                    let dk = parse_device_key(&params)?;
                     let tools = crate::mobile::MobileToolBins::from(&state.config);
                     Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
                 }
@@ -100,6 +94,45 @@ impl RpcCapabilityModule for MobileCapability {
                 ),
             }
         })
+    }
+}
+
+fn parse_device_key(params: &Value) -> RpcResult<&str> {
+    params
+        .get("deviceKey")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("deviceKey required"))
+}
+
+fn resolve_mobile_verify_spec(
+    params: &Value,
+    task_spec: Option<crate::mobile::MobileVerifySpec>,
+    has_task_id: bool,
+) -> RpcResult<(crate::mobile::MobileVerifySpec, bool)> {
+    let inline_spec = params.get("spec").is_some();
+    let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
+        serde_json::from_value(sv.clone())
+            .map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
+    } else if has_task_id {
+        if let Some(ms) = task_spec {
+            ms
+        } else {
+            return Err(RpcError::invalid(
+                "no mobileSpec on task and no spec param provided",
+            ));
+        }
+    } else {
+        return Err(RpcError::invalid("either taskId or spec is required"));
+    };
+    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
+    Ok((m_spec, inline_spec))
+}
+
+fn resolve_mobile_verify_policy_profile(auth: &super::ConnAuth, task_profile: &str) -> String {
+    if auth.full && crate::policy::autonomy_rank(task_profile) < 3 {
+        "A3".to_string()
+    } else {
+        task_profile.to_string()
     }
 }
 
@@ -158,22 +191,16 @@ async fn handle_mobile_verify(
             return Err(RpcError::not_found("task not found"));
         }
     }
-    let inline_spec = params.get("spec").is_some();
-    let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
-        serde_json::from_value(sv.clone())
-            .map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
-    } else if let Some(tid) = &tid_opt {
-        if let Some(ms) = state.store.get_task_mobile_spec(tid).await {
-            ms
+    let task_spec = if params.get("spec").is_none() {
+        if let Some(tid) = &tid_opt {
+            state.store.get_task_mobile_spec(tid).await
         } else {
-            return Err(RpcError::invalid(
-                "no mobileSpec on task and no spec param provided",
-            ));
+            None
         }
     } else {
-        return Err(RpcError::invalid("either taskId or spec is required"));
+        None
     };
-    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
+    let (m_spec, inline_spec) = resolve_mobile_verify_spec(params, task_spec, tid_opt.is_some())?;
     if inline_spec {
         reject_remote_mobile_build_override(auth, &m_spec)?;
     }
@@ -212,11 +239,7 @@ async fn handle_mobile_verify(
     {
         check_remote_verify_commands(auth, &[bc.to_string()], &cwd_str, task_profile)?;
     }
-    let policy_profile = if auth.full && crate::policy::autonomy_rank(task_profile) < 3 {
-        "A3".to_string()
-    } else {
-        task_profile.to_string()
-    };
+    let policy_profile = resolve_mobile_verify_policy_profile(auth, task_profile);
     let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
     let st_c = state.store.clone();
     let tools = crate::mobile::MobileToolBins::from(&state.config);
@@ -352,5 +375,147 @@ mod tests {
             .unwrap_err();
         assert_eq!(blocked.code, "POLICY_DENIED");
         assert_eq!(blocked.reason_code.as_deref(), Some("local_only"));
+    }
+
+    #[test]
+    fn mobile_pure_helpers_validate_params_specs_and_policy_profiles() {
+        assert_eq!(
+            parse_device_key(&json!({ "deviceKey": "ios:sim-1" })).unwrap(),
+            "ios:sim-1"
+        );
+        let missing_key = parse_device_key(&json!({})).unwrap_err();
+        assert_eq!(missing_key.code, "INVALID_INPUT");
+
+        // Policy profile elevation applies only to local UDS auth when profile < A3.
+        let local = local_test_auth();
+        let remote = remote_test_auth(&["task:submit"]);
+        assert_eq!(resolve_mobile_verify_policy_profile(&local, "A1"), "A3");
+        assert_eq!(resolve_mobile_verify_policy_profile(&local, "A2"), "A3");
+        assert_eq!(resolve_mobile_verify_policy_profile(&local, "A3"), "A3");
+        assert_eq!(resolve_mobile_verify_policy_profile(&remote, "A2"), "A2");
+        assert_eq!(resolve_mobile_verify_policy_profile(&remote, "A1"), "A1");
+
+        // Spec resolution edge cases.
+        let err_neither = resolve_mobile_verify_spec(&json!({}), None, false).unwrap_err();
+        assert_eq!(err_neither.code, "INVALID_INPUT");
+        let err_no_task_spec = resolve_mobile_verify_spec(&json!({}), None, true).unwrap_err();
+        assert_eq!(err_no_task_spec.code, "INVALID_INPUT");
+        let err_bad_spec =
+            resolve_mobile_verify_spec(&json!({ "spec": "not-an-object" }), None, false)
+                .unwrap_err();
+        assert_eq!(err_bad_spec.code, "INVALID_INPUT");
+
+        let (inline_spec, is_inline) = resolve_mobile_verify_spec(
+            &json!({
+                "spec": {
+                    "platform": "ios",
+                    "appBundleId": "com.example.app"
+                }
+            }),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(is_inline);
+        assert_eq!(inline_spec.platform, "ios");
+
+        let (from_task, is_inline_task) =
+            resolve_mobile_verify_spec(&json!({}), Some(inline_spec), true).unwrap();
+        assert!(!is_inline_task);
+        assert_eq!(from_task.platform, "ios");
+    }
+
+    #[tokio::test]
+    async fn mobile_methods_enforce_scopes_validation_and_not_found() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local,
+        };
+
+        let (_dir, state) = AppState::for_test().await;
+
+        // Table-driven scope enforcement across all 6 mobile methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("mobile.devices", json!({}), &["task:read"]),
+            ("mobile.runs", json!({}), &["task:read"]),
+            ("mobile.artifact", json!({}), &["task:read"]),
+            ("mobile.verify", json!({}), &["evidence:read"]),
+            ("mobile.boot", json!({}), &["task:submit"]),
+            ("mobile.shutdown", json!({}), &["task:submit"]),
+        ];
+        assert_missing_scopes_rejected(&MOBILE_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters for all parameter-validating methods.
+        let invalid_cases = [
+            ("mobile.artifact", json!({})),
+            ("mobile.verify", json!({})),
+            ("mobile.verify", json!({ "spec": "bad" })),
+            ("mobile.boot", json!({})),
+            ("mobile.shutdown", json!({})),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&MOBILE_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        let missing_task = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.verify",
+            json!({ "taskId": "task_does_not_exist" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&missing_task, "NOT_FOUND", None);
+
+        let missing_artifact = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.artifact",
+            json!({ "path": "/nonexistent/artifact.png" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&missing_artifact, "NOT_FOUND", None);
+
+        // Non-png artifact rejected with INVALID_INPUT.
+        let artifacts_dir = state.store.artifacts_dir();
+        std::fs::create_dir_all(&artifacts_dir).unwrap();
+        let txt_path = artifacts_dir.join("notes.txt");
+        std::fs::write(&txt_path, b"hello").unwrap();
+        let bad_ext = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.artifact",
+            json!({ "path": txt_path.to_string_lossy() }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&bad_ext, "INVALID_INPUT", None);
+
+        // Task without mobileSpec rejects mobile.verify when no inline spec is provided.
+        let ws = tempfile::tempdir().unwrap();
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("no mobile spec", ws.path()), "autonomy")
+            .await
+            .unwrap();
+        let no_spec = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.verify",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&no_spec, "INVALID_INPUT", None);
+
+        // Unknown method returns METHOD_NOT_FOUND.
+        let unknown = dispatch_local(&MOBILE_CAPABILITY, &state, "mobile.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
     }
 }

@@ -212,7 +212,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 k::BtnKind::Ghost,
                 "btn-term-popout",
                 move || {
-                    st_pop.term_window_open.set(true);
+                    st_pop.open_term_window();
                 },
             )
             .into_element(),

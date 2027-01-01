@@ -107,6 +107,8 @@ pub struct WorkflowNodeSpec {
     pub on_failure: Option<String>,
 }
 
+pub const DEFAULT_NODE_TIMEOUT_SEC: u64 = 45 * 60;
+
 impl WorkflowNodeSpec {
     pub fn is_optional(&self) -> bool {
         self.optional.unwrap_or(false)
@@ -127,8 +129,7 @@ impl WorkflowNodeSpec {
     }
 
     pub fn effective_timeout_sec(&self) -> u64 {
-        self.timeout_sec
-            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+        self.timeout_sec.unwrap_or(DEFAULT_NODE_TIMEOUT_SEC)
     }
 }
 

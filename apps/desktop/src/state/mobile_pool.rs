@@ -53,6 +53,10 @@ pub(crate) fn resolve_mobile_shot_blocking(
 }
 
 impl Store {
+    pub fn set_mobile_sel_from_all(&self, from_all: bool) {
+        self.mobile_sel_from_all.set(from_all);
+    }
+
     pub fn refresh_resources(&self) {
         if self.resources.get().pool_slots.is_empty() && !self.resources_state.get().is_loading() {
             self.resources_state.set(LoadState::Loading);

@@ -882,7 +882,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                                 "btn-zoom-shot",
                                 move || {
                                     if !shot_uri_sig.get().is_empty() {
-                                        st_zoom.mobile_sel_from_all.set(from_all);
+                                        st_zoom.set_mobile_sel_from_all(from_all);
                                         st_zoom.shot_zoom_open.set(true);
                                     }
                                 },
