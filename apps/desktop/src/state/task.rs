@@ -137,6 +137,19 @@ impl Store {
         }
         let tid_check = tid.clone();
         let req_seq = self.infra.mission_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let cached_is_wf = self
+            .overview
+            .get_untracked()
+            .missions
+            .iter()
+            .any(|m| m.id == tid && m.mode == "workflow");
+        let should_load_graph = self.ctx_subtab.get_untracked() == "dag"
+            || self.wf_graph_supported.get_untracked()
+            || self.wf_graph_nodes.get_untracked().is_empty();
+        let prefetched_wf_graph = cached_is_wf && should_load_graph;
+        if prefetched_wf_graph {
+            self.refresh_workflow_graph();
+        }
         self.rpc_silent::<Mission, _>(
             "workstation.mission",
             json!({"taskId": tid}),
@@ -176,14 +189,26 @@ impl Store {
                         }
                         st.infra.dirty_mission.store(false, Ordering::SeqCst);
                         if is_wf {
-                            if st.ctx_subtab.get_untracked() == "dag"
-                                || st.wf_graph_supported.get_untracked()
-                                || st.wf_graph_nodes.get_untracked().is_empty()
+                            if !prefetched_wf_graph
+                                && (st.ctx_subtab.get_untracked() == "dag"
+                                    || st.wf_graph_supported.get_untracked()
+                                    || st.wf_graph_nodes.get_untracked().is_empty())
                             {
                                 st.refresh_workflow_graph();
                             }
-                        } else if st.wf_graph_supported.get_untracked() {
-                            st.wf_graph_supported.set(false);
+                        } else {
+                            if st.wf_graph_supported.get_untracked() {
+                                st.wf_graph_supported.set(false);
+                            }
+                            if !st.wf_graph_nodes.get_untracked().is_empty() {
+                                st.wf_graph_nodes.set(Vec::new());
+                            }
+                            if prefetched_wf_graph {
+                                st.infra.wf_graph_req_seq.fetch_add(1, Ordering::SeqCst);
+                                if !st.wf_graph_error.get_untracked().is_empty() {
+                                    st.wf_graph_error.set(String::new());
+                                }
+                            }
                         }
                     }
                     Err(e) => {
@@ -437,22 +462,22 @@ impl Store {
         self.selected_id.set(task_id.to_string());
         self.active_tab.set("task".to_string());
         self.detail_tab.set("session".to_string());
-        self.cancel_confirm_task_id.set(String::new());
         self.stream_text.set(String::new());
         self.capsule_md.set(String::new());
         self.capsule_meta.set(String::new());
-        self.capsule_state.set(LoadState::Idle);
         self.diff_sel.set(0);
         self.diff_files.set(Arc::new(Vec::new()));
         self.diff_patch.set(Arc::new(String::new()));
         self.diff_summary.set(String::new());
-        self.diff_state.set(LoadState::Idle);
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
+        self.infra.diff_loaded_paths.lock().unwrap().clear();
+        self.infra.diff_patch_loaded.store(false, Ordering::SeqCst);
         self.diff_discard_target.set(String::new());
         self.diff_discard_untracked.set(false);
         self.diff_review_line_range.set(String::new());
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
+        self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
         self.mobile_runs_state.set(LoadState::Loading);
@@ -572,7 +597,6 @@ impl Store {
     }
 
     pub fn cancel_task(&self, task_id: &str) {
-        self.cancel_confirm_task_id.set(String::new());
         if task_id.is_empty() {
             return;
         }
@@ -837,7 +861,6 @@ impl Store {
             driver
         };
         self.capsule_loading.set(true);
-        self.capsule_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
             "context.preview",
             json!({"taskId": tid, "targetDriverKind": driver}),
@@ -862,14 +885,8 @@ impl Store {
                             workstation_desktop_core::format_capsule_preview(md, est, omit);
                         st.capsule_md.set(preview.markdown);
                         st.capsule_meta.set(preview.meta_text);
-                        st.capsule_state.set(if preview.is_empty {
-                            LoadState::Empty
-                        } else {
-                            LoadState::Ready(())
-                        });
                     }
                     Err(e) => {
-                        st.capsule_state.set(LoadState::Error(e.to_string()));
                         st.set_notice(format!("胶囊预览失败: {e}"), "bad");
                     }
                 }

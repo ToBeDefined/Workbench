@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workstation_desktop::rpc::{RpcTransport, UdsClient, call_typed};
+use workstation_desktop::rpc::{ConnectionEvent, RpcTransport, UdsClient, call_typed};
 
 struct ServerGuard {
     child: Child,
@@ -57,11 +57,14 @@ fn uds_client_reconnects_and_calls_real_ws_server() {
     // Create UDS client BEFORE server starts -> exercises reconnect lifecycle.
     let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
     let statuses_cb = statuses.clone();
-    let client = UdsClient::new(
+    let client = UdsClient::new_with_lifecycle(
         sock.to_string_lossy().to_string(),
-        Arc::new(move |c| statuses_cb.lock().unwrap().push(c)),
+        Arc::new(move |ev| match ev {
+            ConnectionEvent::Connected { .. } => statuses_cb.lock().unwrap().push(true),
+            ConnectionEvent::Disconnected { .. } => statuses_cb.lock().unwrap().push(false),
+            _ => {}
+        }),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     );
 
     let stderr_file = std::fs::File::create(tmp.join("server.err")).unwrap();
@@ -233,13 +236,14 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         dir: tmp.clone(),
     };
 
-    let client = UdsClient::new(
+    let client = UdsClient::new_with_lifecycle(
         sock.to_string_lossy().to_string(),
-        Arc::new(|_| {}),
-        Arc::new(move |ch, data| pushes_cb.lock().unwrap().push((ch, data))),
-        Arc::new(move || {
-            open_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Arc::new(move |ev| {
+            if matches!(ev, ConnectionEvent::Connected { .. }) {
+                open_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }),
+        Arc::new(move |ch, data| pushes_cb.lock().unwrap().push((ch, data))),
     );
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -457,11 +461,10 @@ fn uds_fetch_capabilities_returns_manifest_with_modules_and_drivers() {
         dir: tmp.clone(),
     };
 
-    let client = UdsClient::new(
+    let client = UdsClient::new_with_lifecycle(
         sock.to_string_lossy().to_string(),
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     while !client.is_connected() && Instant::now() < deadline {

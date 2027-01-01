@@ -1,5 +1,57 @@
 use super::*;
 
+#[derive(Debug)]
+pub(crate) enum ShotLoadError {
+    Rpc(RpcError),
+    Base64Decode,
+    Io,
+}
+
+pub(crate) fn resolve_mobile_shot_blocking(
+    path: &str,
+    tr: Option<&Arc<dyn RpcTransport>>,
+    cached: Option<std::path::PathBuf>,
+    shots_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, ShotLoadError> {
+    if let Some(cached_path) = cached
+        && cached_path.exists()
+    {
+        return Ok(cached_path);
+    }
+    let tr = tr.ok_or_else(|| ShotLoadError::Rpc(RpcError::new("BRIDGE_UNAVAILABLE", "未连接")))?;
+    let v = tr
+        .call(
+            "mobile.artifact",
+            json!({"path": path}),
+            Duration::from_secs(20),
+        )
+        .map_err(ShotLoadError::Rpc)?;
+    let b64 = v.get("base64").and_then(Value::as_str).unwrap_or("");
+    let bytes = STANDARD
+        .decode(b64)
+        .map_err(|_| ShotLoadError::Base64Decode)?;
+    let h = Sha256::digest(&bytes);
+    let hash_hex = hex::encode(&h[..8]);
+    std::fs::create_dir_all(shots_dir).map_err(|_| ShotLoadError::Io)?;
+    let file = shots_dir.join(format!("shot-{hash_hex}.png"));
+    if !file.exists() {
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let tmp_id = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_file = shots_dir.join(format!(
+            ".shot-{hash_hex}-{}-{tmp_id}.tmp",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_file, &bytes).map_err(|_| ShotLoadError::Io)?;
+        if std::fs::rename(&tmp_file, &file).is_err() {
+            let _ = std::fs::remove_file(&tmp_file);
+            if !file.exists() {
+                return Err(ShotLoadError::Io);
+            }
+        }
+    }
+    Ok(file)
+}
+
 impl Store {
     pub fn refresh_resources(&self) {
         let cur = self.resources.get();
@@ -228,6 +280,7 @@ impl Store {
             if let Some(path) = r.screenshots.first() {
                 self.select_mobile_shot_at(0, path);
             } else {
+                self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
                 self.mobile_sel_shot.set(0);
                 self.mobile_shot_uri.set(String::new());
             }
@@ -240,84 +293,54 @@ impl Store {
     }
 
     pub fn select_mobile_shot(&self, path: &str) {
+        const MAX_SHOT_CACHE_ENTRIES: usize = 128;
         let p = path.to_string();
+        let my_seq = self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         *self.infra.last_shot_req.lock().unwrap() = p.clone();
-        self.rpc_silent::<Value, _>("mobile.artifact", json!({"path": p}), 20, |st, res| {
-            let req = st.infra.last_shot_req.lock().unwrap().clone();
-            if let Ok(v) = res.as_ref()
-                && let Some(rp) = v.get("path").and_then(Value::as_str)
-                && rp != req
-                && !req.ends_with(rp)
-            {
+        let cached = self.infra.shot_path_cache.lock().unwrap().get(&p).cloned();
+        let tr = self.transport();
+        let st = self.clone();
+        let p_cache = p.clone();
+        rpc_spawn(async move {
+            let join = blocking(move || {
+                let dir = std::env::temp_dir().join("workstation-nsh-shots");
+                resolve_mobile_shot_blocking(&p, tr.as_ref(), cached, &dir)
+            })
+            .await;
+            if st.infra.shot_req_seq.load(Ordering::SeqCst) != my_seq {
                 return;
             }
-            match res {
-                Ok(v) => {
-                    let b64 = v.get("base64").and_then(Value::as_str).unwrap_or("");
-                    match STANDARD.decode(b64) {
-                        Ok(bytes) => {
-                            let h = Sha256::digest(&bytes);
-                            let dir = std::env::temp_dir().join("workstation-nsh-shots");
-                            let _ = std::fs::create_dir_all(&dir);
-                            let file = dir.join(format!("shot-{}.png", hex::encode(&h[..8])));
-                            if std::fs::write(&file, &bytes).is_ok() {
-                                st.mobile_shot_uri
-                                    .set(format!("file://{}", file.to_string_lossy()));
-                            }
+            match join {
+                Ok(Ok(file)) => {
+                    {
+                        let mut cache = st.infra.shot_path_cache.lock().unwrap();
+                        if cache.len() >= MAX_SHOT_CACHE_ENTRIES
+                            && !cache.contains_key(&p_cache)
+                            && let Some(evict_key) = cache.keys().next().cloned()
+                        {
+                            cache.remove(&evict_key);
                         }
-                        Err(_) => st.set_notice("截图 base64 解码失败", "bad"),
+                        cache.insert(p_cache, file.clone());
                     }
+                    st.mobile_shot_uri
+                        .set(format!("file://{}", file.to_string_lossy()));
                 }
-                Err(e) => st.set_notice(format!("加载截图失败: {e}"), "bad"),
-            }
-        });
-    }
-
-    pub fn run_adhoc_mobile_verify(
-        &self,
-        cwd: &str,
-        platform: &str,
-        assert_text: &str,
-        steps_text: &str,
-    ) {
-        let cwd_s = if cwd.trim().is_empty() {
-            self.launch_cwd.get().trim().to_string()
-        } else {
-            cwd.trim().to_string()
-        };
-        if cwd_s.is_empty() {
-            self.set_notice("请先填写移动工程目录（cwd）", "warn");
-            return;
-        }
-        let plat = if platform == "android" {
-            "android"
-        } else {
-            "ios"
-        };
-        let p = json!({
-            "background": true,
-            "cwd": cwd_s,
-            "spec": {
-                "platform": plat,
-                "skipBuild": false,
-                "steps": build_mobile_steps_from_text(assert_text, steps_text),
-            }
-        });
-        if self.mobile_busy.get() {
-            return;
-        }
-        self.mobile_busy.set(true);
-        self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
-            st.mobile_busy.set(false);
-            match res {
-                Ok(_) => {
+                Ok(Err(ShotLoadError::Base64Decode)) => {
+                    st.set_notice("截图 base64 解码失败", "bad");
+                }
+                Ok(Err(ShotLoadError::Rpc(e))) => {
+                    st.set_notice(format!("加载截图失败: {e}"), "bad");
+                }
+                Ok(Err(ShotLoadError::Io)) => {}
+                Err(e) => {
                     st.set_notice(
-                        "移动验证已在后台开始：自动申请设备、构建装机并执行 UI 步骤",
-                        "ok",
+                        format!(
+                            "加载截图失败: {}",
+                            RpcError::new("JOIN_ERROR", e.to_string())
+                        ),
+                        "bad",
                     );
-                    st.schedule_mobile_refresh();
                 }
-                Err(e) => st.set_notice(format!("操作失败: {e}"), "bad"),
             }
         });
     }
