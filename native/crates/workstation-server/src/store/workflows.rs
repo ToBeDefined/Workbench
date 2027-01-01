@@ -23,7 +23,7 @@ impl Store {
     pub async fn get_task_mobile_spec(
         &self,
         task_id: &str,
-    ) -> Option<crate::mobile::MobileVerifySpec> {
+    ) -> Option<workstation_domain::MobileVerifySpec> {
         self.workflows
             .get_task_mobile_spec(task_id)
             .await

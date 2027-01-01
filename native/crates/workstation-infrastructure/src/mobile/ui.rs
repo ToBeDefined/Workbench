@@ -1,11 +1,12 @@
 use super::MobileStep;
 use super::devices::{DeviceSession, ios_screen_size};
 use super::ports::{MobileContext, run_tool_with};
-use super::tools::{MobileToolBins, i_str, png_ok, svec};
-use crate::types::truncate_chars;
+use super::tools::{MobileToolBinsExt, i_str, png_ok, svec};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
+use workstation_application::ports::MobileToolBins;
+use workstation_domain::model::truncate_chars;
 
 pub(super) async fn take_screenshot(
     sess: &DeviceSession,

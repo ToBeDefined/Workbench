@@ -487,7 +487,7 @@ pub struct PoolSlot {
     pub project_mode: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLease {
     pub device_id: String,
@@ -540,6 +540,8 @@ pub struct LaunchRequest {
     pub workflow_spec: Option<Value>,
     #[serde(default)]
     pub template_id: Option<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<Value>,
     #[serde(default)]
     pub template_version: Option<i64>,
     #[serde(default)]
@@ -712,6 +714,35 @@ pub struct LaunchTaskBundle {
     pub initial_graph_version_reason: Option<String>,
     pub touch_template_id: Option<String>,
     pub work_units: Vec<(String, String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileStepResult {
+    pub index: usize,
+    pub action: String,
+    pub label: String,
+    pub status: String, // passed | failed | skipped
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_path: Option<String>,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileRunResult {
+    pub id: String,
+    pub task_id: String,
+    pub platform: String,
+    pub device_id: String,
+    pub status: String, // passed | failed | infra_busy
+    pub passed: bool,
+    pub summary: String,
+    pub steps: Vec<MobileStepResult>,
+    pub screenshots: Vec<String>,
+    pub duration_ms: i64,
+    pub created_at: i64,
 }
 
 #[cfg(test)]

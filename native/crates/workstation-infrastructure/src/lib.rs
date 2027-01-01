@@ -8,6 +8,7 @@ pub mod idempotency;
 pub mod leases;
 pub mod maintenance;
 pub mod meta;
+pub mod mobile;
 pub mod outbox;
 pub mod policy_rules;
 pub mod tasks;
