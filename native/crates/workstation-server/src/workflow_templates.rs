@@ -30,7 +30,7 @@ fn build_spec(name: &str, max_parallel: usize, nodes: Vec<Value>) -> WorkflowSpe
     }
 }
 
-pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
+pub(crate) fn builtin_template_seeds() -> Vec<TemplateSeed> {
     vec![
         TemplateSeed {
             id: "wft-builtin-delivery",
@@ -237,7 +237,7 @@ pub use workstation_application::workflow_policy::complete_layout;
 pub use workstation_protocol::dto::TemplateInput;
 
 impl Store {
-    pub async fn seed_builtin_templates(&self) -> RpcResult<usize> {
+    pub(crate) async fn seed_builtin_templates(&self) -> RpcResult<usize> {
         let seeds: Vec<TemplateSeedOwned> = builtin_template_seeds()
             .into_iter()
             .map(|s| TemplateSeedOwned {
@@ -256,7 +256,7 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub async fn list_templates(
+    pub(crate) async fn list_templates(
         &self,
         category: Option<String>,
         query: Option<String>,
@@ -270,48 +270,18 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
+    pub(crate) async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
         self.templates.get_template(id).await.map_err(Into::into)
     }
 
-    pub async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
+    pub(crate) async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
         self.templates
             .create_template(input)
             .await
             .map_err(Into::into)
     }
 
-    pub async fn save_template_draft(&self, input: TemplateInput) -> RpcResult<Value> {
-        self.templates.save_draft(input).await.map_err(Into::into)
-    }
-
-    pub async fn publish_template(&self, input: TemplateInput) -> RpcResult<Value> {
-        self.templates
-            .publish_template(input)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn rollback_template(
-        &self,
-        template_id: &str,
-        version: i64,
-        note: Option<String>,
-        expected_head_version: Option<i64>,
-    ) -> RpcResult<Value> {
-        self.templates
-            .rollback_template(TemplateInput {
-                id: Some(template_id.to_string()),
-                version: Some(version),
-                note,
-                expected_head_version,
-                ..Default::default()
-            })
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn list_template_versions(
+    pub(crate) async fn list_template_versions(
         &self,
         template_id: &str,
         limit: i64,
@@ -323,7 +293,7 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub async fn get_template_version(
+    pub(crate) async fn get_template_version(
         &self,
         template_id: &str,
         version: i64,
@@ -334,14 +304,14 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
+    pub(crate) async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
         self.templates
             .archive_template(id, archived)
             .await
             .map_err(Into::into)
     }
 
-    pub async fn duplicate_template(
+    pub(crate) async fn duplicate_template(
         &self,
         id: &str,
         name: Option<String>,
@@ -406,7 +376,7 @@ impl Store {
         .await
     }
 
-    pub async fn resolve_workflow_template_spec(
+    pub(crate) async fn resolve_workflow_template_spec(
         &self,
         template_id: &str,
         version: Option<i64>,
@@ -417,7 +387,7 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub async fn touch_template_used(&self, template_id: &str) {
+    pub(crate) async fn touch_template_used(&self, template_id: &str) {
         let _ = self.templates.touch_template_used(template_id).await;
     }
 

@@ -106,7 +106,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn complete_workflow_node_ok(
+    pub(crate) async fn complete_workflow_node_ok(
         &self,
         parent_id: &str,
         node_id: &str,
@@ -131,7 +131,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_workflow_child_task(
+    pub(crate) async fn create_workflow_child_task(
         &self,
         req: &LaunchRequest,
         parent_id: &str,
@@ -169,14 +169,14 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
+    pub(crate) async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         self.workflows
             .sum_child_spent(parent_id)
             .await
             .unwrap_or(0.0)
     }
 
-    pub async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
+    pub(crate) async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
         self.workflows
             .list_child_paused_tasks(parent_id)
             .await
@@ -190,7 +190,12 @@ impl Store {
             .unwrap_or(1)
     }
 
-    pub async fn save_workflow_layout(&self, task_id: &str, layout: &Value) -> RpcResult<i64> {
+    #[cfg(test)]
+    pub(crate) async fn save_workflow_layout(
+        &self,
+        task_id: &str,
+        layout: &Value,
+    ) -> RpcResult<i64> {
         self.workflows
             .save_workflow_layout(task_id, layout.clone())
             .await

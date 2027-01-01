@@ -45,7 +45,7 @@ impl Store {
         self.resolve_gate_with_transition(req).await.map(|(g, _)| g)
     }
 
-    pub async fn resolve_gate_with_transition(
+    pub(crate) async fn resolve_gate_with_transition(
         &self,
         req: &GateResolveRequest,
     ) -> RpcResult<(GateRecord, bool)> {
@@ -55,7 +55,10 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn cancel_gate_from_driver(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
+    pub(crate) async fn cancel_gate_from_driver(
+        &self,
+        gate_id: &str,
+    ) -> RpcResult<Option<GateRecord>> {
         self.gates
             .cancel_gate_from_driver(gate_id)
             .await
@@ -70,7 +73,7 @@ impl Store {
         self.gates.get_gate(gate_id).await.map_err(RpcError::from)
     }
 
-    pub async fn get_gate_context(&self, gate_id: &str) -> Value {
+    pub(crate) async fn get_gate_context(&self, gate_id: &str) -> Value {
         self.gates
             .get_gate_context(gate_id)
             .await
@@ -96,7 +99,7 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn drain_queued_steer(
+    pub(crate) async fn drain_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
@@ -116,21 +119,21 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
+    pub(crate) async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
         self.gates
             .consume_steer_ids(ids.to_vec())
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
+    pub(crate) async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
         self.gates
             .mark_gates_consumed(ids.to_vec())
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn list_unconsumed_resolved_gates(
+    pub(crate) async fn list_unconsumed_resolved_gates(
         &self,
         task_id: &str,
         kinds: &[&str],
@@ -152,11 +155,12 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub async fn has_open_gates(&self, task_id: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) async fn has_open_gates(&self, task_id: &str) -> bool {
         self.gates.has_open_gates(task_id).await.unwrap_or(false)
     }
 
-    pub async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
+    pub(crate) async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
         self.gates
             .last_workflow_budget_gate_base(task_id)
             .await
@@ -164,7 +168,7 @@ impl Store {
             .flatten()
     }
 
-    pub async fn cancel_open_workflow_gates(
+    pub(crate) async fn cancel_open_workflow_gates(
         &self,
         task_id: &str,
         reason: &str,
@@ -175,7 +179,8 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn queued_steer_count(&self, task_id: &str) -> i64 {
+    #[cfg(test)]
+    pub(crate) async fn queued_steer_count(&self, task_id: &str) -> i64 {
         self.gates.queued_steer_count(task_id).await.unwrap_or(0)
     }
 }

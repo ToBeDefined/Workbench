@@ -3,7 +3,7 @@ use crate::types::*;
 use workstation_protocol::PoolSlotReleaseCheck;
 
 impl Store {
-    pub async fn import_pool_slots(
+    pub(crate) async fn import_pool_slots(
         &self,
         paths: Vec<String>,
         labels: Vec<String>,
@@ -19,7 +19,7 @@ impl Store {
         self.leases.list_pool_slots().await.unwrap_or_default()
     }
 
-    pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
+    pub(crate) async fn list_registered_workspace_roots(&self) -> Vec<String> {
         self.leases
             .list_registered_workspace_roots()
             .await
@@ -94,7 +94,7 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn acquire_writer_lease(
+    pub(crate) async fn acquire_writer_lease(
         &self,
         scope: &str,
         task_id: &str,
@@ -116,7 +116,7 @@ impl Store {
         Ok(())
     }
 
-    pub async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
+    pub(crate) async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
         self.leases
             .release_writer_lease(scope, task_id)
             .await
@@ -137,18 +137,21 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn upsert_devices(&self, devices: Vec<DeviceLease>) -> RpcResult<Vec<DeviceLease>> {
+    pub(crate) async fn upsert_devices(
+        &self,
+        devices: Vec<DeviceLease>,
+    ) -> RpcResult<Vec<DeviceLease>> {
         self.leases
             .upsert_devices(devices)
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn list_devices(&self) -> Vec<DeviceLease> {
+    pub(crate) async fn list_devices(&self) -> Vec<DeviceLease> {
         self.leases.list_devices().await.unwrap_or_default()
     }
 
-    pub async fn acquire_device(
+    pub(crate) async fn acquire_device(
         &self,
         device_id: &str,
         task_id: &str,
@@ -171,14 +174,14 @@ impl Store {
         Ok(lease)
     }
 
-    pub async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
+    pub(crate) async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
         self.leases
             .release_device(device_id, task_id)
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn reconcile_leases(&self) -> RpcResult<i64> {
+    pub(crate) async fn reconcile_leases(&self) -> RpcResult<i64> {
         self.leases.reconcile_leases().await.map_err(RpcError::from)
     }
 }

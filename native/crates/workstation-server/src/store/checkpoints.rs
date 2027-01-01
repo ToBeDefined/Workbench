@@ -20,14 +20,17 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn get_checkpoint(&self, checkpoint_id: &str) -> RpcResult<Option<CheckpointRecord>> {
+    pub(crate) async fn get_checkpoint(
+        &self,
+        checkpoint_id: &str,
+    ) -> RpcResult<Option<CheckpointRecord>> {
         self.checkpoints
             .get_checkpoint(checkpoint_id)
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn prune_old_checkpoints(
+    pub(crate) async fn prune_old_checkpoints(
         &self,
         task_id: &str,
         keep: usize,
@@ -38,14 +41,17 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn delete_task_checkpoints(&self, task_id: &str) -> RpcResult<Vec<CheckpointRecord>> {
+    pub(crate) async fn delete_task_checkpoints(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
         self.checkpoints
             .delete_task_checkpoints(task_id)
             .await
             .map_err(RpcError::from)
     }
 
-    pub async fn record_workspace_rewound(
+    pub(crate) async fn record_workspace_rewound(
         &self,
         task_id: &str,
         cp: &CheckpointRecord,

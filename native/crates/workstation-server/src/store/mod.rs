@@ -6,7 +6,6 @@ mod policy_rules;
 mod tasks;
 mod workflows;
 
-pub use policy_rules::canonical_workspace_root;
 pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, MissionSnapshot, OverviewSnapshot, WorkflowGraphSnapshot,
     WorkflowNodesSnapshot,
@@ -71,7 +70,7 @@ impl Store {
         }
     }
 
-    pub fn set_status_hook(&self, hook: StatusChangeHook) {
+    pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
         *self.status_hook.lock() = Some(hook);
     }
 
@@ -87,7 +86,7 @@ impl Store {
             .await
     }
 
-    pub async fn get_overview_snapshot_with_filter(
+    pub(crate) async fn get_overview_snapshot_with_filter(
         &self,
         limit: i64,
         archive_filter: ArchiveFilter,
@@ -98,7 +97,10 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn get_mission_snapshot(&self, task_id: &str) -> RpcResult<Option<MissionSnapshot>> {
+    pub(crate) async fn get_mission_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Option<MissionSnapshot>> {
         self.tasks
             .get_mission_snapshot(task_id)
             .await
@@ -115,7 +117,7 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn get_workflow_nodes_snapshot(
+    pub(crate) async fn get_workflow_nodes_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<WorkflowNodesSnapshot> {
@@ -125,7 +127,7 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
+    pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
         self.tasks
             .get_capsule_inputs(task_id)
             .await
@@ -213,7 +215,7 @@ impl Store {
         self.meta.meta_set(key, value).await.map_err(RpcError::from)
     }
 
-    pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
+    pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
         self.meta
             .list_local_trusted_task_ids()
             .await

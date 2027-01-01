@@ -16,11 +16,7 @@ pub struct PreparedWorkspace {
     pub family_shared: bool,
 }
 
-pub async fn is_git_repo(path: &Path) -> bool {
-    gitops::is_git_repo(path).await
-}
-
-pub fn is_inside_server_home(canon_path: &Path, server_home: &Path) -> bool {
+pub(crate) fn is_inside_server_home(canon_path: &Path, server_home: &Path) -> bool {
     let canon_home =
         std::fs::canonicalize(server_home).unwrap_or_else(|_| server_home.to_path_buf());
     canon_path.starts_with(&canon_home)
@@ -43,7 +39,7 @@ fn is_disallowed_workspace_root(
     crate::drivers::has_sensitive_dir_component(canon_root)
 }
 
-pub async fn resolve_allowed_workspace_root(
+pub(crate) async fn resolve_allowed_workspace_root(
     state: &crate::AppState,
     auth: &crate::server::ConnAuth,
     requested_cwd: &str,
@@ -242,7 +238,7 @@ fn has_nested_git(cwd: &Path) -> bool {
     false
 }
 
-pub async fn release_workspace(
+pub(crate) async fn release_workspace(
     store: &Store,
     ws: &PreparedWorkspace,
     _task_id: &str,
@@ -270,7 +266,7 @@ pub async fn release_workspace(
     }
 }
 
-pub async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_id: &str) {
+pub(crate) async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_id: &str) {
     let exp = now_ms() + 30 * 60_000;
     let _ = store
         .renew_workspace_lease(
@@ -349,7 +345,7 @@ fn parse_adb_devices(stdout: &str) -> Vec<DeviceLease> {
     devices
 }
 
-pub async fn discover_devices_with_tools(
+pub(crate) async fn discover_devices_with_tools(
     store: &Store,
     tools: &crate::mobile::MobileToolBins,
     timeout_ms: u64,
@@ -391,11 +387,6 @@ pub async fn discover_devices_with_tools(
         return store.list_devices().await;
     }
     store.upsert_devices(devices).await.unwrap_or_default()
-}
-
-pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
-    let tools = crate::mobile::MobileToolBins::default();
-    discover_devices_with_tools(store, &tools, DEVICE_PROBE_TIMEOUT_MS).await
 }
 
 #[cfg(test)]
