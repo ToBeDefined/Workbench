@@ -64,42 +64,8 @@ pub struct CapsuleInputs {
     pub event_count: i64,
 }
 
-pub(super) const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at";
+pub(super) use workstation_infrastructure::tasks::{TASK_COLS, task_from_row};
 pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
-
-pub(super) fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
-    let vj: String = r.get(11)?;
-    let pj: String = r.get(12)?;
-    Ok(TaskRecord {
-        id: r.get(0)?,
-        title: r.get(1)?,
-        objective: r.get(2)?,
-        status: r.get(3)?,
-        mode: r.get(4)?,
-        driver_kind: r.get(5)?,
-        cwd: r.get(6)?,
-        effective_cwd: r.get(7)?,
-        workspace_mode: r.get(8)?,
-        isolation_mode: r.get(9)?,
-        autonomy_profile: r.get(10)?,
-        verify_commands: serde_json::from_str(&vj).unwrap_or_default(),
-        protected_paths: serde_json::from_str(&pj).unwrap_or_default(),
-        budget_usd: r.get(13)?,
-        spent_usd: r.get(14)?,
-        attempt: r.get(15)?,
-        max_attempts: r.get(16)?,
-        thread_id: r.get(17)?,
-        active_run_id: r.get(18)?,
-        pool_slot_id: r.get(19)?,
-        parent_task_id: r.get(20)?,
-        last_seq: r.get(21)?,
-        created_at: r.get(22)?,
-        updated_at: r.get(23)?,
-        failure_sig: r.get(24)?,
-        repeat_fail_count: r.get(25)?,
-        archived_at: r.get(26)?,
-    })
-}
 
 pub(super) fn extract_input_gate_metadata(
     kind: &str,
@@ -186,6 +152,8 @@ pub(super) fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
 pub use workstation_infrastructure::checkpoints as infra_checkpoints;
 pub use workstation_infrastructure::events as infra_events;
 pub use workstation_infrastructure::outbox::emit_event_tx;
+pub use workstation_infrastructure::policy_rules as infra_policy_rules;
+pub use workstation_infrastructure::tasks as infra_tasks;
 
 pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -267,7 +235,7 @@ impl Store {
                 let runs = tasks::recent_runs_conn(&tx, &tid, 30)?;
                 let open_gates = gates::list_task_open_gates_conn(&tx, &tid, 100)?;
                 let queued_steer_count = gates::queued_steer_count_conn(&tx, &tid);
-                let checkpoints = checkpoints::list_checkpoints_conn(&tx, &tid, 50)?;
+                let checkpoints = infra_checkpoints::list_checkpoints_conn(&tx, &tid, 50)?;
                 let child_open_gates = workflows::list_child_open_gates_conn(&tx, &tid)?;
                 let workflow_nodes = workflows::list_wfn_conn(&tx, &tid);
                 let mobile_runs = workflows::list_mobile_runs_conn(&tx, Some(&tid), 20)?;

@@ -11,6 +11,7 @@ use crate::workspace;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use workstation_application::supervisor_policy;
 
 impl Supervisor {
     pub async fn spawn_loop(
@@ -179,11 +180,7 @@ impl Supervisor {
                     return Ok(());
                 }
                 if rt.flags.pause_requested.load(Ordering::SeqCst) {
-                    let target_st = if task.mode == "session" {
-                        "ready"
-                    } else {
-                        "paused"
-                    };
+                    let target_st = supervisor_policy::pause_target_status(&task.mode);
                     state
                         .store
                         .patch_task(
@@ -437,17 +434,7 @@ impl Supervisor {
                     .drain_queued_steer(&task_id, 30)
                     .await
                     .unwrap_or_default();
-                let (non_interrupt, interrupt_items): (Vec<_>, Vec<_>) = steers
-                    .into_iter()
-                    .partition(|(_, txt)| !txt.starts_with("__INTERRUPT__"));
-                let interrupt_texts: Vec<String> = interrupt_items
-                    .into_iter()
-                    .map(|(id, txt)| {
-                        let _ = id;
-                        txt.trim_start_matches("__INTERRUPT__").to_string()
-                    })
-                    .collect();
-                let normal_texts: Vec<String> = non_interrupt.into_iter().map(|(_, t)| t).collect();
+                let (interrupt_texts, normal_texts) = supervisor_policy::partition_steers(steers);
 
                 if attempt > 0
                     && normal_texts.is_empty()
@@ -497,26 +484,13 @@ impl Supervisor {
                 state.store.patch_task(&task_id, json!({ "status": if attempt > 1 { "repairing" } else { "running" }, "attempt": attempt, "activeRunId": Value::Null })).await.ok();
 
                 // Build prompt for this turn
-                let prompt_text = if !interrupt_texts.is_empty() {
-                    format!(
-                        "用户要求打断重来。请立即按以下最新指令调整实现（不要继续旧方向）：\n{}",
-                        interrupt_texts.join("\n")
-                    )
-                } else if !normal_texts.is_empty() {
-                    if let Some(ev) = &repair_evidence {
-                        format!(
-                            "用户插话指令（优先遵守）：\n{}\n\n当前仍有待通过的独立验收信息供参考：\n{}",
-                            normal_texts.join("\n\n"),
-                            truncate_chars(ev, 2000)
-                        )
-                    } else {
-                        normal_texts.join("\n\n")
-                    }
-                } else if let Some(ev) = &repair_evidence {
-                    build_repair_prompt(&task.objective, ev)
-                } else {
-                    next_prompt.clone()
-                };
+                let prompt_text = supervisor_policy::build_turn_prompt(
+                    &task.objective,
+                    &next_prompt,
+                    &interrupt_texts,
+                    &normal_texts,
+                    repair_evidence.as_deref(),
+                );
 
                 let eff_cwd = state
                     .store
@@ -817,11 +791,7 @@ impl Supervisor {
                         if pause_after {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
                             rt.set_cancel(false);
-                            let target_st = if task.mode == "session" {
-                                "ready"
-                            } else {
-                                "paused"
-                            };
+                            let target_st = supervisor_policy::pause_target_status(&task.mode);
                             state
                                 .store
                                 .patch_task(
@@ -882,11 +852,7 @@ impl Supervisor {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
                             rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
                             rt.set_cancel(false);
-                            let target_st = if task.mode == "session" {
-                                "ready"
-                            } else {
-                                "paused"
-                            };
+                            let target_st = supervisor_policy::pause_target_status(&task.mode);
                             state
                                 .store
                                 .patch_task(
@@ -1016,11 +982,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    let target_st = if task.mode == "session" {
-                        "ready"
-                    } else {
-                        "paused"
-                    };
+                    let target_st = supervisor_policy::pause_target_status(&task.mode);
                     state
                         .store
                         .patch_task(
@@ -1322,7 +1284,7 @@ impl Supervisor {
                     .await
                     .ok();
 
-                if repeat_fail >= 3 || (tree_same && repeat_fail >= 2) {
+                if supervisor_policy::is_stagnated(repeat_fail, tree_same) {
                     state
                         .store
                         .patch_task(

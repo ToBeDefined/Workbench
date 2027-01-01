@@ -1,15 +1,5 @@
-use super::{Store, TASK_COLS, emit_event_tx, infra_checkpoints, task_from_row};
+use super::{Store, infra_checkpoints};
 use crate::types::*;
-use rusqlite::{Connection, params};
-use serde_json::json;
-
-pub(super) fn list_checkpoints_conn(
-    conn: &Connection,
-    task_id: &str,
-    limit: i64,
-) -> rusqlite::Result<Vec<CheckpointRecord>> {
-    infra_checkpoints::list_checkpoints_conn(conn, task_id, limit)
-}
 
 impl Store {
     pub async fn insert_checkpoint(&self, cp: &CheckpointRecord) -> RpcResult<CheckpointRecord> {
@@ -88,33 +78,19 @@ impl Store {
         let removed = removed_files.to_vec();
         self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
-            let now = now_ms();
-            tx.execute(
-                "UPDATE tasks SET repeat_fail_count=0, failure_sig='', active_run_id=NULL, \
-                 status=CASE WHEN status IN ('running','repairing','verifying','stagnated','failed','budget_exhausted','paused') THEN 'ready' ELSE status END, \
-                 updated_at=?1 WHERE id=?2",
-                params![now, tid],
-            )?;
-            let task: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![tid], task_from_row)?;
-            let ev_tx = emit_event_tx(
+            let (task, ev_tx) = infra_checkpoints::record_workspace_rewound_tx(
                 &tx,
-                Some(&tid),
-                Some(&cp.run_id),
-                "workspace_rewound",
-                json!({
-                    "checkpointId": cp.id,
-                    "runId": cp.run_id,
-                    "attempt": cp.attempt,
-                    "treeOid": cp.tree_oid,
-                    "treeHash": cp.tree_hash,
-                    "restoredTreeHash": rth,
-                    "removedFiles": removed,
-                }),
+                &tid,
+                &cp,
+                &rth,
+                &removed,
+                now_ms(),
             )?;
             tx.commit()?;
             _hub.publish_event(ev_tx);
             Ok(task)
-        }).await
+        })
+        .await
     }
 }
 
@@ -122,6 +98,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::{test_launch_req, test_store};
+    use serde_json::json;
 
     fn make_cp(id: &str, task_id: &str, attempt: i64, created_at: i64) -> CheckpointRecord {
         CheckpointRecord {

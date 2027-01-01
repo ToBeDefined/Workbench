@@ -334,6 +334,52 @@ pub struct CheckpointRecord {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRecord {
+    pub id: String,
+    pub title: String,
+    pub objective: String,
+    pub status: String,
+    pub mode: String,
+    pub driver_kind: String,
+    pub cwd: String,
+    pub effective_cwd: String,
+    pub workspace_mode: String,
+    pub isolation_mode: String,
+    pub autonomy_profile: String,
+    pub verify_commands: Vec<String>,
+    pub protected_paths: Vec<String>,
+    pub budget_usd: Option<f64>,
+    pub spent_usd: f64,
+    pub attempt: i64,
+    pub max_attempts: i64,
+    pub thread_id: Option<String>,
+    pub active_run_id: Option<String>,
+    pub pool_slot_id: Option<String>,
+    pub parent_task_id: Option<String>,
+    pub last_seq: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub failure_sig: String,
+    pub repeat_fail_count: i64,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRuleRecord {
+    pub id: String,
+    pub scope: String,
+    pub workspace_root: String,
+    pub program: String,
+    pub prefix_tokens: Vec<String>,
+    pub max_risk_class: String,
+    pub created_at: i64,
+    pub created_by: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

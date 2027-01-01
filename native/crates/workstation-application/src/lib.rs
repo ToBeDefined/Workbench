@@ -4,8 +4,10 @@ pub mod policy;
 pub mod ports;
 pub mod security_policy;
 pub mod services;
+pub mod supervisor_policy;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod workflow_policy;
 
 pub use driver_policy::{
     ALLOWED_ACP_BINARIES, DriverPolicyError, extract_assistant_text, has_sensitive_dir_component,
