@@ -341,6 +341,7 @@ impl Supervisor {
                             "prompt_rejected",
                             None,
                             0.0,
+                            0,
                         )
                         .await
                         .ok();
@@ -782,6 +783,7 @@ impl Supervisor {
                 "driver_spawn_failed",
                 None,
                 0.0,
+                0,
             )
             .await
             .ok();
@@ -843,7 +845,8 @@ impl Supervisor {
                     base_tree,
                     "",
                     None,
-                    0.0,
+                    pump_res.cost_usd,
+                    pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -873,7 +876,8 @@ impl Supervisor {
                         base_tree,
                         "driver_exited",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -900,7 +904,8 @@ impl Supervisor {
                         base_tree,
                         "",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -935,7 +940,8 @@ impl Supervisor {
                         base_tree,
                         "",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -993,20 +999,71 @@ impl Supervisor {
                         "",
                         None,
                         pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
-                if pump_res.tokens > 0 {
+                let cur_spent = state
+                    .store
+                    .get_task(task_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|t| t.spent_usd)
+                    .unwrap_or(0.0);
+                let new_spent = if pump_res.cost_known && pump_res.cost_usd > 0.0 {
+                    let updated = cur_spent + pump_res.cost_usd;
+                    state
+                        .store
+                        .patch_task(task_id, json!({ "spentUsd": updated }))
+                        .await
+                        .ok();
+                    updated
+                } else {
+                    cur_spent
+                };
+                if pump_res.tokens > 0
+                    || pump_res.cost_known
+                    || pump_res.context_used.is_some()
+                    || pump_res.context_size.is_some()
+                {
+                    let total_tokens = state.store.task_total_tokens(task_id).await;
+                    let cost_val = if pump_res.cost_known {
+                        Value::from(pump_res.cost_usd)
+                    } else {
+                        Value::Null
+                    };
+                    let usage_payload = json!({
+                        "tokens": pump_res.tokens,
+                        "totalTokens": total_tokens,
+                        "inputTokens": pump_res.input_tokens,
+                        "outputTokens": pump_res.output_tokens,
+                        "reasoningTokens": pump_res.reasoning_tokens,
+                        "cacheReadTokens": pump_res.cache_read_tokens,
+                        "cacheWriteTokens": pump_res.cache_write_tokens,
+                        "costUsd": cost_val,
+                        "spentUsd": if pump_res.cost_known || new_spent > 0.0 { Value::from(new_spent) } else { Value::Null },
+                        "costKnown": pump_res.cost_known || new_spent > 0.0,
+                        "contextUsed": pump_res.context_used,
+                        "contextSize": pump_res.context_size,
+                    });
                     state
                         .store
                         .append_event(
                             Some(task_id.to_string()),
                             Some(run_id.to_string()),
                             "turn_usage",
-                            json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd }),
+                            usage_payload.clone(),
                         )
                         .await
                         .ok();
+                    let mut push_payload = usage_payload;
+                    if let Some(obj) = push_payload.as_object_mut() {
+                        obj.insert("kind".into(), Value::String("usage_update".into()));
+                    }
+                    state
+                        .hub
+                        .publish_push(&format!("task_stream:{}", task_id), push_payload);
                 }
                 if rt.flags.rewind_requested.load(Ordering::SeqCst) {
                     *rt.driver.lock().await = Some(handle);
@@ -1134,7 +1191,8 @@ impl Supervisor {
                     input.base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    input.pump_res.cost_usd,
+                    input.pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -1155,7 +1213,8 @@ impl Supervisor {
                     input.base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    input.pump_res.cost_usd,
+                    input.pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -1183,7 +1242,8 @@ impl Supervisor {
                     input.base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    input.pump_res.cost_usd,
+                    input.pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -1324,27 +1384,10 @@ impl Supervisor {
                 &ver.signature_hash,
                 Some(&ver.status),
                 input.pump_res.cost_usd,
+                input.pump_res.tokens,
             )
             .await
             .ok();
-        if input.pump_res.tokens > 0 || input.pump_res.cost_usd > 0.0 {
-            let cur_spent = state
-                .store
-                .get_task(task_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|t| t.spent_usd)
-                .unwrap_or(0.0);
-            state
-                .store
-                .patch_task(
-                    task_id,
-                    json!({ "spentUsd": cur_spent + input.pump_res.cost_usd }),
-                )
-                .await
-                .ok();
-        }
 
         if ver.status == "none_configured" {
             state
@@ -1598,8 +1641,28 @@ impl Supervisor {
             },
             last_text: String::new(),
             tokens: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
             cost_usd: 0.0,
+            cost_known: false,
+            context_used: None,
+            context_size: None,
         };
+        let prior_spent_usd = state
+            .store
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|t| t.spent_usd)
+            .unwrap_or(0.0);
+        let prior_total_tokens = state.store.task_total_tokens(task_id).await;
+        let mut fallback_msg_tokens: i64 = 0;
+        let mut fallback_msg_cost: f64 = 0.0;
+        let mut saw_usage_event = false;
         let mut text_tail = TailBuffer::new(32 * 1024);
         let responder = handle.ui_responder();
         let turn_deadline_ms = self.clock.monotonic_ms().saturating_add(30 * 60 * 1000);
@@ -1699,10 +1762,65 @@ impl Supervisor {
                                     text_tail.push_str(&text);
                                 }
                             }
-                            out.tokens += tokens;
-                            out.cost_usd += cost_usd;
+                            fallback_msg_tokens = fallback_msg_tokens.saturating_add(tokens.max(0));
+                            if cost_usd.is_finite() && cost_usd > 0.0 {
+                                fallback_msg_cost += cost_usd;
+                            }
                             state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
                             emit_stream_end("assistant_message");
+                        }
+                        AgentEvent::Usage {
+                            input_tokens,
+                            output_tokens,
+                            reasoning_tokens,
+                            cache_read_tokens,
+                            cache_write_tokens,
+                            total_tokens,
+                            cost_usd,
+                            cost_known,
+                            context_used,
+                            context_size,
+                        } => {
+                            saw_usage_event = true;
+                            out.input_tokens = out.input_tokens.saturating_add(input_tokens.max(0));
+                            out.output_tokens = out.output_tokens.saturating_add(output_tokens.max(0));
+                            out.reasoning_tokens = out.reasoning_tokens.saturating_add(reasoning_tokens.max(0));
+                            out.cache_read_tokens = out.cache_read_tokens.saturating_add(cache_read_tokens.max(0));
+                            out.cache_write_tokens = out.cache_write_tokens.saturating_add(cache_write_tokens.max(0));
+                            out.tokens = out.tokens.saturating_add(total_tokens.max(0));
+                            if cost_known {
+                                if let Some(c) = cost_usd.filter(|v| v.is_finite() && *v >= 0.0) {
+                                    out.cost_usd += c;
+                                }
+                                out.cost_known = true;
+                            }
+                            if context_used.is_some() {
+                                out.context_used = context_used;
+                            }
+                            if context_size.is_some() {
+                                out.context_size = context_size;
+                            }
+                            let cum_cost_known = out.cost_known || prior_spent_usd > 0.0;
+                            let cum_spent = prior_spent_usd + out.cost_usd;
+                            let cum_tokens = prior_total_tokens.saturating_add(out.tokens);
+                            state.hub.publish_push(
+                                &format!("task_stream:{}", task_id),
+                                json!({
+                                    "kind": "usage_update",
+                                    "tokens": out.tokens,
+                                    "totalTokens": cum_tokens,
+                                    "inputTokens": out.input_tokens,
+                                    "outputTokens": out.output_tokens,
+                                    "reasoningTokens": out.reasoning_tokens,
+                                    "cacheReadTokens": out.cache_read_tokens,
+                                    "cacheWriteTokens": out.cache_write_tokens,
+                                    "costUsd": if out.cost_known { Value::from(out.cost_usd) } else { Value::Null },
+                                    "spentUsd": if cum_cost_known { Value::from(cum_spent) } else { Value::Null },
+                                    "costKnown": cum_cost_known,
+                                    "contextUsed": out.context_used,
+                                    "contextSize": out.context_size,
+                                }),
+                            );
                         }
                         AgentEvent::ToolStart { id, name, args } => {
                             let short_args = truncate_json(&args, 800);
@@ -1757,6 +1875,13 @@ impl Supervisor {
                 }
             }
         }
+        if !saw_usage_event {
+            out.tokens = fallback_msg_tokens;
+            out.cost_usd = fallback_msg_cost;
+            out.cost_known = fallback_msg_cost > 0.0;
+        } else if out.tokens == 0 && fallback_msg_tokens > 0 {
+            out.tokens = fallback_msg_tokens;
+        }
         out.last_text = text_tail.into_tail_string();
         out
     }
@@ -1766,7 +1891,15 @@ struct PumpResult {
     outcome: PumpOutcome,
     last_text: String,
     tokens: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    reasoning_tokens: i64,
+    cache_read_tokens: i64,
+    cache_write_tokens: i64,
     cost_usd: f64,
+    cost_known: bool,
+    context_used: Option<i64>,
+    context_size: Option<i64>,
 }
 
 enum PumpOutcome {
