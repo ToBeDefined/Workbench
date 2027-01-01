@@ -1,4 +1,6 @@
-use super::build::{build_android_apk, build_ios_app, read_ios_bundle_id};
+use super::build::{
+    build_android_apk, build_ios_app, read_ios_bundle_id, resolve_confined_mobile_artifact_path,
+};
 use super::devices::{DeviceSession, acquire_session_with, cleanup_session};
 use super::ports::{MobileContext, run_tool_with};
 use super::tools::{
@@ -301,6 +303,8 @@ async fn run_build_phase(
 }
 
 async fn run_install_phase(
+    cwd: &Path,
+    art_dir: &Path,
     sess: &DeviceSession,
     spec: &MobileVerifySpec,
     state: &mut RunState,
@@ -315,19 +319,25 @@ async fn run_install_phase(
             let (ok, e) = if let Err(err) = validate_no_leading_dash("appPath", ap) {
                 (false, err)
             } else {
-                if state.bundle_id.is_empty() {
-                    state.bundle_id = read_ios_bundle_id(Path::new(ap), ctx)
-                        .await
-                        .unwrap_or_default();
+                match resolve_confined_mobile_artifact_path(cwd, art_dir, ap, "appPath") {
+                    Err(err) => (false, err),
+                    Ok(canon_app) => {
+                        if state.bundle_id.is_empty() {
+                            state.bundle_id = read_ios_bundle_id(&canon_app, ctx)
+                                .await
+                                .unwrap_or_default();
+                        }
+                        let canon_str = canon_app.to_string_lossy().into_owned();
+                        let (c, _, e, _) = run_tool_with(
+                            ctx.runner.as_ref(),
+                            &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
+                            &svec(&["simctl", "install", &sess.udid_or_serial, &canon_str]),
+                            120_000,
+                        )
+                        .await;
+                        (c == 0, e)
+                    }
                 }
-                let (c, _, e, _) = run_tool_with(
-                    ctx.runner.as_ref(),
-                    &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
-                    &svec(&["simctl", "install", &sess.udid_or_serial, ap]),
-                    120_000,
-                )
-                .await;
-                (c == 0, e)
             };
             if !ok {
                 state.failure = Some(format!("simctl install 失败: {}", e));
@@ -350,14 +360,20 @@ async fn run_install_phase(
         let (ok, o, e) = if let Err(err) = validate_no_leading_dash("apkPath", ap) {
             (false, String::new(), err)
         } else {
-            let (c, o, e, _) = run_tool_with(
-                ctx.runner.as_ref(),
-                &sess.tools.adb_bin_with(ctx.env.as_ref()),
-                &svec(&["-s", &sess.udid_or_serial, "install", "-r", ap]),
-                120_000,
-            )
-            .await;
-            (c == 0 && !o.contains("Failure"), o, e)
+            match resolve_confined_mobile_artifact_path(cwd, art_dir, ap, "apkPath") {
+                Err(err) => (false, String::new(), err),
+                Ok(canon_apk) => {
+                    let canon_str = canon_apk.to_string_lossy().into_owned();
+                    let (c, o, e, _) = run_tool_with(
+                        ctx.runner.as_ref(),
+                        &sess.tools.adb_bin_with(ctx.env.as_ref()),
+                        &svec(&["-s", &sess.udid_or_serial, "install", "-r", &canon_str]),
+                        120_000,
+                    )
+                    .await;
+                    (c == 0 && !o.contains("Failure"), o, e)
+                }
+            }
         };
         if !ok {
             state.failure = Some(format!("adb install 失败: {}{}", o, e));
@@ -617,7 +633,7 @@ pub(super) async fn run_mobile_verify_with_ctx(
         ctx,
     )
     .await;
-    run_install_phase(&sess, &spec, &mut state, ctx).await;
+    run_install_phase(cwd, &art_dir, &sess, &spec, &mut state, ctx).await;
     run_launch_phase(&sess, &spec, &mut state, ctx).await;
     run_steps_phase(&art_dir, &mut sess, &spec, &mut state, ctx).await;
 

@@ -82,6 +82,12 @@ pub(super) fn reject_remote_mobile_build_override(
     if let Some(pr) = spec.project.as_deref() {
         reject_remote_relative_subpath(pr, "mobile.project")?;
     }
+    if let Some(app_path) = spec.app_path.as_deref() {
+        reject_remote_relative_subpath(app_path, "mobile.appPath")?;
+    }
+    if let Some(apk_path) = spec.apk_path.as_deref() {
+        reject_remote_relative_subpath(apk_path, "mobile.apkPath")?;
+    }
     Ok(())
 }
 
@@ -364,6 +370,88 @@ mod tests {
         let err = reject_remote_mobile_build_override(&remote, &with_cmd).unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+    }
+
+    #[test]
+    fn reject_remote_mobile_build_override_confines_app_path_and_apk_path() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        // Valid relative workspace subpaths and blank paths are allowed remotely
+        for (app_path, apk_path) in [
+            (Some("build/Demo.app"), None),
+            (None, Some("app/build/outputs/apk/debug/app-debug.apk")),
+            (Some("   "), Some("")),
+        ] {
+            let mut spec = mobile_spec(None);
+            spec.app_path = app_path.map(str::to_string);
+            spec.apk_path = apk_path.map(str::to_string);
+            assert!(
+                reject_remote_mobile_build_override(&remote, &spec).is_ok(),
+                "expected relative mobile artifact path to be allowed: app={:?} apk={:?}",
+                app_path,
+                apk_path
+            );
+        }
+
+        // Absolute paths, parent traversal, and sensitive dir components are blocked remotely
+        // but remain allowed for local UDS (auth.full = true)
+        for bad_path in [
+            "/Applications/Evil.app",
+            "/tmp/outside.apk",
+            "../outside/Evil.app",
+            "build/../../etc/passwd",
+            ".git/hooks/App.app",
+            "build/.ssh/app-debug.apk",
+        ] {
+            let mut ios_spec = mobile_spec(None);
+            ios_spec.app_path = Some(bad_path.into());
+            assert!(reject_remote_mobile_build_override(&local, &ios_spec).is_ok());
+            let err = reject_remote_mobile_build_override(&remote, &ios_spec).unwrap_err();
+            assert_eq!(err.code, "POLICY_DENIED", "appPath={}", bad_path);
+            assert_eq!(
+                err.reason_code.as_deref(),
+                Some("workspace_root_forbidden"),
+                "appPath={}",
+                bad_path
+            );
+
+            let mut android_spec = mobile_spec(None);
+            android_spec.platform = "android".into();
+            android_spec.apk_path = Some(bad_path.into());
+            assert!(reject_remote_mobile_build_override(&local, &android_spec).is_ok());
+            let err = reject_remote_mobile_build_override(&remote, &android_spec).unwrap_err();
+            assert_eq!(err.code, "POLICY_DENIED", "apkPath={}", bad_path);
+            assert_eq!(
+                err.reason_code.as_deref(),
+                Some("workspace_root_forbidden"),
+                "apkPath={}",
+                bad_path
+            );
+        }
+
+        // Workflow node and workflow mutate guards inherit appPath/apkPath confinement
+        let mut bad_node = base_node();
+        let mut bad_ms = mobile_spec(None);
+        bad_ms.app_path = Some("../escape/Evil.app".into());
+        bad_node.mobile = Some(bad_ms);
+        let err = reject_remote_workflow_node_overrides(&remote, &bad_node).unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
+
+        let bad_mutate = mutate_req(json!({
+            "mobile": {
+                "op": "set",
+                "value": {
+                    "platform": "android",
+                    "apkPath": "/tmp/outside.apk"
+                }
+            }
+        }));
+        let err = reject_remote_workflow_mutate_overrides(&remote, &bad_mutate).unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
+        assert!(reject_remote_workflow_mutate_overrides(&local, &bad_mutate).is_ok());
     }
 
     #[test]
