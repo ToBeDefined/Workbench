@@ -245,6 +245,8 @@ pub struct TimelineItem {
     #[serde(default)]
     pub text: String,
     #[serde(default)]
+    pub output: String,
+    #[serde(default)]
     pub tone: String,
     #[serde(default)]
     pub icon: String,

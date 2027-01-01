@@ -514,3 +514,142 @@ fn timeline_truncation_banner_loads_older_pages_via_before_seq_until_done() {
         app.screen().texts()
     );
 }
+
+#[test]
+fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    init_base_state();
+    {
+        let mut s = mock_state().lock().unwrap();
+        s.tail_events = json!({
+            "events": [
+                {
+                    "type": "tool_started",
+                    "seq": 30,
+                    "ts": 3000,
+                    "payload": {"id": "call_ok", "toolName": "read_file", "args": {"path": "src/lib.rs"}}
+                },
+                {
+                    "type": "tool_finished",
+                    "seq": 31,
+                    "ts": 3100,
+                    "payload": {"id": "call_ok", "toolName": "read_file", "isError": false, "preview": "pub fn answer() -> i32 { 42 }"}
+                },
+                {
+                    "type": "agent_message",
+                    "seq": 32,
+                    "ts": 3200,
+                    "payload": {"text": "Everything looks good."}
+                }
+            ],
+            "hasMore": false
+        });
+    }
+
+    let mut config = EngineConfig::new(Root::of::<ReactiveRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start ReactiveRoot Headless");
+    app.first_render().expect("first render");
+
+    // Completed non-error tool card starts collapsed.
+    assert!(
+        pump_until(&mut app, |a| a.shows("read_file") && a.shows("完成")),
+        "completed non-error tool card should render; texts={:?}",
+        app.screen().texts()
+    );
+    let st = store_slot()
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("store captured");
+    assert!(
+        !app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("pub fn answer() -> i32 { 42 }")),
+        "completed tool card starts collapsed"
+    );
+
+    // Expanding reveals both input arguments and tool output with copy button.
+    app.press("id:tool-card-toggle-30")
+        .expect("expand completed non-error tool card");
+    assert!(
+        pump_until(&mut app, |a| {
+            a.shows("输入参数")
+                && a.shows("输出结果")
+                && a.screen()
+                    .texts()
+                    .iter()
+                    .any(|t| t.contains("pub fn answer() -> i32 { 42 }"))
+        }),
+        "expanded completed tool card must display args and output; texts={:?}",
+        app.screen().texts()
+    );
+
+    // Copy tool output button shows toast notice.
+    app.press("id:btn-tool-copy-output-30")
+        .expect("press copy tool output button");
+    assert!(
+        pump_until(&mut app, |a| a.shows("已复制工具输出到剪贴板")),
+        "copy tool output must show confirmation notice; texts={:?}",
+        app.screen().texts()
+    );
+
+    // Copy agent message button shows toast notice.
+    app.press("id:btn-agent-copy-32")
+        .expect("press copy agent message button");
+    assert!(
+        pump_until(&mut app, |a| a.shows("已复制 Agent 回复到剪贴板")),
+        "copy agent message must show confirmation notice; texts={:?}",
+        app.screen().texts()
+    );
+
+    // Live thought_delta renders collapsed thinking drawer; toggling reveals reasoning; turn_settled clears it.
+    st.infra
+        .push_tx
+        .send((
+            "workstation_hub_push".to_string(),
+            json!({"_topic": "task_stream:task_r1", "kind": "thought_delta", "text": "Checking edge cases in timeline."}),
+        ))
+        .unwrap();
+    assert!(
+        pump_until(&mut app, |a| a.shows("思考过程") && a.shows("点击展开")),
+        "thinking drawer should appear collapsed by default; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        !app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Checking edge cases in timeline.")),
+        "thinking text should stay hidden while collapsed"
+    );
+
+    app.press("id:live-thought-drawer-toggle")
+        .expect("expand thinking drawer");
+    assert!(
+        pump_until(&mut app, |a| {
+            a.shows("点击收起")
+                && a.screen()
+                    .texts()
+                    .iter()
+                    .any(|t| t.contains("Checking edge cases in timeline."))
+        }),
+        "expanded thinking drawer should display streamed thought text; texts={:?}",
+        app.screen().texts()
+    );
+
+    st.infra
+        .push_tx
+        .send((
+            "workstation_hub_push".to_string(),
+            json!({"_topic": "task_stream:task_r1", "kind": "turn_settled"}),
+        ))
+        .unwrap();
+    assert!(
+        pump_until(&mut app, |a| !a.shows("思考过程")),
+        "thinking drawer must clear when turn settles; texts={:?}",
+        app.screen().texts()
+    );
+}
