@@ -8,10 +8,11 @@ use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
 use workstation_desktop_core::{
     ApplyAckOk, BannerKind, DocSnapshot, DraftAckOk, Effect, ModalKind, StudioEvent, StudioIntent,
-    StudioSessionState, WireFailure, spec_value_from_snapshot, studio_nodes_vec, to_view_model,
+    StudioSessionState, WireFailure, build_merge_rows, spec_value_from_snapshot, studio_nodes_vec,
+    to_view_model,
 };
-pub use workstation_desktop_core::{from_domain_node, to_domain_node};
-use workstation_domain::{MergeConflictKind, MergeResolution, WorkflowNodeSpec};
+pub use workstation_desktop_core::{StudioMergeRowVm, from_domain_node, to_domain_node};
+use workstation_domain::{MergeResolution, WorkflowNodeSpec};
 
 struct ApplyEffectArgs<'a> {
     request_id: u64,
@@ -21,17 +22,6 @@ struct ApplyEffectArgs<'a> {
     opts: workstation_domain::planner::ApplySpecOptions,
     expected_graph_version: i64,
     window_id: &'a str,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct StudioMergeRowVm {
-    pub key: String,
-    pub kind_label: String,
-    pub title: String,
-    pub detail_text: String,
-    pub local_label: String,
-    pub remote_label: String,
-    pub is_field: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1349,73 +1339,6 @@ impl Store {
 
 fn c_saving_any(c: &StudioSessionState) -> bool {
     c.apply_saving() || c.draft_saving()
-}
-
-fn build_merge_rows(c: &StudioSessionState) -> Vec<StudioMergeRowVm> {
-    let Some(pm) = &c.pending_merge else {
-        return Vec::new();
-    };
-    pm.conflicts
-        .iter()
-        .map(|cf| {
-            let (kind_label, local_label, remote_label, is_field) = match cf.kind {
-                MergeConflictKind::Field => (
-                    format!("字段冲突 · {}", cf.field.clone().unwrap_or_default()),
-                    format!("本地：{}", fmt_val(&cf.local)),
-                    format!("线上：{}", fmt_val(&cf.remote)),
-                    true,
-                ),
-                MergeConflictKind::DeleteEdit => {
-                    let side_txt = if cf.side.as_deref() == Some("local_deleted") {
-                        "本地删除了该节点，但线上修改了它"
-                    } else {
-                        "线上删除了该节点，但本地修改了它"
-                    };
-                    (
-                        "删除 vs 修改冲突".to_string(),
-                        side_txt.to_string(),
-                        format!("节点 {}", cf.node_id),
-                        false,
-                    )
-                }
-                MergeConflictKind::GraphValidation => (
-                    "合并后连线拓扑冲突".to_string(),
-                    "合并双方依赖后产生了循环依赖或悬空引用，请裁决依赖来源。".to_string(),
-                    String::new(),
-                    false,
-                ),
-            };
-            let title = if cf.kind == MergeConflictKind::Field {
-                format!(
-                    "节点 {} · {}",
-                    cf.node_id,
-                    cf.field.clone().unwrap_or_default()
-                )
-            } else {
-                format!("节点 {}", cf.node_id)
-            };
-            let detail_text = format!("{} / {}", local_label, remote_label);
-            StudioMergeRowVm {
-                key: cf.key.clone(),
-                kind_label,
-                title,
-                detail_text,
-                local_label,
-                remote_label,
-                is_field,
-            }
-        })
-        .collect()
-}
-
-fn fmt_val(v: &Value) -> String {
-    if v.is_null() {
-        return "null".into();
-    }
-    if let Some(s) = v.as_str() {
-        return format!("\"{}\"", crate::timeline::truncate_chars(s, 36));
-    }
-    crate::timeline::truncate_chars(&v.to_string(), 48).to_string()
 }
 
 fn snapshot_from_parts(

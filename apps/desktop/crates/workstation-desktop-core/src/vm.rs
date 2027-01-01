@@ -1,7 +1,86 @@
 use crate::model::*;
 use crate::reducer::StudioSessionState;
+use crate::store_helpers::truncate_chars;
 use serde_json::Value;
-use workstation_domain::diff_workflow_specs;
+use workstation_domain::{diff_workflow_specs, MergeConflictKind};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StudioMergeRowVm {
+    pub key: String,
+    pub kind_label: String,
+    pub title: String,
+    pub detail_text: String,
+    pub local_label: String,
+    pub remote_label: String,
+    pub is_field: bool,
+}
+
+pub fn build_merge_rows(c: &StudioSessionState) -> Vec<StudioMergeRowVm> {
+    let Some(pm) = &c.pending_merge else {
+        return Vec::new();
+    };
+    pm.conflicts
+        .iter()
+        .map(|cf| {
+            let (kind_label, local_label, remote_label, is_field) = match cf.kind {
+                MergeConflictKind::Field => (
+                    format!("字段冲突 · {}", cf.field.clone().unwrap_or_default()),
+                    format!("本地：{}", fmt_merge_val(&cf.local)),
+                    format!("线上：{}", fmt_merge_val(&cf.remote)),
+                    true,
+                ),
+                MergeConflictKind::DeleteEdit => {
+                    let side_txt = if cf.side.as_deref() == Some("local_deleted") {
+                        "本地删除了该节点，但线上修改了它"
+                    } else {
+                        "线上删除了该节点，但本地修改了它"
+                    };
+                    (
+                        "删除 vs 修改冲突".to_string(),
+                        side_txt.to_string(),
+                        format!("节点 {}", cf.node_id),
+                        false,
+                    )
+                }
+                MergeConflictKind::GraphValidation => (
+                    "合并后连线拓扑冲突".to_string(),
+                    "合并双方依赖后产生了循环依赖或悬空引用，请裁决依赖来源。".to_string(),
+                    String::new(),
+                    false,
+                ),
+            };
+            let title = if cf.kind == MergeConflictKind::Field {
+                format!(
+                    "节点 {} · {}",
+                    cf.node_id,
+                    cf.field.clone().unwrap_or_default()
+                )
+            } else {
+                format!("节点 {}", cf.node_id)
+            };
+            let detail_text = format!("{local_label} / {remote_label}");
+            StudioMergeRowVm {
+                key: cf.key.clone(),
+                kind_label,
+                title,
+                detail_text,
+                local_label,
+                remote_label,
+                is_field,
+            }
+        })
+        .collect()
+}
+
+fn fmt_merge_val(v: &Value) -> String {
+    if v.is_null() {
+        return "null".into();
+    }
+    if let Some(s) = v.as_str() {
+        return format!("\"{}\"", truncate_chars(s, 36));
+    }
+    truncate_chars(&v.to_string(), 48)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BannerVm {
@@ -307,5 +386,66 @@ mod tests {
         assert!(!b4.show_rebase_merge);
         assert!(!b4.show_force_draft);
         assert!(!b4.show_sync_head);
+    }
+
+    #[test]
+    fn build_merge_rows_formats_all_conflict_kinds() {
+        let mut s = StudioSessionState::new("merge-vm");
+        assert!(build_merge_rows(&s).is_empty());
+
+        s.pending_merge = Some(PendingMerge {
+            local_orig: DocSnapshot::default(),
+            remote: DocSnapshot::default(),
+            conflicts: vec![
+                workstation_domain::MergeConflict {
+                    key: "n1:command".into(),
+                    kind: MergeConflictKind::Field,
+                    node_id: "n1".into(),
+                    field: Some("command".into()),
+                    base: json!("echo 0"),
+                    local: json!("echo local"),
+                    remote: Value::Null,
+                    side: None,
+                },
+                workstation_domain::MergeConflict {
+                    key: "n2:del".into(),
+                    kind: MergeConflictKind::DeleteEdit,
+                    node_id: "n2".into(),
+                    field: None,
+                    base: Value::Null,
+                    local: Value::Null,
+                    remote: Value::Null,
+                    side: Some("local_deleted".into()),
+                },
+                workstation_domain::MergeConflict {
+                    key: "n3:topo".into(),
+                    kind: MergeConflictKind::GraphValidation,
+                    node_id: "n3".into(),
+                    field: None,
+                    base: Value::Null,
+                    local: Value::Null,
+                    remote: Value::Null,
+                    side: None,
+                },
+            ],
+            resolutions: Default::default(),
+            owner_window_id: "main".into(),
+        });
+
+        let rows = build_merge_rows(&s);
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].is_field);
+        assert_eq!(rows[0].title, "节点 n1 · command");
+        assert_eq!(rows[0].local_label, "本地：\"echo local\"");
+        assert_eq!(rows[0].remote_label, "线上：null");
+
+        assert!(!rows[1].is_field);
+        assert_eq!(rows[1].kind_label, "删除 vs 修改冲突");
+        assert_eq!(rows[1].local_label, "本地删除了该节点，但线上修改了它");
+        assert_eq!(rows[1].remote_label, "节点 n2");
+
+        assert!(!rows[2].is_field);
+        assert_eq!(rows[2].kind_label, "合并后连线拓扑冲突");
+        assert_eq!(rows[2].title, "节点 n3");
     }
 }

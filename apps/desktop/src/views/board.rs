@@ -372,15 +372,13 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                     text(move || {
                         let m = item.get();
                         let st_lbl = status_label_zh(&m.status);
-                        let phase = if !m.phase_text.is_empty()
-                            && m.phase_text != st_lbl
-                            && m.phase_text.chars().count() > 6
-                        {
-                            m.phase_text
-                        } else {
-                            m.objective
-                        };
-                        k::sh(crate::timeline::truncate_chars(&phase, 110))
+                        k::sh(workstation_desktop_core::mission_subtitle(
+                            &m.phase_text,
+                            &m.objective,
+                            &st_lbl,
+                            6,
+                            110,
+                        ))
                     })
                     .text_size(px(11.2))
                     .text_color(t::text_muted())
