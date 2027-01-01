@@ -4,7 +4,7 @@
 
 ## 1. 现行设计交付（从这里打开）
 
-直接用浏览器（Chrome / Safari）双击打开即可，全部为**单文件自包含离线 HTML**（无 CDN、无外部图片请求）：
+直接用浏览器（Chrome / Safari）双击打开即可，全部为**纯离线本地 HTML**（四份 v2 原型复用本地离线无障碍辅助文件 `assets/prototype-a11y.css` 与 `assets/prototype-a11y.js`，零 CDN、零外部网络请求）：
 
 | 交付物 | 入口 | 包含内容 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 
 ### HTML 内的 `<script>` 说明
 
-v2 的两个 HTML 内联了少量浏览器脚本，仅用于静态页的「切换查看第几张设计稿」和交互稿的「本地模拟点击/状态机演示」。它们**只存在于 `docs/design/` 的本地 HTML 文档里**，不编译、不打包进 `.app`，与产品运行时（纯 Rust）完全无关。
+v2 的四份 HTML 原型内联了浏览器交互脚本，并共用 `docs/design/assets/prototype-a11y.css` 与 `docs/design/assets/prototype-a11y.js` 提供离线键盘导航、焦点环与对话框焦点管理，仅用于本地文档展示与交互状态机演示。它们**只存在于 `docs/design/` 的本地 HTML 文档里**，不编译、不打包进 `.app`，与产品运行时（纯 Rust）完全无关。
 
 ---
 

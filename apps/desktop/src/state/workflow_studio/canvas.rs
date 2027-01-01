@@ -582,6 +582,9 @@ impl Store {
             let s = &self.wf_studio;
             s.undo_epoch.update(|n| *n += 1);
             if !d.is_pan && !d.node_id.is_empty() {
+                if s.selected_node.get() == d.node_id {
+                    self.sync_selected_pos_inputs();
+                }
                 if s.mode.get() == "instance" {
                     if !s.layout_dirty.get() {
                         s.layout_dirty.set(true);
@@ -597,6 +600,178 @@ impl Store {
                 }
             }
         }
+    }
+
+    pub fn studio_pan_by(&self, dx: f64, dy: f64) {
+        if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 1e-6 && dy.abs() < 1e-6) {
+            return;
+        }
+        let s = &self.wf_studio;
+        let vp = s.viewport.get();
+        let nx = (vp.pan_x + dx).clamp(-100_000.0, 100_000.0);
+        let ny = (vp.pan_y + dy).clamp(-100_000.0, 100_000.0);
+        if (nx - vp.pan_x).abs() < 1e-6 && (ny - vp.pan_y).abs() < 1e-6 {
+            return;
+        }
+        self.studio_set_viewport_canonical(nx, ny, vp.zoom);
+    }
+
+    pub(super) fn commit_selected_node_pos(
+        &self,
+        nx: f64,
+        ny: f64,
+        undo_tag: &str,
+        sync_inputs: bool,
+    ) {
+        if !nx.is_finite() || !ny.is_finite() {
+            return;
+        }
+        let s = &self.wf_studio;
+        let id = s.selected_node.get();
+        if id.is_empty() || !m::node_exists(&s.nodes.get(), &id) {
+            return;
+        }
+        let nx = nx.clamp(-100_000.0, 100_000.0);
+        let ny = ny.clamp(-100_000.0, 100_000.0);
+        let unchanged = s
+            .positions
+            .get()
+            .get(&id)
+            .map(|&(cx, cy)| (cx - nx).abs() < 1e-6 && (cy - ny).abs() < 1e-6)
+            .unwrap_or(false);
+        if unchanged {
+            if sync_inputs {
+                self.sync_selected_pos_inputs();
+            }
+            return;
+        }
+        self.push_studio_undo(undo_tag);
+        let nid = id.clone();
+        s.positions.update(|map| {
+            map.insert(nid, (nx, ny));
+        });
+        if s.mode.get() == "instance" {
+            if !s.layout_dirty.get() {
+                s.layout_dirty.set(true);
+            }
+            self.schedule_studio_layout_save();
+        } else {
+            if !s.draft_dirty.get() {
+                s.draft_dirty.set(true);
+            }
+            if !s.layout_dirty.get() {
+                s.layout_dirty.set(true);
+            }
+            self.studio_on_local_doc_edited(true);
+            if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
+                self.infra
+                    .studio_autosave_due_ms
+                    .store(now_ms() + 1200, Ordering::SeqCst);
+            }
+        }
+        if sync_inputs {
+            self.sync_selected_pos_inputs();
+        }
+    }
+
+    pub fn studio_nudge_selected_node(&self, dx: f64, dy: f64, snap: bool) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let s = &self.wf_studio;
+        let id = s.selected_node.get();
+        if id.is_empty() || !m::node_exists(&s.nodes.get(), &id) {
+            return;
+        }
+        let (cx, cy) = s.positions.get().get(&id).copied().unwrap_or((40.0, 40.0));
+        let nx = if snap { m::snap_grid(cx + dx) } else { cx + dx };
+        let ny = if snap { m::snap_grid(cy + dy) } else { cy + dy };
+        self.commit_selected_node_pos(nx, ny, "", true);
+    }
+
+    pub fn studio_set_selected_node_pos(&self, x: f64, y: f64) {
+        self.commit_selected_node_pos(x, y, "", true);
+    }
+
+    pub fn studio_all_edges(&self) -> Vec<(String, String)> {
+        let mut edges = Vec::new();
+        for n in self.wf_studio.nodes.get() {
+            for dep in n.depends_on {
+                edges.push((dep, n.id.clone()));
+            }
+        }
+        edges
+    }
+
+    pub fn studio_select_edge(&self, from: &str, to: &str) {
+        let s = &self.wf_studio;
+        let exists = s
+            .nodes
+            .get()
+            .iter()
+            .any(|n| n.id == to && n.depends_on.iter().any(|d| d == from));
+        if !exists {
+            return;
+        }
+        self.studio_mutate_ui(|c| {
+            c.connect_from.clear();
+            c.selected_node.clear();
+            c.selected_edge = Some((from.to_string(), to.to_string()));
+            c.right_tab = "props".into();
+        });
+        self.sync_selected_form();
+    }
+
+    pub fn studio_cycle_edge(&self, delta: isize) {
+        let s = &self.wf_studio;
+        let edges = self.studio_all_edges();
+        if edges.is_empty() {
+            self.studio_mutate_ui(|c| c.selected_edge = None);
+            return;
+        }
+        let len = edges.len() as isize;
+        let next_idx = match s.selected_edge.get() {
+            Some(cur) => {
+                if let Some(pos) = edges.iter().position(|e| *e == cur) {
+                    (pos as isize + delta).rem_euclid(len) as usize
+                } else if delta < 0 {
+                    edges.len() - 1
+                } else {
+                    0
+                }
+            }
+            None => {
+                if delta < 0 {
+                    edges.len() - 1
+                } else {
+                    0
+                }
+            }
+        };
+        let (from, to) = &edges[next_idx];
+        self.studio_select_edge(from, to);
+    }
+
+    pub fn studio_cycle_node(&self, delta: isize) {
+        let s = &self.wf_studio;
+        let nodes = s.nodes.get();
+        if nodes.is_empty() {
+            return;
+        }
+        let len = nodes.len() as isize;
+        let cur_id = s.selected_node.get();
+        let next_idx = if cur_id.is_empty() {
+            if delta < 0 { nodes.len() - 1 } else { 0 }
+        } else if let Some(pos) = nodes.iter().position(|n| n.id == cur_id) {
+            (pos as isize + delta).rem_euclid(len) as usize
+        } else if delta < 0 {
+            nodes.len() - 1
+        } else {
+            0
+        };
+        self.studio_mutate_ui(|c| c.connect_from.clear());
+        let next_id = nodes[next_idx].id.clone();
+        self.studio_focus_node_on_canvas(&next_id);
     }
 
     pub fn studio_focus_node_on_canvas(&self, id: &str) {

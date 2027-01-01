@@ -55,6 +55,36 @@ impl Store {
         self.studio_edit_selected("field:title", |n| n.title = v.to_string());
     }
 
+    pub fn studio_set_sel_pos_x_input(&self, v: &str) {
+        let s = &self.wf_studio;
+        s.sel_pos_x.set(v.to_string());
+        let id = s.selected_node.get();
+        if id.is_empty() {
+            return;
+        }
+        if let Ok(x) = v.trim().parse::<f64>()
+            && x.is_finite()
+        {
+            let cur_y = s.positions.get().get(&id).map(|p| p.1).unwrap_or(40.0);
+            self.commit_selected_node_pos(x, cur_y, "field:pos_x", false);
+        }
+    }
+
+    pub fn studio_set_sel_pos_y_input(&self, v: &str) {
+        let s = &self.wf_studio;
+        s.sel_pos_y.set(v.to_string());
+        let id = s.selected_node.get();
+        if id.is_empty() {
+            return;
+        }
+        if let Ok(y) = v.trim().parse::<f64>()
+            && y.is_finite()
+        {
+            let cur_x = s.positions.get().get(&id).map(|p| p.0).unwrap_or(40.0);
+            self.commit_selected_node_pos(cur_x, y, "field:pos_y", false);
+        }
+    }
+
     pub fn studio_set_sel_kind(&self, kind: &str) {
         if !m::valid_node_kind(kind) {
             return;
