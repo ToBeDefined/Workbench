@@ -217,6 +217,27 @@ impl Store {
         if !out.text_delta.is_empty() {
             self.stream_text.update(|s| s.push_str(&out.text_delta));
         }
+        if let Some(usage) = out.live_usage {
+            self.ledger.update(|m_arc| {
+                let m = Arc::make_mut(m_arc);
+                if let Some(toks) = usage.total_tokens {
+                    m.budget.total_tokens = toks.max(0);
+                }
+                if usage.cost_known {
+                    m.budget.cost_known = true;
+                    if let Some(spent) = usage.spent_usd {
+                        m.budget.spent_usd = spent;
+                        m.task.spent_usd = m.task.spent_usd.max(spent);
+                    }
+                }
+                if usage.context_used.is_some() {
+                    m.budget.context_used = usage.context_used;
+                }
+                if usage.context_size.is_some() {
+                    m.budget.context_size = usage.context_size;
+                }
+            });
+        }
         if out.opened {
             self.connected.set(true);
             let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
