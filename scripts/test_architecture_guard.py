@@ -23,6 +23,7 @@ def _make_minimal_workspaces(root: pathlib.Path, extra_native_crate: str | None 
     )
     native_crates = [
         ("cmd-guard", "workstation-cmd-guard"),
+        ("git-cmd", "workstation-git-cmd"),
         ("log-digest", "workstation-log-digest"),
         ("tree-hash", "workstation-tree-hash"),
         ("workstation-application", "workstation-application"),
@@ -58,6 +59,12 @@ def _make_minimal_pure_crates(root: pathlib.Path) -> None:
         "native/crates/workstation-domain/src/lib.rs",
         "native/crates/workstation-protocol/src/lib.rs",
         "native/crates/workstation-application/src/lib.rs",
+        "native/crates/git-cmd/src/lib.rs",
+        "native/crates/tree-hash/src/lib.rs",
+        "native/crates/cmd-guard/src/lib.rs",
+        "native/crates/log-digest/src/lib.rs",
+        "native/crates/log-digest/src/patterns.rs",
+        "native/crates/log-digest/src/accumulator.rs",
         "apps/desktop/crates/workstation-desktop-core/src/lib.rs",
         "apps/desktop/crates/workstation-ui-kit/src/lib.rs",
     ):
@@ -165,7 +172,10 @@ not-a-crate-line
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _make_minimal_workspaces(root)
-            ag.check_guard1_dependencies(root, tree_fn=lambda _m, pkg: {pkg, "serde"})
+            ag.check_guard1_dependencies(
+                root,
+                tree_fn=lambda _m, pkg: {pkg} if pkg == "workstation-git-cmd" else {pkg, "serde"},
+            )
 
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -173,6 +183,27 @@ not-a-crate-line
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard1_dependencies(root, tree_fn=lambda _m, pkg: {pkg})
             self.assertIn("workstation-mystery", str(ctx.exception))
+
+    def test_guard1_enforces_git_cmd_std_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_workspaces(root)
+            # Transitive dependency rejected
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard1_dependencies(
+                    root,
+                    tree_fn=lambda _m, pkg: {pkg, "serde"} if pkg == "workstation-git-cmd" else {pkg},
+                )
+            self.assertIn("workstation-git-cmd", str(ctx.exception))
+
+            # Direct dependency in Cargo.toml rejected
+            _write(
+                root / "native/crates/git-cmd/Cargo.toml",
+                '[package]\nname = "workstation-git-cmd"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\n',
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard1_dependencies(root, tree_fn=lambda _m, pkg: {pkg})
+            self.assertIn("std-only", str(ctx.exception))
 
     def test_guard1_rejects_forbidden_deps_on_all_five_newly_guarded_crates(self) -> None:
         cases = [
@@ -213,6 +244,31 @@ not-a-crate-line
                     with self.assertRaises(SystemExit) as ctx:
                         ag.check_guard2_pure_sources(root)
                     self.assertIn(token, str(ctx.exception))
+
+    def test_guard2_enforces_utility_crate_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_pure_crates(root)
+            _write(root / "native/crates/tree-hash/src/git_cmd.rs", "// forbidden\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard2_pure_sources(root)
+            self.assertIn("git_cmd.rs", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_pure_crates(root)
+            _write(root / "native/crates/log-digest/src/patterns.rs", "fn bad() { let _ = std::fs::File::open(\"x\"); }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard2_pure_sources(root)
+            self.assertIn("std::fs::File", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_pure_crates(root)
+            _write(root / "native/crates/cmd-guard/src/lib.rs", "fn bad() { let _ = std::process::Command::new(\"sh\"); }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard2_pure_sources(root)
+            self.assertIn("std::process::Command", str(ctx.exception))
 
     def test_guard3_ratchet_regression_and_tightening(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
