@@ -30,6 +30,7 @@ DEFAULT_LINE_FLOORS: dict[str, float] = {
 # Directory name -> Cargo package name overrides for native/crates/*.
 CRATE_DIR_ALIASES: dict[str, str] = {
     "cmd-guard": "workstation-cmd-guard",
+    "git-cmd": "workstation-git-cmd",
     "log-digest": "workstation-log-digest",
     "tree-hash": "workstation-tree-hash",
 }

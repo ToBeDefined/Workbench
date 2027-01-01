@@ -285,8 +285,9 @@ impl Store {
             }
             DesktopIntent::SetMrStateFilter(state_filter) => {
                 self.mr_state_filter.set(state_filter);
-                if !self.mr_project_id.get().trim().is_empty() {
-                    self.load_gitlab_mrs();
+                if self.mr_provider.get() == "github" || !self.mr_project_id.get().trim().is_empty()
+                {
+                    self.refresh_mr_view();
                 }
             }
             DesktopIntent::SelectMrProject(project_id) => {

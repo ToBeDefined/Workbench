@@ -114,6 +114,7 @@ impl Store {
             studio_tpl_seq: AtomicU64::new(0),
             studio_rt_seq: AtomicU64::new(0),
             studio_history_seq: AtomicU64::new(0),
+            mr_last_poll_ms: AtomicU64::new(0),
         });
         let store = Self {
             infra,
@@ -249,6 +250,14 @@ impl Store {
             omni_mode: signal("autonomy".to_string()),
             omni_warroom: signal(false),
 
+            mr_provider: signal("github".to_string()),
+            mr_gh_repo: signal(String::new()),
+            mr_gh_auth_error: signal(String::new()),
+            mr_checks: signal(Vec::<PrCheckItem>::new()),
+            mr_checks_loading: signal(false),
+            mr_comments: signal(Vec::<PrCommentItem>::new()),
+            mr_comments_loading: signal(false),
+            mr_steer_sending: signal(false),
             mr_project_id: signal(String::new()),
             mr_state_filter: signal("opened".to_string()),
             mr_search: signal(String::new()),

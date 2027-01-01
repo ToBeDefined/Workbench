@@ -152,6 +152,7 @@ pub struct StoreInfra {
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
     pub studio_history_seq: AtomicU64,
+    pub mr_last_poll_ms: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -308,6 +309,14 @@ pub struct Store {
     omni_mode: Signal<String>,
     omni_warroom: Signal<bool>,
 
+    mr_provider: Signal<String>,
+    mr_gh_repo: Signal<String>,
+    mr_gh_auth_error: Signal<String>,
+    mr_checks: Signal<Vec<PrCheckItem>>,
+    mr_checks_loading: Signal<bool>,
+    mr_comments: Signal<Vec<PrCommentItem>>,
+    mr_comments_loading: Signal<bool>,
+    mr_steer_sending: Signal<bool>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_project_id: Signal<String>,
     mr_state_filter: Signal<String>,
@@ -558,6 +567,14 @@ readonly_signal_getters! {
     omni_mode: String,
     omni_warroom: bool,
 
+    mr_provider: String,
+    mr_gh_repo: String,
+    mr_gh_auth_error: String,
+    mr_checks: Vec<PrCheckItem>,
+    mr_checks_loading: bool,
+    mr_comments: Vec<PrCommentItem>,
+    mr_comments_loading: bool,
+    mr_steer_sending: bool,
     mr_state_filter: String,
     mr_list: Vec<MRItem>,
     mr_projects: Vec<GitLabProject>,

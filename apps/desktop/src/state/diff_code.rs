@@ -375,6 +375,10 @@ impl Store {
         self.diff_review_confirm_clear.set(confirm);
     }
 
+    pub fn close_diff_review(&self) {
+        self.diff_review_open.set(false);
+    }
+
     pub fn add_diff_review_comment(&self, path: &str) {
         self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
