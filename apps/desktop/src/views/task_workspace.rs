@@ -2108,7 +2108,7 @@ fn steer_composer(st: Store) -> View {
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
                             st.steer_mode,
-                            move |v| st_m.steer_mode.set(v),
+                            move |v| st_m.set_steer_mode(v),
                             "steer-mode-",
                         )),
                 )
