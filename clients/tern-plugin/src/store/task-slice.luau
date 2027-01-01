@@ -76,8 +76,33 @@ function M.create(ctx)
 			return tern.process.run(argv, runOpts, cb)
 		end
 
-	local lastOverviewFetchAt = -100000
-	local lastLedgerFetchAt = -100000
+	local overviewFetchAtByPane: { [any]: number } = {}
+	local ledgerFetchAtByPane: { [any]: { [string]: number } } = {}
+
+	local function resolvePaneKey(state, inst): any
+		local targetInst = inst or (type(store.byState) == "table" and store.byState[state] or nil)
+		if type(targetInst) == "table" and targetInst.key ~= nil then
+			return targetInst.key
+		end
+		if state ~= nil then
+			return state
+		end
+		return "__default__"
+	end
+
+	function slice.clearInstance(inst)
+		if type(inst) ~= "table" then
+			return
+		end
+		if inst.key ~= nil then
+			overviewFetchAtByPane[inst.key] = nil
+			ledgerFetchAtByPane[inst.key] = nil
+		end
+		if inst.state ~= nil then
+			overviewFetchAtByPane[inst.state] = nil
+			ledgerFetchAtByPane[inst.state] = nil
+		end
+	end
 
 	local function fetchTaskActivity(state, taskId, threadId, inst)
 		local function loadThreadEvents(tid)
@@ -160,12 +185,14 @@ function M.create(ctx)
 		end)
 	end
 
-	function slice.refreshOverviewAggregate(state, _inst, force)
+	function slice.refreshOverviewAggregate(state, inst, force)
+		local paneKey = resolvePaneKey(state, inst)
 		local now = ctx.nowFn()
+		local lastOverviewFetchAt = overviewFetchAtByPane[paneKey] or -100000
 		if not force and now - lastOverviewFetchAt < 1500 then
 			return
 		end
-		lastOverviewFetchAt = now
+		overviewFetchAtByPane[paneKey] = now
 		ctx.bridgeRequest("workstation.overview", { limit = 100 }, function(res, _err)
 			if type(res) ~= "table" then
 				return
@@ -193,12 +220,20 @@ function M.create(ctx)
 		if tid == nil or tostring(tid) == "" then
 			return
 		end
+		local paneKey = resolvePaneKey(state, inst)
+		local taskKey = tostring(tid)
+		local byTask = ledgerFetchAtByPane[paneKey]
+		if byTask == nil then
+			byTask = {}
+			ledgerFetchAtByPane[paneKey] = byTask
+		end
 		local now = ctx.nowFn()
+		local lastLedgerFetchAt = byTask[taskKey] or -100000
 		if not force and now - lastLedgerFetchAt < 800 then
 			return
 		end
-		lastLedgerFetchAt = now
-		ctx.bridgeRequest("workstation.mission", { taskId = tostring(tid) }, function(res, _err)
+		byTask[taskKey] = now
+		ctx.bridgeRequest("workstation.mission", { taskId = taskKey }, function(res, _err)
 			if type(res) ~= "table" then
 				return
 			end

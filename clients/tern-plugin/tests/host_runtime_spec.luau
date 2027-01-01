@@ -192,9 +192,18 @@ do
 
 	local rf = rt.handleMessage({ data = { op = "workstation.review_findings" } }, nil)
 	truthy(type(rf) == "table" and type(rf.findings) == "table", "review_findings returns empty findings table")
+	eq(rf.active, false, "review_findings reports active=false when no MR block is mounted")
+	eq(rf.reason, "no_active_mr_block", "review_findings reports explicit reason when no MR block is mounted")
 
-	local fa = rt.handleMessage({ data = { op = "workstation.finding_action" } }, nil)
-	eq(fa.handled, false, "finding_action returns handled=false")
+	local fa = rt.handleMessage({ data = { op = "workstation.finding_action", action = "openFinding", findingId = "f-1" } }, nil)
+	eq(fa.handled, false, "finding_action returns handled=false without mounted MR block")
+	eq(fa.active, false, "finding_action reports active=false without mounted MR block")
+	eq(fa.reason, "no_active_mr_block", "finding_action reports explicit fallback reason")
+
+	local mi = rt.handleMessage({ data = { op = "workstation.mr_annotation_intent", action = "openDiscussion", discussionId = "d-1" } }, nil)
+	eq(mi.handled, false, "mr_annotation_intent returns handled=false without mounted MR block")
+	eq(mi.active, false, "mr_annotation_intent reports active=false without mounted MR block")
+	eq(mi.reason, "no_active_mr_block", "mr_annotation_intent reports explicit fallback reason")
 
 	local unknown = rt.handleMessage({ data = { op = "other.op" } }, nil)
 	eq(unknown, nil, "unknown op returns nil")
@@ -227,6 +236,81 @@ do
 	eq(#rpcReplies, 1, "core_rpc replies once")
 	eq(rpcReplies[1].ok, true, "core_rpc forwards bridge response")
 	eq(rpcReplies[1].method, "workstation.launch", "core_rpc forwards method name")
+
+	-- Mount an active MR block and verify live review_findings, finding_action, and mr_annotation_intent dispatch.
+	local cxMr = makeCx(205)
+	local mrState = rt.blockDef.init(cxMr, {}, nil)
+	mrState.activeTab = "mr"
+	mrState.selectedTab = "mr"
+	mrState.mrPanel.selectedProjectId = "proj-7"
+	mrState.mrPanel.selectedMrIid = 42
+	mrState.mrData = {
+		mr = { iid = 42, title = "Fix race", webUrl = "https://gitlab.example.com/team/repo/-/merge_requests/42" },
+		baseSha = "aaaa1111",
+		headSha = "bbbb2222",
+		repoRoot = "/tmp/repo",
+		findings = {
+			{ id = "f-10", findingId = "f-10", path = "src/a.luau", line = 12, title = "Nil guard" },
+		},
+		discussions = {
+			{ id = "d-99", body = "Check edge case", path = "src/a.luau", line = 12 },
+		},
+	}
+
+	local rfLive = rt.handleMessage({ data = { op = "workstation.review_findings", pane = 205 } }, nil)
+	eq(rfLive.active, true, "review_findings returns active=true for mounted MR block")
+	eq(#rfLive.findings, 1, "review_findings returns active MR findings")
+	eq(rfLive.findings[1].id, "f-10", "review_findings returns exact finding item")
+	eq(rfLive.mrIid, 42, "review_findings returns active mrIid")
+	eq(rfLive.mergeBaseSha, "aaaa1111", "review_findings returns mergeBaseSha")
+	eq(rfLive.headSha, "bbbb2222", "review_findings returns headSha")
+	eq(rfLive.repo, "/tmp/repo", "review_findings returns repo root")
+	truthy(type(rfLive.source) == "table" and rfLive.source.kind == "range", "review_findings builds range source")
+	truthy(type(rfLive.mrReview) == "table" and #rfLive.mrReview.discussions == 1, "review_findings includes mrReview metadata")
+
+	local faOpen = rt.handleMessage({
+		data = {
+			op = "workstation.finding_action",
+			action = "openFinding",
+			findingId = "f-10",
+			path = "src/a.luau",
+			pane = 205,
+		},
+	}, nil)
+	eq(faOpen.handled, true, "finding_action openFinding handled live")
+	eq(faOpen.action, "open_finding", "finding_action normalizes open_finding")
+	eq(mrState.mrPanel.findingActionMenuFor, "f-10", "finding_action focuses finding in MR panel")
+	eq(mrState.mrPanel.selectedDiffFile, "src/a.luau", "finding_action selects finding file")
+
+	local faAdopt = rt.handleMessage({
+		data = {
+			op = "workstation.finding_action",
+			action = "adopt_finding",
+			findingId = "f-10",
+			mrIid = 42,
+			pane = 205,
+		},
+	}, nil)
+	eq(faAdopt.handled, true, "finding_action adopt_finding handled live")
+	eq(mrState.mrData.findings[1].adopted, true, "adopt_finding marks finding adopted in MR state")
+
+	local miDisc = rt.handleMessage({
+		data = {
+			op = "workstation.mr_annotation_intent",
+			intent = { intent = "open_mr_discussion", action = "openDiscussion", kind = "discussion", discussionId = "d-99", mrIid = 42, path = "src/a.luau" },
+			action = "openDiscussion",
+			kind = "discussion",
+			discussionId = "d-99",
+			mrIid = 42,
+			path = "src/a.luau",
+		},
+	}, nil)
+	eq(miDisc.handled, true, "mr_annotation_intent discussion intent handled live")
+	eq(miDisc.action, "open_mr_discussion", "mr_annotation_intent returns normalized discussion action")
+	eq(mrState.mrPanel.selectedDiscussionId, "d-99", "mr_annotation_intent updates selectedDiscussionId")
+	truthy(cxMr.renderCalls >= 3, "live review IPC actions trigger block renders")
+
+	rt.blockDef.unmount(mrState, cxMr)
 end
 
 return { ok = true }

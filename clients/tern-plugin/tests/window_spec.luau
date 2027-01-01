@@ -228,4 +228,52 @@ for i, a in launchArgv do
 end
 eq(sawSock, true, "buildPaneLaunchArgs forwards --socket after --kind")
 
+-- 6. Shared window process-adapter routes open-cockpit and open-task without touching global tern.process.run.
+do
+	local processAdapter = require("../window/process-adapter")
+	local recorded = {}
+	local adapter = processAdapter.create({
+		getenv = function(k)
+			if k == "WORKSTATION_TERN_BIN" then
+				return "/custom/bin/tern"
+			end
+			return nil
+		end,
+		processRun = function(argv, runOpts, cb)
+			table.insert(recorded, { argv = argv, opts = runOpts })
+			if cb then
+				cb({ status = 0, stdout = "", stderr = "" }, nil)
+			end
+			return true
+		end,
+	})
+	eq(adapter.resolveTernExe(nil), "/custom/bin/tern", "processAdapter resolves WORKSTATION_TERN_BIN")
+
+	local cockpitStatus = nil
+	openCockpit.openCockpit(nil, {
+		ternExe = "/custom/bin/tern",
+		entryScript = "/abs/cockpit.js",
+		paneKind = "cockpit",
+		cwd = "/tmp/ws",
+		onResult = function(ok, status)
+			cockpitStatus = { ok = ok, status = status }
+		end,
+	}, { processAdapter = adapter })
+	eq(#recorded, 1, "openCockpit routes process launch through injected processAdapter")
+	eq(recorded[1].opts.cwd, "/tmp/ws", "openCockpit passes cwd in runOpts")
+	truthy(cockpitStatus ~= nil and cockpitStatus.ok == true and cockpitStatus.status == 0, "openCockpit forwards adapter callback status")
+
+	local taskStatus = nil
+	openTask.openTaskChatPane(nil, {
+		ternExe = "/custom/bin/tern",
+		agentId = "omp",
+		cwd = "/tmp/ws-task",
+	}, { processAdapter = adapter }, function(ok, status)
+		taskStatus = { ok = ok, status = status }
+	end)
+	eq(#recorded, 2, "openTaskChatPane routes process launch through injected processAdapter")
+	eq(recorded[2].opts.cwd, "/tmp/ws-task", "openTaskChatPane passes cwd in runOpts")
+	truthy(taskStatus ~= nil and taskStatus.ok == true and taskStatus.status == 0, "openTaskChatPane forwards adapter callback status")
+end
+
 return { ok = true }

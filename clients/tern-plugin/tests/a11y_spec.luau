@@ -1,9 +1,10 @@
 --!nonstrict
 -- Automated Luau DOM accessibility test suite for Tern Workstation plugin.
 -- Renders the shell (ui.luau), all 8 tab views, sidebar mount, and Omni modal (omni.luau)
--- through shared.createFakeUi() and asserts WCAG 2.2 Level A / AA structural invariants.
+-- through fakeUi.createFakeUi() and asserts WCAG 2.2 Level A / AA structural invariants.
 
 local shared = require("../views/shared")
+local fakeUi = require("./helpers/fake-ui")
 local shellUi = require("../ui")
 local omniUi = require("../omni")
 
@@ -224,7 +225,7 @@ local ALL_TABS = { "attention", "overview", "launch", "detail", "pool", "gates",
 local totalFormControlsSeen = {}
 
 for _, tab in ipairs(ALL_TABS) do
-	local fake = shared.createFakeUi()
+	local fake = fakeUi.createFakeUi()
 	local model = makeRichModel({
 		activeTab = tab,
 		selectedTab = tab,
@@ -330,7 +331,7 @@ end
 
 -- 2. Render sidebar mount and verify native button rows.
 do
-	local fakeSb = shared.createFakeUi()
+	local fakeSb = fakeUi.createFakeUi()
 	shellUi.mount(fakeSb.ui, makeRichModel({ mountKind = "sidebar" }))
 	assertNoClickableDivButtons(fakeSb, "sidebar")
 	assertNoNestedInteractiveInButtons(fakeSb, "sidebar")
@@ -345,7 +346,7 @@ end
 
 -- 3. Render Omni modal in idle, error, and busy states.
 do
-	local fakeOmni = shared.createFakeUi()
+	local fakeOmni = fakeUi.createFakeUi()
 	local omniModel = {
 		goal = "Fix crash in parser",
 		cwd = "/tmp/repo",
@@ -435,7 +436,7 @@ end
 
 -- 5. Verify backward-compatible event dispatch on shell and Omni.
 do
-	local fakeEv = shared.createFakeUi()
+	local fakeEv = fakeUi.createFakeUi()
 	shellUi.event(fakeEv.ui, { key = "sb-task-t1", ev = "click", value = "" })
 	eq(fakeEv.sent[1].key, "task-row-t1", "sb-task click forwards to task-row-t1")
 	eq(fakeEv.sent[1].name, "click", "sb-task click event name preserved")
@@ -444,7 +445,7 @@ do
 	eq(fakeEv.sent[2].key, "mr-panel", "mr-ci-toggle forwards to mr-panel")
 	eq(fakeEv.sent[2].name, "toggle_ci", "mr-ci-toggle sends toggle_ci")
 
-	local fakeOmniEv = shared.createFakeUi()
+	local fakeOmniEv = fakeUi.createFakeUi()
 	omniUi.event(fakeOmniEv.ui, { key = "omni-submit", ev = "click", value = "" })
 	eq(fakeOmniEv.sent[1].key, "omni-submit", "omni-submit click preserved")
 	eq(fakeOmniEv.sent[1].name, "click", "omni-submit click event name preserved")

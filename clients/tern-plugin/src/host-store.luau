@@ -167,6 +167,18 @@ function M.create(opts)
 		capabilitiesSlice.refreshCapabilities(state, store.byState[state], force ~= false)
 	end
 
+	function store:refreshOverviewAggregate(state, force)
+		taskSlice.refreshOverviewAggregate(state, store.byState[state], force == true)
+	end
+
+	function store:refreshMissionLedger(state, force)
+		taskSlice.refreshMissionLedger(state, store.byState[state], force == true)
+	end
+
+	function store:refreshEvidenceData(state, force)
+		evidenceSlice.refreshEvidenceData(state, store.byState[state], force == true)
+	end
+
 	function store:initBlock(state, cx, args, saved)
 		args = type(args) == "table" and args or {}
 		local paneId = cx and cx.pane
@@ -338,6 +350,15 @@ function M.create(opts)
 		inst.lastSelectedTaskId = state.selectedTaskId
 		if store.instances[inst.key] == inst then
 			store.instances[inst.key] = nil
+		end
+		if type(taskSlice.clearInstance) == "function" then
+			taskSlice.clearInstance(inst)
+		end
+		if type(evidenceSlice.clearInstance) == "function" then
+			evidenceSlice.clearInstance(inst)
+		end
+		if type(capabilitiesSlice.clearInstance) == "function" then
+			capabilitiesSlice.clearInstance(inst)
 		end
 	end
 

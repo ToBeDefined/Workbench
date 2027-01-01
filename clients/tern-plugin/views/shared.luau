@@ -31,6 +31,7 @@ M.isBlockModel = uiFormat.isBlockModel
 M.isStatusbarModel = uiFormat.isStatusbarModel
 M.toneForStatus = uiFormat.toneForStatus
 M.statusTextCn = uiFormat.statusTextCn
+M.mrStatusTextCn = uiFormat.mrStatusTextCn
 
 -- Reusable UI kit primitives
 M.el = uiPrimitives.el
@@ -48,8 +49,7 @@ M.card = uiPrimitives.card
 M.emptyState = uiPrimitives.emptyState
 M.kvRow = uiPrimitives.kvRow
 
--- Keyed declarative reconciler & fake UI test recorder
-M.createFakeUi = uiReconciler.createFakeUi
+-- Keyed declarative reconciler
 M.beginTree = uiReconciler.beginTree
 M.applyTree = uiReconciler.applyTree
 

@@ -1,6 +1,20 @@
 --!nonstrict
 -- Pure Mission Control MR tab renderer against passed-in `ui` bundle/recorder object.
--- Uses ui.el / ui.text / ui.attr / ui.classes / ui.bind / ui.embed. Zero require.
+-- Uses ui.el / ui.text / ui.attr / ui.classes / ui.bind / ui.embed.
+
+local function requireOr(stemFn, relFn)
+	local ok, mod = pcall(stemFn)
+	if ok then
+		return mod
+	end
+	return relFn()
+end
+
+local uiFormat = requireOr(function()
+	return require("ui-format")
+end, function()
+	return require("../views/ui/ui-format")
+end)
 
 local M = {}
 
@@ -57,26 +71,11 @@ local function severityTone(sev)
 	return "info", "提示"
 end
 
-local function statusTextCn(st)
-	local s = tostring(st or ""):lower()
-	if s == "opened" or s == "open" then
-		return "进行中"
-	elseif s == "merged" then
-		return "已合并"
-	elseif s == "closed" then
-		return "已关闭"
-	elseif s == "success" or s == "passed" then
-		return "通过"
-	elseif s == "failed" then
-		return "失败"
-	elseif s == "running" then
-		return "运行中"
-	elseif s == "manual" then
-		return "手动"
-	elseif s == "pending" then
-		return "等待中"
+local function formatMrStatusCn(st, sh): string
+	if type(sh) == "table" and type(sh.mrStatusTextCn) == "function" then
+		return sh.mrStatusTextCn(st)
 	end
-	return tostring(st or "未知")
+	return uiFormat.mrStatusTextCn(st)
 end
 
 local function isOutdated(item)
@@ -363,7 +362,7 @@ function M.renderMrTab(ui, model, deps)
 			table.insert(metaParts, "分支：" .. tostring(selectedMr.sourceBranch) .. " → " .. tostring(selectedMr.targetBranch))
 		end
 		if selectedMr.state ~= nil then
-			table.insert(metaParts, "状态：" .. statusTextCn(selectedMr.state))
+			table.insert(metaParts, "状态：" .. formatMrStatusCn(selectedMr.state, sh))
 		end
 		if #metaParts > 0 then
 			elText(ui, "mr-meta-line", "mr-meta-section", "p", table.concat(metaParts, " · "), "workstation-field-hint")
@@ -472,7 +471,7 @@ function M.renderMrTab(ui, model, deps)
 					ui.el(badgeKey, rowKey, "span")
 					ui.classes(badgeKey, "workstation-badge workstation-ci-" .. st)
 					ui.attr(badgeKey, "data-status", st)
-					ui.text(badgeKey, statusTextCn(st))
+					ui.text(badgeKey, formatMrStatusCn(st, sh))
 				end
 			end
 		end

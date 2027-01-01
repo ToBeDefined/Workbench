@@ -427,6 +427,35 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 		end
 	end
 
+	local function findActiveMrInstance(data: { [string]: any }): any
+		if store == nil or type(store.instances) ~= "table" then
+			return nil
+		end
+		local wantedPane = data.pane
+		local preferredMr: any = nil
+		local fallbackInst: any = nil
+		for _, inst in pairs(store.instances) do
+			if type(inst) == "table" and not inst.closed and type(inst.state) == "table" then
+				if wantedPane ~= nil and isObj(inst.cx) and inst.cx.pane == wantedPane then
+					return inst
+				end
+				local st = inst.state
+				local md = type(st.mrData) == "table" and st.mrData or {}
+				local hasMrData = (type(md.findings) == "table" and #md.findings > 0)
+					or (type(md.discussions) == "table" and #md.discussions > 0)
+					or type(md.mr) == "table"
+					or st.activeTab == "mr"
+				if hasMrData and preferredMr == nil then
+					preferredMr = inst
+				end
+				if fallbackInst == nil then
+					fallbackInst = inst
+				end
+			end
+		end
+		return preferredMr or fallbackInst
+	end
+
 	local function handleMessage(ev: any, _cx: any): any
 		local data = type(ev) == "table" and ev.data or nil
 		if type(data) ~= "table" then
@@ -434,10 +463,25 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 		end
 		local op = data.op
 		if op == "workstation.review_findings" then
-			return { findings = {} }
+			local inst = findActiveMrInstance(data)
+			if inst == nil then
+				return { active = false, reason = "no_active_mr_block", findings = {} }
+			end
+			if type(mrController.collectReviewFindings) == "function" then
+				return mrController.collectReviewFindings(inst.state)
+			end
+			local md = type(inst.state.mrData) == "table" and inst.state.mrData or {}
+			return { active = true, findings = type(md.findings) == "table" and md.findings or {} }
 		end
 		if op == "workstation.finding_action" or op == "workstation.mr_annotation_intent" then
-			return { handled = false }
+			local inst = findActiveMrInstance(data)
+			if inst == nil then
+				return { handled = false, active = false, reason = "no_active_mr_block", op = op }
+			end
+			if type(mrController.handleReviewIpcAction) == "function" then
+				return mrController.handleReviewIpcAction(inst.state, data, inst.cx, makeMrControllerDeps())
+			end
+			return { handled = false, active = true, reason = "handler_unavailable", op = op }
 		end
 		if op ~= "workstation.mission_summary" and op ~= "workstation.core_rpc" then
 			return nil

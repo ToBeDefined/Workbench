@@ -175,8 +175,39 @@ end
 function M.create(ctx)
 	local store = ctx.store
 	local slice = {}
-	local lastFetchAt = -100000
-	local inFlight = false
+	local fetchStateByPane: { [any]: { lastFetchAt: number, inFlight: boolean } } = {}
+
+	local function resolvePaneKey(state, inst): any
+		local targetInst = inst or (type(store.byState) == "table" and store.byState[state] or nil)
+		if type(targetInst) == "table" and targetInst.key ~= nil then
+			return targetInst.key
+		end
+		if state ~= nil then
+			return state
+		end
+		return "__default__"
+	end
+
+	local function getFetchState(paneKey): { lastFetchAt: number, inFlight: boolean }
+		local entry = fetchStateByPane[paneKey]
+		if entry == nil then
+			entry = { lastFetchAt = -100000, inFlight = false }
+			fetchStateByPane[paneKey] = entry
+		end
+		return entry
+	end
+
+	function slice.clearInstance(inst)
+		if type(inst) ~= "table" then
+			return
+		end
+		if inst.key ~= nil then
+			fetchStateByPane[inst.key] = nil
+		end
+		if inst.state ~= nil then
+			fetchStateByPane[inst.state] = nil
+		end
+	end
 
 	local function ensureLaunchDriver(st, drivers)
 		if type(st) ~= "table" or type(st.launchForm) ~= "table" then
@@ -266,18 +297,20 @@ function M.create(ctx)
 		end)
 	end
 
-	function slice.refreshCapabilities(state, _inst, force)
+	function slice.refreshCapabilities(state, inst, force)
 		if store.closed then
 			return
 		end
+		local paneKey = resolvePaneKey(state, inst)
+		local fetchState = getFetchState(paneKey)
 		local now = ctx.nowFn()
-		if not force and (inFlight or (now - lastFetchAt < 1500)) then
+		if not force and (fetchState.inFlight or (now - fetchState.lastFetchAt < 1500)) then
 			return
 		end
-		lastFetchAt = now
-		inFlight = true
+		fetchState.lastFetchAt = now
+		fetchState.inFlight = true
 		ctx.bridgeRequest("system.capabilities", {}, function(res, err)
-			inFlight = false
+			fetchState.inFlight = false
 			if store.closed then
 				return
 			end
