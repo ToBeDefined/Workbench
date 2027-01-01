@@ -41,7 +41,6 @@ impl Store {
         );
         let state_f = self.mr_state_filter.get();
         self.mr_loading.set(true);
-        self.mr_state.set(LoadState::Loading);
         let pid_check = pid.clone();
         self.rpc_silent::<MRListResponse, _>(
             "gitlab.listMrs",
@@ -60,13 +59,7 @@ impl Store {
                         } else {
                             r.mrs.first().map(|m| m.iid)
                         };
-                        let is_empty = r.mrs.is_empty();
                         st.mr_list.set(r.mrs);
-                        st.mr_state.set(if is_empty {
-                            LoadState::Empty
-                        } else {
-                            LoadState::Ready(())
-                        });
                         if let Some(iid) = next_iid {
                             st.select_mr(iid);
                         } else {
@@ -80,7 +73,6 @@ impl Store {
                         }
                     }
                     Err(e) => {
-                        st.mr_state.set(LoadState::Error(e.to_string()));
                         st.set_notice(format!("获取 MR 列表失败: {e}"), "bad");
                     }
                 }
