@@ -21,6 +21,7 @@ EXPECTED_UI_MODULES = [
     "views/ui/ui-format.luau",
     "views/ui/ui-primitives.luau",
     "views/ui/ui-reconciler.luau",
+    "views/ui/ui-contract.luau",
     "views/shared.luau",
     "views/launch.luau",
     "views/attention.luau",
