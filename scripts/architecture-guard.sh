@@ -151,7 +151,7 @@ PY
 
 echo "==> [guard 3/6] Presentation layer purity: View does not mutate business Signals or run domain planners/diffs"
 python3 - "$REPO" <<'PY'
-import pathlib, sys
+import pathlib, re, sys
 repo = pathlib.Path(sys.argv[1])
 views = repo / "apps/desktop/src/views"
 
@@ -180,6 +180,7 @@ all_view_forbidden = (
     "rpc_silent(",
     "rpc(",
     "banner.get().contains(",
+    "nsh_base::input",
     "rusqlite",
     "reqwest",
     "tokio::",
@@ -205,6 +206,9 @@ business_signal_mutations = (
     "overview.update(",
     "workflow_nodes.update(",
 )
+glyph_btn_re = re.compile(r'(?:k::btn_small|dyn_btn)\(\s*"([^"]*)"')
+readable_label_re = re.compile(r'[A-Za-z0-9\u4e00-\u9fff]')
+
 for f in all_view_files:
     rel = f.relative_to(views)
     txt = f.read_text(encoding="utf-8")
@@ -214,10 +218,19 @@ for f in all_view_files:
     for forbidden in business_signal_mutations:
         if forbidden in txt:
             raise SystemExit(f"ARCH_GUARD_FAIL: views/{rel} directly mutates business Signal '{forbidden}' (route through Store/Intent)")
+    for m in glyph_btn_re.finditer(txt):
+        label = m.group(1)
+        if not readable_label_re.search(label):
+            snippet = txt[m.start():m.start() + 500]
+            if ".accessibility_label(" not in snippet:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: views/{rel} has glyph-only button {label!r} without .accessibility_label(...) "
+                    "(use k::icon_button or provide an accessible label)"
+                )
 
 print(
     f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs pure MVI; "
-    f"all {len(all_view_files)} desktop views clean of RPC/IO/domain/business-Signal mutations"
+    f"all {len(all_view_files)} desktop views clean of raw nsh_base::input, unlabeled glyph buttons, and RPC/IO/domain/business-Signal mutations"
 )
 PY
 

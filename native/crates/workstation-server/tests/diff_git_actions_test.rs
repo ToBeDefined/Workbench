@@ -1028,3 +1028,145 @@ LcmZQzU|<0R00031
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test]
+async fn repo_diff_summary_and_patch_modes_and_diff_file_rpc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+
+    // 1) Modified tracked file (+2 -1)
+    std::fs::write(
+        repo.join("tracked.rs"),
+        "fn main() {\n    println!(\"v2\");\n    println!(\"extra\");\n}\n",
+    )
+    .unwrap();
+    // 2) Renamed tracked file (+1 -0)
+    git(&repo, &["mv", "protected.sh", "renamed.sh"]);
+    std::fs::write(repo.join("renamed.sh"), "#!/bin/sh\necho ok\nexit 0\n").unwrap();
+    // 3) Deleted tracked file (+0 -1)
+    std::fs::remove_file(repo.join("guard_dir/check.txt")).unwrap();
+    // 4) Untracked file (+3 -0)
+    std::fs::write(repo.join("new_notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+
+    let sock = std::env::temp_dir().join(format!(
+        "workstation-diff-modes-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let cwd_s = repo.to_string_lossy().to_string();
+
+    // Summary mode with selectedPath = tracked.rs:
+    // - patch must be empty
+    // - tracked.rs has full oldContent and newContent
+    // - non-selected files omit oldContent and newContent
+    // - numstat & untracked line counts are exact
+    let summary_resp = rpc
+        .request(
+            "repo.diff",
+            json!({ "cwd": cwd_s, "mode": "summary", "selectedPath": "tracked.rs" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        summary_resp["patch"].as_str().unwrap(),
+        "",
+        "summary mode must omit unified patch"
+    );
+    let files = summary_resp["files"].as_array().unwrap();
+    let tracked = files.iter().find(|f| f["path"] == "tracked.rs").unwrap();
+    assert!(tracked["oldContent"].as_str().unwrap().contains("v1"));
+    assert!(tracked["newContent"].as_str().unwrap().contains("extra"));
+    assert_eq!(tracked["additions"], 2);
+    assert_eq!(tracked["deletions"], 1);
+
+    let renamed = files.iter().find(|f| f["path"] == "renamed.sh").unwrap();
+    assert_eq!(renamed["status"], "renamed");
+    assert_eq!(renamed["oldContent"], "");
+    assert_eq!(renamed["newContent"], "");
+    assert_eq!(renamed["additions"], 1);
+    assert_eq!(renamed["deletions"], 0);
+
+    let deleted = files
+        .iter()
+        .find(|f| f["path"] == "guard_dir/check.txt")
+        .unwrap();
+    assert_eq!(deleted["status"], "deleted");
+    assert_eq!(deleted["oldContent"], "");
+    assert_eq!(deleted["newContent"], "");
+    assert_eq!(deleted["additions"], 0);
+    assert_eq!(deleted["deletions"], 1);
+
+    let untracked = files.iter().find(|f| f["path"] == "new_notes.txt").unwrap();
+    assert_eq!(untracked["status"], "added");
+    assert_eq!(untracked["oldContent"], "");
+    assert_eq!(untracked["newContent"], "");
+    assert_eq!(untracked["additions"], 3);
+    assert_eq!(untracked["deletions"], 0);
+
+    // Patch mode: omits all file contents, returns full unified patch including untracked.
+    let patch_resp = rpc
+        .request(
+            "repo.diff",
+            json!({ "cwd": cwd_s, "mode": "patch" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    let patch_str = patch_resp["patch"].as_str().unwrap();
+    assert!(patch_str.contains("diff --git a/tracked.rs b/tracked.rs"));
+    assert!(patch_str.contains("diff --git a/new_notes.txt b/new_notes.txt"));
+    for f in patch_resp["files"].as_array().unwrap() {
+        assert_eq!(f["oldContent"], "", "patch mode must omit oldContent");
+        assert_eq!(f["newContent"], "", "patch mode must omit newContent");
+    }
+
+    // repo.diffFile fetches single file contents on demand.
+    let single = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": "new_notes.txt" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(single["path"], "new_notes.txt");
+    assert_eq!(single["status"], "added");
+    assert_eq!(single["oldContent"], "");
+    assert_eq!(single["newContent"], "alpha\nbeta\ngamma\n");
+    assert_eq!(single["additions"], 3);
+    assert_eq!(single["deletions"], 0);
+
+    // repo.diffFile enforces validate_repo_rel_path and sensitive directory rejection.
+    let trav_err = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": "../outside.txt" }),
+            10_000,
+        )
+        .await
+        .expect_err("path traversal must be rejected");
+    assert_eq!(trav_err.code, "POLICY_DENIED");
+
+    let git_err = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": ".git/config" }),
+            10_000,
+        )
+        .await
+        .expect_err(".git path must be rejected");
+    assert_eq!(git_err.code, "POLICY_DENIED");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

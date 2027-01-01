@@ -85,16 +85,33 @@ local function renderStageSpine(ui, task, taskId)
 	ui.classes("dt-stage-track", "workstation-stage-track")
 	for i, st in ipairs(STAGES) do
 		local cls = "workstation-stage-item"
+		local glyph = ""
+		local statusText = "未开始"
 		if mode == "done" or i < activeIdx then
 			cls = cls .. " is-done"
+			glyph = "✓"
+			statusText = "已完成"
 		elseif i == activeIdx then
-			if mode == "warn" then cls = cls .. " is-warn"
-			elseif mode == "bad" then cls = cls .. " is-bad"
-			else cls = cls .. " is-active" end
+			if mode == "warn" then
+				cls = cls .. " is-warn"
+				glyph = "!"
+				statusText = "等待确认"
+			elseif mode == "bad" then
+				cls = cls .. " is-bad"
+				glyph = "×"
+				statusText = "失败"
+			else
+				cls = cls .. " is-active"
+				glyph = "•"
+				statusText = "进行中"
+			end
 		end
 		local k = "dt-stage-" .. st.id
 		ui.el(k, "dt-stage-track", "div")
 		ui.classes(k, cls)
+		if i == activeIdx then
+			ui.attr(k, "aria-current", "step")
+		end
 
 		ui.el(k .. "-rail", k, "div")
 		ui.classes(k .. "-rail", "workstation-stage-rail")
@@ -102,12 +119,19 @@ local function renderStageSpine(ui, task, taskId)
 		ui.classes(k .. "-ll", "workstation-stage-line-left")
 		ui.el(k .. "-dot", k .. "-rail", "div")
 		ui.classes(k .. "-dot", "workstation-stage-dot")
+		ui.el(k .. "-glyph", k .. "-dot", "span")
+		ui.classes(k .. "-glyph", "workstation-stage-glyph")
+		ui.attr(k .. "-glyph", "aria-hidden", "true")
+		ui.text(k .. "-glyph", glyph)
 		ui.el(k .. "-lr", k .. "-rail", "div")
 		ui.classes(k .. "-lr", "workstation-stage-line-right")
 
 		ui.el(k .. "-name", k, "div")
 		ui.classes(k .. "-name", "workstation-stage-name")
 		ui.text(k .. "-name", st.label)
+		ui.el(k .. "-status", k, "span")
+		ui.classes(k .. "-status", "workstation-sr-only")
+		ui.text(k .. "-status", statusText)
 	end
 end
 
@@ -156,23 +180,38 @@ local function renderBase(ui: any, model: any, deps: any)
 	ui.text("dt-back-btn", "返回总览")
 	ui.bind("dt-back-btn", "click")
 
-	renderStageSpine(ui, task, task and task.id or nil)
-
 	if task == nil then
-		ui.el("dt-empty-box", "dt-root", "div")
-		ui.classes("dt-empty-box", "workstation-empty-box")
-		ui.el("dt-empty-title", "dt-empty-box", "div")
-		ui.classes("dt-empty-title", "workstation-empty-title")
-		ui.text("dt-empty-title", "尚未选择任务")
-		ui.el("dt-empty-desc", "dt-empty-box", "p")
-		ui.classes("dt-empty-desc", "workstation-empty-desc")
-		ui.text("dt-empty-desc", "返回「任务总览」点击任意任务行，或新建一个任务查看运行详情。")
-		ui.el("dt-empty-go", "dt-empty-box", "button")
-		ui.attr("dt-empty-go", "type", "button")
-		ui.classes("dt-empty-go", "workstation-btn workstation-btn-primary")
-		ui.text("dt-empty-go", "查看任务总览")
-		ui.bind("dt-empty-go", "click")
+		if sh and sh.emptyState then
+			sh.emptyState(ui, "dt-empty-box", "dt-root", {
+				titleKey = "dt-empty-title",
+				title = "尚未选择任务",
+				descKey = "dt-empty-desc",
+				description = "返回「任务总览」点击任意任务行，或新建一个任务查看运行详情。",
+				action = {
+					key = "dt-empty-go",
+					label = "查看任务总览",
+					classes = "workstation-btn workstation-btn-primary",
+				},
+			})
+		else
+			ui.el("dt-empty-box", "dt-root", "div")
+			ui.classes("dt-empty-box", "workstation-empty-box")
+			ui.el("dt-empty-title", "dt-empty-box", "div")
+			ui.classes("dt-empty-title", "workstation-empty-title")
+			ui.text("dt-empty-title", "尚未选择任务")
+			ui.el("dt-empty-desc", "dt-empty-box", "p")
+			ui.classes("dt-empty-desc", "workstation-empty-desc")
+			ui.text("dt-empty-desc", "返回「任务总览」点击任意任务行，或新建一个任务查看运行详情。")
+			ui.el("dt-empty-go", "dt-empty-box", "button")
+			ui.attr("dt-empty-go", "type", "button")
+			ui.classes("dt-empty-go", "workstation-btn workstation-btn-primary")
+			ui.text("dt-empty-go", "查看任务总览")
+			ui.bind("dt-empty-go", "click")
+		end
+		return
 	end
+
+	renderStageSpine(ui, task, task.id)
 
 	-- Build both columns into dt-grid; dt-plan and dt-plan-p* live in the left column.
 	ui.el("dt-body-grid", "dt-root", "div")
