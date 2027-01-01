@@ -13,4 +13,4 @@ path = "src/lib.rs"
 workstation-domain = { path = "../workstation-domain" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-schemars = "0.8"
+schemars = "1.2"
