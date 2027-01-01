@@ -35,60 +35,88 @@ impl Store {
         {
             self.overview_state.set(LoadState::Loading);
         }
+        let tgen = self.infra.transport_gen.load(Ordering::SeqCst);
         let params = if self.task_filter.get_untracked() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
             json!({"limit": 100})
         };
-        self.rpc_silent::<Overview, _>("workstation.overview", params, 15, |st, res| match res {
-            Ok(ov) => {
-                if !st.connected.get_untracked() {
-                    st.connected.set(true);
-                }
-                if !st.last_conn_error.get_untracked().is_empty() {
-                    st.last_conn_error.set(String::new());
-                }
-                st.infra.dirty_overview.store(false, Ordering::SeqCst);
-                let open_gates = ov.stats.open_gates.max(0) as usize;
-                let candidates: Vec<TaskCandidate> = ov
-                    .missions
-                    .iter()
-                    .map(|m| TaskCandidate {
-                        id: m.id.clone(),
-                        status: m.status.clone(),
-                        archived: m.archived_at.is_some(),
-                    })
-                    .collect();
-                let is_empty = ov.missions.is_empty();
-                let next_state = if is_empty {
-                    LoadState::Empty
-                } else {
-                    LoadState::Ready(())
-                };
-                if *st.overview.get_untracked() != ov {
-                    st.overview.set(Arc::new(ov));
-                }
-                if st.overview_state.get_untracked() != next_state {
-                    st.overview_state.set(next_state);
-                }
-                st.set_dock_badge(open_gates);
-                if let Some(pick_id) = select_auto_task(
-                    &candidates,
-                    &st.selected_id.get_untracked(),
-                    &st.active_tab.get_untracked(),
-                    &st.task_filter.get_untracked(),
-                ) {
-                    st.select_task(&pick_id);
-                }
+        self.rpc_silent::<Overview, _>("workstation.overview", params, 15, move |st, res| {
+            if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
+                return;
             }
-            Err(e) => {
-                st.connected.set(false);
-                st.set_dock_badge(0);
-                let err_s = e.to_string();
-                st.last_conn_error.set(err_s.clone());
-                if st.overview.get_untracked().missions.is_empty() {
-                    st.overview_state.set(LoadState::Error(err_s));
-                    st.set_notice(format!("连接 Server 失败: {e}"), "bad");
+            match res {
+                Ok(ov) => {
+                    if !st.connected.get_untracked() {
+                        st.connected.set(true);
+                    }
+                    if !st.last_conn_error.get_untracked().is_empty() {
+                        st.last_conn_error.set(String::new());
+                    }
+                    st.infra.dirty_overview.store(false, Ordering::SeqCst);
+                    let open_gates = ov.stats.open_gates.max(0) as usize;
+                    let candidates: Vec<TaskCandidate> = ov
+                        .missions
+                        .iter()
+                        .map(|m| TaskCandidate {
+                            id: m.id.clone(),
+                            status: m.status.clone(),
+                            archived: m.archived_at.is_some(),
+                        })
+                        .collect();
+                    let is_empty = ov.missions.is_empty();
+                    let next_state = if is_empty {
+                        LoadState::Empty
+                    } else {
+                        LoadState::Ready(())
+                    };
+                    if *st.overview.get_untracked() != ov {
+                        st.overview.set(Arc::new(ov));
+                    }
+                    if st.overview_state.get_untracked() != next_state {
+                        st.overview_state.set(next_state);
+                    }
+                    st.set_dock_badge(open_gates);
+                    if let Some(pick_id) = select_auto_task(
+                        &candidates,
+                        &st.selected_id.get_untracked(),
+                        &st.active_tab.get_untracked(),
+                        &st.task_filter.get_untracked(),
+                    ) {
+                        st.select_task(&pick_id);
+                    }
+                }
+                Err(e) => {
+                    st.connected.set(false);
+                    st.set_dock_badge(0);
+                    let err_s = e.to_string();
+                    let existing_err = st.last_conn_error.get_untracked();
+                    let transport_err = st
+                        .transport()
+                        .and_then(|tr| tr.last_error())
+                        .filter(|s| !s.is_empty());
+                    let is_generic = e.is_generic_disconnect();
+                    let had_specific_err = transport_err.is_some() || !existing_err.is_empty();
+                    let display_err = if is_generic {
+                        if let Some(te) = transport_err {
+                            te
+                        } else if !existing_err.is_empty() {
+                            existing_err
+                        } else {
+                            err_s
+                        }
+                    } else {
+                        err_s
+                    };
+                    if st.last_conn_error.get_untracked() != display_err {
+                        st.last_conn_error.set(display_err.clone());
+                    }
+                    if st.overview.get_untracked().missions.is_empty() {
+                        st.overview_state.set(LoadState::Error(display_err.clone()));
+                        if !(is_generic && had_specific_err) {
+                            st.set_notice(format!("连接 Server 失败: {display_err}"), "bad");
+                        }
+                    }
                 }
             }
         });

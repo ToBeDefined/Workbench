@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
+.PHONY: build test fmt fmt-check lint-scripts lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
 
 CARGO ?= cargo
 
@@ -14,29 +14,12 @@ fmt-check:
 	$(CARGO) fmt --manifest-path native/Cargo.toml --all -- --check
 	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
-lint: fmt-check
+lint-scripts:
+	bash scripts/lint-scripts.sh
+
+lint: fmt-check lint-scripts
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
-	@bash -euo pipefail -c ' \
-		sh_files=(".githooks/pre-commit"); \
-		while IFS= read -r -d "" f; do sh_files+=("$$f"); done < <(git ls-files -z "*.sh"); \
-		for f in "$${sh_files[@]}"; do \
-			bash -n "$$f"; \
-			if command -v shellcheck >/dev/null 2>&1; then \
-				shellcheck "$$f"; \
-			fi; \
-		done; \
-		pycache_dir="$$(mktemp -d)"; \
-		trap "rm -rf \"$$pycache_dir\"" EXIT; \
-		py_files=(); \
-		while IFS= read -r -d "" f; do \
-			py_files+=("$$f"); \
-			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
-		done < <(git ls-files -z "*.py"); \
-		if [ "$${#py_files[@]}" -gt 0 ] && command -v ruff >/dev/null 2>&1; then \
-			ruff check "$${py_files[@]}"; \
-		fi \
-	'
 	bash scripts/lint-workflows.sh
 
 install-hooks:
@@ -67,7 +50,7 @@ test: build
 		fi \
 	'
 
-preflight: fmt-check
+preflight: fmt-check lint-scripts
 	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
@@ -87,12 +70,7 @@ e2e:
 	bash apps/desktop/scripts/verify-e2e.sh
 
 coverage:
-	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
-		echo "cargo-llvm-cov not installed. Install via: cargo install cargo-llvm-cov" >&2; \
-		exit 1; \
-	fi
-	$(CARGO) llvm-cov --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --summary-only
-	$(CARGO) llvm-cov --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --summary-only
+	CARGO="$(CARGO)" bash scripts/coverage.sh
 
 update-schemas:
 	bash scripts/verify.sh --update-schemas
