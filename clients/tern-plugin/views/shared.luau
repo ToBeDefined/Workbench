@@ -14,11 +14,13 @@ end
 local uiFormat = requireOr(function() return require("ui-format") end, function() return require("./ui/ui-format") end)
 local uiPrimitives = requireOr(function() return require("ui-primitives") end, function() return require("./ui/ui-primitives") end)
 local uiReconciler = requireOr(function() return require("ui-reconciler") end, function() return require("./ui/ui-reconciler") end)
+local uiContract = requireOr(function() return require("ui-contract") end, function() return require("./ui/ui-contract") end)
 
 local M = {
 	format = uiFormat,
 	primitives = uiPrimitives,
 	reconciler = uiReconciler,
+	contract = uiContract,
 }
 
 -- Domain formatting, status mappings, and model detection helpers

@@ -203,6 +203,12 @@ pub struct WorkflowStudioState {
     pub remove_node_id: Signal<String>,
     pub remove_node_preview: Signal<String>,
 
+    pub cancel_node_open: Signal<bool>,
+    pub cancel_node_id: Signal<String>,
+    pub cancel_node_title: Signal<String>,
+
+    pub inspector_advanced_open: Signal<bool>,
+
     pub discard_confirm_open: Signal<bool>,
     pub pending_action: Signal<String>,
 
@@ -348,6 +354,12 @@ impl WorkflowStudioState {
             remove_node_open: signal(false),
             remove_node_id: signal(String::new()),
             remove_node_preview: signal(String::new()),
+
+            cancel_node_open: signal(false),
+            cancel_node_id: signal(String::new()),
+            cancel_node_title: signal(String::new()),
+
+            inspector_advanced_open: signal(false),
 
             discard_confirm_open: signal(false),
             pending_action: signal(String::new()),

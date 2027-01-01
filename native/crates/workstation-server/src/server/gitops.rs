@@ -9,6 +9,7 @@ pub(super) static GITOPS_CAPABILITY: GitopsCapability = GitopsCapability;
 
 const METHODS: &[&str] = &[
     "repo.diff",
+    "repo.diffFile",
     "repo.branchInfo",
     "repo.stage",
     "repo.unstage",
@@ -125,6 +126,11 @@ impl RpcCapabilityModule for GitopsCapability {
                 "repo.diff" => {
                     need_scope(auth, "repo:read")?;
                     handle_repo_diff(state, auth, &params).await
+                }
+
+                "repo.diffFile" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_repo_diff_file(ctx, &params).await
                 }
 
                 "repo.branchInfo" => {
@@ -349,6 +355,7 @@ async fn handle_repo_diff(
     auth: &super::ConnAuth,
     params: &Value,
 ) -> RpcResult<Value> {
+    let mode = crate::gitops::RepoDiffMode::parse(params.get("mode").and_then(Value::as_str))?;
     let cwd_str = params
         .get("cwd")
         .or_else(|| params.get("repoPath"))
@@ -367,8 +374,36 @@ async fn handle_repo_diff(
         ".".into()
     };
     let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
-    let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
+    let selected_path = match params
+        .get("selectedPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            let norm = crate::gitops::validate_repo_rel_path(&canon_cwd, raw)?;
+            if crate::drivers::has_sensitive_dir_component(std::path::Path::new(&norm)) {
+                return Err(
+                    RpcError::forbidden("sensitive path rejected").with_reason("sensitive_path")
+                );
+            }
+            Some(norm)
+        }
+        None => None,
+    };
+    let (files, patch, summary) =
+        crate::gitops::repo_diff_with_options(&canon_cwd, mode, selected_path.as_deref()).await?;
     Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+}
+
+async fn handle_repo_diff_file(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let path = params
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("path required"))?;
+    let (canon_cwd, _) = resolve_gitops_target(ctx, params).await?;
+    let entry = crate::gitops::repo_diff_file(&canon_cwd, path).await?;
+    serde_json::to_value(entry).map_err(RpcError::internal)
 }
 
 fn parse_pr_number(params: &Value) -> RpcResult<i64> {
@@ -611,6 +646,28 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(denied.code, "POLICY_DENIED");
+
+        // repo.diffFile enforces repo:read scope.
+        let denied_diff_file = GITOPS_CAPABILITY
+            .dispatch(
+                &denied_ctx,
+                "repo.diffFile",
+                json!({ "cwd": ".", "path": "a.rs" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied_diff_file.code, "POLICY_DENIED");
+
+        // repo.diff rejects unrecognized mode values.
+        let bad_mode = GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "repo.diff",
+                json!({ "cwd": ".", "mode": "invalid_mode" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
 
     #[tokio::test]

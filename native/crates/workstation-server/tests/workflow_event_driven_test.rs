@@ -204,7 +204,8 @@ async fn bench_5_stage_transition_latency_and_idle_8_node_qps() {
     let nci = node_child_ids.clone();
     let nst = node_started_times.clone();
     let collector = tokio::spawn(async move {
-        while let Ok((topic, payload)) = push_rx.recv().await {
+        while let Ok(msg) = push_rx.recv().await {
+            let (topic, payload) = msg.as_ref();
             let now = Instant::now();
             if topic == "overview" {
                 let reason = payload.get("reason").and_then(Value::as_str).unwrap_or("");
