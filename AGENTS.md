@@ -18,7 +18,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `test-build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), Rust toolchain verification (`verify-rust-toolchain.sh`), checksum-verified Luau tool installer (`install-luau-tools.sh`), architecture guards (`architecture-guard.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), Rust toolchain verification (`verify-rust-toolchain.sh`), checksum-verified Luau tool installer (`install-luau-tools.sh`), architecture guards (`architecture-guard.sh`), release manifest version parity checker (`check-version-parity.py`), shared macOS signing helper (`macos-signing.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -131,14 +131,15 @@ bash scripts/verify.sh --ci
 make audit
 ```
 
-`.github/workflows/security-audit.yml` (`security-audit`) runs `cargo audit --deny yanked` on both `native/Cargo.lock` and `apps/desktop/Cargo.lock` on `ubuntu-latest` for every pull request, push to `main`, daily schedule, and manual dispatch. `.github/workflows/release.yml` runs the same Linux `audit` gate before `publish` can release tagged binaries. `scripts/verify.sh` remains strictly offline and does not invoke `cargo-audit`.
+`.github/workflows/security-audit.yml` (`security-audit`) runs `cargo audit --deny yanked` on both `native/Cargo.lock` and `apps/desktop/Cargo.lock` on `ubuntu-latest` for every pull request, push to `main`, daily schedule, and manual dispatch. `.github/workflows/release.yml` runs the same Linux `audit` job in parallel with `validate-version` to gate the macOS `verify`, `build-server`, and `build-desktop` jobs (as well as `publish`) so vulnerable dependencies fail fast before macOS runners or signing credentials run. `scripts/verify.sh` remains strictly offline and does not invoke `cargo-audit`.
 
 ## Local Release Verification Parity (`.github/workflows/release.yml`)
 
-`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `audit` to pass on `ubuntu-latest` and `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. Stage 8 of `bash scripts/verify.sh --ci --release-app` unconditionally runs headless Luau unit specs and `luau-lsp` typecheck, so both `lune` and `luau-lsp` must be installed on `PATH` (handled in CI and release workflows by the shared setup scripts `scripts/verify-rust-toolchain.sh` and `scripts/install-luau-tools.sh`). To run the matching verification and release binary smoke checks locally:
+`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Both `audit` and `validate-version` run on `ubuntu-latest` and gate the macOS `verify`, `build-server`, and `build-desktop` jobs before `smoke-test-release` and `publish` can run. Stage 8 of `bash scripts/verify.sh --ci --release-app` unconditionally runs headless Luau unit specs and `luau-lsp` typecheck, so both `lune` and `luau-lsp` must be installed on `PATH` (handled in CI and release workflows by the shared setup scripts `scripts/verify-rust-toolchain.sh` and `scripts/install-luau-tools.sh`). To run the matching verification and release binary smoke checks locally:
 
 ```bash
-# 0. Verify pinned Rust toolchain and install checksum-verified lune + luau-lsp
+# 0. Verify release manifest version parity, pinned Rust toolchain, and checksum-verified lune + luau-lsp
+python3 scripts/check-version-parity.py
 bash scripts/verify-rust-toolchain.sh --with-components
 bash scripts/install-luau-tools.sh
 export PATH="$PWD/.workbench-local/tools/luau-tools:$PATH"
@@ -179,7 +180,7 @@ Optional signing environment variables for `apps/desktop/scripts/build-app.sh`:
 - `CODESIGN_ENTITLEMENTS` — Path to the entitlements plist. Defaults to `apps/desktop/assets/entitlements.plist` when `CODESIGN_IDENTITY` is set; set to `""` to omit `--entitlements`.
 - `CODESIGN_KEYCHAIN` — Optional keychain path passed to `codesign --keychain`.
 
-Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-desktop` job):
+Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-server` and `build-desktop` jobs, configured via `scripts/macos-signing.sh`):
 
 - `APPLE_CERTIFICATE_P12_BASE64` — Base64-encoded Developer ID Application `.p12` certificate.
 - `APPLE_CERTIFICATE_PASSWORD` — Password protecting the `.p12` certificate.
@@ -188,7 +189,7 @@ Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-desk
 - `APPLE_APP_SPECIFIC_PASSWORD` — App-specific password for `APPLE_ID`.
 - `APPLE_TEAM_ID` — 10-character Apple Developer Team ID.
 
-Tagged releases (`refs/tags/v*`) fail fast in `build-desktop` if any of these secrets are missing. Manual `workflow_dispatch` runs without secrets emit a warning and fall back to ad-hoc signing.
+Tagged releases (`refs/tags/v*`) fail fast in both `build-server` and `build-desktop` if any of these secrets are missing (and `smoke-test-release` additionally verifies both jobs reported `signing_enabled=true`). Manual `workflow_dispatch` runs without secrets emit a warning and fall back to ad-hoc signing (`--sign - --timestamp=none`).
 
 Local signing and verification commands (macOS):
 
@@ -203,10 +204,16 @@ plutil -lint apps/desktop/assets/entitlements.plist
 CODESIGN_IDENTITY="Developer ID Application: Example Corp (TEAMID1234)" \
   bash apps/desktop/scripts/build-app.sh --release
 
-# Verify code signature, Gatekeeper assessment, and stapled notarization ticket
+# Verify Workstation.app code signature, Gatekeeper assessment, and stapled notarization ticket
 codesign --verify --deep --strict --verbose=2 dist/desktop/Workstation.app
 spctl --assess --type execute --verbose=4 dist/desktop/Workstation.app
 xcrun stapler validate dist/desktop/Workstation.app
+
+# Verify signed server binaries (Hardened Runtime + Developer ID Application; stapling applies only to .app bundles)
+for bin in workstation-server workstation workstation-stdio-bridge; do
+  codesign --verify --strict --verbose=2 "native/target/release/$bin"
+  codesign -dv --verbose=4 "native/target/release/$bin"
+done
 ```
 
 ## Guardrails for Coding Agents
