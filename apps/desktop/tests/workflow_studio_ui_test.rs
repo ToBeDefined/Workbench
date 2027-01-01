@@ -1,13 +1,16 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::studio_model as sm;
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
@@ -492,26 +495,49 @@ impl MockStudioServer {
     }
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+type EngineHook = Box<dyn FnOnce(&Store) + Send>;
+
+struct StudioFixture {
+    mock: Arc<Mutex<MockStudioServer>>,
+    hook: Arc<Mutex<Option<EngineHook>>>,
+    paths: DesktopPaths,
 }
 
-static SHARED_MOCK: OnceLock<Arc<Mutex<MockStudioServer>>> = OnceLock::new();
-static SHARED_STORE: OnceLock<Store> = OnceLock::new();
-type EngineHook = Box<dyn FnOnce(&Store) + Send>;
-static ENGINE_HOOK: OnceLock<Mutex<Option<EngineHook>>> = OnceLock::new();
+struct StudioApp {
+    app: Headless,
+    mock: Arc<Mutex<MockStudioServer>>,
+    hook: Arc<Mutex<Option<EngineHook>>>,
+    _paths: common::TestPathsGuard,
+}
+
+impl Deref for StudioApp {
+    type Target = Headless;
+    fn deref(&self) -> &Self::Target {
+        &self.app
+    }
+}
+
+impl DerefMut for StudioApp {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.app
+    }
+}
+
+impl StudioApp {
+    fn lock_mock(&self) -> std::sync::MutexGuard<'_, MockStudioServer> {
+        self.mock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 fn on_engine<R: Send + 'static>(
-    app: &mut Headless,
+    app: &mut StudioApp,
     f: impl FnOnce(&Store) -> R + Send + 'static,
 ) -> R {
     let out: Arc<Mutex<Option<R>>> = Arc::new(Mutex::new(None));
     let out_c = out.clone();
-    *ENGINE_HOOK.get_or_init(|| Mutex::new(None)).lock().unwrap() =
-        Some(Box::new(move |st: &Store| {
-            *out_c.lock().unwrap() = Some(f(st));
-        }));
+    *app.hook.lock().unwrap() = Some(Box::new(move |st: &Store| {
+        *out_c.lock().unwrap() = Some(f(st));
+    }));
     app.press("id:studio-test-engine-hook")
         .expect("press engine hook button");
     app.run_for(Duration::from_millis(30)).ok();
@@ -519,27 +545,17 @@ fn on_engine<R: Send + 'static>(
     let v = out.lock().unwrap().take();
     v.expect("engine hook executed and produced result")
 }
-fn shared_mock() -> Arc<Mutex<MockStudioServer>> {
-    SHARED_MOCK
-        .get_or_init(|| Arc::new(Mutex::new(MockStudioServer::new())))
-        .clone()
-}
-fn lock_shared() -> std::sync::MutexGuard<'static, MockStudioServer> {
-    SHARED_MOCK
-        .get_or_init(|| Arc::new(Mutex::new(MockStudioServer::new())))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
 
 #[component]
 fn StudioTestRoot() -> impl IntoElement {
     theme::apply_active_theme();
+    let fixture = common::take_fixture::<StudioFixture>();
     let tr = Arc::new(StudioTransport {
-        server: shared_mock(),
+        server: fixture.mock,
     });
-    let st = Store::with_transport(tr);
-    let _ = SHARED_STORE.set(st.clone());
+    let st = Store::with_transport_and_paths(tr, fixture.paths);
     let st_hook = st.clone();
+    let hook = fixture.hook;
     let t = st.transport().expect("transport");
     st.start_engine_loops_with(t);
     view()
@@ -552,7 +568,7 @@ fn StudioTestRoot() -> impl IntoElement {
                 .h(px(2.0))
                 .test_id("studio-test-engine-hook")
                 .on_press(move || {
-                    let f = ENGINE_HOOK.get().and_then(|m| m.lock().unwrap().take());
+                    let f = hook.lock().unwrap().take();
                     if let Some(f) = f {
                         f(&st_hook);
                     }
@@ -587,29 +603,36 @@ fn wait_text(app: &mut Headless, needle: &str, steps: usize) -> bool {
     false
 }
 
-fn start_app() -> Headless {
-    unsafe {
-        std::env::set_var(
-            "WORKSTATION_CORE_SOCKET",
-            format!(
-                "/tmp/workstation-studio-nonexistent-{}.sock",
-                std::process::id()
-            ),
-        );
-    }
+fn start_app_with_mock(mock_server: MockStudioServer) -> StudioApp {
+    let paths = common::TestPathsGuard::new("workflow-studio-ui");
+    let mock = Arc::new(Mutex::new(mock_server));
+    let hook: Arc<Mutex<Option<EngineHook>>> = Arc::new(Mutex::new(None));
     let mut config = EngineConfig::new(Root::of::<StudioTestRoot>());
     config.viewport = Size::new(px(1560.0), px(980.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        StudioFixture {
+            mock: Arc::clone(&mock),
+            hook: Arc::clone(&hook),
+            paths: paths.paths(),
+        },
+    );
     pump_steps(&mut app, 8, 80);
-    app
+    StudioApp {
+        app,
+        mock,
+        hook,
+        _paths: paths,
+    }
+}
+
+fn start_app() -> StudioApp {
+    start_app_with_mock(MockStudioServer::new())
 }
 
 #[test]
 fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
     // 1. Enter Studio from sidebar utility item; template library renders builtins from server RPC.
@@ -706,9 +729,9 @@ fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() 
     advance(&mut app, 150);
     app.type_text("id:studio-ins-command", "echo studio_ok")
         .expect("type verify command");
-    let draft_before = lock_shared().save_draft_calls.len();
+    let draft_before = app.lock_mock().save_draft_calls.len();
     pump_steps(&mut app, 35, 100); // 3.5s of manual clock for debounce + RPC
-    let draft_after = lock_shared().save_draft_calls.len();
+    let draft_after = app.lock_mock().save_draft_calls.len();
     assert!(
         draft_after > draft_before,
         "autosave must call workflow.saveDraft after debounce (before={}, after={})",
@@ -716,7 +739,7 @@ fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() 
         draft_after
     );
     assert_eq!(
-        lock_shared()
+        app.lock_mock()
             .templates
             .iter()
             .find(|t| t["builtin"] == false)
@@ -762,7 +785,7 @@ fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() 
         "rollback created new immutable version v3"
     );
     assert_eq!(
-        lock_shared()
+        app.lock_mock()
             .templates
             .iter()
             .find(|t| t["builtin"] == false)
@@ -773,8 +796,6 @@ fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() 
 
 #[test]
 fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
     // Open workflow task from sidebar then context -> DAG -> 打开编排画布.
@@ -816,7 +837,7 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
     );
 
     // Simulate concurrent external graph update causing VERSION_CONFLICT on apply.
-    lock_shared().fail_next_apply_conflict = true;
+    app.lock_mock().fail_next_apply_conflict = true;
     app.press("id:btn-studio-apply-save")
         .expect("apply save triggering conflict");
     assert!(
@@ -845,8 +866,7 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
         "after external bump v2 and successful apply graph version reaches v3"
     );
     {
-        let arc = shared_mock();
-        let m = arc.lock().unwrap();
+        let m = app.lock_mock();
         let last = m.apply_calls.last().expect("applySpec called");
         assert_eq!(
             last["expectedGraphVersion"], 2,
@@ -865,11 +885,10 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
     }
 
     // Auto-fit / layout save must not bump graph version and must not call applySpec again.
-    let apply_cnt = lock_shared().apply_calls.len();
+    let apply_cnt = app.lock_mock().apply_calls.len();
     app.press("id:btn-studio-fit").expect("click fit canvas");
     pump_steps(&mut app, 25, 100);
-    let arc2 = shared_mock();
-    let m = arc2.lock().unwrap();
+    let m = app.lock_mock();
     assert!(
         !m.layout_calls.is_empty(),
         "layout save persisted via workflow.saveLayout"
@@ -885,8 +904,6 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
 #[test]
 fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
     use workstation_desktop_core::ModalKind;
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
     app.press("id:task-row-task_wf_studio_inst")
@@ -975,7 +992,7 @@ fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
     });
     advance(&mut app, 120);
     {
-        let mut m = lock_shared();
+        let mut m = app.lock_mock();
         m.instance_gv += 1;
         if let Some(arr) = m
             .instance_spec
@@ -1007,52 +1024,47 @@ fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
 
 #[test]
 fn studio_instance_node_status_remains_visible_when_zoomed_out() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     use workstation_desktop::state::workflow_studio::StudioViewport;
 
-    {
-        let mut m = MockStudioServer::new();
-        m.instance_spec = json!({
-            "name": "四节点实例图",
-            "maxParallel": 3,
-            "graphVersion": 2,
-            "nodes": [
-                { "id": "impl", "title": "生成基础文件", "kind": "command", "command": "echo hello", "dependsOn": [], "timeoutSec": 60, "locked": false },
-                { "id": "cmd", "title": "并行生成模块", "kind": "command", "command": "echo cmd", "dependsOn": ["impl"], "timeoutSec": 60, "locked": false },
-                { "id": "verify", "title": "独立产物验收", "kind": "command", "command": "true", "dependsOn": ["cmd"], "timeoutSec": 60, "locked": false },
-                { "id": "cmd_2", "title": "追加验收节点", "kind": "command", "command": "echo appended", "dependsOn": ["verify"], "timeoutSec": 60, "locked": false },
-            ]
-        });
-        m.instance_layout = json!({
-            "nodes": {
-                "impl": {"x": 40.0, "y": 60.0},
-                "cmd": {"x": 324.0, "y": 60.0},
-                "verify": {"x": 608.0, "y": 60.0},
-                "cmd_2": {"x": 892.0, "y": 60.0}
-            },
-            "panX": 20.0,
-            "panY": 40.0,
-            "zoom": 0.37
-        });
-        let done_statuses: HashMap<String, (String, i64, String)> =
-            ["impl", "cmd", "verify", "cmd_2"]
-                .into_iter()
-                .map(|id| {
-                    (
-                        id.to_string(),
-                        (
-                            "done".to_string(),
-                            1,
-                            "1 条独立验收命令全部通过".to_string(),
-                        ),
-                    )
-                })
-                .collect();
-        m.rebuild_instance_nodes(Some(&done_statuses));
-        *lock_shared() = m;
-    }
+    let mut m = MockStudioServer::new();
+    m.instance_spec = json!({
+        "name": "四节点实例图",
+        "maxParallel": 3,
+        "graphVersion": 2,
+        "nodes": [
+            { "id": "impl", "title": "生成基础文件", "kind": "command", "command": "echo hello", "dependsOn": [], "timeoutSec": 60, "locked": false },
+            { "id": "cmd", "title": "并行生成模块", "kind": "command", "command": "echo cmd", "dependsOn": ["impl"], "timeoutSec": 60, "locked": false },
+            { "id": "verify", "title": "独立产物验收", "kind": "command", "command": "true", "dependsOn": ["cmd"], "timeoutSec": 60, "locked": false },
+            { "id": "cmd_2", "title": "追加验收节点", "kind": "command", "command": "echo appended", "dependsOn": ["verify"], "timeoutSec": 60, "locked": false },
+        ]
+    });
+    m.instance_layout = json!({
+        "nodes": {
+            "impl": {"x": 40.0, "y": 60.0},
+            "cmd": {"x": 324.0, "y": 60.0},
+            "verify": {"x": 608.0, "y": 60.0},
+            "cmd_2": {"x": 892.0, "y": 60.0}
+        },
+        "panX": 20.0,
+        "panY": 40.0,
+        "zoom": 0.37
+    });
+    let done_statuses: HashMap<String, (String, i64, String)> = ["impl", "cmd", "verify", "cmd_2"]
+        .into_iter()
+        .map(|id| {
+            (
+                id.to_string(),
+                (
+                    "done".to_string(),
+                    1,
+                    "1 条独立验收命令全部通过".to_string(),
+                ),
+            )
+        })
+        .collect();
+    m.rebuild_instance_nodes(Some(&done_statuses));
 
-    let mut app = start_app();
+    let mut app = start_app_with_mock(m);
 
     app.press("id:task-row-task_wf_studio_inst")
         .expect("select workflow instance in sidebar");

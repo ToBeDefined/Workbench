@@ -1,12 +1,14 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -18,38 +20,25 @@ struct DiffMockState {
     github_pr_error: Option<String>,
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
-fn mock_state() -> &'static Mutex<DiffMockState> {
-    static STATE: OnceLock<Mutex<DiffMockState>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        Mutex::new(DiffMockState {
+impl DiffMockState {
+    fn new() -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
             calls: Vec::new(),
             lib_staged: false,
             lib_unstaged: true,
             untracked_present: true,
             github_pr_error: None,
-        })
-    })
+        }))
+    }
 }
 
-fn reset_mock_state() {
-    let mut s = mock_state().lock().unwrap();
-    s.calls.clear();
-    s.lib_staged = false;
-    s.lib_unstaged = true;
-    s.untracked_present = true;
-    s.github_pr_error = None;
+struct DiffMockTransport {
+    state: Arc<Mutex<DiffMockState>>,
 }
-
-struct DiffMockTransport;
 
 impl RpcTransport for DiffMockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.calls.push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(json!({
@@ -278,8 +267,9 @@ impl RpcTransport for DiffMockTransport {
 #[component]
 fn DiffMockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(DiffMockTransport);
-    let st = Store::with_transport(mock);
+    let (state, paths): (Arc<Mutex<DiffMockState>>, DesktopPaths) = common::take_fixture();
+    let mock = Arc::new(DiffMockTransport { state });
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -292,13 +282,12 @@ fn advance(app: &mut Headless, ms: u64) {
 
 #[test]
 fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-local");
+    let state = DiffMockState::new();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -331,7 +320,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         "staged badge should appear after repo.stage + refresh"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -345,7 +334,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         .expect("unstage src/lib.rs");
     advance(&mut app, 300);
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -363,7 +352,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         "discard confirmation modal must appear"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             !s.calls.iter().any(|(m, _)| m == "repo.discard"),
             "repo.discard must NOT be called before user confirms"
@@ -380,7 +369,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         }
     }
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -427,7 +416,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let prompt_call = s
             .calls
             .iter()
@@ -481,13 +470,12 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
 
 #[test]
 fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-draft-pr");
+    let state = DiffMockState::new();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -521,7 +509,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         "GitHub provider should be auto-selected from repo.branchInfo"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -553,7 +541,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let seq: Vec<&str> = s
             .calls
             .iter()
@@ -587,7 +575,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
 
     // Verify gh auth error is surfaced cleanly
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.github_pr_error = Some("gh CLI 未登录，请先在终端运行 `gh auth login`".to_string());
     }
     app.press("id:btn-create-draft-mr")
@@ -644,7 +632,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let mr_call = s
             .calls
             .iter()

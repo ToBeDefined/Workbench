@@ -1,3 +1,5 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
@@ -7,10 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use workstation_desktop::rpc::{RpcTransport, UdsClient, call_typed};
-use workstation_desktop::state::{Store, StoreInfra};
+use workstation_desktop::state::{DesktopPaths, Store, StoreInfra};
 
 const STREAM_FAKE_OMP: &str = r#"#!/usr/bin/env python3
 import sys, json, time
@@ -125,21 +127,12 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
     (guard, sock_s, work.to_string_lossy().to_string())
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
-fn infra_slot() -> &'static Mutex<Option<Arc<StoreInfra>>> {
-    static SLOT: OnceLock<Mutex<Option<Arc<StoreInfra>>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
-}
-
 #[component]
 fn LiveStoreRoot() -> impl IntoElement {
-    let sock = std::env::var("WORKSTATION_NSH_LIVE_TEST_SOCK").unwrap();
-    let st = Store::new(sock);
-    *infra_slot().lock().unwrap() = Some(st.infra.clone());
+    let (paths, infra_out): (DesktopPaths, Arc<Mutex<Option<Arc<StoreInfra>>>>) =
+        common::take_fixture();
+    let st = Store::from_paths(paths);
+    *infra_out.lock().unwrap() = Some(st.infra.clone());
     st.start_engine_loops();
     workstation_desktop::views::shell::app_shell(st)
 }
@@ -180,18 +173,15 @@ fn launch_external(sock: &str, params: Value) -> Value {
 
 #[test]
 fn external_client_changes_propagate_via_subscription_under_two_seconds() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_guard, sock, work) = start_server("a");
-    unsafe {
-        std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
-    }
+    let paths_guard = common::TestPathsGuard::new("live-sync-a").with_socket(&sock);
+    let infra_out: Arc<Mutex<Option<Arc<StoreInfra>>>> = Arc::new(Mutex::new(None));
 
     let mut config = EngineConfig::new(Root::of::<LiveStoreRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
-    let mut app = Headless::start(config).expect("start LiveStoreRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (paths_guard.paths(), infra_out.clone()));
 
-    let infra = infra_slot().lock().unwrap().clone().unwrap();
+    let infra = infra_out.lock().unwrap().clone().unwrap();
     assert!(
         pump_until(&mut app, Duration::from_secs(8), |_| {
             infra.domain_sub_epoch.load(Ordering::SeqCst) > 0
@@ -225,18 +215,15 @@ fn external_client_changes_propagate_via_subscription_under_two_seconds() {
 
 #[test]
 fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_guard, sock, work) = start_server("b");
-    unsafe {
-        std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
-    }
+    let paths_guard = common::TestPathsGuard::new("live-sync-b").with_socket(&sock);
+    let infra_out: Arc<Mutex<Option<Arc<StoreInfra>>>> = Arc::new(Mutex::new(None));
 
     let mut config = EngineConfig::new(Root::of::<LiveStoreRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
-    let mut app = Headless::start(config).expect("start LiveStoreRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (paths_guard.paths(), infra_out.clone()));
 
-    let infra = infra_slot().lock().unwrap().clone().unwrap();
+    let infra = infra_out.lock().unwrap().clone().unwrap();
     assert!(pump_until(&mut app, Duration::from_secs(8), |_| infra
         .domain_sub_epoch
         .load(Ordering::SeqCst)

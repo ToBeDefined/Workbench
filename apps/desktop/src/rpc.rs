@@ -3,7 +3,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -204,9 +204,19 @@ pub fn fetch_capabilities(
     call_typed(transport, "system.capabilities", json!({}), timeout)
 }
 
+trait UdsWriteStream: Write + Send {
+    fn shutdown(&self) -> std::io::Result<()>;
+}
+
+impl UdsWriteStream for UnixStream {
+    fn shutdown(&self) -> std::io::Result<()> {
+        UnixStream::shutdown(self, std::net::Shutdown::Both)
+    }
+}
+
 struct UdsInner {
     socket_path: String,
-    writer: Mutex<Option<UnixStream>>,
+    writer: Mutex<Option<Box<dyn UdsWriteStream>>>,
     pending: Mutex<HashMap<String, mpsc::SyncSender<Result<Value, RpcError>>>>,
     seq: AtomicU64,
     conn_gen: AtomicU64,
@@ -354,7 +364,7 @@ impl UdsInner {
         }
         self.connected.store(false, Ordering::SeqCst);
         if let Some(w) = self.writer.lock().unwrap().take() {
-            let _ = w.shutdown(std::net::Shutdown::Both);
+            let _ = w.shutdown();
         }
         let pend: Vec<_> = self
             .pending
@@ -375,14 +385,34 @@ impl UdsInner {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
-        let generation = self.conn_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let read_stream = match stream.try_clone() {
             Ok(s) => s,
             Err(_) => return,
         };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-        if let Some(old_w) = self.writer.lock().unwrap().replace(stream) {
-            let _ = old_w.shutdown(std::net::Shutdown::Both);
+        self.attach_io(read_stream, Box::new(stream));
+    }
+
+    fn attach_io<R: Read + Send + 'static>(
+        self: &Arc<Self>,
+        read_stream: R,
+        write_stream: Box<dyn UdsWriteStream>,
+    ) {
+        self.attach_io_with_limit(read_stream, write_stream, MAX_LINE_BYTES);
+    }
+
+    fn attach_io_with_limit<R: Read + Send + 'static>(
+        self: &Arc<Self>,
+        read_stream: R,
+        write_stream: Box<dyn UdsWriteStream>,
+        max_line_bytes: usize,
+    ) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let generation = self.conn_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(old_w) = self.writer.lock().unwrap().replace(write_stream) {
+            let _ = old_w.shutdown();
         }
         self.connected.store(true, Ordering::SeqCst);
         self.last_error.lock().unwrap().clear();
@@ -397,7 +427,7 @@ impl UdsInner {
                     match reader.read_until(b'\n', &mut line) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
-                            if line.len() > MAX_LINE_BYTES {
+                            if line.len() > max_line_bytes {
                                 break;
                             }
                             let mut s = &line[..];
@@ -521,7 +551,7 @@ impl UdsClient {
         self.inner.conn_gen.fetch_add(1, Ordering::SeqCst);
         let was_conn = self.inner.connected.swap(false, Ordering::SeqCst);
         if let Some(w) = self.inner.writer.lock().unwrap().take() {
-            let _ = w.shutdown(std::net::Shutdown::Both);
+            let _ = w.shutdown();
         }
         let pend: Vec<_> = self
             .inner
@@ -1029,9 +1059,6 @@ impl WsShared {
     }
 }
 
-type WsSocket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
 async fn run_ws_session(
     shared: &Arc<WsShared>,
     cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
@@ -1054,11 +1081,32 @@ async fn run_ws_session(
     run_authenticated_session(shared, ws, cmd_rx).await
 }
 
-async fn run_authenticated_session(
+async fn run_authenticated_session<S, E>(
     shared: &Arc<WsShared>,
-    ws: WsSocket,
+    ws: S,
     cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, E>>
+        + futures_util::Sink<tokio_tungstenite::tungstenite::Message, Error = E>
+        + Unpin,
+    E: std::fmt::Display,
+{
+    run_authenticated_session_with_auth_timeout(shared, ws, cmd_rx, Duration::from_secs(12)).await
+}
+
+async fn run_authenticated_session_with_auth_timeout<S, E>(
+    shared: &Arc<WsShared>,
+    ws: S,
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+    auth_timeout: Duration,
+) -> Result<(), String>
+where
+    S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, E>>
+        + futures_util::Sink<tokio_tungstenite::tungstenite::Message, Error = E>
+        + Unpin,
+    E: std::fmt::Display,
+{
     use tokio_tungstenite::tungstenite::Message;
 
     let (mut sink, mut stream) = ws.split();
@@ -1076,7 +1124,7 @@ async fn run_authenticated_session(
         .await
         .map_err(|e| format!("auth.login send failed: {e}"))?;
 
-    let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let auth_deadline = tokio::time::Instant::now() + auth_timeout;
     let authed_scopes: Vec<String> = loop {
         tokio::select! {
             msg = stream.next() => {
@@ -1251,9 +1299,10 @@ fn parse_ws_text(text: &str) -> Option<Value> {
     serde_json::from_str::<Value>(text).ok()
 }
 
-async fn reply_close_frame(
-    sink: &mut futures_util::stream::SplitSink<WsSocket, tokio_tungstenite::tungstenite::Message>,
-) -> bool {
+async fn reply_close_frame<S, E>(sink: &mut S) -> bool
+where
+    S: futures_util::Sink<tokio_tungstenite::tungstenite::Message, Error = E> + Unpin,
+{
     use tokio_tungstenite::tungstenite::Message;
     sink.send(Message::Close(None)).await.is_ok()
 }
@@ -1660,5 +1709,755 @@ mod lifecycle_tests {
         fn is_closed_flag(&self) -> bool {
             self.inner.closed.load(Ordering::SeqCst)
         }
+    }
+
+    // ---- Helper & in-memory transport unit tests ----
+
+    struct MemWsStream {
+        inbound: tokio::sync::mpsc::UnboundedReceiver<
+            Result<tokio_tungstenite::tungstenite::Message, String>,
+        >,
+        outbound: tokio::sync::mpsc::UnboundedSender<tokio_tungstenite::tungstenite::Message>,
+    }
+
+    impl futures_util::Stream for MemWsStream {
+        type Item = Result<tokio_tungstenite::tungstenite::Message, String>;
+
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            self.inbound.poll_recv(cx)
+        }
+    }
+
+    impl futures_util::Sink<tokio_tungstenite::tungstenite::Message> for MemWsStream {
+        type Error = String;
+
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn start_send(
+            self: std::pin::Pin<&mut Self>,
+            item: tokio_tungstenite::tungstenite::Message,
+        ) -> Result<(), Self::Error> {
+            self.outbound
+                .send(item)
+                .map_err(|_| "outbound channel closed".to_string())
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    fn make_mem_ws_pair() -> (
+        MemWsStream,
+        tokio::sync::mpsc::UnboundedSender<Result<tokio_tungstenite::tungstenite::Message, String>>,
+        tokio::sync::mpsc::UnboundedReceiver<tokio_tungstenite::tungstenite::Message>,
+    ) {
+        let (in_tx, in_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        (
+            MemWsStream {
+                inbound: in_rx,
+                outbound: out_tx,
+            },
+            in_tx,
+            out_rx,
+        )
+    }
+
+    fn make_test_ws_shared(
+        url: &str,
+        ca_pem: Option<Vec<u8>>,
+        insecure: bool,
+        heartbeat: WsHeartbeatConfig,
+        on_lifecycle: LifecycleCallback,
+        on_push: PushCallback,
+    ) -> (Arc<WsShared>, tokio::sync::mpsc::UnboundedReceiver<WsCmd>) {
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let htu = derive_dpop_htu(url).unwrap_or_else(|| "https://example.com/ws".to_string());
+        let shared = Arc::new(WsShared {
+            url: url.to_string(),
+            htu,
+            ca_pem,
+            insecure,
+            heartbeat,
+            token: Mutex::new("tok-initial".to_string()),
+            dpop: Arc::new(DPoPKey::from_seed([11u8; 32])),
+            seq: AtomicU64::new(1),
+            connected: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
+            scopes: Mutex::new(Vec::new()),
+            cmd_tx,
+            on_lifecycle,
+            on_push,
+        });
+        (shared, cmd_rx)
+    }
+
+    struct MemUdsReader {
+        rx: mpsc::Receiver<Vec<u8>>,
+        buf: Vec<u8>,
+        pos: usize,
+    }
+
+    impl Read for MemUdsReader {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos >= self.buf.len() {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        self.buf = chunk;
+                        self.pos = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = (self.buf.len() - self.pos).min(out.len());
+            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    struct MemUdsWriter {
+        written: Arc<Mutex<Vec<u8>>>,
+        shutdown_called: Arc<AtomicBool>,
+        fail_writes: bool,
+    }
+
+    impl Write for MemUdsWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.fail_writes {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "simulated write error",
+                ));
+            }
+            self.written.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl UdsWriteStream for MemUdsWriter {
+        fn shutdown(&self) -> std::io::Result<()> {
+            self.shutdown_called.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rpc_error_from_wire_step_up_and_disconnect_helpers() {
+        let full = RpcError::from_wire(&json!({
+            "code": "FORBIDDEN",
+            "domainCode": "AUTH_STEP_UP",
+            "message": "elevated scope required",
+            "reasonCode": "TOTP_REQUIRED",
+            "retryable": true,
+            "details": { "scope": "gate:resolve" }
+        }));
+        assert_eq!(full.code, "FORBIDDEN");
+        assert_eq!(full.domain_code, "AUTH_STEP_UP");
+        assert_eq!(full.message, "elevated scope required");
+        assert_eq!(full.reason_code, "TOTP_REQUIRED");
+        assert!(full.retryable);
+        assert_eq!(full.details["scope"], "gate:resolve");
+        assert!(full.is_step_up_required());
+        assert!(!full.is_generic_disconnect());
+
+        let minimal = RpcError::from_wire(&json!({}));
+        assert_eq!(minimal.code, "REMOTE_ERROR");
+        assert_eq!(minimal.message, "未知错误");
+        assert!(!minimal.retryable);
+        assert!(!minimal.is_step_up_required());
+
+        let code_only = RpcError::from_wire(&json!({ "code": "STEP_UP_REQUIRED" }));
+        assert_eq!(code_only.message, "STEP_UP_REQUIRED");
+        assert!(code_only.is_step_up_required());
+
+        assert!(RpcError::new("E", "need step-up auth").is_step_up_required());
+        assert!(RpcError::new("BRIDGE_UNAVAILABLE", "x").is_generic_disconnect());
+        assert!(RpcError::new("CLOSED", "x").is_generic_disconnect());
+        assert!(RpcError::new("DISCONNECTED", "x").is_generic_disconnect());
+        assert!(RpcError::new("BRIDGE_EXIT", "x").is_generic_disconnect());
+    }
+
+    #[test]
+    fn uds_dispatch_value_routes_responses_errors_and_pushes() {
+        let pushes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let pushes_cb = Arc::clone(&pushes);
+        let inner = Arc::new(UdsInner {
+            socket_path: "/tmp/test.sock".into(),
+            writer: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+            conn_gen: AtomicU64::new(1),
+            connected: AtomicBool::new(true),
+            closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
+            on_lifecycle: Arc::new(|_| {}),
+            on_push: Arc::new(move |ch, data| {
+                pushes_cb.lock().unwrap().push((ch, data));
+            }),
+        });
+
+        let (tx1, rx1) = mpsc::sync_channel(1);
+        let (tx2, rx2) = mpsc::sync_channel(1);
+        inner.pending.lock().unwrap().insert("req-1".into(), tx1);
+        inner.pending.lock().unwrap().insert("42".into(), tx2);
+
+        inner.dispatch_value(json!({ "id": "req-1", "result": { "ok": true } }));
+        assert_eq!(rx1.recv().unwrap().unwrap()["ok"], true);
+
+        inner.dispatch_value(json!({
+            "id": 42,
+            "error": { "code": "NOT_FOUND", "message": "missing" }
+        }));
+        let err = rx2.recv().unwrap().unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
+        assert_eq!(err.message, "missing");
+
+        inner.dispatch_value(json!({ "channel": "events", "data": { "seq": 9 } }));
+        inner.dispatch_value(json!({ "type": "push", "data": { "seq": 10 } }));
+        {
+            let p = pushes.lock().unwrap();
+            assert_eq!(p.len(), 2);
+            assert_eq!(p[0], ("events".to_string(), json!({ "seq": 9 })));
+            assert_eq!(p[1], ("".to_string(), json!({ "seq": 10 })));
+        }
+
+        // Closed client ignores further dispatches.
+        inner.closed.store(true, Ordering::SeqCst);
+        inner.dispatch_value(json!({ "channel": "ignored", "data": {} }));
+        assert_eq!(pushes.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn ws_validate_url_and_build_tls_connector_cover_all_branches() {
+        let (url, htu) = WsClient::validate_url("wss://example.com:8443/").unwrap();
+        assert_eq!(url, "wss://example.com:8443/workstation");
+        assert_eq!(htu, "https://example.com:8443/workstation");
+
+        let (url2, htu2) = WsClient::validate_url("ws://127.0.0.1:8080/custom").unwrap();
+        assert_eq!(url2, "ws://127.0.0.1:8080/custom");
+        assert_eq!(htu2, "http://127.0.0.1:8080/custom");
+
+        assert_eq!(
+            WsClient::validate_url("https://example.com/ws")
+                .unwrap_err()
+                .code,
+            "INVALID_URL"
+        );
+        assert_eq!(
+            WsClient::validate_url("wss://bad host/ws")
+                .unwrap_err()
+                .code,
+            "INVALID_URL"
+        );
+
+        let (s_ws, _rx) = make_test_ws_shared(
+            "ws://127.0.0.1:8080/ws",
+            None,
+            true,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(build_tls_connector(&s_ws).unwrap().is_none());
+
+        let (s_default, _rx) = make_test_ws_shared(
+            "wss://example.com/ws",
+            None,
+            false,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(build_tls_connector(&s_default).unwrap().is_none());
+
+        let (s_insecure, _rx) = make_test_ws_shared(
+            "wss://example.com/ws",
+            None,
+            true,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(build_tls_connector(&s_insecure).unwrap().is_some());
+
+        let (s_bad_pem, _rx) = make_test_ws_shared(
+            "wss://example.com/ws",
+            Some(b"-----BEGIN CERTIFICATE-----\nINVALID!!!\n-----END CERTIFICATE-----".to_vec()),
+            false,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(build_tls_connector(&s_bad_pem).is_err());
+    }
+
+    #[test]
+    fn ws_step_up_impl_and_relogin_with_token_update_token_and_scopes() {
+        let (shared, mut cmd_rx) = make_test_ws_shared(
+            "wss://example.com/workstation",
+            None,
+            false,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+        );
+        let client = WsClient {
+            shared: Arc::clone(&shared),
+        };
+
+        let handler = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..3 {
+                let Some(WsCmd::Call {
+                    method,
+                    params,
+                    reply,
+                    ..
+                }) = cmd_rx.blocking_recv()
+                else {
+                    break;
+                };
+                seen.push((method.clone(), params.clone()));
+                match method.as_str() {
+                    "auth.stepUp" => {
+                        if params["totpCode"] == "000000" {
+                            let _ = reply.send(Ok(json!({ "token": "" })));
+                        } else {
+                            let _ = reply.send(Ok(json!({ "token": "elevated-tok-1" })));
+                        }
+                    }
+                    "auth.login" => {
+                        assert_eq!(params["token"], "elevated-tok-1");
+                        assert!(params["dpop"].as_str().unwrap_or("").contains('.'));
+                        let _ = reply.send(Ok(json!({ "scopes": ["task:read", "gate:resolve"] })));
+                    }
+                    _ => {}
+                }
+            }
+            seen
+        });
+
+        let empty_err = client
+            .step_up_impl("000000", json!({"kty":"OKP"}))
+            .unwrap_err();
+        assert_eq!(empty_err.code, "STEP_UP_FAILED");
+
+        let scopes = client
+            .step_up_impl("123456", json!({"kty":"OKP"}))
+            .expect("step_up should succeed");
+        assert_eq!(scopes, vec!["task:read", "gate:resolve"]);
+        assert_eq!(client.scopes(), vec!["task:read", "gate:resolve"]);
+        assert_eq!(shared.token.lock().unwrap().as_str(), "elevated-tok-1");
+
+        let seen = handler.join().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].0, "auth.stepUp");
+        assert_eq!(seen[1].0, "auth.stepUp");
+        assert_eq!(seen[2].0, "auth.login");
+    }
+
+    #[test]
+    fn handle_ws_value_routes_results_errors_and_pushes() {
+        let pushes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let pushes_cb = Arc::clone(&pushes);
+        let (shared, _cmd_rx) = make_test_ws_shared(
+            "wss://example.com/ws",
+            None,
+            false,
+            WsHeartbeatConfig::default(),
+            Arc::new(|_| {}),
+            Arc::new(move |ch, data| {
+                pushes_cb.lock().unwrap().push((ch, data));
+            }),
+        );
+
+        let mut pending = HashMap::new();
+        let (tx1, mut rx1) = tokio::sync::oneshot::channel();
+        pending.insert(
+            "w-1".to_string(),
+            PendingEntry {
+                tx: tx1,
+                deadline: Instant::now() + Duration::from_secs(5),
+                method: "ping".into(),
+            },
+        );
+        let (tx2, mut rx2) = tokio::sync::oneshot::channel();
+        pending.insert(
+            "7".to_string(),
+            PendingEntry {
+                tx: tx2,
+                deadline: Instant::now() + Duration::from_secs(5),
+                method: "fail".into(),
+            },
+        );
+
+        handle_ws_value(
+            &shared,
+            &json!({"id": "w-1", "result": "pong"}),
+            &mut pending,
+        );
+        assert_eq!(rx1.try_recv().unwrap().unwrap(), json!("pong"));
+
+        handle_ws_value(
+            &shared,
+            &json!({"id": 7, "error": {"code": "DENIED", "message": "no"}}),
+            &mut pending,
+        );
+        let err = rx2.try_recv().unwrap().unwrap_err();
+        assert_eq!(err.code, "DENIED");
+
+        handle_ws_value(
+            &shared,
+            &json!({"channel": "task.events", "data": {"id": 1}}),
+            &mut pending,
+        );
+        handle_ws_value(&shared, &json!({"type": "push", "n": 2}), &mut pending);
+        let p = pushes.lock().unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0], ("task.events".into(), json!({"id": 1})));
+        assert_eq!(p[1], ("".into(), json!({"type": "push", "n": 2})));
+    }
+
+    #[test]
+    fn in_memory_ws_session_auth_multiplexing_push_timeout_close_and_pong_timeout() {
+        use tokio_tungstenite::tungstenite::Message;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        // 1) Auth success, out-of-order multiplexing, request timeout, push frame, and close frame
+        rt.block_on(async {
+            let events: Arc<Mutex<Vec<ConnectionEvent>>> = Arc::new(Mutex::new(Vec::new()));
+            let pushes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+            let ev_cb = Arc::clone(&events);
+            let push_cb = Arc::clone(&pushes);
+            let (shared, mut cmd_rx) = make_test_ws_shared(
+                "ws://in-memory/workstation",
+                None,
+                false,
+                WsHeartbeatConfig {
+                    ping_interval: Duration::from_secs(30),
+                    pong_timeout: Duration::from_millis(60),
+                },
+                Arc::new(move |ev| ev_cb.lock().unwrap().push(ev)),
+                Arc::new(move |ch, data| push_cb.lock().unwrap().push((ch, data))),
+            );
+            let (mem_ws, in_tx, mut out_rx) = make_mem_ws_pair();
+
+            let shared_run = Arc::clone(&shared);
+            let session_task = tokio::spawn(async move {
+                run_authenticated_session(&shared_run, mem_ws, &mut cmd_rx).await
+            });
+
+            // Read initial auth.login frame and reply with scopes.
+            let login_msg = out_rx.recv().await.expect("login frame");
+            let Message::Text(login_txt) = login_msg else {
+                panic!("expected text auth.login");
+            };
+            let login_val: Value = serde_json::from_str(&login_txt).unwrap();
+            assert_eq!(login_val["method"], "auth.login");
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({
+                        "id": login_val["id"],
+                        "result": { "scopes": ["task:read"] }
+                    })
+                    .to_string()
+                    .into(),
+                )))
+                .unwrap();
+
+            // Wait for auth.login response to transition the session to Connected
+            // before enqueueing RPC calls (otherwise select! in the auth loop may
+            // reject calls with "WSS 鉴权中").
+            let auth_wait_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while !shared.connected.load(Ordering::SeqCst) {
+                assert!(
+                    tokio::time::Instant::now() < auth_wait_deadline,
+                    "timed out waiting for WsShared::connected after auth.login response"
+                );
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+
+            // Send two multiplexed calls and a third call that will time out.
+            let (r1_tx, r1_rx) = mpsc::channel();
+            let (r2_tx, r2_rx) = mpsc::channel();
+            let (r3_tx, r3_rx) = mpsc::channel();
+            shared
+                .cmd_tx
+                .send(WsCmd::Call {
+                    id: "c1".into(),
+                    method: "m.one".into(),
+                    params: json!({"k": 1}),
+                    timeout: Duration::from_secs(5),
+                    reply: r1_tx,
+                })
+                .unwrap();
+            shared
+                .cmd_tx
+                .send(WsCmd::Call {
+                    id: "c2".into(),
+                    method: "m.two".into(),
+                    params: json!({"k": 2}),
+                    timeout: Duration::from_secs(5),
+                    reply: r2_tx,
+                })
+                .unwrap();
+            shared
+                .cmd_tx
+                .send(WsCmd::Call {
+                    id: "c3".into(),
+                    method: "m.slow".into(),
+                    params: json!({}),
+                    timeout: Duration::from_millis(25),
+                    reply: r3_tx,
+                })
+                .unwrap();
+
+            // Receive all three outbound request frames (order may vary if flushed from a map).
+            let mut seen_ids = std::collections::HashSet::new();
+            for _ in 0..3 {
+                let msg = out_rx.recv().await.expect("call frame");
+                let Message::Text(txt) = msg else {
+                    panic!("expected text call frame");
+                };
+                let v: Value = serde_json::from_str(&txt).unwrap();
+                seen_ids.insert(v["id"].as_str().unwrap().to_string());
+            }
+            assert_eq!(
+                seen_ids,
+                std::collections::HashSet::from([
+                    "c1".to_string(),
+                    "c2".to_string(),
+                    "c3".to_string(),
+                ])
+            );
+
+            // Reply out of order (c2 then c1) + send a push frame.
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({"id": "c2", "result": {"v": 2}}).to_string().into(),
+                )))
+                .unwrap();
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({"id": "c1", "result": {"v": 1}}).to_string().into(),
+                )))
+                .unwrap();
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({"channel": "live", "data": {"ok": true}})
+                        .to_string()
+                        .into(),
+                )))
+                .unwrap();
+
+            async fn recv_async<T>(rx: &mpsc::Receiver<T>) -> T {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+                loop {
+                    if let Ok(v) = rx.try_recv() {
+                        return v;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for mpsc reply"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+
+            assert_eq!(recv_async(&r2_rx).await.unwrap(), json!({"v": 2}));
+            assert_eq!(recv_async(&r1_rx).await.unwrap(), json!({"v": 1}));
+            let timeout_err = recv_async(&r3_rx).await.unwrap_err();
+            assert_eq!(timeout_err.code, "TIMEOUT");
+
+            // Send server close frame -> session ends cleanly with "WSS close frame".
+            in_tx.send(Ok(Message::Close(None))).unwrap();
+            let err = session_task.await.unwrap().unwrap_err();
+            assert_eq!(err, "WSS close frame");
+            assert_eq!(
+                *events.lock().unwrap(),
+                vec![ConnectionEvent::Connected {
+                    scopes: vec!["task:read".into()]
+                }]
+            );
+            assert_eq!(
+                *pushes.lock().unwrap(),
+                vec![("live".into(), json!({"ok": true}))]
+            );
+        });
+
+        // 2) Auth error
+        rt.block_on(async {
+            let (shared, mut cmd_rx) = make_test_ws_shared(
+                "ws://in-memory/workstation",
+                None,
+                false,
+                WsHeartbeatConfig::default(),
+                Arc::new(|_| {}),
+                Arc::new(|_, _| {}),
+            );
+            let (mem_ws, in_tx, mut out_rx) = make_mem_ws_pair();
+            let shared_run = Arc::clone(&shared);
+            let task = tokio::spawn(async move {
+                run_authenticated_session(&shared_run, mem_ws, &mut cmd_rx).await
+            });
+            let _ = out_rx.recv().await.unwrap();
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({"id": "nsh-auth-initial", "error": {"code": "UNAUTHORIZED"}})
+                        .to_string()
+                        .into(),
+                )))
+                .unwrap();
+            let err = task.await.unwrap().unwrap_err();
+            assert!(err.contains("auth.login failed"), "unexpected err: {err}");
+        });
+
+        // 3) Auth timeout
+        rt.block_on(async {
+            let (shared, mut cmd_rx) = make_test_ws_shared(
+                "ws://in-memory/workstation",
+                None,
+                false,
+                WsHeartbeatConfig::default(),
+                Arc::new(|_| {}),
+                Arc::new(|_, _| {}),
+            );
+            let (mem_ws, _in_tx, _out_rx) = make_mem_ws_pair();
+            let err = run_authenticated_session_with_auth_timeout(
+                &shared,
+                mem_ws,
+                &mut cmd_rx,
+                Duration::from_millis(30),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err, "WSS auth.login timeout");
+        });
+
+        // 4) Heartbeat pong timeout in memory (no TcpListener)
+        rt.block_on(async {
+            let (shared, mut cmd_rx) = make_test_ws_shared(
+                "ws://in-memory/workstation",
+                None,
+                false,
+                WsHeartbeatConfig {
+                    ping_interval: Duration::from_millis(25),
+                    pong_timeout: Duration::from_millis(30),
+                },
+                Arc::new(|_| {}),
+                Arc::new(|_, _| {}),
+            );
+            let (mem_ws, in_tx, mut out_rx) = make_mem_ws_pair();
+            let shared_run = Arc::clone(&shared);
+            let task = tokio::spawn(async move {
+                run_authenticated_session(&shared_run, mem_ws, &mut cmd_rx).await
+            });
+            let _ = out_rx.recv().await.unwrap();
+            in_tx
+                .send(Ok(Message::Text(
+                    json!({"id": "nsh-auth-initial", "result": {"scopes": []}})
+                        .to_string()
+                        .into(),
+                )))
+                .unwrap();
+            // Do not send Pong in response to Ping; session must fail with pong timeout.
+            let err = task.await.unwrap().unwrap_err();
+            assert_eq!(err, "WSS heartbeat pong timeout");
+        });
+    }
+
+    #[test]
+    fn in_memory_uds_framing_line_limit_and_disconnect_cleanup() {
+        let pushes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let lifecycle: Arc<Mutex<Vec<ConnectionEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let pushes_cb = Arc::clone(&pushes);
+        let lc_cb = Arc::clone(&lifecycle);
+        let inner = Arc::new(UdsInner {
+            socket_path: "/tmp/in-memory.sock".into(),
+            writer: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+            conn_gen: AtomicU64::new(0),
+            connected: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
+            on_lifecycle: Arc::new(move |ev| lc_cb.lock().unwrap().push(ev)),
+            on_push: Arc::new(move |ch, data| pushes_cb.lock().unwrap().push((ch, data))),
+        });
+
+        let (in_tx, in_rx) = mpsc::channel::<Vec<u8>>();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let shutdown_called = Arc::new(AtomicBool::new(false));
+        let reader = MemUdsReader {
+            rx: in_rx,
+            buf: Vec::new(),
+            pos: 0,
+        };
+        let writer = Box::new(MemUdsWriter {
+            written: Arc::clone(&written),
+            shutdown_called: Arc::clone(&shutdown_called),
+            fail_writes: false,
+        });
+        inner.attach_io_with_limit(reader, writer, 256);
+        assert!(inner.connected.load(Ordering::SeqCst));
+
+        // Framing: blank lines, invalid JSON, leading whitespace, and valid push.
+        in_tx
+            .send(b"\n   \nnot-json\n   {\"channel\":\"c1\",\"data\":{\"x\":1}}\n".to_vec())
+            .unwrap();
+
+        // Register a pending call and trigger line-limit overflow -> must disconnect & fail pending.
+        let (ptx, prx) = mpsc::sync_channel(1);
+        inner.pending.lock().unwrap().insert("nsh-99".into(), ptx);
+        let oversize = format!("{}\n", "x".repeat(300));
+        in_tx.send(oversize.into_bytes()).unwrap();
+
+        let err = prx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("pending failed on line-limit disconnect")
+            .unwrap_err();
+        assert_eq!(err.code, "BRIDGE_EXIT");
+        assert!(shutdown_called.load(Ordering::SeqCst));
+        assert!(!inner.connected.load(Ordering::SeqCst));
+        assert_eq!(
+            *pushes.lock().unwrap(),
+            vec![("c1".into(), json!({"x": 1}))]
+        );
+        assert!(
+            lifecycle
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, ConnectionEvent::Disconnected { .. }))
+        );
     }
 }

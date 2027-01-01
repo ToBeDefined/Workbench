@@ -1,7 +1,7 @@
 use super::{StudioSnapshot, StudioViewport};
 use crate::state::*;
 use crate::studio_model as m;
-use workstation_desktop_core::ModalKind;
+use workstation_desktop_core::{ModalKind, filter_selection_after_snapshot, is_studio_doc_dirty};
 
 impl Store {
     pub(super) fn snapshot_studio_doc(&self) -> StudioSnapshot {
@@ -15,101 +15,66 @@ impl Store {
     }
 
     pub(super) fn clear_studio_history(&self) {
-        let mut h = self.infra.studio_history.lock().unwrap();
-        h.undo.clear();
-        h.redo.clear();
+        self.infra.studio_history.lock().unwrap().clear();
         self.wf_studio.undo_epoch.update(|n| *n += 1);
-        *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
     }
 
     pub(crate) fn push_studio_undo(&self, tag: &str) {
         let now = now_ms();
-        if tag.starts_with("field:") {
-            let mut cz = self.infra.studio_coalesce.lock().unwrap();
-            if cz.0 == tag && now - cz.1 < 1000 {
-                cz.1 = now;
-                return;
-            }
-            *cz = (tag.to_string(), now);
-        } else {
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
-        }
         let snap = self.snapshot_studio_doc();
-        {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            h.undo.push(snap);
-            if h.undo.len() > 50 {
-                h.undo.remove(0);
-            }
-            h.redo.clear();
+        let pushed = self
+            .infra
+            .studio_history
+            .lock()
+            .unwrap()
+            .push(tag, now, snap);
+        if pushed {
+            self.wf_studio.undo_epoch.update(|n| *n += 1);
         }
-        self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
     pub fn studio_can_undo(&self) -> bool {
-        !self.infra.studio_history.lock().unwrap().undo.is_empty()
+        self.infra.studio_history.lock().unwrap().can_undo()
     }
 
     pub fn studio_can_redo(&self) -> bool {
-        !self.infra.studio_history.lock().unwrap().redo.is_empty()
+        self.infra.studio_history.lock().unwrap().can_redo()
     }
 
     pub fn studio_undo(&self) {
         let cur = self.snapshot_studio_doc();
-        let prev = {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            match h.undo.pop() {
-                Some(p) => {
-                    h.redo.push(cur);
-                    Some(p)
-                }
-                None => None,
-            }
-        };
+        let prev = self.infra.studio_history.lock().unwrap().undo(cur);
         if let Some(p) = prev {
             self.apply_studio_snapshot(p);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
         }
     }
 
     pub fn studio_redo(&self) {
         let cur = self.snapshot_studio_doc();
-        let next = {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            match h.redo.pop() {
-                Some(n) => {
-                    h.undo.push(cur);
-                    Some(n)
-                }
-                None => None,
-            }
-        };
+        let next = self.infra.studio_history.lock().unwrap().redo(cur);
         if let Some(n) = next {
             self.apply_studio_snapshot(n);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
         }
     }
 
     pub(super) fn apply_studio_snapshot(&self, snap: StudioSnapshot) {
         let s = &self.wf_studio;
-        s.nodes.set(snap.nodes.clone());
+        let (next_node, next_edge) = filter_selection_after_snapshot(
+            &snap.nodes,
+            &s.selected_node.get(),
+            s.selected_edge.get().as_ref(),
+        );
+        s.nodes.set(snap.nodes);
         s.positions.set(snap.positions);
         s.graph_name.set(snap.name);
         s.max_parallel.set(snap.max_parallel);
-        if !s.selected_node.get().is_empty() && !m::node_exists(&snap.nodes, &s.selected_node.get())
-        {
-            s.selected_node.set(String::new());
+        if s.selected_node.get() != next_node {
+            s.selected_node.set(next_node);
         }
-        if let Some((f, t)) = s.selected_edge.get() {
-            let still = snap
-                .nodes
-                .iter()
-                .any(|n| n.id == t && n.depends_on.contains(&f));
-            if !still {
-                s.selected_edge.set(None);
-            }
+        if s.selected_edge.get() != next_edge {
+            s.selected_edge.set(next_edge);
         }
         self.sync_selected_form();
         self.after_studio_doc_change(false);
@@ -117,11 +82,14 @@ impl Store {
 
     pub(super) fn recompute_studio_dirty(&self) {
         let s = &self.wf_studio;
-        let nodes = s.nodes.get();
-        let base = s.baseline_nodes.get();
-        let dirty = nodes != base
-            || s.graph_name.get() != s.baseline_name.get()
-            || s.max_parallel.get() != s.baseline_max_parallel.get();
+        let dirty = is_studio_doc_dirty(
+            &s.nodes.get(),
+            &s.baseline_nodes.get(),
+            &s.graph_name.get(),
+            &s.baseline_name.get(),
+            &s.max_parallel.get(),
+            &s.baseline_max_parallel.get(),
+        );
         s.graph_dirty.set(dirty);
     }
 

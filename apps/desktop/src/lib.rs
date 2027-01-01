@@ -73,7 +73,7 @@ pub(crate) mod test_alloc {
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
-use state::{Store, default_local_socket};
+use state::{DesktopPaths, Store};
 use views::shell::app_shell;
 
 #[native_module("app/native")]
@@ -85,7 +85,7 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     theme::init_from_storage();
     theme::apply_active_theme();
-    let st = Store::new(default_local_socket());
+    let st = Store::from_paths(DesktopPaths::from_env());
     if st.launch_cwd.get().is_empty() {
         let initial_cwd = st
             .most_recent_valid_repo()
