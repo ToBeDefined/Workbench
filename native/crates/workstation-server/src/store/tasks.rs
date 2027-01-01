@@ -242,6 +242,40 @@ impl Store {
             .map_err(RpcError::from)
     }
 
+    pub async fn set_task_pr_link(
+        &self,
+        task_id: &str,
+        provider: &str,
+        url: &str,
+        number: Option<i64>,
+        head_sha: Option<&str>,
+        ci_status: Option<&str>,
+    ) -> RpcResult<Option<TaskRecord>> {
+        self.tasks
+            .set_task_pr_link(
+                task_id,
+                provider,
+                url,
+                number,
+                head_sha.map(str::to_string),
+                ci_status.map(str::to_string),
+            )
+            .await
+            .map_err(RpcError::from)
+    }
+
+    pub async fn set_task_ci_status(
+        &self,
+        task_id: &str,
+        ci_status: &str,
+        head_sha: Option<&str>,
+    ) -> RpcResult<bool> {
+        self.tasks
+            .set_task_ci_status(task_id, ci_status, head_sha.map(str::to_string))
+            .await
+            .map_err(RpcError::from)
+    }
+
     pub(crate) async fn set_task_archived(
         &self,
         task_id: &str,
@@ -524,5 +558,36 @@ mod tests {
             .await
             .unwrap();
         assert!(cap_id.starts_with("cap_"));
+
+        let linked = store
+            .set_task_pr_link(
+                &task.id,
+                "github",
+                "https://github.com/ToBeDefined/Workstation/pull/142",
+                Some(142),
+                Some("deadbeef"),
+                Some("pending"),
+            )
+            .await
+            .unwrap()
+            .expect("task should exist");
+        assert_eq!(linked.pr_provider.as_deref(), Some("github"));
+        assert_eq!(
+            linked.pr_url.as_deref(),
+            Some("https://github.com/ToBeDefined/Workstation/pull/142")
+        );
+        assert_eq!(linked.pr_number, Some(142));
+        assert_eq!(linked.pr_head_sha.as_deref(), Some("deadbeef"));
+        assert_eq!(linked.ci_status.as_deref(), Some("pending"));
+
+        assert!(
+            store
+                .set_task_ci_status(&task.id, "fail", None)
+                .await
+                .unwrap()
+        );
+        let reloaded = store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(reloaded.ci_status.as_deref(), Some("fail"));
+        assert_eq!(reloaded.pr_head_sha.as_deref(), Some("deadbeef"));
     }
 }

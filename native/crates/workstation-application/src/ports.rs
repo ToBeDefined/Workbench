@@ -230,6 +230,21 @@ pub trait TaskRepository: Send + Sync {
         task_id: &str,
         limit: i64,
     ) -> BoxFuture<'_, Vec<VerificationRecord>>;
+    fn set_task_pr_link(
+        &self,
+        task_id: &str,
+        provider: &str,
+        url: &str,
+        number: Option<i64>,
+        head_sha: Option<String>,
+        ci_status: Option<String>,
+    ) -> BoxFuture<'_, Option<TaskRecord>>;
+    fn set_task_ci_status(
+        &self,
+        task_id: &str,
+        ci_status: &str,
+        head_sha: Option<String>,
+    ) -> BoxFuture<'_, bool>;
     fn set_task_archived(&self, task_id: &str, archived: bool) -> BoxFuture<'_, TaskRecord>;
     fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> BoxFuture<'_, ()>;
     fn list_hypotheses(&self, task_id: &str) -> BoxFuture<'_, Vec<HypothesisRecord>>;

@@ -20,7 +20,7 @@ use workstation_protocol::{
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -53,6 +53,11 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
         archived_at: r.get(26)?,
+        pr_provider: r.get(27)?,
+        pr_url: r.get(28)?,
+        pr_number: r.get(29)?,
+        pr_head_sha: r.get(30)?,
+        ci_status: r.get(31)?,
     })
 }
 
@@ -88,7 +93,7 @@ pub fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            let graph_version = r.get::<_, Option<i64>>(32)?.unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -1169,6 +1174,131 @@ impl TaskRepository for SqliteTaskRepo {
                 .map_err(map_repo_anyhow)?;
             bus.broadcast(&ev_tx);
             Ok(t)
+        })
+    }
+
+    fn set_task_pr_link(
+        &self,
+        task_id: &str,
+        provider: &str,
+        url: &str,
+        number: Option<i64>,
+        head_sha: Option<String>,
+        ci_status: Option<String>,
+    ) -> BoxFuture<'_, Option<TaskRecord>> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let tid = task_id.to_string();
+        let prov = provider.trim().to_string();
+        let pr_url = url.trim().to_string();
+        let sha = head_sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let ci = ci_status
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        Box::pin(async move {
+            let res = db
+                .run(
+                    move |conn| -> anyhow::Result<Option<(TaskRecord, EventEnvelope)>> {
+                        let tx = conn.transaction()?;
+                        let now = now_ms();
+                        let changed = tx.execute(
+                            "UPDATE tasks SET pr_provider=?1, pr_url=?2, pr_number=?3, pr_head_sha=COALESCE(?4, pr_head_sha), ci_status=COALESCE(?5, ci_status), updated_at=?6 WHERE id=?7",
+                            params![prov, pr_url, number, sha, ci, now, tid],
+                        )?;
+                        if changed == 0 {
+                            tx.commit()?;
+                            return Ok(None);
+                        }
+                        let t: TaskRecord = tx.query_row(
+                            &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                            params![tid],
+                            task_from_row,
+                        )?;
+                        let ev_tx = emit_event_tx(
+                            &tx,
+                            Some(&tid),
+                            None,
+                            "task_pr_linked",
+                            json!({
+                                "taskId": tid,
+                                "prProvider": t.pr_provider,
+                                "prUrl": t.pr_url,
+                                "prNumber": t.pr_number,
+                                "prHeadSha": t.pr_head_sha,
+                                "ciStatus": t.ci_status,
+                            }),
+                        )?;
+                        tx.commit()?;
+                        Ok(Some((t, ev_tx)))
+                    },
+                )
+                .await
+                .map_err(map_repo_anyhow)?;
+            if let Some((t, ev_tx)) = res {
+                bus.broadcast(&ev_tx);
+                Ok(Some(t))
+            } else {
+                Ok(None)
+            }
+        })
+    }
+
+    fn set_task_ci_status(
+        &self,
+        task_id: &str,
+        ci_status: &str,
+        head_sha: Option<String>,
+    ) -> BoxFuture<'_, bool> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let tid = task_id.to_string();
+        let ci = ci_status.trim().to_string();
+        let sha = head_sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        Box::pin(async move {
+            let ev_opt = db
+                .run(move |conn| -> anyhow::Result<Option<EventEnvelope>> {
+                    let tx = conn.transaction()?;
+                    let now = now_ms();
+                    let changed = tx.execute(
+                        "UPDATE tasks SET ci_status=?1, pr_head_sha=COALESCE(?2, pr_head_sha), updated_at=?3 WHERE id=?4",
+                        params![ci, sha, now, tid],
+                    )?;
+                    if changed == 0 {
+                        tx.commit()?;
+                        return Ok(None);
+                    }
+                    let ev_tx = emit_event_tx(
+                        &tx,
+                        Some(&tid),
+                        None,
+                        "task_ci_updated",
+                        json!({
+                            "taskId": tid,
+                            "ciStatus": ci,
+                            "prHeadSha": sha,
+                        }),
+                    )?;
+                    tx.commit()?;
+                    Ok(Some(ev_tx))
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            if let Some(ev_tx) = ev_opt {
+                bus.broadcast(&ev_tx);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
         })
     }
 
