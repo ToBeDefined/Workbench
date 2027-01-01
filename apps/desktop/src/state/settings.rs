@@ -2,6 +2,39 @@ use super::*;
 use workstation_desktop_core::{build_mint_remote_token_payload, reduce_mint_remote_token_result};
 
 impl Store {
+    pub fn select_settings_section(&self, section: &str) {
+        self.settings_section.set(section.to_string());
+        if section == "allowlist" {
+            self.load_policy_rules();
+        } else if section == "gitlab" {
+            self.load_gitlab_settings();
+        }
+    }
+
+    pub fn open_settings_section(&self, section: &str) {
+        self.settings_section.set(section.to_string());
+        self.set_tab("settings");
+    }
+
+    pub fn toggle_settings_advanced_protocol(&self) {
+        let cur = self.settings_advanced_protocol_open.get();
+        self.settings_advanced_protocol_open.set(!cur);
+    }
+
+    pub fn open_omni(&self) {
+        self.omni_open.set(true);
+        self.close_composer();
+    }
+
+    pub fn open_pool_import(&self) {
+        self.pool_subtab.set("pool".to_string());
+        self.set_tab("pool");
+    }
+
+    pub fn set_steer_mode(&self, mode: String) {
+        self.steer_mode.set(mode);
+    }
+
     pub fn run_doctor(&self) {
         if self.doctor_busy.get() {
             return;

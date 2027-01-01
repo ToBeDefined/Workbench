@@ -723,4 +723,219 @@ mod tests {
         let paused = store.list_child_paused_tasks(&parent.id).await;
         assert_eq!(paused.len(), 2);
     }
+
+    #[tokio::test]
+    async fn complete_workflow_node_ok_updates_node_prunes_hypotheses_and_emits_two_events() {
+        let (dir, store) = test_store().await;
+        let (parent, _) = store
+            .create_task(&test_launch_req("wf complete", dir.path()), "workflow")
+            .await
+            .unwrap();
+
+        // Seed initial running node with a child_task_id so we verify COALESCE preserves it.
+        store
+            .upsert_workflow_node(
+                &parent.id,
+                "node_build",
+                "Build",
+                "agent",
+                "running",
+                Some("child_123"),
+                "in progress",
+                Some(2),
+            )
+            .await
+            .unwrap();
+
+        // Seed 205 hypotheses so completing the node triggers the 200-row pruning query.
+        let pid_seed = parent.id.clone();
+        store
+            .db
+            .run(move |conn| -> anyhow::Result<()> {
+                for i in 0..205i64 {
+                    conn.execute(
+                        "INSERT INTO hypotheses(id,task_id,statement,status,evidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                        params![
+                            format!("h_old_{:03}", i),
+                            pid_seed,
+                            format!("stmt {}", i),
+                            "supported",
+                            "ev",
+                            1_000 + i,
+                            1_000 + i
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let mut ev_rx = store.hub.event_tx.subscribe();
+        let rows = store
+            .complete_workflow_node_ok(
+                &parent.id,
+                "node_build",
+                "Build",
+                "agent",
+                None,
+                "all checks passed",
+                2,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["nodeId"], "node_build");
+        assert_eq!(rows[0]["status"], "done");
+        assert_eq!(rows[0]["summary"], "all checks passed");
+        assert_eq!(rows[0]["childTaskId"], "child_123");
+
+        // Verify hypotheses were pruned to 200 rows and wf_node_build is present.
+        let pid_check = parent.id.clone();
+        let (hyp_count, wf_hyp_status): (i64, Option<String>) = store
+            .db
+            .read(move |conn| -> anyhow::Result<(i64, Option<String>)> {
+                let cnt: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM hypotheses WHERE task_id = ?1",
+                    params![pid_check],
+                    |r| r.get(0),
+                )?;
+                let st: Option<String> = conn
+                    .query_row(
+                        "SELECT status FROM hypotheses WHERE task_id = ?1 AND id = 'wf_node_build'",
+                        params![pid_check],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                Ok((cnt, st))
+            })
+            .await
+            .unwrap();
+        assert_eq!(hyp_count, 200);
+        assert_eq!(wf_hyp_status.as_deref(), Some("supported"));
+
+        // Verify both events were published on Hub in order.
+        let ev1 = ev_rx
+            .try_recv()
+            .expect("expected hypothesis_recorded event");
+        assert_eq!(ev1.kind, "hypothesis_recorded");
+        assert_eq!(ev1.task_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(ev1.payload["id"], "wf_node_build");
+        assert_eq!(ev1.payload["status"], "supported");
+
+        let ev2 = ev_rx.try_recv().expect("expected workflow_node_done event");
+        assert_eq!(ev2.kind, "workflow_node_done");
+        assert_eq!(ev2.task_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(ev2.payload["nodeId"], "node_build");
+        assert_eq!(ev2.payload["attempt"], 2);
+        assert_eq!(ev2.payload["summary"], "all checks passed");
+    }
+
+    #[tokio::test]
+    async fn create_workflow_child_task_handles_validation_trust_tagging_and_idempotency() {
+        let (dir, store) = test_store().await;
+        let (parent, _) = store
+            .create_task(&test_launch_req("wf parent", dir.path()), "workflow")
+            .await
+            .unwrap();
+
+        // Empty/whitespace goal is rejected without creating a workflow node.
+        let mut empty_req = test_launch_req("   ", dir.path());
+        empty_req.parent_task_id = Some(parent.id.clone());
+        let err = store
+            .create_workflow_child_task(&empty_req, &parent.id, "node_bad", "Bad", "agent", 1, true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert!(store.list_workflow_nodes(&parent.id).await.is_empty());
+
+        // Create child task with local trust tagging and idempotency key.
+        let mut ev_rx = store.hub.event_tx.subscribe();
+        let mut req = test_launch_req("run unit tests", dir.path());
+        req.parent_task_id = Some(parent.id.clone());
+        req.idempotency_key = Some("wf-child-idem-1".into());
+        let (child, hit1) = store
+            .create_workflow_child_task(&req, &parent.id, "node_test", "Test", "agent", 1, true)
+            .await
+            .unwrap();
+        assert!(!hit1);
+        assert_eq!(child.parent_task_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(child.status, "ready");
+
+        // Published task_created event on Hub
+        let ev = ev_rx.try_recv().expect("expected task_created event");
+        assert_eq!(ev.kind, "task_created");
+        assert_eq!(ev.task_id.as_deref(), Some(child.id.as_str()));
+
+        // Local trust origin persisted in meta table
+        let origin_key = format!("task_origin:{}", child.id);
+        let origin_val: Option<String> = store
+            .db
+            .read(move |conn| -> anyhow::Result<Option<String>> {
+                Ok(conn
+                    .query_row(
+                        "SELECT value FROM meta WHERE key = ?1",
+                        params![origin_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(origin_val.as_deref(), Some("local"));
+
+        // Workflow node upserted with child_task_id and running status
+        let nodes = store.list_workflow_nodes(&parent.id).await;
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["nodeId"], "node_test");
+        assert_eq!(nodes[0]["status"], "running");
+        assert_eq!(nodes[0]["childTaskId"], child.id);
+        assert_eq!(nodes[0]["attempt"], 1);
+
+        // Idempotency hit returns existing child task, does not emit duplicate task_created, and updates node attempt
+        let (child_again, hit2) = store
+            .create_workflow_child_task(&req, &parent.id, "node_test", "Test", "agent", 2, false)
+            .await
+            .unwrap();
+        assert!(hit2);
+        assert_eq!(child_again.id, child.id);
+        assert!(ev_rx.try_recv().is_err());
+
+        let nodes_after = store.list_workflow_nodes(&parent.id).await;
+        assert_eq!(nodes_after.len(), 1);
+        assert_eq!(nodes_after[0]["attempt"], 2);
+
+        // Child created with mark_local_trusted = false does not set task_origin
+        let mut req_untrusted = test_launch_req("remote child", dir.path());
+        req_untrusted.parent_task_id = Some(parent.id.clone());
+        let (untrusted_child, hit3) = store
+            .create_workflow_child_task(
+                &req_untrusted,
+                &parent.id,
+                "node_remote",
+                "Remote",
+                "agent",
+                1,
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(!hit3);
+        let untrusted_key = format!("task_origin:{}", untrusted_child.id);
+        let untrusted_origin: Option<String> = store
+            .db
+            .read(move |conn| -> anyhow::Result<Option<String>> {
+                Ok(conn
+                    .query_row(
+                        "SELECT value FROM meta WHERE key = ?1",
+                        params![untrusted_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(untrusted_origin, None);
+    }
 }

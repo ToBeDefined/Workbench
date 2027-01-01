@@ -25,12 +25,7 @@ pub fn settings_view(st: Store) -> View {
         let id_press = id.to_string();
         nav_items.push(
             k::interactive_row(&format!("settings-nav-{id}"), move || {
-                st_press.settings_section.set(id_press.clone());
-                if id_press == "allowlist" {
-                    st_press.load_policy_rules();
-                } else if id_press == "gitlab" {
-                    st_press.load_gitlab_settings();
-                }
+                st_press.select_settings_section(&id_press);
             })
             .w_full()
             .px(px(11.0))
@@ -605,8 +600,7 @@ fn dpop_card(st: Store) -> View {
                     move || st_adv_bg.settings_advanced_protocol_open.get(),
                     "btn-toggle-protocol-details",
                     move || {
-                        let cur = st_adv_tog.settings_advanced_protocol_open.get();
-                        st_adv_tog.settings_advanced_protocol_open.set(!cur);
+                        st_adv_tog.toggle_settings_advanced_protocol();
                     },
                 )),
         )

@@ -57,6 +57,7 @@ impl Store {
         let requested_tid = task_id.to_string();
         let req_seq = self.infra.diff_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.diff_loading.set(true);
+        self.diff_error.set(String::new());
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
             if st.infra.diff_req_seq.load(Ordering::SeqCst) != req_seq {
                 return;
@@ -133,6 +134,7 @@ impl Store {
                         d.summary.additions,
                         d.summary.deletions,
                     ));
+                    st.diff_error.set(String::new());
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                     *st.infra.diff_loaded_paths.lock().unwrap() = loaded_paths;
 
@@ -141,6 +143,7 @@ impl Store {
                     }
                 }
                 Err(e) => {
+                    st.diff_error.set(e.to_string());
                     st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
                 }
             }
@@ -364,10 +367,30 @@ impl Store {
     }
 
     pub fn toggle_diff_review(&self) {
-        self.diff_review_open.set(!self.diff_review_open.get());
+        let next = !self.diff_review_open.get();
+        self.diff_review_open.set(next);
+        if !next {
+            self.diff_review_confirm_clear.set(false);
+        }
+    }
+
+    pub fn close_diff_review(&self) {
+        self.diff_review_open.set(false);
+        self.diff_review_confirm_clear.set(false);
+    }
+
+    pub fn request_clear_diff_review(&self) {
+        if !self.diff_review_queue.get().is_empty() {
+            self.diff_review_confirm_clear.set(true);
+        }
+    }
+
+    pub fn cancel_clear_diff_review(&self) {
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn add_diff_review_comment(&self, path: &str) {
+        self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
         let body = self.diff_review_input.get();
         let line_range = self.diff_review_line_range.get();
@@ -390,9 +413,11 @@ impl Store {
         let mut q = self.diff_review_queue.get();
         clear_review_comments(&mut q);
         self.diff_review_queue.set(q);
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn submit_diff_review_comments(&self, active_path: &str) {
+        self.diff_review_confirm_clear.set(false);
         if self.diff_review_sending.get() {
             return;
         }

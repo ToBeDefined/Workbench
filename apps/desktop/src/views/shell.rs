@@ -86,7 +86,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 EscapeAction::CloseOmni => st_esc.omni_open.set(false),
                 EscapeAction::CloseComposer => st_esc.close_composer(),
                 EscapeAction::CloseStepUp => st_esc.step_up_open.set(false),
-                EscapeAction::CloseMrDraft => st_esc.mr_draft_open.set(false),
+                EscapeAction::CloseMrDraft => st_esc.close_draft_pr_modal(),
                 EscapeAction::CloseShotZoom => st_esc.shot_zoom_open.set(false),
                 EscapeAction::CloseWfNodeModal => st_esc.wf_node_modal_open.set(false),
                 EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
@@ -370,8 +370,7 @@ pub(crate) fn capability_unavailable_card(
                     k::BtnKind::Primary,
                     "btn-capability-open-settings",
                     move || {
-                        st_btn.settings_section.set("connection".to_string());
-                        st_btn.set_tab("settings");
+                        st_btn.open_settings_section("connection");
                     },
                 ))),
         )
@@ -448,8 +447,7 @@ pub(crate) fn driver_picker(
                         &b_tid,
                         move || {
                             st_nav.close_composer();
-                            st_nav.settings_section.set("connection".to_string());
-                            st_nav.set_tab("settings");
+                            st_nav.open_settings_section("connection");
                         },
                     ))
                     .into_element()
@@ -604,10 +602,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             k::BtnKind::Ghost,
                                             "btn-banner-open-settings",
                                             move || {
-                                                st_settings
-                                                    .settings_section
-                                                    .set("connection".to_string());
-                                                st_settings.set_tab("settings");
+                                                st_settings.open_settings_section("connection");
                                             },
                                         )),
                                 ),
@@ -908,6 +903,10 @@ fn detached_windows(st: Store) -> AnyElement {
                                     st_s.diff_sel,
                                     st_s.diff_all_files,
                                     st_s.diff_layout,
+                                    st_s.diff_loading,
+                                    st_s.diff_error,
+                                    "工作区干净 · 暂无文件差异",
+                                    "任务产生代码改动或修改文件后，可在此查看 Split / Unified Diff 并执行暂存与评审",
                                     move || st_cb.load_diff(),
                                     None,
                                     st_arg,
