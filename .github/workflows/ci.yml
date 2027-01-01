@@ -360,6 +360,7 @@ jobs:
     env:
       NSH_CLI_VERSION: 'v0.11.1'
       NSH_GALLERY_DIR: /tmp/workstation-nsh-gallery
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -370,15 +371,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: |
-            native
-            apps/desktop
+          key: desktop-e2e-server
+          workspaces: native
           cache-on-failure: true
-
-      - name: Fetch Cargo dependencies for offline guards
-        run: |
-          cargo fetch --manifest-path native/Cargo.toml --locked
-          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
       - name: Cache pinned nsh CLI binary
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -389,10 +384,22 @@ jobs:
       - name: Install pinned nsh CLI
         run: bash apps/desktop/scripts/setup-nsh-cli.sh
 
+      - name: Cache NSH macOS dev host and generated workspace
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            apps/desktop/.nsh/rust
+            apps/desktop/.nsh/target
+          key: nsh-dev-host-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/Cargo.lock', 'apps/desktop/nsh.json') }}-${{ hashFiles('apps/desktop/Cargo.toml', 'apps/desktop/src/**', 'apps/desktop/crates/**', 'apps/desktop/assets/**', 'native/Cargo.toml', 'native/crates/workstation-domain/**', 'native/crates/workstation-protocol/**') }}
+          restore-keys: |
+            nsh-dev-host-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/Cargo.lock', 'apps/desktop/nsh.json') }}-
+            nsh-dev-host-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}-
+
       - name: Run headless NSH desktop E2E suites and screenshot assertions
         run: |
           NSH_BIN="$PWD/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh" \
-            bash apps/desktop/scripts/verify-e2e.sh "$NSH_GALLERY_DIR"
+          NSH_CARGO_TARGET_DIR="$PWD/apps/desktop/.nsh/target" \
+            bash apps/desktop/scripts/verify-e2e.sh --ci "$NSH_GALLERY_DIR"
 
       - name: Upload desktop E2E gallery screenshots
         if: always()
