@@ -6,8 +6,7 @@ mod policy_rules;
 mod tasks;
 mod workflows;
 
-pub use policy_rules::canonical_workspace_root;
-pub use tasks::ArchiveFilter;
+pub use tasks::{ArchiveFilter, LaunchTaskBundle, LaunchWorkflowNodeSeed};
 
 use crate::db::Db;
 use crate::hub::Hub;
@@ -16,6 +15,7 @@ use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct OverviewSnapshot {
     pub tasks: Vec<TaskRecord>,
@@ -151,6 +151,7 @@ pub(super) fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
 
 pub use workstation_infrastructure::checkpoints as infra_checkpoints;
 pub use workstation_infrastructure::events as infra_events;
+pub(super) use workstation_infrastructure::meta::meta_set_conn;
 pub use workstation_infrastructure::outbox::emit_event_tx;
 pub use workstation_infrastructure::policy_rules as infra_policy_rules;
 pub use workstation_infrastructure::tasks as infra_tasks;
@@ -162,6 +163,7 @@ pub struct Store {
     pub db: Db,
     pub hub: Arc<Hub>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
+    pool_roots_generation: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -170,10 +172,19 @@ impl Store {
             db,
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
+            pool_roots_generation: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    pub fn set_status_hook(&self, hook: StatusChangeHook) {
+    pub fn pool_roots_generation(&self) -> u64 {
+        self.pool_roots_generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn bump_pool_roots_generation(&self) {
+        self.pool_roots_generation.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
         *self.status_hook.lock() = Some(hook);
     }
 
@@ -201,7 +212,7 @@ impl Store {
             .await
     }
 
-    pub async fn get_overview_snapshot_with_filter(
+    pub(crate) async fn get_overview_snapshot_with_filter(
         &self,
         limit: i64,
         archive_filter: ArchiveFilter,
@@ -219,7 +230,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_mission_snapshot(&self, task_id: &str) -> RpcResult<Option<MissionSnapshot>> {
+    pub(crate) async fn get_mission_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Option<MissionSnapshot>> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Option<MissionSnapshot>> {
@@ -309,7 +323,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_workflow_nodes_snapshot(
+    pub(crate) async fn get_workflow_nodes_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<WorkflowNodesSnapshot> {
@@ -331,7 +345,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
+    pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<CapsuleInputs> {
@@ -482,7 +496,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
+    pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
         self.db
             .read(|conn| {
                 Ok(workstation_infrastructure::meta::list_local_trusted_task_ids_conn(conn)?)

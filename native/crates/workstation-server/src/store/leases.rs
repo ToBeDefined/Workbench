@@ -3,7 +3,7 @@ use crate::types::*;
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
-    pub async fn import_pool_slots(
+    pub(crate) async fn import_pool_slots(
         &self,
         paths: Vec<String>,
         labels: Vec<String>,
@@ -12,7 +12,7 @@ impl Store {
         let reset_cmd = reset_cmd
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
+        let out = self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
             let tx = conn.transaction()?;
             for (i, p) in paths.iter().enumerate() {
                 if p.trim().is_empty() { continue; }
@@ -29,7 +29,9 @@ impl Store {
             }
             tx.commit()?;
             Ok(out)
-        }).await.map_err(RpcError::internal)
+        }).await.map_err(RpcError::internal)?;
+        self.bump_pool_roots_generation();
+        Ok(out)
     }
 
     pub async fn list_pool_slots(&self) -> Vec<PoolSlot> {
@@ -42,7 +44,7 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
+    pub(crate) async fn list_registered_workspace_roots(&self) -> Vec<String> {
         self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT root_path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''"
@@ -204,7 +206,7 @@ impl Store {
         Ok(())
     }
 
-    pub async fn acquire_writer_lease(
+    pub(crate) async fn acquire_writer_lease(
         &self,
         scope: &str,
         task_id: &str,
@@ -234,7 +236,7 @@ impl Store {
         }
     }
 
-    pub async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
+    pub(crate) async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
         let sc = scope.to_string();
         let tid = task_id.to_string();
         self.db
@@ -249,7 +251,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn upsert_devices(&self, devices: Vec<DeviceLease>) -> RpcResult<Vec<DeviceLease>> {
+    pub(crate) async fn upsert_devices(
+        &self,
+        devices: Vec<DeviceLease>,
+    ) -> RpcResult<Vec<DeviceLease>> {
         self.db.run(move |conn| -> anyhow::Result<Vec<DeviceLease>> {
             let tx = conn.transaction()?;
             for d in &devices {
@@ -267,7 +272,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn list_devices(&self) -> Vec<DeviceLease> {
+    pub(crate) async fn list_devices(&self) -> Vec<DeviceLease> {
         self.db.read(move |conn| -> anyhow::Result<Vec<DeviceLease>> {
             let mut stmt = conn.prepare("SELECT device_id,platform,name,state,holder_task_id,lease_expires_at FROM device_leases ORDER BY device_id LIMIT 500")?;
             let rows = stmt.query_map([], dev_from_row)?;
@@ -277,7 +282,7 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn acquire_device(
+    pub(crate) async fn acquire_device(
         &self,
         device_id: &str,
         task_id: &str,
@@ -309,7 +314,7 @@ impl Store {
         }
     }
 
-    pub async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
+    pub(crate) async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
         let did = device_id.to_string();
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<()> {
@@ -318,7 +323,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn reconcile_leases(&self) -> RpcResult<i64> {
+    pub(crate) async fn reconcile_leases(&self) -> RpcResult<i64> {
         self.db.run(move |conn| -> anyhow::Result<i64> {
             let tx = conn.transaction()?;
             let now = now_ms();

@@ -57,7 +57,6 @@ impl Store {
         let requested_tid = task_id.to_string();
         let req_seq = self.infra.diff_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.diff_loading.set(true);
-        self.diff_state.set(LoadState::Loading);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
             if st.infra.diff_req_seq.load(Ordering::SeqCst) != req_seq {
                 return;
@@ -134,11 +133,6 @@ impl Store {
                         d.summary.additions,
                         d.summary.deletions,
                     ));
-                    st.diff_state.set(if is_empty {
-                        LoadState::Empty
-                    } else {
-                        LoadState::Ready(())
-                    });
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                     *st.infra.diff_loaded_paths.lock().unwrap() = loaded_paths;
 
@@ -147,7 +141,6 @@ impl Store {
                     }
                 }
                 Err(e) => {
-                    st.diff_state.set(LoadState::Error(e.to_string()));
                     st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
                 }
             }
@@ -270,15 +263,6 @@ impl Store {
                 }
             }
         });
-    }
-
-    pub fn open_diff_for_task(&self, task_id: &str) {
-        if !task_id.is_empty() {
-            self.selected_id.set(task_id.to_string());
-        }
-        self.active_tab.set("task".to_string());
-        self.detail_tab.set("changes".to_string());
-        self.load_diff_for(&self.selected_id.get());
     }
 
     fn diff_target_params(&self, path: &str) -> Option<Value> {
@@ -500,7 +484,6 @@ impl Store {
             return;
         }
         self.code_loading.set(true);
-        self.code_state.set(LoadState::Loading);
         let sub = subdir.to_string();
         self.rpc_silent::<RepoTree, _>(
             "repo.tree",
@@ -510,21 +493,12 @@ impl Store {
                 st.code_loading.set(false);
                 match res {
                     Ok(t) => {
-                        let is_empty = t.entries.is_empty();
                         st.code_err.set(String::new());
                         st.code_subdir.set(t.subdir.clone());
-                        st.code_parent.set(t.parent.unwrap_or_default());
                         st.code_entries.set(t.entries);
-                        st.code_state.set(if is_empty {
-                            LoadState::Empty
-                        } else {
-                            LoadState::Ready(())
-                        });
                     }
                     Err(e) => {
-                        let err_s = e.to_string();
-                        st.code_err.set(err_s.clone());
-                        st.code_state.set(LoadState::Error(err_s));
+                        st.code_err.set(e.to_string());
                     }
                 }
             },

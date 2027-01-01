@@ -1,5 +1,7 @@
+mod common;
+
 use base64::Engine;
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -8,61 +10,6 @@ use tokio_tungstenite::tungstenite::Message as WsMsg;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
 use workstation_server::{ServerConfig, types::*};
-
-async fn recv_ws(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Value {
-    for _ in 0..50 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
-            if let Ok(v) = serde_json::from_str::<Value>(&t)
-                && v.get("id").is_some()
-            {
-                return v;
-            }
-        } else {
-            break;
-        }
-    }
-    Value::Null
-}
-
-async fn drain_ws_nonblocking(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Vec<Value> {
-    let mut out = Vec::new();
-    loop {
-        let res = tokio::time::timeout(Duration::from_millis(80), ws.next()).await;
-        match res {
-            Ok(Some(Ok(WsMsg::Text(t)))) => {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                    out.push(v);
-                }
-            }
-            _ => break,
-        }
-    }
-    out
-}
-
-fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let vk = sk.verifying_key();
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(vk.to_bytes()) });
-    let hdr =
-        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_vec(&json!({
-        "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000
-    }))
-    .unwrap();
-    let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fail_closed_network_bind_rules() {
@@ -172,7 +119,7 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ws.send(WsMsg::Text(json!({
             "id": "u1", "method": "bridge.subscribe", "params": { "channel": "x", "method": "events.subscribe" }
         }).to_string().into())).await.unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "UNAUTHENTICATED",
             "unauth bridge.subscribe must fail: {}",
@@ -186,9 +133,9 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login", "method": "auth.login",
-            "params": { "token": tok_a, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_esc_a"), "htu": expected_htu }
+            "params": { "token": tok_a, "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_esc_a"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
         let attacks = [
             (
@@ -224,7 +171,7 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
             ))
             .await
             .unwrap();
-            let r = recv_ws(&mut ws).await;
+            let r = common::recv_ws_rpc(&mut ws).await;
             assert!(
                 r.get("error").is_some(),
                 "attack {} must return error, got {}",
@@ -234,7 +181,7 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         }
 
         // Let any stray pushes arrive, then verify zero snapshot pushes on attack channels c4 and zero token leaks anywhere
-        let stray = drain_ws_nonblocking(&mut ws).await;
+        let stray = common::drain_ws(&mut ws, Duration::from_millis(80)).await;
         for m in stray {
             let s = m.to_string();
             assert!(
@@ -258,13 +205,13 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "loginB", "method": "auth.login",
-            "params": { "token": tok_b, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_esc_b"), "htu": expected_htu }
+            "params": { "token": tok_b, "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_esc_b"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
         ws.send(WsMsg::Text(json!({
             "id": "subB", "method": "bridge.subscribe", "params": { "channel": "evB", "method": "events.subscribe" }
         }).to_string().into())).await.unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
             "token without read scope must not read events: {}",
@@ -843,7 +790,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
         }).to_string().into())).await.unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "UNAUTHENTICATED",
             "unauth live.subscribe must fail: {}",
@@ -857,14 +804,14 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login-g", "method": "auth.login",
-            "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_live_g"), "htu": expected_htu }
+            "params": { "token": tok_gate_only, "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_live_g"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(json!({
             "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
         }).to_string().into())).await.unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
             "gate-only token must not call live.subscribe: {}",
@@ -879,9 +826,9 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login-r", "method": "auth.login",
-            "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_live_r"), "htu": expected_htu }
+            "params": { "token": tok_read, "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_live_r"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(
             json!({
@@ -893,7 +840,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ))
         .await
         .unwrap();
-        let r_hub = recv_ws(&mut ws).await;
+        let r_hub = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r_hub["result"]["subscribed"], true,
             "read-scoped remote live.subscribe must succeed: {}",
@@ -904,7 +851,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
             "id": "sub-ev", "method": "bridge.subscribe",
             "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
         }).to_string().into())).await.unwrap();
-        let r_ev = recv_ws(&mut ws).await;
+        let r_ev = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r_ev["result"]["subscribed"], true,
             "read-scoped remote bridge.subscribe must succeed: {}",
@@ -1020,7 +967,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
             "method": "auth.login",
             "params": {
                 "token": tok,
-                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_remote_cmd_guard_1"),
+                "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_remote_cmd_guard_1"),
                 "htu": expected_htu
             }
         })
@@ -1029,7 +976,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
     // 1. Remote workstation.launch with custom driverCommand -> POLICY_DENIED (403)
     ws.send(WsMsg::Text(
@@ -1049,7 +996,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "driverCommand must be forbidden remotely: {}",
@@ -1073,7 +1020,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "acp:<cmd> must be forbidden remotely: {}",
@@ -1097,7 +1044,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "verifyCommands must be forbidden remotely: {}",
@@ -1126,7 +1073,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "workflow command override must be forbidden remotely: {}",
@@ -1150,7 +1097,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "mobile.buildCommand must be forbidden remotely: {}",
@@ -1175,7 +1122,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r_ok = recv_ws(&mut ws).await;
+    let r_ok = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r_ok.get("error").is_none(),
         "safe remote omp-rpc launch must succeed: {}",
@@ -1200,7 +1147,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r_acp = recv_ws(&mut ws).await;
+    let r_acp = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r_acp.get("error").is_none(),
         "safe remote acp-v1 launch must succeed: {}",
@@ -1223,7 +1170,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "switchDriver driverCommand must be forbidden remotely: {}",
@@ -1244,7 +1191,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "switchDriver acp:<cmd> must be forbidden remotely: {}",
@@ -1267,7 +1214,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "mobile.verify inline buildCommand must be forbidden remotely: {}",
@@ -1313,7 +1260,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     )
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "workflow.mutate command node must be forbidden remotely: {}",
@@ -1338,7 +1285,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "workflow.applySpec command node must be forbidden remotely: {}",
@@ -1374,7 +1321,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "verify.run on risky command must be forbidden remotely: {}",
@@ -1650,9 +1597,9 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     let expected_htu = format!("http://{}/", addr);
     ws.send(WsMsg::Text(json!({
         "id": "login", "method": "auth.login",
-        "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_repo_confine"), "htu": expected_htu }
+        "params": { "token": tok_read, "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_repo_confine"), "htu": expected_htu }
     }).to_string().into())).await.unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
     // 1) Remote system.health must NOT expose home or socketPath
     ws.send(WsMsg::Text(
@@ -1662,7 +1609,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ))
     .await
     .unwrap();
-    let health = recv_ws(&mut ws).await;
+    let health = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(health["result"]["ok"], true);
     assert!(
         health["result"].get("home").is_none(),
@@ -1679,7 +1626,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "ok-tree", "method": "repo.tree", "params": { "cwd": task_ws.to_string_lossy(), "subdir": "", "limit": 50 }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r.get("result").is_some(),
         "registered task workspace repo.tree must succeed: {}",
@@ -1689,7 +1636,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "ok-file", "method": "repo.file", "params": { "cwd": task_ws.to_string_lossy(), "path": "src/app.rs" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r["result"]["content"]
             .as_str()
@@ -1708,7 +1655,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r.get("result").is_some(),
         "registered task repo.diff must succeed: {}",
@@ -1718,7 +1665,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "ok-pool", "method": "repo.file", "params": { "cwd": pool_ws.to_string_lossy(), "path": "pool.txt" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r["result"]["content"]
             .as_str()
@@ -1731,7 +1678,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "ok-allow", "method": "repo.file", "params": { "cwd": allow_ws.to_string_lossy(), "path": "allow.txt" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert!(
         r["result"]["content"]
             .as_str()
@@ -1818,7 +1765,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         ))
         .await
         .unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
             "probe {} ({}) must return POLICY_DENIED, got {}",
@@ -1853,7 +1800,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "anc-file-home", "method": "repo.file", "params": { "cwd": tmp.path().to_string_lossy(), "path": "home/secrets/canary-token" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "ancestor task must still deny home/secrets read: {}",
@@ -1863,7 +1810,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-home", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "home" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "ancestor task must still deny home dir listing: {}",
@@ -1873,7 +1820,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-root", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "" }
     }).to_string().into())).await.unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     let names: Vec<&str> = r["result"]["entries"]
         .as_array()
         .unwrap()
@@ -1941,7 +1888,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
             "method": "auth.login",
             "params": {
                 "token": remote_token,
-                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_local_only_1"),
+                "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_local_only_1"),
                 "htu": expected_htu
             }
         })
@@ -1950,7 +1897,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
     let privileged_spec = json!({
         "name": "Privileged WF",
@@ -2031,7 +1978,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "expected POLICY_DENIED: {}",
@@ -2059,7 +2006,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "expected POLICY_DENIED: {}",
@@ -2149,7 +2096,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "expected POLICY_DENIED: {}",
@@ -2211,7 +2158,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "expected POLICY_DENIED: {}",
@@ -2302,7 +2249,7 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     ))
     .await
     .unwrap();
-    let r = recv_ws(&mut ws).await;
+    let r = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
         "expected POLICY_DENIED: {}",
@@ -2493,7 +2440,7 @@ async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handl
             "method": "auth.login",
             "params": {
                 "token": tok,
-                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_root_confine_1"),
+                "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_root_confine_1"),
                 "htu": expected_htu
             }
         })
@@ -2502,7 +2449,7 @@ async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handl
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
     // 1) Root-poisoning sequence: workstation.launch with `/` followed by repo.diff on `/` and outside_repo.
     let poisoning_probes = vec![
@@ -2658,7 +2605,7 @@ async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handl
         ))
         .await
         .unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
             "probe {} ({}) must return POLICY_DENIED, got {}",
@@ -2726,7 +2673,7 @@ async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handl
         ))
         .await
         .unwrap();
-        let r = recv_ws(&mut ws).await;
+        let r = common::recv_ws_rpc(&mut ws).await;
         assert!(
             r.get("error").is_none(),
             "approved remote call {} ({}) must succeed, got {}",
@@ -2866,7 +2813,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
             "id": "login", "method": "auth.login",
             "params": {
                 "token": tok,
-                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_redact_paths_1"),
+                "dpop": common::make_dpop(&sk, "WS", &expected_htu, "jti_redact_paths_1"),
                 "htu": expected_htu
             }
         })
@@ -2875,7 +2822,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws).await["result"]["ok"], true);
 
     // Remote doctor must keep check names & ok flags, but omit all path fields
     ws.send(WsMsg::Text(
@@ -2885,7 +2832,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
     ))
     .await
     .unwrap();
-    let remote_doctor = recv_ws(&mut ws).await;
+    let remote_doctor = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(remote_doctor["result"]["ok"], local_doctor["ok"]);
     let remote_checks = remote_doctor["result"]["checks"].as_array().unwrap();
     assert_eq!(remote_checks.len(), local_checks.len());
@@ -2918,7 +2865,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
     ))
     .await
     .unwrap();
-    let remote_mobile = recv_ws(&mut ws).await;
+    let remote_mobile = common::recv_ws_rpc(&mut ws).await;
     assert!(remote_mobile["result"]["devices"].is_array());
     assert!(
         remote_mobile["result"].get("tools").is_none(),
@@ -2979,7 +2926,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
             "id": "login2", "method": "auth.login",
             "params": {
                 "token": tok2,
-                "dpop": make_dpop(&sk, "WS", &expected_htu2, "jti_redact_paths_2"),
+                "dpop": common::make_dpop(&sk, "WS", &expected_htu2, "jti_redact_paths_2"),
                 "htu": expected_htu2
             }
         })
@@ -2988,7 +2935,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws2).await["result"]["ok"], true);
+    assert_eq!(common::recv_ws_rpc(&mut ws2).await["result"]["ok"], true);
 
     ws2.send(WsMsg::Text(
         json!({ "id": "doc-missing", "method": "doctor", "params": {} })
@@ -2997,7 +2944,7 @@ async fn remote_doctor_and_mobile_devices_redact_host_paths() {
     ))
     .await
     .unwrap();
-    let remote_missing_doc = recv_ws(&mut ws2).await;
+    let remote_missing_doc = common::recv_ws_rpc(&mut ws2).await;
     assert_eq!(remote_missing_doc["result"]["ok"], false);
     let checks2 = remote_missing_doc["result"]["checks"].as_array().unwrap();
     let omp_check2 = checks2.iter().find(|c| c["name"] == "omp_binary").unwrap();
