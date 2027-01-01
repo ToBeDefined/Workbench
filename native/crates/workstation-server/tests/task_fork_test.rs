@@ -149,6 +149,7 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
             "",
             Some("passed"),
             0.0,
+            0,
         )
         .await
         .unwrap();
@@ -174,6 +175,7 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
             "",
             Some("failed"),
             0.0,
+            0,
         )
         .await
         .unwrap();

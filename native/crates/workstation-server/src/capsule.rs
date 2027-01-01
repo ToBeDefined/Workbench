@@ -421,6 +421,7 @@ mod tests {
                 "",
                 Some("passed"),
                 0.0,
+                0,
             )
             .await
             .unwrap();
@@ -438,6 +439,7 @@ mod tests {
                 "",
                 Some("failed"),
                 0.0,
+                0,
             )
             .await
             .unwrap();
