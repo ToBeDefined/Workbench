@@ -5,6 +5,24 @@ use crate::ui_kit::card;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
+fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
+    crate::store_logic::ShellModalState {
+        cancel_modal_open: st.cancel_modal_open.get(),
+        theme_modal_open: st.theme_modal_open.get(),
+        omni_open: st.omni_open.get(),
+        composer_open: st.composer_open.get(),
+        step_up_open: st.step_up_open.get(),
+        mr_draft_open: st.mr_draft_open.get(),
+        shot_zoom_open: st.shot_zoom_open.get(),
+        wf_node_modal_open: st.wf_node_modal_open.get(),
+        wf_remove_open: st.wf_remove_open.get(),
+        rewind_modal_open: st.rewind_modal_open.get(),
+        diff_discard_open: !st.diff_discard_target.get().is_empty(),
+        workflow_studio_active: st.active_tab.get() == "workflow_studio",
+        studio_blocking_modal: st.studio_has_blocking_modal_in_window("main"),
+    }
+}
+
 pub fn app_shell(st: Store) -> AnyElement {
     let st_k = st.clone();
     let st_b = st.clone();
@@ -30,16 +48,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 EnterAction::OmniLaunch => st_enter.launch_omni(),
                 EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
                 EnterAction::SteerSubmit => {
-                    let other_modal_open = st_enter.theme_modal_open.get()
-                        || st_enter.step_up_open.get()
-                        || st_enter.mr_draft_open.get()
-                        || st_enter.shot_zoom_open.get()
-                        || st_enter.wf_node_modal_open.get()
-                        || st_enter.wf_remove_open.get()
-                        || st_enter.rewind_modal_open.get()
-                        || st_enter.cancel_modal_open.get()
-                        || !st_enter.diff_discard_target.get().is_empty()
-                        || st_enter.studio_has_blocking_modal_in_window("main");
+                    let other_modal_open = shell_modal_state(&st_enter).has_blocking_modal();
                     if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
                         st_enter.submit_steer();
                     }
@@ -70,24 +79,23 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            if st_esc.cancel_modal_open.get() {
-                st_esc.dismiss_cancel_modal();
-            } else if st_esc.theme_modal_open.get() {
-                st_esc.theme_modal_open.set(false);
-            } else if st_esc.omni_open.get() {
-                st_esc.omni_open.set(false);
-            } else if st_esc.composer_open.get() {
-                st_esc.close_composer();
-            } else if st_esc.step_up_open.get() {
-                st_esc.step_up_open.set(false);
-            } else if st_esc.mr_draft_open.get() {
-                st_esc.mr_draft_open.set(false);
-            } else if st_esc.shot_zoom_open.get() {
-                st_esc.shot_zoom_open.set(false);
-            } else if st_esc.active_tab.get() == "workflow_studio"
-                || st_esc.studio_has_blocking_modal_in_window("main")
-            {
-                st_esc.studio_escape_action_in_window("main");
+            use crate::store_logic::EscapeAction;
+            match crate::store_logic::resolve_escape_action(shell_modal_state(&st_esc)) {
+                EscapeAction::DismissCancelModal => st_esc.dismiss_cancel_modal(),
+                EscapeAction::CloseThemeModal => st_esc.theme_modal_open.set(false),
+                EscapeAction::CloseOmni => st_esc.omni_open.set(false),
+                EscapeAction::CloseComposer => st_esc.close_composer(),
+                EscapeAction::CloseStepUp => st_esc.step_up_open.set(false),
+                EscapeAction::CloseMrDraft => st_esc.mr_draft_open.set(false),
+                EscapeAction::CloseShotZoom => st_esc.shot_zoom_open.set(false),
+                EscapeAction::CloseWfNodeModal => st_esc.wf_node_modal_open.set(false),
+                EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
+                EscapeAction::CancelRewind => st_esc.cancel_rewind(),
+                EscapeAction::CancelDiscardDiffFile => st_esc.cancel_discard_diff_file(),
+                EscapeAction::WorkflowStudio => {
+                    st_esc.studio_escape_action_in_window("main");
+                }
+                EscapeAction::None => {}
             }
         },
     );
