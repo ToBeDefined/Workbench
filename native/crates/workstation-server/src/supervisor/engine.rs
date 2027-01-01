@@ -303,8 +303,13 @@ impl Supervisor {
                     json!({ "reason": "turn_started", "taskId": task_id }),
                 );
 
+                // Ensure live driver
+                let task_for_driver = self.store_task(&state.store, &task_id).await?;
+                let mcp_servers = self
+                    .resolve_mcp_servers_for_task(&state.store, &task_for_driver)
+                    .await;
                 let mut handle = match self
-                    .ensure_driver(&self.store_task(&state.store, &task_id).await?, &rt)
+                    .ensure_driver_with_mcp(&task_for_driver, &rt, mcp_servers)
                     .await
                 {
                     Ok(h) => h,

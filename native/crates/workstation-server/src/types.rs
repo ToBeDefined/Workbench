@@ -358,6 +358,8 @@ pub struct LaunchRequest {
     #[serde(default)]
     pub template_id: Option<String>,
     #[serde(default)]
+    pub mcp_servers: Vec<Value>,
+    #[serde(default)]
     pub template_version: Option<i64>,
     #[serde(default)]
     pub workflow_layout: Option<serde_json::Value>,
@@ -569,6 +571,22 @@ pub fn export_json_schemas() -> Value {
     );
     add("gateRecord", schemars::schema_for!(GateRecord));
     add("policyRuleRecord", schemars::schema_for!(PolicyRuleRecord));
+    add(
+        "mcpServerView",
+        schemars::schema_for!(crate::mcp::McpServerView),
+    );
+    add(
+        "mcpServerSummary",
+        schemars::schema_for!(crate::mcp::McpServerSummary),
+    );
+    add(
+        "instructionFileEntry",
+        schemars::schema_for!(crate::mcp::InstructionFileEntry),
+    );
+    add(
+        "slashCommandEntry",
+        schemars::schema_for!(crate::mcp::SlashCommandEntry),
+    );
     add("poolSlot", schemars::schema_for!(PoolSlot));
     add("deviceLease", schemars::schema_for!(DeviceLease));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
