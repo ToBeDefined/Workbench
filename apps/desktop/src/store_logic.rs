@@ -13,6 +13,15 @@ pub struct PushNotificationEvent {
     pub sound: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveUsageUpdate {
+    pub total_tokens: Option<i64>,
+    pub spent_usd: Option<f64>,
+    pub cost_known: bool,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
+}
+
 pub const STREAM_THOUGHT_MAX_BYTES: usize = 32 * 1024;
 
 /// Appends `delta` to `buf` while keeping the total byte length bounded to `max_bytes`
@@ -39,6 +48,7 @@ pub struct PushBatchOutcome {
     pub text_delta: String,
     pub thought_delta: String,
     pub clear_stream: bool,
+    pub live_usage: Option<LiveUsageUpdate>,
     pub dirty_overview: bool,
     pub dirty_mission: bool,
     pub dirty_timeline: bool,
@@ -408,6 +418,24 @@ pub fn reduce_push_batch(
                                 out.text_delta.clear();
                                 out.thought_delta.clear();
                                 out.clear_stream = true;
+                            }
+                            Some("usage_update") => {
+                                out.live_usage = Some(LiveUsageUpdate {
+                                    total_tokens: data
+                                        .get("totalTokens")
+                                        .or_else(|| data.get("tokens"))
+                                        .and_then(Value::as_i64),
+                                    spent_usd: data
+                                        .get("spentUsd")
+                                        .or_else(|| data.get("costUsd"))
+                                        .and_then(Value::as_f64),
+                                    cost_known: data
+                                        .get("costKnown")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false),
+                                    context_used: data.get("contextUsed").and_then(Value::as_i64),
+                                    context_size: data.get("contextSize").and_then(Value::as_i64),
+                                });
                             }
                             _ => {}
                         }
@@ -1366,5 +1394,48 @@ mod pipeline_tests {
                 StageState::Pending
             ]
         );
+    }
+
+    #[test]
+    fn push_reducer_captures_live_usage_update_for_selected_task() {
+        let mut seq = 0;
+        let out = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".into(),
+                    serde_json::json!({
+                        "_topic": "task_stream:task_OTHER",
+                        "kind": "usage_update",
+                        "totalTokens": 99999,
+                        "spentUsd": 9.99,
+                        "costKnown": true,
+                        "contextUsed": 50000,
+                        "contextSize": 200000
+                    }),
+                ),
+                (
+                    "workstation_hub_push".into(),
+                    serde_json::json!({
+                        "_topic": "task_stream:task_A",
+                        "kind": "usage_update",
+                        "totalTokens": 12400,
+                        "spentUsd": 0.145,
+                        "costKnown": true,
+                        "contextUsed": 164000,
+                        "contextSize": 200000
+                    }),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        let usage = out
+            .live_usage
+            .expect("live_usage captured for selected task");
+        assert_eq!(usage.total_tokens, Some(12400));
+        assert_eq!(usage.spent_usd, Some(0.145));
+        assert!(usage.cost_known);
+        assert_eq!(usage.context_used, Some(164000));
+        assert_eq!(usage.context_size, Some(200000));
     }
 }

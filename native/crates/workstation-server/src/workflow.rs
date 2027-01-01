@@ -343,6 +343,7 @@ async fn execute_node_inner(
                 mobile: None,
                 workflow_spec: None,
                 template_id: None,
+                mcp_servers: Vec::new(),
                 template_version: None,
                 workflow_layout: None,
                 attachments: Vec::new(),
