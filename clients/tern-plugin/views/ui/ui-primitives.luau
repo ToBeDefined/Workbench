@@ -190,11 +190,15 @@ function M.disclosureButton(ui, key, parent, label, expanded, opts)
 end
 
 function M.liveBanner(ui, key, parent, text, role, className, tag)
+	local r = tostring(role or "status")
 	ui.el(key, parent, tostring(tag or "p"))
 	if className ~= nil and className ~= "" then
 		ui.classes(key, tostring(className))
 	end
-	ui.attr(key, "role", tostring(role or "status"))
+	ui.attr(key, "role", r)
+	if r == "status" then
+		ui.attr(key, "aria-live", "polite")
+	end
 	ui.text(key, tostring(text or ""))
 	return key
 end

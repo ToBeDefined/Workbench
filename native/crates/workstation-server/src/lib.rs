@@ -3,6 +3,7 @@ pub(crate) mod app_runtime;
 pub mod auth;
 pub mod bridge;
 pub mod capsule;
+pub mod cli_output;
 pub mod db;
 pub mod drivers;
 pub mod gitlab;
@@ -78,6 +79,7 @@ pub struct AppState {
     pub supervisor: Arc<supervisor::Supervisor>,
     pub gitlab: gitlab::GitlabClient,
     pub auth: Arc<auth::AuthManager>,
+    pub workspace_roots_cache: workspace::WorkspaceRootsCache,
     pub started_at: i64,
     pub shutdown_tx: watch::Sender<bool>,
 }
@@ -169,6 +171,7 @@ impl AppState {
             Some(dir.path().to_path_buf()),
         );
         let (shutdown_tx, _) = watch::channel(false);
+        let workspace_roots_cache = workspace::WorkspaceRootsCache::new(&config);
         let state = Arc::new(Self {
             config,
             store,
@@ -176,6 +179,7 @@ impl AppState {
             supervisor,
             gitlab,
             auth,
+            workspace_roots_cache,
             started_at: types::now_ms(),
             shutdown_tx,
         });

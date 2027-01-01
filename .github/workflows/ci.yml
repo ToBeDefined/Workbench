@@ -92,7 +92,7 @@ jobs:
 
       - name: Cache pinned preflight tools (actionlint, ruff, lune, luau-lsp)
         id: cache-preflight-tools
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/workstation-preflight-tools
           key: preflight-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-${{ env.ACTIONLINT_VERSION }}-ruff-${{ env.RUFF_VERSION }}-${{ hashFiles('scripts/install-luau-tools.sh') }}
@@ -140,7 +140,7 @@ jobs:
         run: bash scripts/lint-workflows.sh --strict
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -227,7 +227,7 @@ jobs:
     name: Full macOS verification
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -235,7 +235,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -281,7 +281,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain (with llvm-tools-preview)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -301,7 +301,7 @@ jobs:
 
       - name: Cache cargo-llvm-cov binary
         id: cache-llvm-cov
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
           key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}-${{ env.CARGO_LLVM_COV_SHA256 }}
@@ -349,7 +349,7 @@ jobs:
     name: Desktop headless E2E (macOS)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       NSH_CLI_VERSION: 'v0.11.1'
@@ -358,7 +358,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache pinned Rust toolchain
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -377,7 +377,7 @@ jobs:
           cache-on-failure: true
 
       - name: Cache pinned nsh CLI binary
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .workbench-local/tools/nsh-0.11.1
           key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}-${{ hashFiles('apps/desktop/scripts/setup-nsh-cli.sh') }}
@@ -386,7 +386,7 @@ jobs:
         run: bash apps/desktop/scripts/setup-nsh-cli.sh
 
       - name: Cache NSH macOS dev host and generated workspace
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/desktop/.nsh/rust

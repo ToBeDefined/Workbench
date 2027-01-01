@@ -31,7 +31,7 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("pool-title", "工作区、目录池与设备互斥")
 	ui.el("pool-sub", "pool-head-titles", "p")
 	ui.classes("pool-sub", "workstation-page-sub")
-	ui.text("pool-sub", "本地目录池承接 FutuClient1..N 并行工程模式；全局加锁顺序：writer lease → 目录槽位 → 设备租约 → 编译 lane。")
+	ui.text("pool-sub", "本地目录池支持多工作区并行隔离；全局加锁顺序：writer lease → 目录槽位 → 设备租约 → 编译 lane。")
 
 	ui.el("pool-refresh", "pool-head", "button")
 	ui.attr("pool-refresh", "type", "button")

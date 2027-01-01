@@ -117,6 +117,8 @@ pub struct StoreInfra {
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
+    pub shot_req_seq: AtomicU64,
+    pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<TimelineRawStore>,
     pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
@@ -125,11 +127,16 @@ pub struct StoreInfra {
     pub timeline_req_seq: AtomicU64,
     pub mission_req_seq: AtomicU64,
     pub diff_loaded_task_id: Mutex<String>,
+    pub diff_loaded_paths: Mutex<std::collections::HashSet<String>>,
+    pub diff_patch_loaded: AtomicBool,
+    pub diff_req_seq: AtomicU64,
+    pub diff_file_req_seq: AtomicU64,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_coalesce: Mutex<(String, u64)>,
     pub studio_autosave_due_ms: AtomicU64,
     pub studio_layout_due_ms: AtomicU64,
+    pub studio_local_val_due_ms: AtomicU64,
     pub studio_last_poll_ms: AtomicU64,
     pub studio_last_val_edit_ms: AtomicU64,
     pub studio_last_val_req_ms: AtomicU64,
@@ -139,6 +146,7 @@ pub struct StoreInfra {
     pub studio_req_seq: AtomicU64,
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
+    pub studio_history_seq: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -153,7 +161,6 @@ pub struct Store {
     pub last_conn_error: Signal<String>,
     pub notice: Signal<String>,
     pub notice_tone: Signal<String>,
-    pub notice_seq: Signal<u64>,
     pub toast_visible: Signal<bool>,
     pub theme_epoch: Signal<u64>,
     pub theme_modal_open: Signal<bool>,
@@ -167,7 +174,6 @@ pub struct Store {
     pub task_search: Signal<String>,
     pub task_filter: Signal<String>,
     pub board_filter: Signal<String>,
-    pub utility_open: Signal<bool>,
 
     pub ledger: Signal<Arc<Mission>>,
     pub ledger_state: Signal<LoadState<()>>,
@@ -178,9 +184,9 @@ pub struct Store {
     pub timeline_oldest_seq: Signal<i64>,
     pub timeline_loading_older: Signal<bool>,
     pub stream_text: Signal<String>,
+    pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
-    pub cancel_confirm_task_id: Signal<String>,
 
     pub busy_gate: Signal<String>,
     pub focused_gate_id: Signal<String>,
@@ -220,7 +226,7 @@ pub struct Store {
     pub diff_all_files: Signal<bool>,
     pub diff_layout: Signal<String>,
     pub diff_loading: Signal<bool>,
-    pub diff_state: Signal<LoadState<()>>,
+    pub diff_error: Signal<String>,
     pub diff_mutating: Signal<bool>,
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
@@ -244,9 +250,6 @@ pub struct Store {
     pub mobile_sel_from_all: Signal<bool>,
     pub mobile_shot_uri: Signal<String>,
     pub shot_zoom_open: Signal<bool>,
-    pub mobile_adhoc_cwd: Signal<String>,
-    pub mobile_adhoc_assert: Signal<String>,
-    pub mobile_adhoc_steps: Signal<String>,
     pub mobile_busy: Signal<bool>,
     pub mobile_runs_state: Signal<LoadState<()>>,
 
@@ -255,7 +258,6 @@ pub struct Store {
     pub capsule_md: Signal<String>,
     pub capsule_meta: Signal<String>,
     pub capsule_loading: Signal<bool>,
-    pub capsule_state: Signal<LoadState<()>>,
 
     pub composer_open: Signal<bool>,
     pub composer_advanced_open: Signal<bool>,
@@ -295,8 +297,9 @@ pub struct Store {
     pub mr_all_files: Signal<bool>,
     pub mr_diff_sel: Signal<usize>,
     pub mr_diff_layout: Signal<String>,
+    pub mr_diff_loading: Signal<bool>,
+    pub mr_diff_error: Signal<String>,
     pub mr_loading: Signal<bool>,
-    pub mr_state: Signal<LoadState<()>>,
     pub gitlab_config: Signal<GitLabConfig>,
     pub mr_draft_open: Signal<bool>,
     pub mr_draft_provider: Signal<String>,
@@ -321,14 +324,12 @@ pub struct Store {
     pub code_root: Signal<String>,
     pub code_root_input: Signal<String>,
     pub code_subdir: Signal<String>,
-    pub code_parent: Signal<String>,
     pub code_entries: Signal<Vec<RepoEntry>>,
     pub code_sel_path: Signal<String>,
     pub code_file_content: Signal<String>,
     pub code_file_info: Signal<String>,
     pub code_err: Signal<String>,
     pub code_loading: Signal<bool>,
-    pub code_state: Signal<LoadState<()>>,
 
     pub local_socket_input: Signal<String>,
     pub remote_url: Signal<String>,
@@ -364,8 +365,6 @@ pub struct Store {
     pub diff_window_open: Signal<bool>,
     pub board_window_open: Signal<bool>,
     pub term_window_open: Signal<bool>,
-    pub terminal_cwd: Signal<String>,
-    pub terminal_session: Signal<u64>,
 }
 
 impl Store {
@@ -379,7 +378,6 @@ impl Store {
     pub fn set_notice(&self, msg: impl Into<String>, tone: &str) {
         self.notice.set(msg.into());
         self.notice_tone.set(tone.to_string());
-        self.notice_seq.update(|n| *n += 1);
         let ttl = workstation_desktop_core::toast_ttl_ms(tone);
         self.infra
             .toast_expire_ms
