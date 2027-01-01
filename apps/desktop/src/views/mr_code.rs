@@ -108,19 +108,36 @@ fn mr_search_projects_row(st: Store) -> View {
                 "input-mr-search",
                 32.0,
             )
-            .w(px(330.0)),
+            .w(px(330.0))
+            .flex_none(),
         )
-        .child(k::btn_small_loading(
-            "搜索项目",
-            "搜索中…",
-            st.mr_loading,
-            k::BtnKind::Secondary,
-            "btn-search-projects",
-            move || {
-                st_search.search_gitlab_projects();
-            },
-        ))
-        .child(each_project_chips(st_chips))
+        .child(
+            k::btn_small_loading(
+                "搜索项目",
+                "搜索中…",
+                st.mr_loading,
+                k::BtnKind::Secondary,
+                "btn-search-projects",
+                move || {
+                    st_search.search_gitlab_projects();
+                },
+            )
+            .flex_none(),
+        )
+        .child(
+            scroll()
+                .horizontal()
+                .flex_1()
+                .min_w(px(0.0))
+                .test_id("mr-project-chips-scroll")
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(each_project_chips(st_chips)),
+                ),
+        )
 }
 
 fn each_project_chips(st: Store) -> AnyElement {
@@ -137,6 +154,7 @@ fn each_project_chips(st: Store) -> AnyElement {
                 st_press.mr_project_id.set(pid.clone());
                 st_press.load_gitlab_mrs();
             })
+            .flex_none()
             .flex_row()
             .items_center()
             .min_h(px(k::MIN_POINTER_TARGET_PX))
@@ -236,6 +254,8 @@ fn mr_detail_diff(st: Store) -> View {
     let st_title = st.clone();
     let st_desc = st.clone();
     let st_open_url = st.clone();
+    let st_open_dis = st.clone();
+    let st_open_op = st.clone();
     let st_ref = st.clone();
 
     let detail_card = card()
@@ -256,19 +276,29 @@ fn mr_detail_diff(st: Store) -> View {
                         .flex_1()
                         .number_of_lines(1),
                 )
-                .child(k::btn_small(
-                    "在浏览器打开",
-                    k::BtnKind::Secondary,
-                    "btn-open-mr-url",
-                    move || {
-                        let u = st_open_url.mr_detail.get().web_url;
-                        if !u.is_empty() {
-                            spawn(async move {
-                                let _ = open_url(u).await;
-                            });
+                .child(
+                    k::btn_small(
+                        "在浏览器打开",
+                        k::BtnKind::Secondary,
+                        "btn-open-mr-url",
+                        move || {
+                            let u = st_open_url.mr_detail.get().web_url;
+                            if !u.trim().is_empty() {
+                                spawn(async move {
+                                    let _ = open_url(u).await;
+                                });
+                            }
+                        },
+                    )
+                    .disabled(move || st_open_dis.mr_detail.get().web_url.trim().is_empty())
+                    .opacity(move || {
+                        if st_open_op.mr_detail.get().web_url.trim().is_empty() {
+                            0.45_f32
+                        } else {
+                            1.0_f32
                         }
-                    },
-                )),
+                    }),
+                ),
         )
         .child(
             scroll().max_h(px(90.0)).child(
@@ -300,6 +330,10 @@ fn mr_detail_diff(st: Store) -> View {
                     st.mr_diff_sel,
                     st.mr_all_files,
                     st.mr_diff_layout,
+                    st.mr_diff_loading,
+                    st.mr_diff_error,
+                    "该 Merge Request 暂无文件差异",
+                    "选择左侧 Merge Request 或点击刷新以加载远端代码变更",
                     move || {
                         let iid = st_ref.mr_sel.get();
                         if iid != 0 {
