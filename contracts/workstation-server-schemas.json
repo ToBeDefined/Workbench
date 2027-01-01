@@ -4027,6 +4027,20 @@
       "failureSig": {
         "type": "string"
       },
+      "forkedFromCheckpointId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "forkedFromTaskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "id": {
         "type": "string"
       },

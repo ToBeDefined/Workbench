@@ -52,7 +52,7 @@ pub(super) fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            let graph_version = r.get::<_, Option<i64>>(29)?.unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -279,6 +279,51 @@ impl Store {
             _hub.publish_event(ev_tx.clone());
             Ok((t, false))
         }).await
+    }
+
+    pub async fn record_task_forked(
+        &self,
+        task_id: &str,
+        effective_cwd: &str,
+        forked_from_task_id: &str,
+        forked_from_checkpoint_id: &str,
+        checkpoint_attempt: i64,
+        tree_oid: &str,
+    ) -> RpcResult<TaskRecord> {
+        let tid = task_id.to_string();
+        let eff = effective_cwd.to_string();
+        let src_tid = forked_from_task_id.to_string();
+        let src_cp = forked_from_checkpoint_id.to_string();
+        let oid = tree_oid.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let changed = tx.execute(
+                "UPDATE tasks SET effective_cwd = ?1, workspace_mode = 'worktree', isolation_mode = 'worktree', forked_from_task_id = ?2, forked_from_checkpoint_id = ?3, updated_at = ?4 WHERE id = ?5",
+                params![eff, src_tid, src_cp, now, tid],
+            )?;
+            if changed == 0 {
+                return Err(anyhow::anyhow!("NOT_FOUND:task not found"));
+            }
+            let t: TaskRecord = tx.query_row(
+                &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                params![tid],
+                task_from_row,
+            )?;
+            let payload = json!({
+                "taskId": t.id,
+                "forkedFromTaskId": src_tid,
+                "forkedFromCheckpointId": src_cp,
+                "worktreePath": eff,
+                "attempt": checkpoint_attempt,
+                "treeOid": oid,
+            });
+            let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_forked", payload)?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx);
+            Ok(t)
+        })
+        .await
     }
 
     pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {

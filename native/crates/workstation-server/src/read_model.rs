@@ -435,6 +435,8 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at,
+            forked_from_task_id: None,
+            forked_from_checkpoint_id: None,
         }
     }
 

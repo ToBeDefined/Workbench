@@ -588,6 +588,26 @@ pub async fn remove_worktree(repo_cwd: &Path, target_dir: &Path) {
     let _ = run_git(repo_cwd, &["worktree", "remove", "--force", &t], 60_000).await;
 }
 
+/// Creates a detached worktree at `target_dir` and restores `tree_oid` inside it without
+/// mutating `repo_cwd`. Cleans up `target_dir` and its git worktree entry if restoration fails.
+pub async fn create_worktree_from_tree(
+    repo_cwd: &Path,
+    target_dir: &Path,
+    home: &Path,
+    task_id: &str,
+    tree_oid: &str,
+) -> RpcResult<String> {
+    let wt_path = create_worktree(repo_cwd, target_dir).await?;
+    if let Err(err) = restore_checkpoint_snapshot(target_dir, home, task_id, tree_oid).await {
+        remove_worktree(repo_cwd, target_dir).await;
+        if target_dir.exists() {
+            let _ = std::fs::remove_dir_all(target_dir);
+        }
+        return Err(err);
+    }
+    Ok(wt_path)
+}
+
 const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
 const MAX_DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
 
@@ -4051,6 +4071,100 @@ mod tests {
                 "--body",
                 "Body text",
             ]]
+        );
+    }
+
+    #[tokio::test]
+    async fn create_worktree_from_tree_restores_checkpoint_without_mutating_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+
+        let (code, _, err) = run_git(&repo, &["init"], 10_000).await;
+        assert_eq!(code, 0, "git init failed: {err}");
+        let _ = run_git(&repo, &["config", "user.email", "test@example.com"], 10_000).await;
+        let _ = run_git(&repo, &["config", "user.name", "Test User"], 10_000).await;
+
+        std::fs::write(repo.join("app.txt"), "v1\n").unwrap();
+        let (code, _, err) = run_git(&repo, &["add", "."], 10_000).await;
+        assert_eq!(code, 0, "git add failed: {err}");
+        let (code, _, err) = run_git(&repo, &["commit", "-m", "initial"], 10_000).await;
+        assert_eq!(code, 0, "git commit failed: {err}");
+
+        // Snapshot at v1 + extra checkpoint file
+        std::fs::write(repo.join("app.txt"), "checkpoint-v1\n").unwrap();
+        std::fs::write(repo.join("cp_only.txt"), "at-checkpoint\n").unwrap();
+        let (tree_oid, _ref_name) = create_checkpoint_snapshot(&repo, &home, "task_src", "run_1")
+            .await
+            .unwrap()
+            .expect("git repo should produce checkpoint");
+
+        // Mutate source repo after checkpoint
+        std::fs::write(repo.join("app.txt"), "later-v2\n").unwrap();
+        std::fs::write(repo.join("later.txt"), "created-later\n").unwrap();
+        std::fs::remove_file(repo.join("cp_only.txt")).unwrap();
+
+        let wt_dir = home.join("worktrees").join("task_fork");
+        let wt_path = create_worktree_from_tree(&repo, &wt_dir, &home, "task_fork", &tree_oid)
+            .await
+            .expect("create_worktree_from_tree should succeed");
+        assert_eq!(PathBuf::from(&wt_path), wt_dir);
+
+        // Forked worktree matches checkpoint exactly
+        assert_eq!(
+            std::fs::read_to_string(wt_dir.join("app.txt")).unwrap(),
+            "checkpoint-v1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt_dir.join("cp_only.txt")).unwrap(),
+            "at-checkpoint\n"
+        );
+        assert!(!wt_dir.join("later.txt").exists());
+
+        // Source repo remains untouched
+        assert_eq!(
+            std::fs::read_to_string(repo.join("app.txt")).unwrap(),
+            "later-v2\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("later.txt")).unwrap(),
+            "created-later\n"
+        );
+        assert!(!repo.join("cp_only.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn create_worktree_from_tree_cleans_up_worktree_on_invalid_tree_oid() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+
+        let (code, _, _) = run_git(&repo, &["init"], 10_000).await;
+        assert_eq!(code, 0);
+        let _ = run_git(&repo, &["config", "user.email", "test@example.com"], 10_000).await;
+        let _ = run_git(&repo, &["config", "user.name", "Test User"], 10_000).await;
+        std::fs::write(repo.join("app.txt"), "v1\n").unwrap();
+        let _ = run_git(&repo, &["add", "."], 10_000).await;
+        let _ = run_git(&repo, &["commit", "-m", "initial"], 10_000).await;
+
+        let wt_dir = home.join("worktrees").join("task_bad_fork");
+        let err = create_worktree_from_tree(
+            &repo,
+            &wt_dir,
+            &home,
+            "task_bad_fork",
+            "0000000000000000000000000000000000000000",
+        )
+        .await
+        .expect_err("invalid tree_oid must fail");
+        assert_eq!(err.code, "NOT_FOUND");
+        assert!(
+            !wt_dir.exists(),
+            "failed worktree directory must be cleaned up"
         );
     }
 }

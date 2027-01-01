@@ -192,6 +192,11 @@ pub struct Store {
     pub rewind_modal_open: Signal<bool>,
     pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     pub rewind_busy: Signal<bool>,
+    pub fork_modal_open: Signal<bool>,
+    pub fork_target_checkpoint: Signal<Option<Checkpoint>>,
+    pub fork_title: Signal<String>,
+    pub fork_prompt: Signal<String>,
+    pub fork_busy: Signal<bool>,
 
     pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     pub wf_graph_version: Signal<i64>,

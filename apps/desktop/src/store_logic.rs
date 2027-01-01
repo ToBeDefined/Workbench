@@ -65,6 +65,7 @@ fn is_overview_domain_event(kind: &str) -> bool {
             | "stagnation_detected"
             | "workspace_failed"
             | "workspace_rewound"
+            | "task_forked"
             | "verification_completed"
             | "agent_message"
             | "workflow_updated"
@@ -482,6 +483,7 @@ pub struct ShellModalState {
     pub wf_node_modal_open: bool,
     pub wf_remove_open: bool,
     pub rewind_modal_open: bool,
+    pub fork_modal_open: bool,
     pub diff_discard_open: bool,
     pub workflow_studio_active: bool,
     pub studio_blocking_modal: bool,
@@ -501,6 +503,7 @@ impl ShellModalState {
             || self.wf_node_modal_open
             || self.wf_remove_open
             || self.rewind_modal_open
+            || self.fork_modal_open
             || self.diff_discard_open
             || self.studio_blocking_modal
     }
@@ -518,6 +521,7 @@ pub enum EscapeAction {
     CloseWfNodeModal,
     CancelWfRemove,
     CancelRewind,
+    CancelFork,
     CancelDiscardDiffFile,
     WorkflowStudio,
     None,
@@ -544,6 +548,8 @@ pub fn resolve_escape_action(state: ShellModalState) -> EscapeAction {
         EscapeAction::CancelWfRemove
     } else if state.rewind_modal_open {
         EscapeAction::CancelRewind
+    } else if state.fork_modal_open {
+        EscapeAction::CancelFork
     } else if state.diff_discard_open {
         EscapeAction::CancelDiscardDiffFile
     } else if state.workflow_studio_active || state.studio_blocking_modal {
@@ -903,6 +909,7 @@ mod tests {
             wf_node_modal_open: true,
             wf_remove_open: true,
             rewind_modal_open: true,
+            fork_modal_open: true,
             diff_discard_open: true,
             workflow_studio_active: true,
             studio_blocking_modal: true,
@@ -931,6 +938,8 @@ mod tests {
         state.wf_remove_open = false;
         assert_eq!(resolve_escape_action(state), EscapeAction::CancelRewind);
         state.rewind_modal_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CancelFork);
+        state.fork_modal_open = false;
         assert_eq!(
             resolve_escape_action(state),
             EscapeAction::CancelDiscardDiffFile
@@ -946,7 +955,7 @@ mod tests {
 
     #[test]
     fn every_blocking_modal_has_an_escape_dismissal_action() {
-        let cases: [(&str, ShellModalState, EscapeAction); 12] = [
+        let cases: [(&str, ShellModalState, EscapeAction); 13] = [
             (
                 "cancel_modal_open",
                 ShellModalState {
@@ -1026,6 +1035,14 @@ mod tests {
                     ..Default::default()
                 },
                 EscapeAction::CancelRewind,
+            ),
+            (
+                "fork_modal_open",
+                ShellModalState {
+                    fork_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CancelFork,
             ),
             (
                 "diff_discard_open",

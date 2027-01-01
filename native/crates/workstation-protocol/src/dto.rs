@@ -365,6 +365,10 @@ pub struct TaskRecord {
     pub repeat_fail_count: i64,
     #[serde(default)]
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    pub forked_from_task_id: Option<String>,
+    #[serde(default)]
+    pub forked_from_checkpoint_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -27,6 +27,7 @@ const METHODS: &[&str] = &[
     "task.retry",
     "task.checkpoints",
     "task.rewind",
+    "task.fork",
     "task.archive",
     "task.delete",
     "prompt.submit",
@@ -178,6 +179,11 @@ impl RpcCapabilityModule for TaskCapability {
                     state.supervisor.rewind_task(state, tid, cid).await
                 }
 
+                "task.fork" => {
+                    need_scope(auth, "task:submit")?;
+                    handle_task_fork(state, auth, &params).await
+                }
+
                 "task.archive" => {
                     need_scope(auth, "task:submit")?;
                     let tid = params
@@ -280,6 +286,49 @@ impl RpcCapabilityModule for TaskCapability {
             }
         })
     }
+}
+
+async fn handle_task_fork(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let tid = params
+        .get("taskId")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+    let cid = params
+        .get("checkpointId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("checkpointId required"))?;
+    let title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let prompt = params
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let driver_kind = params
+        .get("driverKind")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    reject_remote_driver_overrides(auth, driver_kind.as_deref(), None)?;
+    state
+        .supervisor
+        .fork_task(
+            state,
+            tid,
+            cid,
+            crate::supervisor::ForkTaskOptions {
+                title,
+                prompt,
+                driver_kind,
+                authorize_local: auth.full,
+            },
+        )
+        .await
 }
 
 async fn handle_task_list(
