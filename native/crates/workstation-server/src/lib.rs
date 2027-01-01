@@ -9,6 +9,7 @@ pub mod drivers;
 pub mod gitlab;
 pub mod gitops;
 pub mod hub;
+pub mod mcp;
 pub mod ndjson;
 pub mod policy;
 pub mod read_model;

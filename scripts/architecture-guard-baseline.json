@@ -2,14 +2,14 @@
   "guard3_view_signal_mutations": {
     "board.rs": 3,
     "context_panel.rs": 2,
-    "diff_panel.rs": 15,
+    "diff_panel.rs": 10,
     "modals.rs": 20,
     "mr_code.rs": 2,
     "pool_mobile.rs": 6,
     "settings.rs": 6,
     "shell.rs": 11,
     "task_nav.rs": 2,
-    "task_workspace.rs": 6,
+    "task_workspace.rs": 5,
     "terminal_view.rs": 10,
     "theme_picker.rs": 3,
     "titlebar.rs": 3
