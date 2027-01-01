@@ -515,7 +515,6 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                 move |v| c.studio_set_sel_title(v)
             },
         ))
-        .child(node_position_card(st.clone()))
         .child(
             view()
                 .flex_col()
@@ -696,6 +695,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     },
                 )),
         )
+        .child(node_position_card(st.clone()))
 }
 
 fn node_position_card(st: Store) -> View {

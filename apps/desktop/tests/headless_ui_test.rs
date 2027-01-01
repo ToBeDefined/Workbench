@@ -3204,7 +3204,7 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
         );
     }
     assert!(
-        tab_until_focused_has_ring(&mut app, "id:btn-studio-nudge-left", 80),
+        tab_until_focused_has_ring(&mut app, "id:btn-studio-nudge-left", 140),
         "btn-studio-nudge-left must be keyboard focusable with a visible focus ring"
     );
 
