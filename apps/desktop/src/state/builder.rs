@@ -149,6 +149,7 @@ impl Store {
             timeline_oldest_seq: signal(0_i64),
             timeline_loading_older: signal(false),
             stream_text: signal(String::new()),
+            stream_thought: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
 
@@ -190,6 +191,7 @@ impl Store {
             diff_all_files: signal(false),
             diff_layout: signal("split".to_string()),
             diff_loading: signal(false),
+            diff_error: signal(String::new()),
             diff_mutating: signal(false),
             diff_discard_target: signal(String::new()),
             diff_discard_untracked: signal(false),
@@ -268,6 +270,8 @@ impl Store {
             mr_all_files: signal(false),
             mr_diff_sel: signal(0_usize),
             mr_diff_layout: signal("split".to_string()),
+            mr_diff_loading: signal(false),
+            mr_diff_error: signal(String::new()),
             mr_loading: signal(false),
             gitlab_config: signal(GitLabConfig::default()),
             mr_draft_open: signal(false),
@@ -287,6 +291,7 @@ impl Store {
             mr_draft_desc: signal(String::new()),
             mr_draft_busy: signal(false),
             mr_draft_step_status: signal(String::new()),
+            mr_draft_url: signal(String::new()),
             mr_draft_result: signal(String::new()),
 
             code_root: signal(String::new()),

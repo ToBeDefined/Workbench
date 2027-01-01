@@ -436,6 +436,8 @@ impl Store {
                             st.mr_patch.set(Arc::new(String::new()));
                             st.mr_summary.set(String::new());
                             st.mr_detail.set(MRItem::default());
+                            st.mr_diff_loading.set(false);
+                            st.mr_diff_error.set(String::new());
                         }
                     }
                     Err(e) => {
@@ -482,19 +484,28 @@ impl Store {
         let pid = self.mr_project_id.get().trim().to_string();
         self.mr_sel.set(iid);
         self.mr_diff_sel.set(0);
+        self.mr_files.set(Arc::new(Vec::new()));
         self.mr_patch.set(Arc::new(String::new()));
         self.mr_summary.set(String::new());
+        self.mr_detail.set(MRItem::default());
+        self.mr_diff_loading.set(true);
+        self.mr_diff_error.set(String::new());
         let pid_for_detail = pid.clone();
         self.rpc_silent::<MRItem, _>(
             "gitlab.getMr",
             json!({"projectId": pid, "iid": iid}),
             35,
             move |st, res| {
-                if st.mr_sel.get() == iid
-                    && st.mr_project_id.get() == pid_for_detail
-                    && let Ok(m) = res
-                {
-                    st.mr_detail.set(m);
+                if st.mr_sel.get() != iid || st.mr_project_id.get().trim() != pid_for_detail {
+                    return;
+                }
+                match res {
+                    Ok(m) => st.mr_detail.set(m),
+                    Err(e) => {
+                        let msg = format!("获取 MR 详情失败: {e}");
+                        st.mr_diff_error.set(msg.clone());
+                        st.set_notice(msg, "bad");
+                    }
                 }
             },
         );
@@ -503,42 +514,79 @@ impl Store {
             json!({"projectId": pid, "iid": iid}),
             60,
             move |st, res| {
-                if st.mr_sel.get() != iid || st.mr_project_id.get() != pid {
+                if st.mr_sel.get() != iid || st.mr_project_id.get().trim() != pid {
                     return;
                 }
-                if let Ok(v) = res {
-                    let files: Vec<DiffFile> =
-                        serde_json::from_value(v.get("files").cloned().unwrap_or(json!([])))
-                            .unwrap_or_default();
-                    let patch = v
-                        .get("patch")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let adds = v
-                        .get("summary")
-                        .and_then(|s| s.get("additions"))
-                        .and_then(Value::as_i64)
-                        .unwrap_or_else(|| files.iter().map(|f| f.additions).sum());
-                    let dels = v
-                        .get("summary")
-                        .and_then(|s| s.get("deletions"))
-                        .and_then(Value::as_i64)
-                        .unwrap_or_else(|| files.iter().map(|f| f.deletions).sum());
-                    let summary_txt = if files.is_empty() {
-                        "无文件差异".to_string()
-                    } else {
-                        format!("+{adds}   -{dels}")
-                    };
-                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
-                        Arc::new(files.into_iter().map(Arc::new).collect());
-                    st.mr_files.set(arc_files);
-                    st.mr_patch.set(Arc::new(patch));
-                    st.mr_summary.set(summary_txt);
-                    st.mr_diff_sel.set(0);
+                st.mr_diff_loading.set(false);
+                match res {
+                    Ok(v) => {
+                        let files: Vec<DiffFile> =
+                            serde_json::from_value(v.get("files").cloned().unwrap_or(json!([])))
+                                .unwrap_or_default();
+                        let patch = v
+                            .get("patch")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let adds = v
+                            .get("summary")
+                            .and_then(|s| s.get("additions"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or_else(|| files.iter().map(|f| f.additions).sum());
+                        let dels = v
+                            .get("summary")
+                            .and_then(|s| s.get("deletions"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or_else(|| files.iter().map(|f| f.deletions).sum());
+                        let summary_txt = if files.is_empty() {
+                            "无文件差异".to_string()
+                        } else {
+                            format!("+{adds}   -{dels}")
+                        };
+                        let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                            Arc::new(files.into_iter().map(Arc::new).collect());
+                        st.mr_files.set(arc_files);
+                        st.mr_patch.set(Arc::new(patch));
+                        st.mr_summary.set(summary_txt);
+                        st.mr_diff_sel.set(0);
+                    }
+                    Err(e) => {
+                        let msg = format!("获取 MR Diff 失败: {e}");
+                        st.mr_diff_error.set(msg.clone());
+                        st.set_notice(msg, "bad");
+                    }
                 }
             },
         );
+    }
+
+    pub fn reset_draft_pr_state(&self) {
+        self.mr_draft_open.set(false);
+        self.mr_draft_provider.set("gitlab".to_string());
+        self.mr_draft_branch_loading.set(false);
+        self.mr_draft_detached.set(false);
+        self.mr_draft_dirty_count.set(0);
+        self.mr_draft_ahead.set(0);
+        self.mr_draft_behind.set(0);
+        self.mr_draft_remote_url.set(String::new());
+        self.mr_draft_source.set(String::new());
+        self.mr_draft_target.set("main".to_string());
+        self.mr_draft_commit_msg.set(String::new());
+        self.mr_draft_do_commit.set(true);
+        self.mr_draft_do_push.set(true);
+        self.mr_draft_title.set(String::new());
+        self.mr_draft_desc.set(String::new());
+        self.mr_draft_busy.set(false);
+        self.mr_draft_step_status.set(String::new());
+        self.mr_draft_url.set(String::new());
+        self.mr_draft_result.set(String::new());
+    }
+
+    pub fn close_draft_pr_modal(&self) {
+        if self.mr_draft_busy.get() {
+            return;
+        }
+        self.mr_draft_open.set(false);
     }
 
     fn draft_repo_target_params(&self) -> Option<Value> {
@@ -558,13 +606,14 @@ impl Store {
     }
 
     pub fn open_draft_pr_modal_from_local(&self) {
-        self.mr_draft_result.set(String::new());
-        self.mr_draft_step_status.set(String::new());
-        let task_title = self.ledger.get().task.title.trim().to_string();
-        if self.mr_draft_title.get().trim().is_empty() && !task_title.is_empty() {
-            self.mr_draft_title.set(format!("Draft: {task_title}"));
+        if self.mr_draft_busy.get() {
+            self.mr_draft_open.set(true);
+            return;
         }
-        if self.mr_draft_commit_msg.get().trim().is_empty() && !task_title.is_empty() {
+        self.reset_draft_pr_state();
+        let task_title = self.ledger.get().task.title.trim().to_string();
+        if !task_title.is_empty() {
+            self.mr_draft_title.set(format!("Draft: {task_title}"));
             self.mr_draft_commit_msg.set(task_title);
         }
         self.mr_draft_open.set(true);
@@ -572,8 +621,11 @@ impl Store {
     }
 
     pub fn open_draft_mr(&self) {
-        self.mr_draft_result.set(String::new());
-        self.mr_draft_step_status.set(String::new());
+        if self.mr_draft_busy.get() {
+            self.mr_draft_open.set(true);
+            return;
+        }
+        self.reset_draft_pr_state();
         let active_provider = self.mr_provider.get();
         let prov = if active_provider == "github" {
             "github"
@@ -581,14 +633,18 @@ impl Store {
             "gitlab"
         };
         self.mr_draft_provider.set(prov.to_string());
-        if self.mr_draft_source.get().is_empty()
-            && let Some(sel) = self
-                .mr_list
-                .get()
-                .into_iter()
-                .find(|m| m.iid == self.mr_sel.get())
+        if let Some(sel) = self
+            .mr_list
+            .get()
+            .into_iter()
+            .find(|m| m.iid == self.mr_sel.get())
         {
-            self.mr_draft_source.set(sel.source_branch);
+            if !sel.source_branch.trim().is_empty() {
+                self.mr_draft_source.set(sel.source_branch);
+            }
+            if !sel.target_branch.trim().is_empty() {
+                self.mr_draft_target.set(sel.target_branch);
+            }
         }
         self.mr_draft_do_commit.set(false);
         self.mr_draft_do_push.set(false);
@@ -703,18 +759,22 @@ impl Store {
             return;
         }
 
+        let steps = draft_delivery_steps(need_commit, need_push);
         self.mr_draft_busy.set(true);
         self.mr_draft_result.set(String::new());
+        self.mr_draft_url.set(String::new());
 
-        if need_commit {
+        if let Some(commit_step) = steps.commit_step {
             let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
             p["message"] = json!(commit_msg);
             p["stageAll"] = json!(true);
             if detached {
                 p["branch"] = json!(sb);
             }
-            self.mr_draft_step_status
-                .set("步骤 1/3：正在提交本地改动…".to_string());
+            self.mr_draft_step_status.set(format!(
+                "步骤 {commit_step}/{}：正在提交本地改动…",
+                steps.total_steps
+            ));
             let sb_next = sb.clone();
             let target_next = target.clone();
             let title_next = title.clone();
@@ -742,13 +802,15 @@ impl Store {
                         target_next,
                         title_next,
                         desc_next,
-                        need_push,
+                        steps,
                     );
                 }
                 Err(e) => {
                     st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status
-                        .set("步骤 1/3 失败（提交改动）".to_string());
+                    st.mr_draft_step_status.set(format!(
+                        "步骤 {commit_step}/{} 失败（提交改动）",
+                        steps.total_steps
+                    ));
                     st.mr_draft_result.set(format!("创建失败: 提交失败: {e}"));
                 }
             });
@@ -761,7 +823,7 @@ impl Store {
                 target,
                 title,
                 desc,
-                need_push,
+                steps,
             );
         }
     }
@@ -776,31 +838,44 @@ impl Store {
         target: String,
         title: String,
         desc: String,
-        need_push: bool,
+        steps: DraftDeliverySteps,
     ) {
-        if need_push {
+        if let Some(push_step) = steps.push_step {
             let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
             p["remote"] = json!("origin");
             p["branch"] = json!(sb);
-            self.mr_draft_step_status
-                .set(format!("步骤 2/3：正在推送分支 {sb} 到 origin…"));
+            self.mr_draft_step_status.set(format!(
+                "步骤 {push_step}/{}：正在推送分支 {sb} 到 origin…",
+                steps.total_steps
+            ));
             let repo_next = repo_target.clone();
             let sb_next = sb.clone();
             self.rpc_silent::<Value, _>("repo.push", p, 65, move |st, res| match res {
                 Ok(_) => {
                     st.deliver_create_remote_draft(
-                        repo_next, provider, pid, sb_next, target, title, desc,
+                        repo_next, provider, pid, sb_next, target, title, desc, steps,
                     );
                 }
                 Err(e) => {
                     st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status
-                        .set("步骤 2/3 失败（推送分支）".to_string());
+                    st.mr_draft_step_status.set(format!(
+                        "步骤 {push_step}/{} 失败（推送分支）",
+                        steps.total_steps
+                    ));
                     st.mr_draft_result.set(format!("创建失败: 推送失败: {e}"));
                 }
             });
         } else {
-            self.deliver_create_remote_draft(repo_target, provider, pid, sb, target, title, desc);
+            self.deliver_create_remote_draft(
+                repo_target,
+                provider,
+                pid,
+                sb,
+                target,
+                title,
+                desc,
+                steps,
+            );
         }
     }
 
@@ -814,23 +889,35 @@ impl Store {
         target: String,
         title: String,
         desc: String,
+        steps: DraftDeliverySteps,
     ) {
+        let create_step = steps.create_step;
+        let total_steps = steps.total_steps;
         if provider == "github" {
             let mut p = repo_target.unwrap_or_else(|| json!({}));
             p["sourceBranch"] = json!(sb);
             p["targetBranch"] = json!(target);
             p["title"] = json!(title);
             p["body"] = json!(desc);
-            self.mr_draft_step_status
-                .set("步骤 3/3：正在通过 gh CLI 创建 GitHub Draft PR…".to_string());
-            self.rpc_silent::<Value, _>("github.createDraftPr", p, 65, |st, res| {
+            self.mr_draft_step_status.set(format!(
+                "步骤 {create_step}/{total_steps}：正在通过 gh CLI 创建 GitHub Draft PR…"
+            ));
+            self.rpc_silent::<Value, _>("github.createDraftPr", p, 65, move |st, res| {
                 st.mr_draft_busy.set(false);
                 match res {
                     Ok(v) => {
                         let num = v.get("number").and_then(Value::as_i64);
                         let url = v.get("url").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_step_status
-                            .set("✓ 已完成：GitHub Draft PR 创建成功".to_string());
+                        st.mr_draft_url.set(url.to_string());
+                        let done_status = match num {
+                            Some(n) => format!(
+                                "✓ 步骤 {create_step}/{total_steps} 已完成 · GitHub Draft PR #{n}"
+                            ),
+                            None => format!(
+                                "✓ 步骤 {create_step}/{total_steps} 已完成 · GitHub Draft PR"
+                            ),
+                        };
+                        st.mr_draft_step_status.set(done_status);
                         let label = match num {
                             Some(n) => format!("已创建 GitHub Draft PR #{n}  {url}"),
                             None => format!("已创建 GitHub Draft PR  {url}"),
@@ -844,8 +931,9 @@ impl Store {
                         }
                     }
                     Err(e) => {
-                        st.mr_draft_step_status
-                            .set("步骤 3/3 失败（创建 GitHub Draft PR）".to_string());
+                        st.mr_draft_step_status.set(format!(
+                            "步骤 {create_step}/{total_steps} 失败（创建 GitHub Draft PR）"
+                        ));
                         st.mr_draft_result.set(format!("创建失败: {e}"));
                     }
                 }
@@ -862,16 +950,19 @@ impl Store {
             if !tid.trim().is_empty() {
                 p["taskId"] = json!(tid);
             }
-            self.mr_draft_step_status
-                .set("步骤 3/3：正在创建 GitLab Draft MR…".to_string());
-            self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 45, |st, res| {
+            self.mr_draft_step_status.set(format!(
+                "步骤 {create_step}/{total_steps}：正在创建 GitLab Draft MR…"
+            ));
+            self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 45, move |st, res| {
                 st.mr_draft_busy.set(false);
                 match res {
                     Ok(v) => {
                         let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
                         let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_step_status
-                            .set("✓ 已完成：GitLab Draft MR 创建成功".to_string());
+                        st.mr_draft_url.set(url.to_string());
+                        st.mr_draft_step_status.set(format!(
+                            "✓ 步骤 {create_step}/{total_steps} 已完成 · GitLab Draft MR !{iid}"
+                        ));
                         let label = format!("已创建 Draft MR !{iid}  {url}");
                         st.mr_draft_result.set(label.clone());
                         st.set_notice(label, "ok");
@@ -880,8 +971,9 @@ impl Store {
                         st.load_gitlab_mrs();
                     }
                     Err(e) => {
-                        st.mr_draft_step_status
-                            .set("步骤 3/3 失败（创建 GitLab Draft MR）".to_string());
+                        st.mr_draft_step_status.set(format!(
+                            "步骤 {create_step}/{total_steps} 失败（创建 GitLab Draft MR）"
+                        ));
                         st.mr_draft_result.set(format!("创建失败: {e}"));
                     }
                 }
@@ -890,6 +982,36 @@ impl Store {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DraftDeliverySteps {
+    pub commit_step: Option<u8>,
+    pub push_step: Option<u8>,
+    pub create_step: u8,
+    pub total_steps: u8,
+}
+
+pub(crate) fn draft_delivery_steps(need_commit: bool, need_push: bool) -> DraftDeliverySteps {
+    let mut step = 0_u8;
+    let commit_step = if need_commit {
+        step += 1;
+        Some(step)
+    } else {
+        None
+    };
+    let push_step = if need_push {
+        step += 1;
+        Some(step)
+    } else {
+        None
+    };
+    step += 1;
+    DraftDeliverySteps {
+        commit_step,
+        push_step,
+        create_step: step,
+        total_steps: step,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,5 +1076,45 @@ mod tests {
                 .expect("should match auth required");
         assert!(auth_req.contains("gh auth login"));
         assert!(format_gh_auth_recovery_message(&RpcError::new("INTERNAL", "unrelated")).is_none());
+    }
+
+    #[test]
+    fn draft_delivery_steps_computes_dynamic_step_counts() {
+        assert_eq!(
+            draft_delivery_steps(false, false),
+            DraftDeliverySteps {
+                commit_step: None,
+                push_step: None,
+                create_step: 1,
+                total_steps: 1,
+            }
+        );
+        assert_eq!(
+            draft_delivery_steps(false, true),
+            DraftDeliverySteps {
+                commit_step: None,
+                push_step: Some(1),
+                create_step: 2,
+                total_steps: 2,
+            }
+        );
+        assert_eq!(
+            draft_delivery_steps(true, false),
+            DraftDeliverySteps {
+                commit_step: Some(1),
+                push_step: None,
+                create_step: 2,
+                total_steps: 2,
+            }
+        );
+        assert_eq!(
+            draft_delivery_steps(true, true),
+            DraftDeliverySteps {
+                commit_step: Some(1),
+                push_step: Some(2),
+                create_step: 3,
+                total_steps: 3,
+            }
+        );
     }
 }

@@ -451,6 +451,8 @@ pub struct TimelineItem {
     #[serde(default, deserialize_with = "nd")]
     pub text: String,
     #[serde(default, deserialize_with = "nd")]
+    pub output: String,
+    #[serde(default, deserialize_with = "nd")]
     pub tone: String,
     #[serde(default, deserialize_with = "nd")]
     pub icon: String,
