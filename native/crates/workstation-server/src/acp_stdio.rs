@@ -110,7 +110,7 @@ where
                             "agentCapabilities": {
                                 "loadSession": true,
                                 "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
-                                "mcpCapabilities": { "http": false, "sse": false }
+                                "mcpCapabilities": { "http": true, "sse": true }
                             },
                             "agentInfo": { "name": "workstation-omp", "title": "Workstation omp (Rust Server)", "version": "1.0.0" }
                         } }),
@@ -128,10 +128,16 @@ where
                         .and_then(Value::as_str)
                         .unwrap_or(&cwd_default)
                         .to_string();
+                    let mcp_servers = params
+                        .get("mcpServers")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
                     let res = rpc_c.request("workstation.launch", json!({
                         "goal": format!("Tern native chat session ({})", cwd), "title": "Tern 原生会话 (workstation-omp)",
                         "mode": "session", "autoStart": false, "cwd": cwd, "driverKind": "omp-rpc",
-                        "driverCommand": Value::Null
+                        "driverCommand": Value::Null,
+                        "mcpServers": mcp_servers
                     }), 15_000).await;
                     let _ = drv;
                     match res {
@@ -574,6 +580,14 @@ mod tests {
             init_resp["result"]["agentCapabilities"]["loadSession"],
             true
         );
+        assert_eq!(
+            init_resp["result"]["agentCapabilities"]["mcpCapabilities"]["http"],
+            true
+        );
+        assert_eq!(
+            init_resp["result"]["agentCapabilities"]["mcpCapabilities"]["sse"],
+            true
+        );
         assert_eq!(init_resp["result"]["agentInfo"]["name"], "workstation-omp");
 
         write_json_line(
@@ -615,10 +629,14 @@ mod tests {
         let (sr, mut sw) = tokio::io::split(control_server);
         let mut srv_reader = NdjsonReader::new(sr);
         let server_task = tokio::spawn(async move {
-            // 1. Success with explicit cwd
+            // 1. Success with explicit cwd and mcpServers
             let r1 = srv_reader.next_value().await.unwrap().unwrap();
             assert_eq!(r1["method"], "workstation.launch");
             assert_eq!(r1["params"]["cwd"], "/custom/dir");
+            assert_eq!(
+                r1["params"]["mcpServers"],
+                json!([{ "type": "http", "name": "docs", "url": "https://mcp.example.com", "headers": [] }])
+            );
             write_json_line(
                 &mut sw,
                 &json!({ "id": r1["id"], "result": { "taskId": "task-1" } }),
@@ -659,7 +677,15 @@ mod tests {
 
         write_json_line(
             &mut in_tx,
-            &json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": { "cwd": "/custom/dir" } }),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {
+                    "cwd": "/custom/dir",
+                    "mcpServers": [{ "type": "http", "name": "docs", "url": "https://mcp.example.com", "headers": [] }]
+                }
+            }),
         )
         .await
         .unwrap();

@@ -288,6 +288,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             "",
             Some("passed"),
             0.12,
+            0,
         )
         .await
         .unwrap();

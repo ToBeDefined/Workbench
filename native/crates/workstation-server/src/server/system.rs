@@ -3,8 +3,9 @@ use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use super::security::{
     check_remote_verify_commands, check_writable_setting_key, is_readable_setting_key,
-    reject_remote_driver_overrides, reject_remote_mobile_build_override,
-    reject_remote_pool_reset_cmd, reject_remote_workflow_spec_overrides,
+    reject_remote_driver_overrides, reject_remote_launch_mcp_stdio, reject_remote_mcp_stdio,
+    reject_remote_mobile_build_override, reject_remote_pool_reset_cmd,
+    reject_remote_workflow_spec_overrides,
 };
 use crate::AppState;
 use crate::drivers;
@@ -48,6 +49,9 @@ const METHODS: &[&str] = &[
     "auth.stepUp",
     "settings.get",
     "settings.set",
+    "mcp.list",
+    "mcp.upsert",
+    "mcp.delete",
 ];
 
 impl RpcCapabilityModule for SystemCapability {
@@ -260,6 +264,12 @@ impl RpcCapabilityModule for SystemCapability {
                     state.store.meta_set(key, val).await?;
                     Ok(json!({ "ok": true }))
                 }
+                "mcp.list" => {
+                    need_scope(auth, "settings:read")?;
+                    handle_mcp_list(state, &params).await
+                }
+                "mcp.upsert" => handle_mcp_upsert(state, auth, &params).await,
+                "mcp.delete" => handle_mcp_delete(state, auth, &params).await,
                 _ => Err(
                     RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))
                         .with_reason("method_not_found"),
@@ -331,7 +341,7 @@ async fn handle_pool_import(
     reject_remote_pool_reset_cmd(auth, reset_cmd.as_deref())?;
     let paths = resolve_pool_import_paths(state, auth, &raw_paths).await?;
     if let Some(cmd) = reset_cmd.as_deref() {
-        crate::policy::validate_pool_reset_command(cmd, &paths[0])
+        workstation_application::policy::validate_pool_reset_command(cmd, &paths[0])
             .map_err(|reason| RpcError::forbidden(reason).with_reason("command_policy_denied"))?;
     }
     let slots = state
@@ -462,7 +472,8 @@ async fn handle_analyze_command(state: &Arc<AppState>, params: &Value) -> RpcRes
         .store
         .list_active_policy_rules_for_workspace(cwd)
         .await;
-    let (dec, _, matched_rule) = crate::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
+    let (dec, _, matched_rule) =
+        workstation_application::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
     Ok(json!({
         "allowedWithoutGate": dec.allowed_without_gate,
         "riskClass": dec.risk_class,
@@ -517,7 +528,7 @@ fn parse_policy_add_rule_input<'a>(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        crate::policy::parse_command_prefix_rule_detailed(cmd_prefix)
+        workstation_application::policy::parse_command_prefix_rule_detailed(cmd_prefix)
             .map_err(|e| RpcError::invalid(e.message).with_reason(e.reason_code))?
     } else {
         let prog = params
@@ -538,7 +549,7 @@ fn parse_policy_add_rule_input<'a>(
                     .collect()
             })
             .unwrap_or_default();
-        crate::policy::validate_policy_rule_spec_detailed(prog, &tokens)
+        workstation_application::policy::validate_policy_rule_spec_detailed(prog, &tokens)
             .map_err(|e| RpcError::invalid(e.message).with_reason(e.reason_code))?
     };
     let created_by = if auth.principal.is_empty() {
@@ -737,6 +748,7 @@ fn parse_workstation_launch_request(
     if let Some(ms) = &req.mobile {
         reject_remote_mobile_build_override(auth, ms)?;
     }
+    reject_remote_launch_mcp_stdio(auth, &req.mcp_servers)?;
     if req.isolation_mode.is_none() {
         req.isolation_mode = Some("auto".into());
     }
@@ -952,7 +964,12 @@ async fn handle_workstation_launch(
             "verifyCommands": task.verify_commands, "graphVersion": real_gv,
         }));
     }
-
+    if !req.mcp_servers.is_empty() {
+        state
+            .store
+            .set_task_mcp_servers(&task.id, &req.mcp_servers)
+            .await?;
+    }
     let mut launch_preflight = Value::Null;
     if mode == "workflow"
         && let Some(wspec) = parsed_workflow_spec.as_ref()
@@ -1010,6 +1027,123 @@ async fn handle_workstation_launch(
         "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
         "preflight": launch_preflight,
     }))
+}
+
+async fn handle_mcp_list(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let ws_filter = params
+        .get("workspaceRoot")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let enabled_only = params
+        .get("enabledOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let raw = state.store.list_mcp_servers_raw().await;
+    let servers: Vec<crate::mcp::McpServerView> = raw
+        .iter()
+        .filter(|r| !enabled_only || r.enabled)
+        .filter(|r| ws_filter.map(|ws| r.matches_workspace(ws)).unwrap_or(true))
+        .map(|r| r.redacted_view())
+        .collect();
+    Ok(json!({ "servers": servers }))
+}
+
+async fn handle_mcp_upsert(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let raw_input = params.get("server").unwrap_or(params);
+    let input: crate::mcp::McpServerUpsertInput = serde_json::from_value(raw_input.clone())
+        .map_err(|e| RpcError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
+
+    reject_remote_mcp_stdio(auth, &input.transport, input.command.as_deref())?;
+
+    let mut servers = state.store.list_mcp_servers_raw().await;
+    let existing_idx = input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|id| servers.iter().position(|s| s.id == id))
+        .or_else(|| {
+            let trimmed_name = input.name.trim();
+            servers
+                .iter()
+                .position(|s| s.name.eq_ignore_ascii_case(trimmed_name))
+        });
+
+    if let Some(idx) = existing_idx {
+        let existing = &servers[idx];
+        reject_remote_mcp_stdio(auth, &existing.transport, existing.command.as_deref())?;
+    }
+
+    need_scope(auth, "local:control")?;
+
+    let existing_ref = existing_idx.map(|i| &servers[i]);
+    let record = crate::mcp::validate_and_build_record(input, existing_ref)?;
+
+    if servers
+        .iter()
+        .enumerate()
+        .any(|(i, s)| Some(i) != existing_idx && s.name.eq_ignore_ascii_case(&record.name))
+    {
+        return Err(RpcError::conflict(
+            "MCP_NAME_CONFLICT",
+            format!("MCP server named '{}' already exists", record.name),
+        ));
+    }
+
+    let view = record.redacted_view();
+    if let Some(idx) = existing_idx {
+        servers[idx] = record;
+    } else {
+        servers.push(record);
+    }
+    state.store.save_mcp_servers_raw(&servers).await?;
+    state
+        .hub
+        .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
+
+    let views: Vec<crate::mcp::McpServerView> = servers.iter().map(|s| s.redacted_view()).collect();
+    Ok(json!({ "server": view, "servers": views }))
+}
+
+async fn handle_mcp_delete(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let target = params
+        .get("id")
+        .or_else(|| params.get("serverId"))
+        .or_else(|| params.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| RpcError::invalid("id or name is required"))?;
+
+    let mut servers = state.store.list_mcp_servers_raw().await;
+    let idx = servers
+        .iter()
+        .position(|s| s.id == target || s.name.eq_ignore_ascii_case(target))
+        .ok_or_else(|| RpcError::not_found(format!("MCP server '{}' not found", target)))?;
+
+    reject_remote_mcp_stdio(
+        auth,
+        &servers[idx].transport,
+        servers[idx].command.as_deref(),
+    )?;
+    need_scope(auth, "local:control")?;
+
+    let removed = servers.remove(idx);
+    state.store.save_mcp_servers_raw(&servers).await?;
+    state
+        .hub
+        .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
+
+    Ok(json!({ "ok": true, "deleted": true, "id": removed.id, "name": removed.name }))
 }
 
 fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {

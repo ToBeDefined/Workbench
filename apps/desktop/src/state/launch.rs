@@ -1,6 +1,10 @@
 use super::*;
 
 impl Store {
+    pub fn set_steer_mode(&self, mode: String) {
+        self.steer_mode.set(mode);
+    }
+
     pub fn submit_steer(&self) {
         let tid = self.selected_id.get();
         let text = self.steer_text.get().trim().to_string();
@@ -30,6 +34,18 @@ impl Store {
                 st.load_timeline();
             },
         );
+    }
+
+    pub fn select_slash_command(
+        &self,
+        cmd: &workstation_desktop_core::SlashCommandMeta,
+        submit_now: bool,
+    ) {
+        let resolved = workstation_desktop_core::resolve_slash_command_text(cmd);
+        self.steer_text.set(resolved);
+        if submit_now {
+            self.submit_steer();
+        }
     }
 
     pub fn switch_harness(&self, target: &str) {

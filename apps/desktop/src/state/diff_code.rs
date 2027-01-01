@@ -369,9 +369,7 @@ impl Store {
     pub fn toggle_diff_review(&self) {
         let next = !self.diff_review_open.get();
         self.diff_review_open.set(next);
-        if !next {
-            self.diff_review_confirm_clear.set(false);
-        }
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn close_diff_review(&self) {
@@ -410,6 +408,7 @@ impl Store {
     }
 
     pub fn clear_diff_review_comments(&self) {
+        self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
         clear_review_comments(&mut q);
         self.diff_review_queue.set(q);
