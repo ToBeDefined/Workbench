@@ -267,11 +267,11 @@ function M.create(ctx)
 	end
 
 	function slice.refreshCapabilities(state, _inst, force)
-		if store.closed then
+		if store.closed or inFlight then
 			return
 		end
 		local now = ctx.nowFn()
-		if not force and (inFlight or (now - lastFetchAt < 1500)) then
+		if not force and (now - lastFetchAt < 1500) then
 			return
 		end
 		lastFetchAt = now

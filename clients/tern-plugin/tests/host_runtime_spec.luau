@@ -229,4 +229,176 @@ do
 	eq(rpcReplies[1].method, "workstation.launch", "core_rpc forwards method name")
 end
 
+-- 4. Active-tab model slicing in blockDef.model: omits MR diff leaves & inactive collections on non-MR tabs, emits 1 MR leaf on MR tab.
+do
+	local bf = makeMockBridgeFactory()
+	local rt = hostRuntime.create({
+		getenv = function(k)
+			if k == "WORKSTATION_CORE_SOCKET" then return "/tmp/slice.sock" end
+			return nil
+		end,
+		kv = { get = function() return nil end, set = function() end },
+		now = function() return 3000 end,
+		setTimer = function(_ms, _fn) return { cancel = function() end } end,
+		cancelTimer = function() end,
+		bridgeClient = bf,
+	})
+	local cx = makeCx(201)
+	local st = rt.blockDef.init(cx, {}, nil)
+	st.nativeLeaves = { ["custom-non-mr"] = { kind = "text", text = "keep" } }
+	st.mrData = {
+		projects = { { id = "1", name = "repo" } },
+		mrs = { { iid = 11, title = "Huge MR" } },
+		mr = { iid = 11, title = "Huge MR" },
+		files = {
+			{ newPath = "a.rs", path = "a.rs", patch = "+a", nativeToken = "mr-tok-1" },
+			{ newPath = "b.rs", path = "b.rs", patch = "+b", nativeToken = "mr-tok-2" },
+			{ newPath = "c.rs", path = "c.rs", patch = "+c", nativeToken = "mr-tok-3" },
+		},
+		nativeLeaves = {
+			["mr-tok-1"] = { kind = "diff", text = "+a", lang = "diff" },
+			["mr-tok-2"] = { kind = "diff", text = "+b", lang = "diff" },
+		},
+		ciJobs = { { id = "j1" } },
+		pipelines = { { id = "p1" } },
+		discussions = { { id = "d1" } },
+		findings = { { id = "f1" } },
+	}
+	st.mrPanel.selectedDiffFile = "a.rs"
+	st.missionLedger = { taskId = "t1", steps = { "s1" } }
+	st.evidence = { { id = "ev1" } }
+	st.resourcesData = { pools = { "p1" } }
+
+	-- Non-MR tab ("launch"): 0 MR diff leaves, MR collections and inactive tab payloads omitted, shared shell preserved.
+	st.activeTab = "launch"
+	st.selectedTab = "launch"
+	local launchModel = rt.blockDef.model(st, cx)
+	eq(launchModel.mountKind, "block", "launch model keeps mountKind")
+	eq(launchModel.activeTab, "launch", "launch model keeps activeTab")
+	truthy(type(launchModel.nativeLeaves) == "table", "launch model keeps nativeLeaves table")
+	truthy(launchModel.nativeLeaves["custom-non-mr"] ~= nil, "launch model preserves non-MR nativeLeaves")
+	eq(launchModel.nativeLeaves["mr-tok-1"], nil, "launch model omits MR diff leaf 1")
+	eq(launchModel.nativeLeaves["mr-tok-2"], nil, "launch model omits MR diff leaf 2")
+	eq(launchModel.files, nil, "launch model omits MR files")
+	eq(launchModel.mrs, nil, "launch model omits MR list")
+	eq(launchModel.projects, nil, "launch model omits MR projects")
+	eq(launchModel.ciJobs, nil, "launch model omits MR ciJobs")
+	eq(launchModel.discussions, nil, "launch model omits MR discussions")
+	eq(launchModel.findings, nil, "launch model omits MR findings")
+	eq(launchModel.missionLedger, nil, "launch model omits detail missionLedger")
+	eq(launchModel.evidence, nil, "launch model omits evidence collection")
+	eq(launchModel.resourcesData, nil, "launch model omits pool resourcesData")
+	truthy(type(launchModel.launchForm) == "table", "launch model includes launchForm")
+	truthy(type(launchModel.tasks) == "table", "launch model keeps shared tasks for rail")
+	truthy(type(launchModel.gates) == "table", "launch model keeps shared gates for rail")
+	truthy(type(launchModel.attentionItems) == "table", "launch model keeps shared attentionItems for rail")
+
+	-- MR tab: emits MR fields and ONLY the single selected MR diff leaf (+ non-MR leaf).
+	st.activeTab = "mr"
+	st.selectedTab = "mr"
+	local mrModelOut = rt.blockDef.model(st, cx)
+	truthy(type(mrModelOut.files) == "table" and #mrModelOut.files == 3, "mr model includes files")
+	truthy(mrModelOut.nativeLeaves["mr-tok-1"] ~= nil, "mr model includes selected MR diff leaf")
+	eq(mrModelOut.nativeLeaves["mr-tok-2"], nil, "mr model omits unselected MR diff leaf")
+	truthy(mrModelOut.nativeLeaves["custom-non-mr"] ~= nil, "mr model preserves non-MR leaf")
+	eq(mrModelOut.launchForm, nil, "mr model omits launchForm")
+	eq(mrModelOut.missionLedger, nil, "mr model omits missionLedger")
+
+	rt.blockDef.unmount(st, cx)
+end
+
+-- 5. workstation.mission_summary: 0 RPCs with hydrated mounted pane; cold path coalesces overlapping calls, reuses task.list gates, and caches for 5s TTL.
+do
+	local nowMs = 10000
+	local bf = makeMockBridgeFactory()
+	local rt = hostRuntime.create({
+		getenv = function(k)
+			if k == "WORKSTATION_CORE_SOCKET" then return "/tmp/summary.sock" end
+			return nil
+		end,
+		kv = { get = function() return nil end, set = function() end },
+		now = function() return nowMs end,
+		setTimer = function(_ms, _fn) return { cancel = function() end } end,
+		cancelTimer = function() end,
+		bridgeClient = bf,
+	})
+
+	-- Cold path (no mounted block): queue task.list asynchronously to test single-flight coalescing + gates reuse.
+	rt.ensureRuntime()
+	local bridge = bf.created[1]
+	local pendingTaskList = {}
+	local taskListCalls = 0
+	local gateListCalls = 0
+	bridge.responder = function(method, _params, cb)
+		if method == "task.list" then
+			taskListCalls += 1
+			table.insert(pendingTaskList, cb)
+			return true
+		elseif method == "gate.list" then
+			gateListCalls += 1
+			cb({ gates = {} }, nil)
+			return true
+		end
+		return false
+	end
+
+	local r1, r2 = {}, {}
+	rt.handleMessage({ data = { op = "workstation.mission_summary" }, reply = function(_s, v) table.insert(r1, v) end }, nil)
+	rt.handleMessage({ data = { op = "workstation.mission_summary" }, reply = function(_s, v) table.insert(r2, v) end }, nil)
+	eq(taskListCalls, 1, "overlapping cold mission_summary calls coalesce to 1 task.list RPC")
+	eq(gateListCalls, 0, "no gate.list RPC issued while task.list in-flight")
+
+	pendingTaskList[1]({
+		tasks = { { id = "t-cold", status = "running" } },
+		gates = { { id = "g-cold", status = "open" } },
+	}, nil)
+	eq(gateListCalls, 0, "gates returned by task.list reused without calling gate.list")
+	eq(#r1, 1, "first waiter received coalesced summary")
+	eq(#r2, 1, "second waiter received coalesced summary")
+	eq(r1[1].tasks[1].id, "t-cold", "waiter 1 got task")
+	eq(r2[1].gates[1].id, "g-cold", "waiter 2 got gate")
+
+	-- Within 5000ms TTL: served from cache with 0 additional RPCs.
+	nowMs += 3000
+	local r3 = {}
+	rt.handleMessage({ data = { op = "workstation.mission_summary" }, reply = function(_s, v) table.insert(r3, v) end }, nil)
+	eq(taskListCalls, 1, "mission_summary within 5s TTL served from cache without RPC")
+	eq(#r3, 1, "cached summary replied immediately")
+	eq(r3[1].tasks[1].id, "t-cold", "cached summary has expected task")
+
+	-- After 5000ms TTL expires: triggers a fresh task.list RPC.
+	nowMs += 3000
+	local r4 = {}
+	rt.handleMessage({ data = { op = "workstation.mission_summary" }, reply = function(_s, v) table.insert(r4, v) end }, nil)
+	eq(taskListCalls, 2, "mission_summary after 5s TTL refreshes via task.list")
+	pendingTaskList[2]({ tasks = { { id = "t-fresh" } }, gates = {} }, nil)
+	eq(r4[1].tasks[1].id, "t-fresh", "refreshed summary returned")
+
+	-- Live hydrated block mounted: 0 Core RPCs even after TTL expires!
+	bridge.responder = function(method, _params, cb)
+		if method == "task.list" then
+			taskListCalls += 1
+			cb({ tasks = { { id = "t-live-pane" } }, gates = { { id = "g-live-pane", status = "open" } } }, nil)
+			return true
+		elseif method == "gate.list" then
+			gateListCalls += 1
+			cb({ gates = {} }, nil)
+			return true
+		end
+		return false
+	end
+	local cx = makeCx(301)
+	local liveState = rt.blockDef.init(cx, {}, nil)
+	local reqCountBeforeSummary = #bridge.requests
+	nowMs += 10000
+	local rLive = {}
+	rt.handleMessage({ data = { op = "workstation.mission_summary" }, reply = function(_s, v) table.insert(rLive, v) end }, nil)
+	eq(#bridge.requests, reqCountBeforeSummary, "hydrated mounted pane serves mission_summary with 0 Core RPCs")
+	eq(#rLive, 1, "live summary replied once")
+	eq(rLive[1].tasks[1].id, "t-live-pane", "live summary returns store tasks")
+	eq(rLive[1].gates[1].id, "g-live-pane", "live summary returns store gates")
+	eq(rLive[1].bridgeConnected, true, "live summary reports bridgeConnected=true")
+	rt.blockDef.unmount(liveState, cx)
+end
+
 return { ok = true }

@@ -2,6 +2,7 @@ use super::format_min_sec;
 use super::inspector::card_section;
 use crate::state::Store;
 use crate::theme as t;
+use crate::ui_copy;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
@@ -36,7 +37,11 @@ fn issue_item_card(
                 .items_center()
                 .gap(px(6.0))
                 .child(k::pill(if is_err { "错误" } else { "警告" }, tone))
-                .child(k::text_label(iss.code.clone(), 10.0, t::text_muted())),
+                .child(k::text_label(
+                    ui_copy::studio_validation_code_label(&iss.code),
+                    10.5,
+                    t::text_muted(),
+                )),
         )
         .child(k::text_label(iss.message.clone(), 11.0, t::text()))
         .child(when(move || has_node, {
@@ -61,11 +66,20 @@ pub(super) fn check_view(st: Store) -> View {
         .p(px(12.0))
         .w_full()
         .child(
-            view().flex_row().items_center().justify_between()
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .child(k::heading("工作流预检报告", t::typography::SIZE_MD))
-                .child(k::btn_small("重新预检", k::BtnKind::Secondary, "studio-run-preflight-btn", {
-                    let c = st.clone(); move || c.studio_run_server_preflight_now()
-                })),
+                .child(k::btn_small(
+                    "重新预检",
+                    k::BtnKind::Secondary,
+                    "studio-run-preflight-btn",
+                    {
+                        let c = st.clone();
+                        move || c.studio_run_server_preflight_now()
+                    },
+                )),
         )
         .child(
             view()
@@ -74,21 +88,41 @@ pub(super) fn check_view(st: Store) -> View {
                 .rounded(px(10.0))
                 .bg(move || {
                     let v = v_sig.get();
-                    if !v.ok { t::bad().opacity(0.1) } else if !v.warnings.is_empty() { t::warn().opacity(0.1) } else { t::ok().opacity(0.1) }
+                    if !v.ok {
+                        t::bad().opacity(0.1)
+                    } else if !v.warnings.is_empty() {
+                        t::warn().opacity(0.1)
+                    } else {
+                        t::ok().opacity(0.1)
+                    }
                 })
                 .border(px(1.0))
                 .border_color(move || {
                     let v = v_sig.get();
-                    if !v.ok { t::bad().opacity(0.35) } else if !v.warnings.is_empty() { t::warn().opacity(0.35) } else { t::ok().opacity(0.35) }
+                    if !v.ok {
+                        t::bad().opacity(0.35)
+                    } else if !v.warnings.is_empty() {
+                        t::warn().opacity(0.35)
+                    } else {
+                        t::ok().opacity(0.35)
+                    }
                 })
                 .child(
                     text({
                         move || {
                             let v = v_sig.get();
                             k::sh(if !v.ok {
-                                format!("预检未通过：{} 个错误 · {} 条警告", v.errors.len(), v.warnings.len())
+                                format!(
+                                    "预检未通过：{} 个错误 · {} 条警告",
+                                    v.errors.len(),
+                                    v.warnings.len()
+                                )
                             } else if !v.warnings.is_empty() {
-                                format!("预检通过 · {} 条警告建议关注 · {} 条提示", v.warnings.len(), v.hints.len())
+                                format!(
+                                    "预检通过 · {} 条警告建议关注 · {} 条提示",
+                                    v.warnings.len(),
+                                    v.hints.len()
+                                )
                             } else {
                                 format!("预检通过 · 0 错误 0 警告 · {} 条提示", v.hints.len())
                             })
@@ -98,15 +132,29 @@ pub(super) fn check_view(st: Store) -> View {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || {
                         let v = v_sig.get();
-                        if !v.ok { t::bad() } else if !v.warnings.is_empty() { t::warn() } else { t::ok() }
+                        if !v.ok {
+                            t::bad()
+                        } else if !v.warnings.is_empty() {
+                            t::warn()
+                        } else {
+                            t::ok()
+                        }
                     }),
                 ),
         )
         .child(when(
             {
-                let v = v_sig; move || v.get().errors.is_empty()
+                let v = v_sig;
+                move || v.get().errors.is_empty()
             },
-            || k::text_label("无阻断错误（可以保存并发布/运行；仍需关注下方警告）", 11.0, t::ok()).into_element(),
+            || {
+                k::text_label(
+                    "无阻断错误（可以保存并发布/运行；仍需关注下方警告）",
+                    11.0,
+                    t::ok(),
+                )
+                .into_element()
+            },
         ))
         .child(
             view()
@@ -114,11 +162,27 @@ pub(super) fn check_view(st: Store) -> View {
                 .gap(px(6.0))
                 .child(k::field_label("阻断错误列表（点击按钮可在画布定位节点）"))
                 .child(each(
-                    move || v_sig.get().errors.into_iter().enumerate().collect::<Vec<_>>(),
-                    |pair: &(usize, crate::types::ValidationIssue)| format!("{}-{}-{}", pair.0, pair.1.code, pair.1.node_id.clone().unwrap_or_default()),
+                    move || {
+                        v_sig
+                            .get()
+                            .errors
+                            .into_iter()
+                            .enumerate()
+                            .collect::<Vec<_>>()
+                    },
+                    |pair: &(usize, crate::types::ValidationIssue)| {
+                        format!(
+                            "{}-{}-{}",
+                            pair.0,
+                            pair.1.code,
+                            pair.1.node_id.clone().unwrap_or_default()
+                        )
+                    },
                     {
                         let st_e = st.clone();
-                        move |item: ReadSignal<(usize, crate::types::ValidationIssue)>, _| -> AnyElement {
+                        move |item: ReadSignal<(usize, crate::types::ValidationIssue)>,
+                              _|
+                              -> AnyElement {
                             let (i, e) = item.get();
                             issue_item_card(st_e.clone(), &e, true, i).into_element()
                         }
@@ -131,11 +195,27 @@ pub(super) fn check_view(st: Store) -> View {
                 .gap(px(6.0))
                 .child(k::field_label("警告建议列表"))
                 .child(each(
-                    move || v_sig.get().warnings.into_iter().enumerate().collect::<Vec<_>>(),
-                    |pair: &(usize, crate::types::ValidationIssue)| format!("{}-{}-{}", pair.0, pair.1.code, pair.1.node_id.clone().unwrap_or_default()),
+                    move || {
+                        v_sig
+                            .get()
+                            .warnings
+                            .into_iter()
+                            .enumerate()
+                            .collect::<Vec<_>>()
+                    },
+                    |pair: &(usize, crate::types::ValidationIssue)| {
+                        format!(
+                            "{}-{}-{}",
+                            pair.0,
+                            pair.1.code,
+                            pair.1.node_id.clone().unwrap_or_default()
+                        )
+                    },
                     {
                         let st_w = st.clone();
-                        move |item: ReadSignal<(usize, crate::types::ValidationIssue)>, _| -> AnyElement {
+                        move |item: ReadSignal<(usize, crate::types::ValidationIssue)>,
+                              _|
+                              -> AnyElement {
                             let (i, e) = item.get();
                             issue_item_card(st_w.clone(), &e, false, i).into_element()
                         }
@@ -155,10 +235,14 @@ pub(super) fn check_view(st: Store) -> View {
                             .p(px(8.0))
                             .rounded(px(7.0))
                             .bg(t::card_alt())
-                            .child(text({
-                                let it = item;
-                                move || k::sh(it.get().message.clone())
-                            }).text_size(px(10.5)).text_color(t::text_sec()))
+                            .child(
+                                text({
+                                    let it = item;
+                                    move || k::sh(it.get().message.clone())
+                                })
+                                .text_size(px(10.5))
+                                .text_color(t::text_sec()),
+                            )
                             .into_element()
                     },
                 )),
@@ -166,18 +250,26 @@ pub(super) fn check_view(st: Store) -> View {
         .child(
             card_section()
                 .child(k::field_label("拓扑与规模"))
-                .child(text({
-                    let st_s = st.clone();
-                    move || k::sh(text_stats(&st_s))
-                }).text_size(px(10.8)).text_color(t::text_sec()))
-                .child(k::text_label("保存草稿允许暂时存在警告；发布版本或「保存并运行」前会阻断 error 级错误。实例模式 command 节点若无固定命令且无父级验收命令将报阻断错误。", 10.2, t::text_muted())),
+                .child(
+                    text({
+                        let st_s = st.clone();
+                        move || k::sh(text_stats(&st_s))
+                    })
+                    .text_size(px(10.8))
+                    .text_color(t::text_sec()),
+                )
+                .child(k::text_label(
+                    ui_copy::STUDIO_DIAG_FOOTER_HINT,
+                    10.2,
+                    t::text_muted(),
+                )),
         )
 }
 
 fn text_stats(st: &Store) -> String {
     let v = st.wf_studio.validation.get();
     format!(
-        "节点 {} · 连线 {} · 层数 {} · 关键路径 {} 层 · 连通分量 {} · maxParallel {} · 预计链路超时 {}",
+        "节点 {} · 连线 {} · 层数 {} · 关键路径 {} 层 · 连通分量 {} · 最大并发 {} · 预计链路超时 {}",
         v.stats.node_count,
         v.stats.edge_count,
         v.stats.layer_count,
