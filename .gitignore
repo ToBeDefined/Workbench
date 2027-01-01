@@ -4,6 +4,7 @@ dist/
 coverage/
 .plan-state.json
 .workbench-local/
+.workstation-local/
 .DS_Store
 /native/target/
 /dist/

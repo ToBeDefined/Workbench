@@ -1289,14 +1289,16 @@ async fn workstation_cli_template_and_workflow_apply_history_commands() {
         let out = std::process::Command::new(bin)
             .arg("--socket")
             .arg(&env.sock)
+            .arg("--json")
             .args(&args)
             .output()
             .expect("spawn workstation cli");
         assert!(
             out.status.success(),
-            "workstation {:?} failed: {}",
+            "workstation {:?} failed: stdout={} stderr={}",
             args,
-            String::from_utf8_lossy(&out.stdout)
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
         );
         serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| {
             panic!(
