@@ -996,3 +996,85 @@ fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
         "graph_dirty stays true after poll while local differs from base"
     );
 }
+
+#[test]
+fn studio_instance_node_status_remains_visible_when_zoomed_out() {
+    use workstation_desktop::state::workflow_studio::StudioViewport;
+
+    {
+        let mut m = MockStudioServer::new();
+        m.instance_spec = json!({
+            "name": "四节点实例图",
+            "maxParallel": 3,
+            "graphVersion": 2,
+            "nodes": [
+                { "id": "impl", "title": "生成基础文件", "kind": "command", "command": "echo hello", "dependsOn": [], "timeoutSec": 60, "locked": false },
+                { "id": "cmd", "title": "并行生成模块", "kind": "command", "command": "echo cmd", "dependsOn": ["impl"], "timeoutSec": 60, "locked": false },
+                { "id": "verify", "title": "独立产物验收", "kind": "command", "command": "true", "dependsOn": ["cmd"], "timeoutSec": 60, "locked": false },
+                { "id": "cmd_2", "title": "追加验收节点", "kind": "command", "command": "echo appended", "dependsOn": ["verify"], "timeoutSec": 60, "locked": false },
+            ]
+        });
+        m.instance_layout = json!({
+            "nodes": {
+                "impl": {"x": 40.0, "y": 60.0},
+                "cmd": {"x": 324.0, "y": 60.0},
+                "verify": {"x": 608.0, "y": 60.0},
+                "cmd_2": {"x": 892.0, "y": 60.0}
+            },
+            "panX": 20.0,
+            "panY": 40.0,
+            "zoom": 0.37
+        });
+        let done_statuses: HashMap<String, (String, i64, String)> =
+            ["impl", "cmd", "verify", "cmd_2"]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id.to_string(),
+                        (
+                            "done".to_string(),
+                            1,
+                            "1 条独立验收命令全部通过".to_string(),
+                        ),
+                    )
+                })
+                .collect();
+        m.rebuild_instance_nodes(Some(&done_statuses));
+        *lock_shared() = m;
+    }
+
+    let mut app = start_app();
+
+    app.press("id:task-row-task_wf_studio_inst")
+        .expect("select workflow instance in sidebar");
+    assert!(wait_text(&mut app, "实例工作流任务标题", 30));
+    app.press("id:tab-context").expect("open context tab");
+    advance(&mut app, 150);
+    app.press("id:ctx-sub-dag").expect("open DAG subtab");
+    assert!(wait_text(&mut app, "打开编排画布", 30));
+    app.press("id:btn-dag-open-studio")
+        .expect("open instance in studio");
+    assert!(wait_text(&mut app, "追加验收节点", 40));
+
+    for zoom in [0.50_f64, 0.37_f64, 0.30_f64] {
+        on_engine(&mut app, move |st| {
+            st.wf_studio.viewport.set(StudioViewport {
+                pan_x: 20.0,
+                pan_y: 40.0,
+                zoom,
+            });
+        });
+        advance(&mut app, 120);
+        let done_count = app
+            .screen()
+            .texts()
+            .iter()
+            .filter(|t| **t == "已完成")
+            .count();
+        assert!(
+            done_count >= 4,
+            "expected all 4 done node statuses to remain visible at zoom={zoom}, got {done_count}; texts={:?}",
+            app.screen().texts()
+        );
+    }
+}

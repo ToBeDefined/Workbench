@@ -35,14 +35,14 @@ impl Store {
         {
             self.overview_state.set(LoadState::Loading);
         }
+        let tgen = self.infra.transport_gen.load(Ordering::SeqCst);
         let params = if self.task_filter.get_untracked() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
             json!({"limit": 100})
         };
-        let req_gen = self.infra.transport_gen.load(Ordering::SeqCst);
         self.rpc_silent::<Overview, _>("workstation.overview", params, 15, move |st, res| {
-            if st.infra.transport_gen.load(Ordering::SeqCst) != req_gen {
+            if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             match res {
