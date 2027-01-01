@@ -374,6 +374,22 @@ async fn handle_gate_resolve(
             None => err,
         }
     })?;
+    if existing.status == "open" {
+        workstation_application::security_policy::validate_gate_resolution_input(
+            &existing.kind,
+            &req.choice,
+            req.note.as_deref(),
+            existing.is_secret,
+            existing.prefill.as_deref(),
+        )
+        .map_err(|v| {
+            let err = RpcError::invalid(v.message);
+            match v.reason {
+                Some(r) => err.with_reason(r),
+                None => err,
+            }
+        })?;
+    }
     let is_secret_input = existing.kind == "input_request" && existing.is_secret == Some(true);
     if is_secret_input && let Some(note) = req.note.clone() {
         state

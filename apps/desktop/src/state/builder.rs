@@ -147,6 +147,9 @@ impl Store {
             cancel_confirm_task_id: signal(String::new()),
 
             busy_gate: signal(String::new()),
+            focused_gate_id: signal(String::new()),
+            gate_input_error_id: signal(String::new()),
+            gate_input_error: signal(String::new()),
             cancel_modal_open: signal(false),
             cancel_target_id: signal(String::new()),
             cancel_target_title: signal(String::new()),
