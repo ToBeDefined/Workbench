@@ -5,6 +5,7 @@
 local uiFormat = require("../views/ui/ui-format")
 local uiPrimitives = require("../views/ui/ui-primitives")
 local uiReconciler = require("../views/ui/ui-reconciler")
+local uiContract = require("../views/ui/ui-contract")
 local shared = require("../views/shared")
 local fakeUi = require("./helpers/fake-ui")
 
@@ -45,6 +46,11 @@ do
 	end
 	eq(uiReconciler.createFakeUi, nil, "ui-reconciler does not export test-only createFakeUi")
 	eq(shared.createFakeUi, nil, "views/shared does not export test-only createFakeUi")
+
+	eq(shared.contract, uiContract, "shared.contract re-exports ui-contract")
+	truthy(string.find(uiContract.CWD_PLACEHOLDER, "/path/to/repo", 1, true) ~= nil, "uiContract.CWD_PLACEHOLDER uses generic path")
+	eq(string.find(uiContract.isoDesc("pool"), "FutuClient", 1, true), nil, "uiContract pool description omits private repo")
+	eq(string.find(uiContract.modeDesc("autonomy"), "Super-agent", 1, true), nil, "uiContract autonomy description omits Super-agent jargon")
 end
 
 -- 2. Test ui-format helpers directly.
@@ -92,10 +98,12 @@ do
 	truthy(string.find(fake.nodes["demo-badge"].classes, "badge", 1, true) ~= nil, "applyTree appends badge class")
 
 	eq(fake.nodes["demo-banner-bad"].attrs["role"], "alert", "bad banner uses role=alert")
+	eq(fake.nodes["demo-banner-bad"].attrs["aria-live"], nil, "alert banner omits redundant aria-live=polite")
 	eq(fake.nodes["demo-banner-bad"].attrs["data-tone"], "bad", "bad banner sets data-tone=bad")
 	eq(fake.nodes["demo-banner-bad"].classes, "workstation-alert workstation-alert-bad", "bad banner classes")
 
 	eq(fake.nodes["demo-banner-ok"].attrs["role"], "status", "ok banner uses role=status")
+	eq(fake.nodes["demo-banner-ok"].attrs["aria-live"], "polite", "status banner sets aria-live=polite")
 	eq(fake.nodes["demo-banner-ok"].classes, "workstation-alert workstation-alert-ok", "ok banner classes")
 
 	eq(fake.nodes["demo-kv-k"].text, "Branch", "kvRow label")

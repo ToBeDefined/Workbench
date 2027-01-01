@@ -116,13 +116,6 @@ impl RpcError {
         }
     }
 
-    pub fn is_step_up_required(&self) -> bool {
-        let m = format!("{} {}", self.message, self.code).to_lowercase();
-        m.contains("step_up")
-            || m.contains("step-up")
-            || self.code == "FORBIDDEN" && m.contains("elevated")
-    }
-
     pub fn is_generic_disconnect(&self) -> bool {
         matches!(
             self.code.as_str(),
