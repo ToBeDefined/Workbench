@@ -208,6 +208,11 @@ mod tests {
             archived_at: None,
             worktree_repo_root: None,
             worktree_path: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 

@@ -182,6 +182,11 @@ pub(crate) fn build_overview_from_snapshot(
             "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
             "archivedAt": t.archived_at,
+            "prProvider": t.pr_provider,
+            "prUrl": t.pr_url,
+            "prNumber": t.pr_number,
+            "prHeadSha": t.pr_head_sha,
+            "ciStatus": t.ci_status,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
             "threadId": t.thread_id, "phaseText": phase_text_cn(&t.status)
         })
@@ -596,6 +601,11 @@ mod tests {
             archived_at,
             worktree_repo_root: None,
             worktree_path: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 
