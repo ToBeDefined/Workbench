@@ -96,7 +96,7 @@ impl StudioNodeSpec {
 
     pub fn effective_timeout_sec(&self) -> u64 {
         self.timeout_sec
-            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+            .unwrap_or(workstation_domain::DEFAULT_NODE_TIMEOUT_SEC)
     }
 }
 
@@ -369,5 +369,26 @@ mod tests {
         assert_eq!(val["name"], "Release Flow");
         assert_eq!(val["maxParallel"], 1);
         assert_eq!(val["graphVersion"], 5);
+    }
+
+    #[test]
+    fn effective_timeout_sec_matches_domain_default_for_all_node_kinds() {
+        for kind in ["agent", "command", "mobile", "gate"] {
+            let studio = StudioNodeSpec {
+                id: format!("n_{kind}"),
+                title: kind.into(),
+                kind: kind.into(),
+                timeout_sec: None,
+                ..Default::default()
+            };
+            assert_eq!(
+                studio.effective_timeout_sec(),
+                workstation_domain::DEFAULT_NODE_TIMEOUT_SEC
+            );
+            assert_eq!(
+                studio.effective_timeout_sec(),
+                studio.to_domain().effective_timeout_sec()
+            );
+        }
     }
 }
