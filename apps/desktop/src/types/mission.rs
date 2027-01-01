@@ -160,6 +160,10 @@ pub struct TaskSummary {
     pub pool_slot_id: Option<String>,
     #[serde(default)]
     pub thread_id: Option<String>,
+    #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default)]
+    pub plan_phase: Option<String>,
     #[serde(default, deserialize_with = "nd")]
     pub phase_text: String,
 }
@@ -227,6 +231,10 @@ pub struct TaskRecord {
     pub pool_slot_id: Option<String>,
     #[serde(default)]
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default)]
+    pub plan_phase: Option<String>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]

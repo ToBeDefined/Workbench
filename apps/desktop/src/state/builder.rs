@@ -229,6 +229,7 @@ impl Store {
             launch_verify: signal(String::new()),
             launch_protected: signal(String::new()),
             launch_mode: signal("autonomy".to_string()),
+            launch_plan_mode: signal(false),
             launch_tpl_choice: signal(String::new()),
             launch_iso: signal("auto".to_string()),
             launch_auto: signal("A2".to_string()),

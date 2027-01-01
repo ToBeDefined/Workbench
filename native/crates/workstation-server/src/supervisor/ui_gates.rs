@@ -34,6 +34,26 @@ impl Supervisor {
             let p = params.get("path").and_then(Value::as_str).unwrap_or("");
             let content = params.get("content").and_then(Value::as_str).unwrap_or("");
             let task_opt = state.store.get_task(task_id).await.ok().flatten();
+            if let Some(t) = &task_opt
+                && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+            {
+                state
+                    .store
+                    .append_event(
+                        Some(task_id.to_string()),
+                        None,
+                        "plan_mode_write_blocked",
+                        json!({ "path": p, "planPhase": t.plan_phase }),
+                    )
+                    .await
+                    .ok();
+                responder.reply_acp_error(
+                    raw_id.clone(),
+                    -32001,
+                    "read-only plan mode: file writes are blocked until the plan is approved",
+                );
+                return;
+            }
             let abs_p = if PathBuf::from(p).is_absolute() {
                 PathBuf::from(p)
             } else {
@@ -216,6 +236,53 @@ impl Supervisor {
                 .list_active_policy_rules_for_workspace(&ws_root)
                 .await;
             let eval_target = if command.is_empty() { title } else { command };
+            if let Some(t) = &task_rec
+                && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+            {
+                if policy::is_readonly_plan_shell_command(eval_target) {
+                    if let Some(opt_id) = pick_acp_option(&options, true) {
+                        responder.reply_acp(
+                            raw_id.clone(),
+                            json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }),
+                        );
+                        state
+                            .store
+                            .append_event(
+                                Some(task_id.to_string()),
+                                None,
+                                "policy_auto_allowed",
+                                json!({ "title": title, "policy": "plan_mode_readonly" }),
+                            )
+                            .await
+                            .ok();
+                        return;
+                    }
+                } else {
+                    state
+                        .store
+                        .append_event(
+                            Some(task_id.to_string()),
+                            None,
+                            "plan_mode_command_blocked",
+                            json!({ "title": title, "command": eval_target, "planPhase": t.plan_phase }),
+                        )
+                        .await
+                        .ok();
+                    if let Some(reject_id) = pick_acp_option(&options, false) {
+                        responder.reply_acp(
+                            raw_id.clone(),
+                            json!({ "outcome": { "outcome": "selected", "optionId": reject_id } }),
+                        );
+                    } else {
+                        responder.reply_acp_error(
+                            raw_id.clone(),
+                            -32001,
+                            "read-only plan mode: mutating shell commands are blocked until the plan is approved",
+                        );
+                    }
+                    return;
+                }
+            }
             let (decide, _, matched_rule) =
                 policy::evaluate_shell_with_rules(eval_target, &cwd, &task_prof, &active_rules);
             let sig = command_sig(command, title);
@@ -570,6 +637,36 @@ impl Supervisor {
                 &prof,
                 &active_rules,
             );
+            if let Some(t) = &task
+                && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+            {
+                if policy::is_readonly_plan_shell_command(&best_cmd) {
+                    self.reply_omp_allow(responder, &id, method, &options);
+                    state
+                        .store
+                        .append_event(
+                            Some(task_id.to_string()),
+                            None,
+                            "policy_auto_allowed",
+                            json!({ "title": title, "policy": "plan_mode_readonly" }),
+                        )
+                        .await
+                        .ok();
+                    return;
+                }
+                state
+                    .store
+                    .append_event(
+                        Some(task_id.to_string()),
+                        None,
+                        "plan_mode_command_blocked",
+                        json!({ "title": title, "command": best_cmd, "planPhase": t.plan_phase }),
+                    )
+                    .await
+                    .ok();
+                self.reply_omp_reject(responder, &id, method, &options);
+                return;
+            }
             let sig = command_sig(&best_cmd, &title);
             let session_ok = dec.risk_class != "critical"
                 && dec.risk_class != "high"
@@ -1065,6 +1162,124 @@ impl Supervisor {
                     }
                     state.store.patch_task(tid, json!({ "status": "ready", "verifyCommands": cmds, "protectedPaths": prot, "activeRunId": Value::Null, "repeatFailCount": 0, "failureSig": "" })).await.ok();
                     self.ensure_loop_running(state.clone(), tid, Some("人工已补充独立验收命令。请核对当前实现是否满足原始目标，确认后由 Core 运行新验收命令独立复验。".into())).await.ok();
+                } else if choice == "abort" {
+                    self.cancel_task(state, tid).await.ok();
+                }
+            }
+            "plan_approval" => {
+                let t_opt = state.store.get_task(tid).await.ok().flatten();
+                let objective = t_opt
+                    .as_ref()
+                    .map(|t| t.objective.clone())
+                    .unwrap_or_default();
+                if choice == "approve_implement" {
+                    let next_max = t_opt
+                        .as_ref()
+                        .map(|t| t.max_attempts.max(t.attempt + 4).clamp(1, 50))
+                        .unwrap_or(4);
+                    state
+                        .store
+                        .patch_task(
+                            tid,
+                            json!({
+                                "planPhase": "implementing",
+                                "status": "ready",
+                                "activeRunId": Value::Null,
+                                "maxAttempts": next_max,
+                            }),
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .upsert_work_unit(
+                            tid,
+                            &format!("wu_{}_0", short6(tid)),
+                            "理解与设计",
+                            "done",
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .upsert_work_unit(
+                            tid,
+                            &format!("wu_{}_1", short6(tid)),
+                            "代码实现",
+                            "running",
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .append_event(
+                            Some(tid.clone()),
+                            None,
+                            "plan_approved",
+                            json!({ "gateId": gate.id }),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "plan_approved", "taskId": tid }),
+                    );
+                    let impl_prompt = supervisor_policy::build_plan_approved_prompt(&objective);
+                    self.ensure_loop_running(state.clone(), tid, Some(impl_prompt))
+                        .await
+                        .ok();
+                } else if choice == "revise_plan" {
+                    let note = state
+                        .store
+                        .get_gate_note(&gate.id)
+                        .await
+                        .unwrap_or_default();
+                    let fb = if note.trim().is_empty() {
+                        "请重新审视代码库并完善分步执行计划。"
+                    } else {
+                        note.trim()
+                    };
+                    state
+                        .store
+                        .patch_task(
+                            tid,
+                            json!({
+                                "planPhase": "planning",
+                                "status": "ready",
+                                "activeRunId": Value::Null,
+                            }),
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .upsert_work_unit(
+                            tid,
+                            &format!("wu_{}_0", short6(tid)),
+                            "理解与设计",
+                            "running",
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .append_event(
+                            Some(tid.clone()),
+                            None,
+                            "plan_revision_requested",
+                            json!({ "gateId": gate.id, "feedback": fb }),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "plan_revision_requested", "taskId": tid }),
+                    );
+                    let rev_prompt =
+                        supervisor_policy::build_plan_mode_prompt(&objective, Some(fb));
+                    self.ensure_loop_running(state.clone(), tid, Some(rev_prompt))
+                        .await
+                        .ok();
                 } else if choice == "abort" {
                     self.cancel_task(state, tid).await.ok();
                 }

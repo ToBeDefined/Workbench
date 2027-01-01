@@ -73,6 +73,7 @@ impl Store {
 pub struct ComposerLaunchDraft {
     pub goal: String,
     pub mode: String,
+    pub plan_mode: bool,
     pub cwd: String,
     pub verify: String,
     pub protected: String,
@@ -125,6 +126,9 @@ pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key
         "autonomyProfile": draft.auto,
         "idempotencyKey": idempotency_key,
     });
+    if draft.plan_mode {
+        p["planMode"] = json!(true);
+    }
     let cwd = draft.cwd.trim();
     if !cwd.is_empty() {
         p["cwd"] = json!(cwd);
@@ -187,6 +191,7 @@ impl Store {
         self.launch_verify.set(String::new());
         self.launch_protected.set(String::new());
         self.launch_mode.set("autonomy".to_string());
+        self.launch_plan_mode.set(false);
         self.launch_tpl_choice.set(String::new());
         self.launch_iso.set("auto".to_string());
         self.launch_auto.set("A2".to_string());
@@ -204,6 +209,7 @@ impl Store {
         let draft = ComposerLaunchDraft {
             goal: goal.to_string(),
             mode: self.launch_mode.get(),
+            plan_mode: self.launch_plan_mode.get(),
             cwd: self.launch_cwd.get(),
             verify: self.launch_verify.get(),
             protected: self.launch_protected.get(),
@@ -313,6 +319,7 @@ mod tests {
         let draft = ComposerLaunchDraft {
             goal: "Fix payment retry".to_string(),
             mode: "autonomy".to_string(),
+            plan_mode: true,
             cwd: "/tmp/repo".to_string(),
             verify: "cargo test --features a,b\n./verify.sh".to_string(),
             protected: "verify.sh, guard.spec".to_string(),
@@ -330,6 +337,7 @@ mod tests {
         let p = build_composer_launch_params(&draft, "nsh-test-1".to_string());
         assert_eq!(p["goal"], "Fix payment retry");
         assert_eq!(p["mode"], "autonomy");
+        assert_eq!(p["planMode"], true);
         assert_eq!(p["cwd"], "/tmp/repo");
         assert_eq!(p["driverKind"], "acp:codex-acp");
         assert_eq!(p["isolationMode"], "worktree");

@@ -52,7 +52,7 @@ pub(super) fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            let graph_version = r.get::<_, Option<i64>>(29)?.unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -269,9 +269,11 @@ impl Store {
             let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
             let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
             let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+            let plan_mode_int: i64 = if req_c.plan_mode { 1 } else { 0 };
+            let initial_plan_phase: Option<&str> = if req_c.plan_mode { Some("planning") } else { None };
             tx.execute(
-                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key],
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key, plan_mode_int, initial_plan_phase],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_created", serde_json::to_value(&t).unwrap_or(Value::Null))?;
@@ -434,9 +436,15 @@ impl Store {
                 Some(v) => v.as_i64().or(cur.archived_at),
                 None => cur.archived_at,
             };
+            let plan_mode_int: i64 = if patch.get("planMode").and_then(Value::as_bool).unwrap_or(cur.plan_mode) { 1 } else { 0 };
+            let plan_phase: Option<String> = match patch.get("planPhase") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => cur.plan_phase.clone(),
+            };
             tx.execute(
-                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
-                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
+                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=?, plan_mode=?, plan_phase=? WHERE id=?",
+                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, plan_mode_int, plan_phase, id],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;

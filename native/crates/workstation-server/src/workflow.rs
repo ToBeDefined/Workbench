@@ -342,6 +342,7 @@ async fn execute_node_inner(
                 template_id: None,
                 template_version: None,
                 workflow_layout: None,
+                plan_mode: false,
             };
             let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
             let (child, _) = match state

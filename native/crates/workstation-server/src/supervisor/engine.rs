@@ -436,7 +436,13 @@ impl Supervisor {
                     .unwrap_or_default();
                 let (interrupt_texts, normal_texts) = supervisor_policy::partition_steers(steers);
 
-                if attempt > 0
+                let cur_task_snap = state.store.get_task(&task_id).await.ok().flatten();
+                let in_planning = cur_task_snap.as_ref().is_some_and(|t| {
+                    supervisor_policy::is_in_planning_phase(t.plan_mode, t.plan_phase.as_deref())
+                });
+
+                if !in_planning
+                    && attempt > 0
                     && normal_texts.is_empty()
                     && let Some(max_a) = state.max_attempts(&state.store, &task_id).await
                     && attempt >= max_a
@@ -481,16 +487,28 @@ impl Supervisor {
                 }
 
                 attempt += 1;
-                state.store.patch_task(&task_id, json!({ "status": if attempt > 1 { "repairing" } else { "running" }, "attempt": attempt, "activeRunId": Value::Null })).await.ok();
+                let turn_status = if in_planning || attempt <= 1 {
+                    "running"
+                } else {
+                    "repairing"
+                };
+                state.store.patch_task(&task_id, json!({ "status": turn_status, "attempt": attempt, "activeRunId": Value::Null })).await.ok();
 
                 // Build prompt for this turn
-                let prompt_text = supervisor_policy::build_turn_prompt(
+                let raw_prompt_text = supervisor_policy::build_turn_prompt(
                     &task.objective,
                     &next_prompt,
                     &interrupt_texts,
                     &normal_texts,
                     repair_evidence.as_deref(),
                 );
+                let prompt_text = if in_planning
+                    && !raw_prompt_text.starts_with("[只读规划模式 / READ-ONLY PLAN MODE]")
+                {
+                    supervisor_policy::build_plan_mode_prompt(&raw_prompt_text, None)
+                } else {
+                    raw_prompt_text
+                };
 
                 let eff_cwd = state
                     .store
@@ -551,7 +569,14 @@ impl Supervisor {
                         }
                     }
                 }
-                state.store.patch_task(&task_id, json!({ "activeRunId": run_id, "status": if attempt > 1 { "repairing" } else { "running" } })).await.ok();
+                state
+                    .store
+                    .patch_task(
+                        &task_id,
+                        json!({ "activeRunId": run_id, "status": turn_status }),
+                    )
+                    .await
+                    .ok();
                 state.hub.publish_push(
                     "overview",
                     json!({ "reason": "turn_started", "taskId": task_id }),
@@ -648,26 +673,39 @@ impl Supervisor {
                 }
 
                 rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
-                state
-                    .store
-                    .upsert_work_unit(
-                        &task_id,
-                        &format!("wu_{}_0", short6(&task_id)),
-                        "理解与设计",
-                        "done",
-                    )
-                    .await
-                    .ok();
-                state
-                    .store
-                    .upsert_work_unit(
-                        &task_id,
-                        &format!("wu_{}_1", short6(&task_id)),
-                        "代码实现",
-                        "running",
-                    )
-                    .await
-                    .ok();
+                if in_planning {
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_0", short6(&task_id)),
+                            "理解与设计",
+                            "running",
+                        )
+                        .await
+                        .ok();
+                } else {
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_0", short6(&task_id)),
+                            "理解与设计",
+                            "done",
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_1", short6(&task_id)),
+                            "代码实现",
+                            "running",
+                        )
+                        .await
+                        .ok();
+                }
 
                 let pump_res = self
                     .pump_turn(&state, &task_id, &run_id, &mut handle, &rt)
@@ -865,6 +903,60 @@ impl Supervisor {
                             break 'outer;
                         }
                     }
+                }
+
+                if in_planning {
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({
+                                "planPhase": "awaiting_plan_approval",
+                                "status": "waiting_gate",
+                                "activeRunId": Value::Null,
+                            }),
+                        )
+                        .await
+                        .ok();
+                    let plan_summary = if pump_res.last_text.trim().is_empty() {
+                        "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。请审阅计划后选择「批准并开始实现」或「修改计划」。".to_string()
+                    } else {
+                        format!(
+                            "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。\n\n{}",
+                            truncate_chars(&pump_res.last_text, 1200)
+                        )
+                    };
+                    let _ = state
+                        .store
+                        .create_gate(
+                            Some(task_id.clone()),
+                            "plan_approval",
+                            "只读计划已生成 · 等待确认后开始修改文件",
+                            &plan_summary,
+                            "medium",
+                            &json!({ "kind": "plan_approval", "attempt": attempt }),
+                            vec![
+                                GateChoice {
+                                    id: "approve_implement".into(),
+                                    label: "批准并开始实现".into(),
+                                },
+                                GateChoice {
+                                    id: "revise_plan".into(),
+                                    label: "修改计划".into(),
+                                },
+                            ],
+                            Some("approve_implement".into()),
+                            json!({ "attempt": attempt }),
+                            Some(format!("plan-approval:{}:a{}", task_id, attempt)),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "plan_approval", "taskId": task_id }),
+                    );
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
                 }
 
                 if task.mode == "session" {
@@ -1867,6 +1959,448 @@ mod tests {
         assert!(
             !rt.has_pending_restart(),
             "cancel_task must clear pending_restart to prevent spurious relaunch"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_mode_blocks_writes_and_mutating_shell_then_revises_and_approves() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let target_file = ws_dir.join("hello.txt");
+
+        let prompts_seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let prompts_seen_c = prompts_seen.clone();
+        let acp_errors = Arc::new(parking_lot::Mutex::new(Vec::<(Value, i64, String)>::new()));
+        let acp_errors_c = acp_errors.clone();
+        let acp_results = Arc::new(parking_lot::Mutex::new(Vec::<(Value, Value)>::new()));
+        let acp_results_c = acp_results.clone();
+        let ui_replies = Arc::new(parking_lot::Mutex::new(Vec::<(String, Value)>::new()));
+        let ui_replies_c = ui_replies.clone();
+        let target_file_c = target_file.clone();
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                let prompts = prompts_seen_c.clone();
+                let acp_errs = acp_errors_c.clone();
+                let acp_res = acp_results_c.clone();
+                let ui_rep = ui_replies_c.clone();
+                let tf = target_file_c.clone();
+                tokio::spawn(async move {
+                    let mut turn = 0usize;
+                    let mut turn1_replies = 0usize;
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { text, reply, .. } => {
+                                turn += 1;
+                                prompts.lock().push(text);
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                if turn == 1 {
+                                    // 1) Attempt acp_fs_write during planning -> must be rejected with -32001.
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "w1".into(),
+                                        method: "acp_fs_write".into(),
+                                        params: json!({
+                                            "rawId": 101,
+                                            "path": tf.to_string_lossy().to_string(),
+                                            "content": "should not be written"
+                                        }),
+                                    });
+                                    // 2) Attempt mutating shell via acp_permission -> must be rejected even under A3.
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "p1".into(),
+                                        method: "acp_permission".into(),
+                                        params: json!({
+                                            "rawId": 102,
+                                            "acp": {
+                                                "toolCall": {
+                                                    "title": "Run shell command",
+                                                    "rawInput": { "command": "touch evil.txt" }
+                                                },
+                                                "options": [
+                                                    { "optionId": "allow_once", "kind": "allow_once", "name": "Allow" },
+                                                    { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+                                                ]
+                                            }
+                                        }),
+                                    });
+                                    // 3) Attempt read-only shell via omp-rpc confirm -> must be allowed!
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "ro1".into(),
+                                        method: "confirm".into(),
+                                        params: json!({
+                                            "title": "Run command",
+                                            "message": "git status",
+                                            "command": "git status"
+                                        }),
+                                    });
+                                    // 4) Attempt mutating shell via omp-rpc confirm -> must be rejected!
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "mut1".into(),
+                                        method: "confirm".into(),
+                                        params: json!({
+                                            "title": "Run command",
+                                            "message": "rm -rf tmp",
+                                            "command": "rm -rf tmp"
+                                        }),
+                                    });
+                                } else if turn == 2 {
+                                    // Revision turn: writes must still be blocked!
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "w2".into(),
+                                        method: "acp_fs_write".into(),
+                                        params: json!({
+                                            "rawId": 201,
+                                            "path": tf.to_string_lossy().to_string(),
+                                            "content": "still blocked during revision"
+                                        }),
+                                    });
+                                } else {
+                                    // Turn 3 (implementing): acp_fs_write must now succeed and write to disk!
+                                    let _ = ev_tx.send(AgentEvent::UiRequest {
+                                        id: "w3".into(),
+                                        method: "acp_fs_write".into(),
+                                        params: json!({
+                                            "rawId": 301,
+                                            "path": tf.to_string_lossy().to_string(),
+                                            "content": "approved implementation!"
+                                        }),
+                                    });
+                                }
+                            }
+                            DriverCmd::ReplyAcpError { id, code, message } => {
+                                acp_errs.lock().push((id.clone(), code, message));
+                                if turn == 1 {
+                                    turn1_replies += 1;
+                                } else if turn == 2 && id == json!(201) {
+                                    let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                        text: "Revised plan ready.".into(),
+                                        tokens: 15,
+                                        cost_usd: 0.01,
+                                    });
+                                    let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                        status: "completed".into(),
+                                        error: None,
+                                        prompt_id: None,
+                                    });
+                                }
+                            }
+                            DriverCmd::ReplyAcp { id, result } => {
+                                acp_res.lock().push((id.clone(), result));
+                                if turn == 1 {
+                                    turn1_replies += 1;
+                                } else if turn >= 3 && id == json!(301) {
+                                    let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                        text: "Implemented hello.txt.".into(),
+                                        tokens: 25,
+                                        cost_usd: 0.01,
+                                    });
+                                    let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                        status: "completed".into(),
+                                        error: None,
+                                        prompt_id: None,
+                                    });
+                                }
+                            }
+                            DriverCmd::ReplyUi { id, payload } => {
+                                ui_rep.lock().push((id, payload));
+                                if turn == 1 {
+                                    turn1_replies += 1;
+                                }
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                        if turn == 1 && turn1_replies == 4 {
+                            turn1_replies = 99;
+                            let _ = ev_tx.send(AgentEvent::PlanUpdated {
+                                items: json!([
+                                    { "content": "Inspect architecture", "status": "completed" },
+                                    { "content": "Implement hello.txt", "status": "pending" },
+                                ]),
+                            });
+                            let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                text: "Draft plan ready.".into(),
+                                tokens: 20,
+                                cost_usd: 0.01,
+                            });
+                            let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                status: "completed".into(),
+                                error: None,
+                                prompt_id: None,
+                            });
+                        }
+                    }
+                });
+            },
+        ));
+
+        let registry = Arc::new(AgentDriverRegistry::new(fake.clone()));
+        let clock = Arc::new(FakeClock::instant_sleep(100));
+        let supervisor = Arc::new(Supervisor::with_registry_and_clock(
+            dir.path().to_path_buf(),
+            None,
+            registry,
+            clock,
+        ));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+
+        let (task, _) = state
+            .store
+            .create_task(
+                &crate::types::LaunchRequest {
+                    goal: "Create hello.txt safely".into(),
+                    title: None,
+                    mode: Some("autonomy".into()),
+                    cwd: Some(ws_dir.to_string_lossy().to_string()),
+                    driver_kind: Some("omp-rpc".into()),
+                    isolation_mode: Some("none".into()),
+                    autonomy_profile: Some("A3".into()),
+                    verify_commands: vec![],
+                    protected_paths: vec![],
+                    acceptance_contract: None,
+                    budget_usd: None,
+                    max_attempts: Some(4),
+                    idempotency_key: None,
+                    auto_start: true,
+                    parent_task_id: None,
+                    pool_slot_id: None,
+                    driver_command: None,
+                    mobile: None,
+                    workflow_spec: None,
+                    template_id: None,
+                    template_version: None,
+                    workflow_layout: None,
+                    plan_mode: true,
+                },
+                &ws_dir.to_string_lossy(),
+            )
+            .await
+            .unwrap();
+        assert!(task.plan_mode);
+        assert_eq!(task.plan_phase.as_deref(), Some("planning"));
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt.clone(), None)
+            .await
+            .unwrap();
+
+        // After planning turn 1 settles:
+        // - file must NOT exist on disk
+        assert!(
+            !target_file.exists(),
+            "file must not be written during planning"
+        );
+        // - acp_fs_write received -32001 error
+        assert!(
+            acp_errors
+                .lock()
+                .iter()
+                .any(|(id, code, _)| *id == json!(101) && *code == -32001),
+            "acp_fs_write must be rejected with -32001 during planning"
+        );
+        // - acp_permission for `touch evil.txt` was rejected (reject_once) even under A3
+        assert!(
+            acp_results.lock().iter().any(|(id, res)| {
+                *id == json!(102) && res.pointer("/outcome/optionId") == Some(&json!("reject_once"))
+            }),
+            "mutating acp_permission must be rejected during planning"
+        );
+        // - omp-rpc read-only `git status` was allowed; mutating `rm -rf tmp` was denied
+        {
+            let replies = ui_replies.lock();
+            assert!(
+                replies
+                    .iter()
+                    .any(|(id, p)| id == "ro1" && p.get("confirmed") == Some(&json!(true))),
+                "read-only command `git status` must be allowed during planning"
+            );
+            assert!(
+                replies
+                    .iter()
+                    .any(|(id, p)| id == "mut1" && p.get("confirmed") == Some(&json!(false))),
+                "mutating command `rm -rf tmp` must be rejected during planning"
+            );
+        }
+
+        // Task paused at awaiting_plan_approval with open plan_approval gate
+        let after_p1 = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(after_p1.status, "waiting_gate");
+        assert_eq!(
+            after_p1.plan_phase.as_deref(),
+            Some("awaiting_plan_approval")
+        );
+        let gates = state
+            .store
+            .list_gates(Some("open".into()), Some(task.id.clone()), 20)
+            .await
+            .unwrap();
+        let plan_gate = gates
+            .iter()
+            .find(|g| g.kind == "plan_approval")
+            .expect("plan_approval gate must be open");
+        assert!(
+            plan_gate
+                .choices
+                .iter()
+                .any(|c| c.id == "approve_implement")
+        );
+        assert!(plan_gate.choices.iter().any(|c| c.id == "revise_plan"));
+
+        // Resolve with revise_plan + feedback -> runs second read-only planning turn
+        let resolved_rev = state
+            .store
+            .resolve_gate(&crate::types::GateResolveRequest {
+                gate_id: plan_gate.id.clone(),
+                choice: "revise_plan".into(),
+                note: Some("Add error handling".into()),
+                expected_revision: Some(plan_gate.revision),
+                action_digest: Some(plan_gate.action_digest.clone()),
+                idempotency_key: None,
+            })
+            .await
+            .unwrap();
+        supervisor
+            .handle_gate_resolved_followup(&state, &resolved_rev)
+            .await;
+
+        // Wait for revision turn to settle and re-open plan_approval gate
+        for _ in 0..80 {
+            let t = state.store.get_task(&task.id).await.unwrap().unwrap();
+            if t.status == "waiting_gate"
+                && t.plan_phase.as_deref() == Some("awaiting_plan_approval")
+                && prompts_seen.lock().len() >= 2
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(
+            !target_file.exists(),
+            "file must still not be written during revision"
+        );
+        assert!(
+            acp_errors
+                .lock()
+                .iter()
+                .any(|(id, code, _)| *id == json!(201) && *code == -32001),
+            "acp_fs_write must remain blocked during revision turn"
+        );
+        assert!(
+            prompts_seen.lock()[1].contains("Add error handling"),
+            "revision feedback must be injected into second planning prompt"
+        );
+
+        let gates2 = state
+            .store
+            .list_gates(Some("open".into()), Some(task.id.clone()), 20)
+            .await
+            .unwrap();
+        let plan_gate2 = gates2
+            .iter()
+            .find(|g| g.kind == "plan_approval")
+            .expect("revised plan_approval gate must be open");
+
+        // Resolve with approve_implement -> lifts write barrier and runs implementation turn
+        let resolved_app = state
+            .store
+            .resolve_gate(&crate::types::GateResolveRequest {
+                gate_id: plan_gate2.id.clone(),
+                choice: "approve_implement".into(),
+                note: None,
+                expected_revision: Some(plan_gate2.revision),
+                action_digest: Some(plan_gate2.action_digest.clone()),
+                idempotency_key: None,
+            })
+            .await
+            .unwrap();
+        supervisor
+            .handle_gate_resolved_followup(&state, &resolved_app)
+            .await;
+
+        // Wait for implementation turn to write hello.txt
+        for _ in 0..80 {
+            if target_file.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        let final_task = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(final_task.plan_phase.as_deref(), Some("implementing"));
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            "approved implementation!"
+        );
+        assert_eq!(
+            fake.spawn_count.load(Ordering::SeqCst),
+            1,
+            "driver session must be reused across planning, revision, and implementation"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_plan_mode_task_executes_without_plan_approval_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                    text: "done immediately".into(),
+                                    tokens: 10,
+                                    cost_usd: 0.01,
+                                });
+                                let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                    status: "completed".into(),
+                                    error: None,
+                                    prompt_id: None,
+                                });
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+
+        let registry = Arc::new(AgentDriverRegistry::new(fake));
+        let clock = Arc::new(FakeClock::instant_sleep(100));
+        let supervisor = Arc::new(Supervisor::with_registry_and_clock(
+            dir.path().to_path_buf(),
+            None,
+            registry,
+            clock,
+        ));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        assert!(!task.plan_mode);
+        assert_eq!(task.plan_phase, None);
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, Some("hi".into()))
+            .await
+            .unwrap();
+
+        let gates = state
+            .store
+            .list_gates(None, Some(task.id.clone()), 20)
+            .await
+            .unwrap();
+        assert!(
+            gates.iter().all(|g| g.kind != "plan_approval"),
+            "non-plan-mode tasks must never open a plan_approval gate"
         );
     }
 }

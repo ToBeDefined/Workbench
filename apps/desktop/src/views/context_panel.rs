@@ -65,9 +65,197 @@ fn context_router(st: Store) -> AnyElement {
         .into_element()
 }
 
+fn plan_approval_bar(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    let revise_open = signal(false);
+    when(
+        move || {
+            st_cond
+                .ledger
+                .get()
+                .open_gates
+                .iter()
+                .any(|g| g.kind == "plan_approval")
+        },
+        move || {
+            let st_approve = st.clone();
+            let st_revise = st.clone();
+            let st_submit_rev = st.clone();
+            let st_note = st.clone();
+            let st_busy_rev = st.clone();
+            let st_busy_app = st.clone();
+            let rev_toggle = revise_open;
+            let rev_cond = revise_open;
+            let rev_close = revise_open;
+
+            view()
+                .flex_col()
+                .gap(px(10.0))
+                .px(px(14.0))
+                .py(px(12.0))
+                .rounded(px(10.0))
+                .bg(t::warn().opacity(0.12))
+                .border(px(1.0))
+                .border_color(t::warn().opacity(0.45))
+                .test_id("plan-approval-banner")
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            view()
+                                .flex_1()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    text("只读计划已生成 · 等待确认后开始修改文件")
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t::warn()),
+                                )
+                                .child(
+                                    text(
+                                        "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。",
+                                    )
+                                    .text_size(px(11.8))
+                                    .text_color(t::text_sec()),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(k::btn(
+                                    "修改计划",
+                                    k::BtnKind::Secondary,
+                                    "btn-plan-revise",
+                                    move || {
+                                        if let Some(g) = st_revise
+                                            .ledger
+                                            .get()
+                                            .open_gates
+                                            .iter()
+                                            .find(|g| g.kind == "plan_approval")
+                                            .cloned()
+                                        {
+                                            let note = st_revise.gate_note_signal(&g.id).get();
+                                            if !rev_toggle.get() {
+                                                rev_toggle.set(true);
+                                            } else if !note.trim().is_empty()
+                                                && st_busy_rev.busy_gate.get() != g.id
+                                            {
+                                                rev_toggle.set(false);
+                                                st_revise.resolve_gate_with_note(
+                                                    &g.id,
+                                                    "revise_plan",
+                                                    &g.action_digest,
+                                                    g.revision,
+                                                    &note,
+                                                );
+                                            } else {
+                                                rev_toggle.set(false);
+                                            }
+                                        }
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "批准并开始实现",
+                                    k::BtnKind::Primary,
+                                    "btn-plan-approve-implement",
+                                    move || {
+                                        if let Some(g) = st_approve
+                                            .ledger
+                                            .get()
+                                            .open_gates
+                                            .iter()
+                                            .find(|g| g.kind == "plan_approval")
+                                            .cloned()
+                                        {
+                                            if st_busy_app.busy_gate.get() == g.id {
+                                                return;
+                                            }
+                                            st_approve.resolve_gate_with_note(
+                                                &g.id,
+                                                "approve_implement",
+                                                &g.action_digest,
+                                                g.revision,
+                                                "",
+                                            );
+                                        }
+                                    },
+                                )),
+                        ),
+                )
+                .child(when(
+                    move || rev_cond.get(),
+                    move || {
+                        let gid = st_note
+                            .ledger
+                            .get()
+                            .open_gates
+                            .iter()
+                            .find(|g| g.kind == "plan_approval")
+                            .map(|g| g.id.clone())
+                            .unwrap_or_default();
+                        let note_sig = st_note.gate_note_signal(&gid);
+                        let st_sub = st_submit_rev.clone();
+                        let rev_done = rev_close;
+                        view()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .pt(px(4.0))
+                            .child(k::labeled_text_field(
+                                "修改计划反馈（Agent 将保持只读重新规划）",
+                                note_sig,
+                                "输入遗漏的边界条件、目标模块或约束…",
+                                "input-plan-revise-feedback",
+                                true,
+                                56.0,
+                            ))
+                            .child(view().flex_row().justify_end().gap(px(8.0)).child(k::btn(
+                                "提交修改意见",
+                                k::BtnKind::Primary,
+                                "btn-plan-revise-submit",
+                                move || {
+                                    if let Some(g) = st_sub
+                                        .ledger
+                                        .get()
+                                        .open_gates
+                                        .iter()
+                                        .find(|g| g.kind == "plan_approval")
+                                        .cloned()
+                                    {
+                                        if st_sub.busy_gate.get() == g.id {
+                                            return;
+                                        }
+                                        let note = st_sub.gate_note_signal(&g.id).get();
+                                        rev_done.set(false);
+                                        st_sub.resolve_gate_with_note(
+                                            &g.id,
+                                            "revise_plan",
+                                            &g.action_digest,
+                                            g.revision,
+                                            &note,
+                                        );
+                                    }
+                                },
+                            )))
+                            .into_element()
+                    },
+                ))
+                .into_element()
+        },
+    )
+    .into_element()
+}
+
 fn plan_view(st: Store) -> View {
     let st_plan_items = st.clone();
     let st_plan_empty = st.clone();
+    let st_plan_badge = st.clone();
     let st_wu_items = st.clone();
     let st_wu_empty = st.clone();
     card().flex_1().h_full().child(
@@ -76,7 +264,33 @@ fn plan_view(st: Store) -> View {
                 .flex_col()
                 .gap(px(12.0))
                 .p(px(16.0))
-                .child(k::heading("执行计划 Plan", 13.5))
+                .child(plan_approval_bar(st.clone()))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::heading("执行计划 Plan", 13.5))
+                        .child(
+                            text(move || {
+                                let l = st_plan_badge.ledger.get();
+                                let n = l.plan.len();
+                                let ro = l.task.plan_mode
+                                    && matches!(
+                                        l.task.plan_phase.as_deref(),
+                                        Some("planning" | "awaiting_plan_approval")
+                                    );
+                                if ro {
+                                    k::sh(format!("{n} STEPS · READ-ONLY"))
+                                } else {
+                                    k::sh(String::new())
+                                }
+                            })
+                            .text_size(px(10.8))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted()),
+                        ),
+                )
                 .child(when(
                     move || st_plan_empty.ledger.get().plan.is_empty(),
                     || {

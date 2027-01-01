@@ -2535,6 +2535,10 @@
           "null"
         ]
       },
+      "planMode": {
+        "default": false,
+        "type": "boolean"
+      },
       "poolSlotId": {
         "default": null,
         "type": [
@@ -4048,6 +4052,16 @@
         "type": "string"
       },
       "parentTaskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "planMode": {
+        "default": false,
+        "type": "boolean"
+      },
+      "planPhase": {
         "type": [
           "string",
           "null"

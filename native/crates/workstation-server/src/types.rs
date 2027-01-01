@@ -361,6 +361,8 @@ pub struct LaunchRequest {
     pub template_version: Option<i64>,
     #[serde(default)]
     pub workflow_layout: Option<serde_json::Value>,
+    #[serde(default)]
+    pub plan_mode: bool,
 }
 
 fn default_true() -> bool {

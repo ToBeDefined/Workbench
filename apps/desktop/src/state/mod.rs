@@ -265,6 +265,7 @@ pub struct Store {
     pub launch_verify: Signal<String>,
     pub launch_protected: Signal<String>,
     pub launch_mode: Signal<String>,
+    pub launch_plan_mode: Signal<bool>,
     pub launch_tpl_choice: Signal<String>,
     pub launch_iso: Signal<String>,
     pub launch_auto: Signal<String>,

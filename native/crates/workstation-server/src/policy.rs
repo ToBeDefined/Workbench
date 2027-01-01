@@ -310,6 +310,103 @@ fn is_safe_readonly_git_signal(sig: &str) -> bool {
     )
 }
 
+fn is_readonly_plan_invocation(inv: &ShellInvocation) -> bool {
+    let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_ascii_lowercase();
+    let args: &[String] = if inv.argv.len() > 1 {
+        &inv.argv[1..]
+    } else {
+        &[]
+    };
+    match prog.as_str() {
+        "git" => {
+            let sub = inv.subcommand.as_deref().map(str::trim).unwrap_or("");
+            if sub == "branch" {
+                return args.iter().skip_while(|a| *a != "branch").skip(1).all(|a| {
+                    matches!(
+                        a.as_str(),
+                        "-a" | "--all"
+                            | "-r"
+                            | "--remotes"
+                            | "-v"
+                            | "-vv"
+                            | "--verbose"
+                            | "--list"
+                            | "--show-current"
+                            | "--merged"
+                            | "--no-merged"
+                    )
+                });
+            }
+            let sig = format!("git:{}", sub);
+            if !is_safe_readonly_git_signal(&sig) {
+                return false;
+            }
+            !args.iter().any(|a| {
+                a == "-o" || a == "--output" || a.starts_with("--output=") || a == "--ext-diff"
+            })
+        }
+        "find" => !args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "-delete"
+                    | "-exec"
+                    | "-execdir"
+                    | "-ok"
+                    | "-okdir"
+                    | "-fprint"
+                    | "-fprint0"
+                    | "-fprintf"
+                    | "-fls"
+            )
+        }),
+        "sed" => !args.iter().any(|a| {
+            a == "-i" || a == "--in-place" || a.starts_with("-i") || a.starts_with("--in-place=")
+        }),
+        "sort" => !args
+            .iter()
+            .any(|a| a == "-o" || a == "--output" || a.starts_with("--output=")),
+        "fd" | "fdfind" => !args.iter().any(|a| {
+            matches!(a.as_str(), "-x" | "--exec" | "-X" | "--exec-batch")
+                || a.starts_with("--exec=")
+                || a.starts_with("--exec-batch=")
+        }),
+        "yq" => !args
+            .iter()
+            .any(|a| a == "-i" || a == "--inplace" || a.starts_with("--inplace=")),
+        "ls" | "cat" | "head" | "tail" | "rg" | "ripgrep" | "grep" | "egrep" | "fgrep" | "wc"
+        | "pwd" | "tree" | "file" | "stat" | "which" | "type" | "dirname" | "basename"
+        | "realpath" | "readlink" | "du" | "df" | "uname" | "id" | "whoami" | "env"
+        | "printenv" | "echo" | "printf" | "true" | "false" | "test" | "[" | "nl" | "cut"
+        | "uniq" | "tr" | "diff" | "cmp" | "comm" | "xxd" | "hexdump" | "od" | "strings" | "jq"
+        | "ag" | "ack" | "bat" => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` iff `command` is a statically verifiable read-only inspection command
+/// safe to run during supervisor-enforced read-only plan mode.
+pub fn is_readonly_plan_shell_command(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let analysis = workstation_cmd_guard::analyze(trimmed);
+    if !analysis.parse_ok || analysis.invocations.is_empty() {
+        return false;
+    }
+    if !analysis.redirect_targets.is_empty() || !analysis.network_urls.is_empty() {
+        return false;
+    }
+    if analysis
+        .risk_signals
+        .iter()
+        .any(|s| !is_safe_readonly_git_signal(s) && s != "git:branch")
+    {
+        return false;
+    }
+    analysis.invocations.iter().all(is_readonly_plan_invocation)
+}
+
 pub fn classify_analysis(
     _command: &str,
     _cwd: &str,
@@ -1266,6 +1363,58 @@ mod tests {
             assert!(
                 !dec.allowed_without_gate,
                 "legacy empty-prefix rule must not auto-allow `{cmd}`"
+            );
+        }
+    }
+
+    #[test]
+    fn readonly_plan_shell_command_allows_inspection_and_blocks_mutations() {
+        for allowed in [
+            "git status",
+            "git diff HEAD~1",
+            "git log -n 10 --oneline",
+            "git show HEAD:Cargo.toml",
+            "git branch --list",
+            "git branch --show-current",
+            "rg plan_mode native/crates",
+            "cat README.md",
+            "ls -la apps/desktop",
+            "head -n 30 native/Cargo.toml",
+            "find src -name '*.rs'",
+            "sed -n '1,20p' Cargo.toml",
+            "grep -rn foo src/ | wc -l",
+        ] {
+            assert!(
+                is_readonly_plan_shell_command(allowed),
+                "expected read-only plan command to be allowed: `{allowed}`"
+            );
+        }
+
+        for blocked in [
+            "",
+            "rm -rf /tmp/foo",
+            "touch new_file.txt",
+            "mkdir -p tmp_dir",
+            "echo hi > out.txt",
+            "cat a >> b",
+            "sed -i 's/a/b/g' Cargo.toml",
+            "find . -name '*.tmp' -delete",
+            "find . -exec rm {} \\;",
+            "git commit -m 'wip'",
+            "git checkout -b feat",
+            "git reset --hard",
+            "git branch -D old-branch",
+            "git diff -o patch.diff",
+            "cargo build",
+            "cargo test",
+            "python3 -c 'open(\"x\", \"w\").write(\"1\")'",
+            "ls && touch evil.txt",
+            "echo $(rm evil.txt)",
+            "curl -s https://example.com",
+        ] {
+            assert!(
+                !is_readonly_plan_shell_command(blocked),
+                "expected mutating/unsafe command to be blocked during planning: `{blocked}`"
             );
         }
     }
