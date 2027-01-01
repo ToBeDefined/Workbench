@@ -1,6 +1,6 @@
 [package]
 name = "workstation-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
@@ -9,6 +9,9 @@ publish = false
 members = [".", "crates/*"]
 default-members = ["."]
 resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
 
 [lib]
 name = "workstation_desktop"

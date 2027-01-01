@@ -4,6 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Workstation · 工作流编排工坊（Workflow Studio）设计与交互稿</title>
+<link rel="stylesheet" href="./assets/prototype-a11y.css"/>
 <style>
   :root {
     --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
@@ -109,6 +110,7 @@
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main-content">跳到主要内容</a>
 <header class="top">
   <div class="brand">
     <div class="brand-mark">W</div>
@@ -118,7 +120,7 @@
     </div>
     <span class="pill ok" style="margin-left:8px">✓ 已实现并通过真实验证</span>
   </div>
-  <div class="nav" id="top-nav">
+  <nav class="nav" id="top-nav" aria-label="页面导航">
     <button data-go="overview">设计总览</button>
     <button data-go="arch">架构分层</button>
     <button data-go="data">数据与防巨表</button>
@@ -127,13 +129,13 @@
     <button data-go="flows">流程图</button>
     <button data-go="rpc">RPC 契约</button>
     <button data-go="audit">复查修复核销</button>
-    <button id="btn-theme-toggle" style="margin-left:8px">切换白肤/暗肤</button>
-  </div>
+    <button id="btn-theme-toggle" style="margin-left:8px" aria-pressed="false">切换白肤/暗肤</button>
+  </nav>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
   <section id="overview" class="doc-sec">
-    <div class="sec-title">1. 设计总览：从「临时改图」升级为「可保存、可复用、可版本化的编排体系」</div>
+    <h2 class="sec-title" style="margin-top:0">1. 设计总览：从「临时改图」升级为「可保存、可复用、可版本化的编排体系」</h2>
     <p class="sec-desc">目标：发送一个任务即可自我设计、自我分析、自我修复并完成最终交付，同时让人在关键节点保留轻量、可控的编排能力。编排工坊把「模板蓝图」与「运行中实例图」彻底分离，支持先设计后启动、运行中安全改图与继续跑（Continue-after-Done）。</p>
     <div class="grid-4">
       <div class="kpi"><div class="num">4 类</div><div class="lbl">节点类型：Agent · Command · Mobile · Gate 审批门禁</div></div>
@@ -173,7 +175,7 @@
   </section>
 
   <section id="arch" class="doc-sec">
-    <div class="sec-title">2. Clean 架构与语言分工（Rust 服务端 + Rust NSH 原生 UI，零 WebView / 零 QuickJS）</div>
+    <h2 class="sec-title" style="margin-top:0">2. Clean 架构与语言分工（Rust 服务端 + Rust NSH 原生 UI，零 WebView / 零 QuickJS）</h2>
     <p class="sec-desc">逻辑、数据、UI 三层严格分离；所有图编辑与预检核心规则为纯函数（零 I/O、零异步），UI 只做渲染与事件转发。</p>
     <svg viewBox="0 0 1200 310" style="width:100%;background:var(--side);border:1px solid var(--border);border-radius:12px">
       <defs>
@@ -226,7 +228,7 @@
   </section>
 
   <section id="data" class="doc-sec">
-    <div class="sec-title">3. 数据模型、Schema v3 与防巨型表设计</div>
+    <h2 class="sec-title" style="margin-top:0">3. 数据模型、Schema v3 与防巨型表设计</h2>
     <p class="sec-desc">所有大表都具备明确的「单主键行数上界」与「有索引的分页/点查路径」；<code>meta</code> 表彻底退出幂等与门禁去重，回归纯配置 KV。</p>
     <div class="card" style="overflow-x:auto">
       <table>
@@ -245,7 +247,7 @@
   </section>
 
   <section id="fsm" class="doc-sec">
-    <div class="sec-title">4. 节点运行态状态机与无死循环（Liveness）保证</div>
+    <h2 class="sec-title" style="margin-top:0">4. 节点运行态状态机与无死循环（Liveness）保证</h2>
     <p class="sec-desc">严格区分两种「取消」：显式 <code>cancelNode</code> 是用户有意的人工接管暂停（节点保留 <code>cancelled</code>、父保持 <code>running</code> 等重跑，既有测试契约）；失败终止走 <code>failed</code> + <code>task_failed</code>。运行中的 command/mobile 节点通过节点级取消令牌（<code>node_cancels</code>）真正杀掉子进程进程组。</p>
     <svg viewBox="0 0 1200 360" style="width:100%;background:var(--side);border:1px solid var(--border);border-radius:12px">
       <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7DD3FC"/></marker></defs>
@@ -282,7 +284,7 @@
     body.embed-studio .st-body { height: 720px; }
   </style>
   <section id="studio" class="doc-sec">
-    <div class="sec-title">5. 交互画布设计稿（可直接操作的三栏编排原型）</div>
+    <h2 class="sec-title" style="margin-top:0">5. 交互画布设计稿（可直接操作的三栏编排原型）</h2>
     <p class="sec-desc">下面是纯 HTML/SVG/JS 实现的可交互原型，交互与 NSH 真实客户端一致：点击组件添加节点、点击右圆点后点目标节点连线（防环）、拖动卡片移动、点击边中点标签选中连线后删除、右侧属性实时编辑、撤销/重做、草稿自动保存（localStorage）、发布不可变版本与版本回滚、预检报告点击定位节点。</p>
 
     <div class="studio-frame" id="studio-widget">
@@ -358,7 +360,7 @@
   </section>
 
   <section id="flows" class="doc-sec">
-    <div class="sec-title">6. 核心工作流流程图（设计态与运行态全链路）</div>
+    <h2 class="sec-title" style="margin-top:0">6. 核心工作流流程图（设计态与运行态全链路）</h2>
     <div class="grid-2">
       <div class="card">
         <h3 style="margin:0 0 8px;font-size:14px">6.1 模板设计 → 保存草稿 → 预检 → 发布 → 实例化</h3>
@@ -401,7 +403,7 @@
   </section>
 
   <section id="rpc" class="doc-sec">
-    <div class="sec-title">7. RPC 与 CLI 契约速查</div>
+    <h2 class="sec-title" style="margin-top:0">7. RPC 与 CLI 契约速查</h2>
     <div class="card" style="overflow-x:auto">
       <table>
         <thead><tr><th>分组</th><th>RPC 方法</th><th>Scope</th><th>核心语义与保护</th></tr></thead>
@@ -419,7 +421,7 @@
   </section>
 
   <section id="audit" class="doc-sec">
-    <div class="sec-title">8. 本轮动态工作流复查修复核销清单</div>
+    <h2 class="sec-title" style="margin-top:0">8. 本轮动态工作流复查修复核销清单</h2>
     <div class="card" style="overflow-x:auto">
       <table>
         <thead><tr><th>项</th><th>发现的问题</th><th>处置结果</th><th>验证证据</th></tr></thead>
@@ -441,6 +443,7 @@
 
 <div class="toast" id="mock-toast"></div>
 
+<script src="./assets/prototype-a11y.js"></script>
 <script>
 (function () {
   "use strict";
@@ -1017,10 +1020,10 @@
         { k: "gate", t: "人工审批门禁 Gate", d: "批准 / 知情跳过 / 驳回" },
       ];
       list.innerHTML = `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">点击组件添加（也可拖到画布）</div>` +
-        items.map(i => `<div class="palette-item" draggable="true" data-pal-kind="${i.k}"><span style="width:9px;height:9px;border-radius:50%;background:${kindColor(i.k)}"></span><div><div style="font-weight:600;font-size:12px">${i.t}</div><div style="font-size:10.5px;color:var(--muted)">${i.d}</div></div></div>`).join("") +
+        items.map(i => `<div class="palette-item" role="button" tabindex="0" draggable="true" data-pal-kind="${i.k}" aria-label="添加节点：${i.t}"><span style="width:9px;height:9px;border-radius:50%;background:${kindColor(i.k)}"></span><div><div style="font-weight:600;font-size:12px">${i.t}</div><div style="font-size:10.5px;color:var(--muted)">${i.d}</div></div></div>`).join("") +
         `<div style="font-size:11.5px;font-weight:600;margin:12px 0 6px">快捷编排积木</div>
-         <div class="palette-item" data-pattern="repair"><div><div style="font-weight:600;font-size:12px">故障修复闭环组</div><div style="font-size:10.5px;color:var(--muted)">诊断 → 修复 → 回归复验</div></div></div>
-         <div class="palette-item" data-pattern="fanout"><div><div style="font-weight:600;font-size:12px">并行双路验证扇出</div><div style="font-size:10.5px;color:var(--muted)">单测 ∥ 审查 → 汇合验收</div></div></div>`;
+         <div class="palette-item" role="button" tabindex="0" data-pattern="repair" aria-label="插入快捷编排积木：故障修复闭环组"><div><div style="font-weight:600;font-size:12px">故障修复闭环组</div><div style="font-size:10.5px;color:var(--muted)">诊断 → 修复 → 回归复验</div></div></div>
+         <div class="palette-item" role="button" tabindex="0" data-pattern="fanout" aria-label="插入快捷编排积木：并行双路验证扇出"><div><div style="font-weight:600;font-size:12px">并行双路验证扇出</div><div style="font-size:10.5px;color:var(--muted)">单测 ∥ 审查 → 汇合验收</div></div></div>`;
       list.querySelectorAll("[data-pal-kind]").forEach(el => {
         el.addEventListener("click", () => addNodeOfKind(el.dataset.palKind));
         el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", el.dataset.palKind); });
@@ -1034,7 +1037,8 @@
       rows.map(t => {
         const nodes = t.draft && t.draft.spec ? t.draft.spec.nodes : (t.spec ? t.spec.nodes : []);
         const badge = t.builtin ? `<span class="pill">内置</span>` : t.draft ? `<span class="pill warn">草稿</span>` : `<span class="pill ok">v${t.headVersion}</span>`;
-        return `<div class="tpl-item ${t.id === S.tplId && S.mode === "template" ? "active" : ""}" data-tpl-id="${esc(t.id)}" id="proto-tpl-${esc(t.id)}">
+        const isActiveTpl = t.id === S.tplId && S.mode === "template";
+        return `<div class="tpl-item ${isActiveTpl ? "active" : ""}" role="button" tabindex="0" aria-pressed="${isActiveTpl ? "true" : "false"}" data-tpl-id="${esc(t.id)}" id="proto-tpl-${esc(t.id)}">
           <div style="display:flex;justify-content:space-between;gap:4px;align-items:center"><strong style="font-size:12px">${esc(t.name)}</strong>${badge}</div>
           <div style="font-size:10.5px;color:var(--muted);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(t.description)}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:5px">${nodes.length} 节点 · ${esc(t.category)}</div>
@@ -1075,6 +1079,10 @@
       const sx = S.panX + p.x * z, sy = S.panY + p.y * z;
       const card = document.createElement("div");
       card.className = "st-node" + (S.selectedId === n.id ? " selected" : "") + (S.connectFrom === n.id ? " connect-src" : "");
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.setAttribute("aria-pressed", S.selectedId === n.id ? "true" : "false");
+      card.setAttribute("aria-label", `工作流节点：${n.title || n.id}（${kindLabel(n.kind)}）`);
       card.id = "proto-node-" + n.id;
       card.dataset.nodeId = n.id;
       card.style.left = sx + "px";
@@ -1096,8 +1104,8 @@
         <div class="sub ${n.kind === "command" ? "cmd" : ""}">${esc(sub)}</div>
         <div class="row"><span class="meta">${meta}</span><span class="meta">${n.dependsOn.length ? "依赖 " + n.dependsOn.length : "起点"}</span></div>
       </div>
-      <button class="port in" data-port-in="${esc(n.id)}" title="输入端口（连线目标）"></button>
-      <button class="port out" data-port-out="${esc(n.id)}" title="输出端口（点击发起连线）"></button>`;
+      <button type="button" class="port in" data-port-in="${esc(n.id)}" title="输入端口（连线目标）" aria-label="节点 ${esc(n.title || n.id)} 输入端口（连线目标）"></button>
+      <button type="button" class="port out" data-port-out="${esc(n.id)}" title="输出端口（点击发起连线）" aria-label="节点 ${esc(n.title || n.id)} 输出端口（点击发起连线）"></button>`;
 
       card.addEventListener("pointerdown", e => {
         if (e.target.closest(".port")) return;
@@ -1175,19 +1183,26 @@
         const ux = dx / len, uy = dy / len;
         const tipX = x2 - ux * 9, tipY = y2 - uy * 9, bx = tipX - ux * 11, by = tipY - uy * 11;
         body += `<polygon points="${tipX},${tipY} ${bx - uy * 5},${by + ux * 5} ${bx + uy * 5},${by - ux * 5}" fill="${isSel ? "var(--accent)" : "var(--accent-soft)"}" opacity="0.9"/>`;
-        body += `<path d="${dd}" class="hit" data-edge-from="${esc(d)}" data-edge-to="${esc(n.id)}" fill="none" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"/>`;
+        body += `<path d="${dd}" class="hit" role="button" tabindex="0" aria-label="依赖连线：从 ${esc(d)} 到 ${esc(n.id)}" aria-pressed="${isSel ? "true" : "false"}" data-edge-from="${esc(d)}" data-edge-to="${esc(n.id)}" fill="none" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"/>`;
       });
     });
     // Click target circles at target ports for reliable hit target and crispness
     svgEl.innerHTML = `<g transform="translate(${S.panX} ${S.panY}) scale(${z})">${defs}${body}</g>`;
     svgEl.querySelectorAll("path.hit").forEach(p => {
       p.style.pointerEvents = "stroke";
-      p.addEventListener("click", e => {
+      const selectEdge = e => {
         e.stopPropagation();
         S.selectedEdge = { from: p.dataset.edgeFrom, to: p.dataset.edgeTo };
         S.selectedId = "";
         S.rightTab = "props";
         renderAll();
+      };
+      p.addEventListener("click", selectEdge);
+      p.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          selectEdge(e);
+        }
       });
     });
     renderPreviewLine();
@@ -1385,8 +1400,8 @@
     const n = S.nodes.find(x => x.id === S.selectedId);
     if (!n) {
       body.innerHTML = `<div style="font-weight:700;font-size:13px">工作流全局设置</div>
-        <div class="fld"><label>工作流名称（spec.name）</label><input id="gf-name" value="${esc(S.graphName)}"/></div>
-        <div class="fld"><label>最大并发 maxParallel</label><div class="seg" id="gf-mp">${[1, 2, 3, 4, 6, 8].map(v => `<button data-mp="${v}" class="${v === S.maxParallel ? "active" : ""}">${v} 路</button>`).join("")}</div></div>
+        <div class="fld"><label for="gf-name">工作流名称（spec.name）</label><input id="gf-name" value="${esc(S.graphName)}"/></div>
+        <div class="fld"><label for="gf-mp">最大并发 maxParallel</label><div class="seg" id="gf-mp" role="group" aria-label="最大并发 maxParallel">${[1, 2, 3, 4, 6, 8].map(v => `<button data-mp="${v}" class="${v === S.maxParallel ? "active" : ""}">${v} 路</button>`).join("")}</div></div>
         <div class="mini-card"><div style="font-size:11px;font-weight:600;margin-bottom:4px">模板变量（运行时替换）</div>
           <div class="mono" style="font-size:11px;color:var(--text2)">{{goal}} / {{task.goal}} → 父任务总目标<br/>{{task.cwd}} → 父集成工作区目录<br/>{{node.id}} / {{node.title}} → 当前节点</div></div>
         <div class="mini-card" style="font-size:11.5px;color:var(--text2)">点击画布节点编辑属性；点击右侧圆点发起连线后点目标节点完成（自动防环）。实例模式画布先本地编辑，应用后才作用于线上任务。</div>`;
@@ -1396,14 +1411,14 @@
     }
 
     body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px">节点属性</strong><button class="btn sm" id="np-close">取消选中</button></div>
-      <div style="display:flex;gap:5px;align-items:end"><div class="fld" style="flex:1;margin-bottom:0"><label>节点 ID（改名同步引用）</label><input id="np-id" value="${esc(n.id)}"/></div><button class="btn sm" id="np-rename">改名</button></div>
-      <div class="fld"><label>节点标题</label><input id="np-title" value="${esc(n.title)}"/></div>
-      <div class="fld"><label>类型 kind</label><div class="seg" id="np-kind">${["agent", "command", "mobile", "gate"].map(k => `<button data-kind="${k}" class="${k === n.kind ? "active" : ""}">${k === "agent" ? "智能体" : k === "command" ? "命令" : k === "mobile" ? "移动端" : "门禁"}</button>`).join("")}</div></div>
+      <div style="display:flex;gap:5px;align-items:end"><div class="fld" style="flex:1;margin-bottom:0"><label for="np-id">节点 ID（改名同步引用）</label><input id="np-id" value="${esc(n.id)}"/></div><button class="btn sm" id="np-rename">改名</button></div>
+      <div class="fld"><label for="np-title">节点标题</label><input id="np-title" value="${esc(n.title)}"/></div>
+      <div class="fld"><label for="np-kind">类型 kind</label><div class="seg" id="np-kind" role="group" aria-label="类型 kind">${["agent", "command", "mobile", "gate"].map(k => `<button data-kind="${k}" class="${k === n.kind ? "active" : ""}">${k === "agent" ? "智能体" : k === "command" ? "命令" : k === "mobile" ? "移动端" : "门禁"}</button>`).join("")}</div></div>
       <div id="np-specific"></div>
       <div id="np-policy"></div>
       <div class="mini-card"><div style="font-size:11px;font-weight:600;margin-bottom:6px">前置依赖（点击切换，自动防环）</div><div id="np-deps" style="display:flex;flex-wrap:wrap;gap:4px"></div></div>
-      <div class="fld"><label>工作目录 cwd（留空共享父集成目录）</label><input id="np-cwd" value="${esc(n.cwd || "")}"/></div>
-      <div class="fld"><label>超时秒数 timeoutSec（10..=14400）</label><input id="np-timeout" value="${esc(n.timeoutSec == null ? "" : n.timeoutSec)}"/></div>
+      <div class="fld"><label for="np-cwd">工作目录 cwd（留空共享父集成目录）</label><input id="np-cwd" value="${esc(n.cwd || "")}"/></div>
+      <div class="fld"><label for="np-timeout">超时秒数 timeoutSec（10..=14400）</label><input id="np-timeout" value="${esc(n.timeoutSec == null ? "" : n.timeoutSec)}"/></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" id="np-connect">从此连线 →</button><button class="btn danger sm" id="np-del">删除节点</button></div>`;
 
     body.querySelector("#np-close").addEventListener("click", () => { S.selectedId = ""; renderAll(); });
@@ -1454,13 +1469,13 @@
     const box = document.getElementById("np-specific");
     if (!box) return;
     if (n.kind === "agent" || n.kind === "gate") {
-      box.innerHTML = `<div class="fld"><label>${n.kind === "gate" ? "审批说明 goal" : "节点目标 goal（支持 {{goal}}）"}</label><textarea id="ns-goal">${esc(n.goal || "")}</textarea></div>`;
+      box.innerHTML = `<div class="fld"><label for="ns-goal">${n.kind === "gate" ? "审批说明 goal" : "节点目标 goal（支持 {{goal}}）"}</label><textarea id="ns-goal">${esc(n.goal || "")}</textarea></div>`;
       box.querySelector("#ns-goal").addEventListener("input", e => { n.goal = e.target.value || null; afterDocEditKeepRight(n.id); });
     } else if (n.kind === "command") {
-      box.innerHTML = `<div class="fld"><label>执行命令 command（留空继承父级验收命令）</label><textarea id="ns-cmd" style="font-family:var(--mono)" placeholder="cargo test">${esc(n.command || "")}</textarea></div>`;
+      box.innerHTML = `<div class="fld"><label for="ns-cmd">执行命令 command（留空继承父级验收命令）</label><textarea id="ns-cmd" style="font-family:var(--mono)" placeholder="cargo test">${esc(n.command || "")}</textarea></div>`;
       box.querySelector("#ns-cmd").addEventListener("input", e => { n.command = e.target.value || null; afterDocEditKeepRight(n.id); });
     } else {
-      box.innerHTML = `<div class="fld"><label>移动端平台</label><div class="seg" id="ns-plat"><button data-p="ios" class="${n.mobile && n.mobile.platform !== "android" ? "active" : ""}">iOS</button><button data-p="android" class="${n.mobile && n.mobile.platform === "android" ? "active" : ""}">Android</button></div></div>
+      box.innerHTML = `<div class="fld"><label for="ns-plat">移动端平台</label><div class="seg" id="ns-plat" role="group" aria-label="移动端平台"><button data-p="ios" class="${n.mobile && n.mobile.platform !== "android" ? "active" : ""}">iOS</button><button data-p="android" class="${n.mobile && n.mobile.platform === "android" ? "active" : ""}">Android</button></div></div>
         <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px">默认构建安装启动与父级 mobile 配置，可在 NSH 客户端 Inspector 配置 scheme / bundleId 与断言步骤。</div>`;
       box.querySelectorAll("#ns-plat button").forEach(b => b.addEventListener("click", () => {
         pushUndo(); n.mobile = n.mobile || {}; n.mobile.platform = b.dataset.p; afterDocEdit();
@@ -1473,8 +1488,8 @@
     if (!box) return;
     if (n.kind === "gate") { box.innerHTML = `<div class="mini-card" style="font-size:11px;color:var(--text2)">审批节点发起 workflow_approval 门禁：批准→放行下游；知情跳过→记审计放行；驳回→工作流标记 failed 终止。</div>`; return; }
     box.innerHTML = `<div class="mini-card">
-      <div class="fld" style="margin-bottom:6px"><label>失败后自动重试次数（autoRetry）</label><div class="seg" id="np-ar">${[0, 1, 2, 3].map(v => `<button data-ar="${v}" class="${(n.autoRetry || 0) === v ? "active" : ""}">${v} 次</button>`).join("")}</div></div>
-      <div class="fld" style="margin-bottom:6px"><label>最终失败策略（onFailure）</label><div class="seg" id="np-of">${[["gate", "人工门禁"], ["skip", "跳过"], ["fail", "终止失败"]].map(([v, l]) => `<button data-of="${v}" class="${(n.onFailure || "gate") === v ? "active" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="fld" style="margin-bottom:6px"><label for="np-ar">失败后自动重试次数（autoRetry）</label><div class="seg" id="np-ar" role="group" aria-label="失败后自动重试次数">${[0, 1, 2, 3].map(v => `<button data-ar="${v}" class="${(n.autoRetry || 0) === v ? "active" : ""}">${v} 次</button>`).join("")}</div></div>
+      <div class="fld" style="margin-bottom:6px"><label for="np-of">最终失败策略（onFailure）</label><div class="seg" id="np-of" role="group" aria-label="最终失败策略">${[["gate", "人工门禁"], ["skip", "跳过"], ["fail", "终止失败"]].map(([v, l]) => `<button data-of="${v}" class="${(n.onFailure || "gate") === v ? "active" : ""}">${l}</button>`).join("")}</div></div>
       <div style="display:flex;gap:6px"><button class="btn sm ${n.optional ? "primary" : ""}" id="np-opt">${n.optional ? "✓ 可选节点" : "设为可选"}</button><button class="btn sm ${n.locked ? "primary" : ""}" id="np-lk">${n.locked ? "🔒 已锁锚点" : "锁定锚点"}</button></div>
     </div>`;
     box.querySelectorAll("#np-ar button").forEach(b => b.addEventListener("click", () => { pushUndo(); n.autoRetry = parseInt(b.dataset.ar, 10); afterDocEdit(); }));
@@ -1605,24 +1620,44 @@
     return m;
   }
 
+  function closeSimpleModal(m) {
+    if (!m) m = document.getElementById("proto-modal-backdrop");
+    if (m) m.style.display = "none";
+    if (window.PrototypeA11y) window.PrototypeA11y.DialogManager.deactivate("proto-modal");
+  }
+
   function openSimpleModal(title, desc, buttons) {
     const m = ensureModalRoot();
     m.style.display = "flex";
-    m.innerHTML = `<div class="card" style="width:500px;background:var(--card);border-color:var(--border);box-shadow:0 24px 70px rgba(0,0,0,.5)">
-      <div style="font-size:15px;font-weight:700;margin-bottom:8px">${esc(title)}</div>
+    m.innerHTML = `<div class="card" id="proto-modal-dialog" style="width:500px;background:var(--card);border-color:var(--border);box-shadow:0 24px 70px rgba(0,0,0,.5)">
+      <div id="proto-modal-title" style="font-size:15px;font-weight:700;margin-bottom:8px">${esc(title)}</div>
       <div style="font-size:12.5px;color:var(--text2);line-height:1.6">${esc(desc)}</div>
       <div id="proto-modal-fields" style="margin-top:12px"></div>
       <div id="proto-modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px"></div>
     </div>`;
+    m.onclick = (e) => { if (e.target === m) closeSimpleModal(m); };
     const act = m.querySelector("#proto-modal-actions");
     buttons.forEach(b => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "btn " + (b.kind || "");
       btn.textContent = b.label;
       btn.id = b.id || ("proto-btn-" + b.label);
-      btn.addEventListener("click", () => { m.style.display = "none"; b.cb(); });
+      btn.addEventListener("click", () => {
+        closeSimpleModal(m);
+        if (typeof b.cb === "function") b.cb();
+      });
       act.appendChild(btn);
     });
+    if (window.PrototypeA11y) {
+      const dlg = m.querySelector("#proto-modal-dialog");
+      const titleEl = m.querySelector("#proto-modal-title");
+      window.PrototypeA11y.DialogManager.activate(dlg, {
+        key: "proto-modal",
+        labelEl: titleEl,
+        onClose: () => closeSimpleModal(m)
+      });
+    }
     return m;
   }
 
@@ -1639,9 +1674,9 @@
         toast(publish ? `已保存并发布模板 v1（${name}）` : "已保存模板草稿", "ok");
       } },
     ]);
-    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>模板名称 *</label><input id="sa-name" value="${esc((S.tplName || S.graphName || "我的工作流") + (S.builtin ? " 我的版本" : ""))}"/></div>
-      <div class="fld"><label>描述</label><textarea id="sa-desc">${esc("由交互设计稿保存的自定义工作流模板")}</textarea></div>
-      <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="sa-publish" checked/> 立即发布为不可变 v1（需预检无错误）</label>`;
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label for="sa-name">模板名称 *</label><input id="sa-name" value="${esc((S.tplName || S.graphName || "我的工作流") + (S.builtin ? " 我的版本" : ""))}"/></div>
+      <div class="fld"><label for="sa-desc">描述</label><textarea id="sa-desc">${esc("由交互设计稿保存的自定义工作流模板")}</textarea></div>
+      <label for="sa-publish" style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="sa-publish" checked/> 立即发布为不可变 v1（需预检无错误）</label>`;
   }
 
   function openPublishModal() {
@@ -1663,7 +1698,7 @@
         toast(`已发布模板版本 v${r.version}`, "ok");
       } },
     ]);
-    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>版本备注 note</label><textarea id="pb-note">更新编排节点与策略</textarea></div>`;
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label for="pb-note">版本备注 note</label><textarea id="pb-note">更新编排节点与策略</textarea></div>`;
   }
 
   // Simulated server instances for instance mode demo & selftest.
@@ -1914,7 +1949,10 @@
     S.nodes = clone(inst.spec.nodes);
     S.baselineSpecStr = canonicalSpecString(buildSpecFromState());
     S.draftDirty = false;
-    renderAll();
+    if (window.PrototypeA11y) {
+    window.PrototypeA11y.bindKeyboardActivation(document, ".palette-item, .tpl-item, .st-node");
+  }
+  renderAll();
     toast(r.noop ? "图无变更" : `已原子应用到实例（图 v${r.version || r.graphVersion}），待执行节点进入调度`, "ok");
     setTimeout(() => { if (S.mode === "instance") { S.nodes = clone(inst.spec.nodes); renderAll(); } }, 1000);
   }
@@ -1936,7 +1974,7 @@
         toast("已用当前图创建工作流实例，正在画布上演示节点执行过程", "ok");
       } },
     ]);
-    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>任务总目标 Goal（注入 {{goal}}）</label><textarea id="lk-goal">实现用户订单导出功能并通过独立验收</textarea></div>`;
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label for="lk-goal">任务总目标 Goal（注入 {{goal}}）</label><textarea id="lk-goal">实现用户订单导出功能并通过独立验收</textarea></div>`;
   }
 
   // ---------- Selftest suite ----------
