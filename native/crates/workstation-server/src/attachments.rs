@@ -76,6 +76,25 @@ fn is_forbidden_server_home_path(canon_path: &Path, server_home: &Path) -> bool 
     !(in_worktrees || in_pool)
 }
 
+/// Canonicalizes `path` if it exists; otherwise canonicalizes its deepest existing
+/// ancestor and appends the remaining non-existent tail. Returns `None` if `path`
+/// contains parent-directory (`..`) components or has no existing ancestor.
+fn canonicalize_existing_or_ancestor(path: &Path) -> Option<PathBuf> {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return Some(canon);
+    }
+    for ancestor in path.ancestors().skip(1) {
+        if let Ok(canon_ancestor) = std::fs::canonicalize(ancestor) {
+            let tail = path.strip_prefix(ancestor).ok()?;
+            return Some(canon_ancestor.join(tail));
+        }
+    }
+    None
+}
+
 fn validate_relative_workspace_path(
     cwd: &Path,
     server_home: &Path,
@@ -119,12 +138,6 @@ fn validate_relative_workspace_path(
             "reading sensitive or .git directories is forbidden",
         ));
     }
-    if rel_path.is_absolute() && !joined.exists() && !joined.starts_with(&root) {
-        return Err(RpcError::forbidden(format!(
-            "attachment path '{}' escapes workspace root",
-            trimmed
-        )));
-    }
     if must_exist || joined.exists() {
         let canon = std::fs::canonicalize(&joined).map_err(|e| {
             RpcError::forbidden(format!(
@@ -150,12 +163,29 @@ fn validate_relative_workspace_path(
         }
         Ok((root, canon))
     } else {
-        if crate::drivers::has_sensitive_dir_component(&joined) {
+        let resolved = canonicalize_existing_or_ancestor(&joined).ok_or_else(|| {
+            RpcError::forbidden(format!(
+                "attachment path '{}' escapes workspace root",
+                trimmed
+            ))
+        })?;
+        if !resolved.starts_with(&root) {
+            return Err(RpcError::forbidden(format!(
+                "attachment path '{}' escapes workspace root",
+                trimmed
+            )));
+        }
+        if is_forbidden_server_home_path(&resolved, server_home) {
+            return Err(RpcError::forbidden(
+                "reading server home directory is forbidden",
+            ));
+        }
+        if crate::drivers::has_sensitive_dir_component(&resolved) {
             return Err(RpcError::forbidden(
                 "reading sensitive or .git directories is forbidden",
             ));
         }
-        Ok((root, joined))
+        Ok((root, resolved))
     }
 }
 
@@ -232,18 +262,16 @@ pub fn validate_attachments(
                             let root = std::fs::canonicalize(cwd).map_err(|e| {
                                 RpcError::not_found(format!("workspace root does not exist: {}", e))
                             })?;
-                            if let Ok(canon) = std::fs::canonicalize(candidate) {
-                                if !canon.starts_with(&root)
-                                    || is_forbidden_server_home_path(&canon, server_home)
-                                    || crate::drivers::has_sensitive_dir_component(&canon)
-                                {
-                                    return Err(RpcError::forbidden(format!(
-                                        "embedded resource URI '{}' is outside workspace or sensitive",
-                                        u
-                                    )));
-                                }
-                            } else if crate::drivers::has_sensitive_dir_component(candidate)
-                                || !candidate.starts_with(&root)
+                            let Some(resolved) = canonicalize_existing_or_ancestor(candidate)
+                            else {
+                                return Err(RpcError::forbidden(format!(
+                                    "embedded resource URI '{}' is outside workspace or sensitive",
+                                    u
+                                )));
+                            };
+                            if !resolved.starts_with(&root)
+                                || is_forbidden_server_home_path(&resolved, server_home)
+                                || crate::drivers::has_sensitive_dir_component(&resolved)
                             {
                                 return Err(RpcError::forbidden(format!(
                                     "embedded resource URI '{}' is outside workspace or sensitive",
@@ -309,7 +337,7 @@ pub fn rebase_attachments_for_worktree(
         if let Ok(rel) = p.strip_prefix(task_cwd) {
             return Some(rel.to_path_buf());
         }
-        if let Ok(cp) = std::fs::canonicalize(p)
+        if let Some(cp) = canonicalize_existing_or_ancestor(p)
             && let Ok(rel) = cp.strip_prefix(&canon_task)
         {
             return Some(rel.to_path_buf());
@@ -631,5 +659,101 @@ pub fn format_context_attachments_for_text(
         blocks.join("\n\n")
     } else {
         format!("{}\n\n{}", base_text, blocks.join("\n\n"))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn symlinked_workspace_ancestor_allows_in_repo_nonexistent_paths_and_blocks_escapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real_parent = tmp.path().join("private/var");
+        let real_repo = real_parent.join("repo");
+        let outside_dir = tmp.path().join("outside");
+        let server_home = tmp.path().join("server-home");
+        let worktree = server_home.join("worktrees/wt1");
+        std::fs::create_dir_all(&real_repo).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        let sym_parent = tmp.path().join("var");
+        symlink(&real_parent, &sym_parent).unwrap();
+        let sym_repo = sym_parent.join("repo");
+        symlink(&outside_dir, real_repo.join("escape")).unwrap();
+
+        // Non-existent embedded resource URI under symlinked workspace root (macOS /var -> /private/var).
+        let embedded_ok = PromptAttachment::File {
+            path: format!("{}/notes.txt", sym_repo.display()),
+            name: Some("notes.txt".to_string()),
+            uri: Some(format!("file://{}/notes.txt", sym_repo.display())),
+            mime_type: Some("text/plain".to_string()),
+            content: Some("embedded context note".to_string()),
+        };
+        assert!(
+            validate_attachments(&sym_repo, &server_home, std::slice::from_ref(&embedded_ok))
+                .is_ok()
+        );
+
+        // Non-existent diff path under symlinked workspace root.
+        let diff_ok = PromptAttachment::Diff {
+            path: Some(format!("{}/new_file.rs", sym_repo.display())),
+            label: None,
+            patch: None,
+        };
+        assert!(validate_attachments(&sym_repo, &server_home, &[diff_ok]).is_ok());
+
+        // Worktree rebasing handles non-existent files referenced via symlinked ancestor.
+        let mut to_rebase = vec![embedded_ok];
+        rebase_attachments_for_worktree(&real_repo, &worktree, &mut to_rebase);
+        let canon_wt = std::fs::canonicalize(&worktree).unwrap();
+        match &to_rebase[0] {
+            PromptAttachment::File { path, uri, .. } => {
+                assert_eq!(path, "notes.txt");
+                assert_eq!(
+                    uri.as_deref(),
+                    Some(format!("file://{}/notes.txt", canon_wt.display()).as_str())
+                );
+            }
+            other => panic!("unexpected attachment variant: {other:?}"),
+        }
+
+        // Symlink inside repo pointing outside must still be rejected for non-existent children.
+        let escape_symlink = PromptAttachment::File {
+            path: format!("{}/escape/secret.txt", sym_repo.display()),
+            name: None,
+            uri: Some(format!("file://{}/escape/secret.txt", sym_repo.display())),
+            mime_type: None,
+            content: Some("x".to_string()),
+        };
+        assert!(validate_attachments(&sym_repo, &server_home, &[escape_symlink]).is_err());
+
+        // Parent directory traversal in non-existent URI tail must still be rejected.
+        let parent_traversal = PromptAttachment::File {
+            path: "notes.txt".to_string(),
+            name: None,
+            uri: Some(format!(
+                "file://{}/nonexistent/../../outside/secret.txt",
+                sym_repo.display()
+            )),
+            mime_type: None,
+            content: Some("x".to_string()),
+        };
+        assert!(validate_attachments(&sym_repo, &server_home, &[parent_traversal]).is_err());
+
+        // Sensitive .git directory under symlinked root must still be rejected.
+        let sensitive = PromptAttachment::File {
+            path: format!("{}/.git/hooks/pre-commit", sym_repo.display()),
+            name: None,
+            uri: Some(format!(
+                "file://{}/.git/hooks/pre-commit",
+                sym_repo.display()
+            )),
+            mime_type: None,
+            content: Some("x".to_string()),
+        };
+        assert!(validate_attachments(&sym_repo, &server_home, &[sensitive]).is_err());
     }
 }
