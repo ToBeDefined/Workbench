@@ -227,7 +227,7 @@ jobs:
     name: Full macOS verification
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -349,7 +349,7 @@ jobs:
     name: Desktop headless E2E (macOS)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       NSH_CLI_VERSION: 'v0.11.1'
