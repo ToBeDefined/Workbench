@@ -252,6 +252,31 @@ impl Store {
         self.schedule_studio_layout_save();
     }
 
+    pub(super) fn format_studio_coord(v: f64) -> String {
+        if (v - v.round()).abs() < 1e-3 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{:.1}", v)
+        }
+    }
+
+    pub(super) fn sync_selected_pos_inputs(&self) {
+        let s = &self.wf_studio;
+        let id = s.selected_node.get();
+        if id.is_empty() {
+            s.sel_pos_x.set(String::new());
+            s.sel_pos_y.set(String::new());
+            return;
+        }
+        if let Some(&(x, y)) = s.positions.get().get(&id) {
+            s.sel_pos_x.set(Self::format_studio_coord(x));
+            s.sel_pos_y.set(Self::format_studio_coord(y));
+        } else {
+            s.sel_pos_x.set(String::new());
+            s.sel_pos_y.set(String::new());
+        }
+    }
+
     pub fn sync_selected_form(&self) {
         let s = &self.wf_studio;
         let id = s.selected_node.get();
@@ -259,10 +284,13 @@ impl Store {
         let Some(n) = node else {
             s.sel_id_draft.set(String::new());
             s.sel_title.set(String::new());
+            s.sel_pos_x.set(String::new());
+            s.sel_pos_y.set(String::new());
             return;
         };
         s.sel_id_draft.set(n.id.clone());
         s.sel_title.set(n.title.clone());
+        self.sync_selected_pos_inputs();
         s.sel_kind.set(n.kind.clone());
         s.sel_goal.set(n.goal.clone().unwrap_or_default());
         s.sel_notes.set(n.notes.clone().unwrap_or_default());
