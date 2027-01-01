@@ -185,6 +185,8 @@ pub(super) struct SubSpec {
     pub(super) topic: String,
     pub(super) task_id: Option<String>,
     pub(super) ev_state: Arc<StdMutex<EventSubState>>,
+    pub(super) include_gates: bool,
+    pub(super) include_evidence: bool,
 }
 
 #[cfg(test)]

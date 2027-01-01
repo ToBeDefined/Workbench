@@ -148,15 +148,42 @@ fn attention_section(st: Store) -> AnyElement {
     .into_element()
 }
 
+fn is_input_bearing_attention(item: &AttentionItem) -> bool {
+    !item.gate_id.is_empty() && workstation_desktop_core::is_input_bearing_gate_kind(&item.kind)
+}
+
+fn attention_workspace_cta_label(kind: &str) -> &'static str {
+    if kind == "verify_required" {
+        "前往工作区填写 →"
+    } else {
+        "前往工作区输入 →"
+    }
+}
+
 fn attention_choices(item: &AttentionItem) -> Vec<crate::ui_copy::GateChoiceAction> {
     if item.gate_id.is_empty() {
         return Vec::new();
     }
     let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
-    groups.immediate.into_iter().take(3).collect()
+    let input_bearing = is_input_bearing_attention(item);
+    groups
+        .immediate
+        .into_iter()
+        .filter(|act| {
+            !input_bearing || !workstation_desktop_core::is_input_submit_choice(&item.kind, &act.id)
+        })
+        .map(|mut act| {
+            if input_bearing && act.kind == k::BtnKind::Primary {
+                act.kind = k::BtnKind::Secondary;
+            }
+            act
+        })
+        .take(3)
+        .collect()
 }
 
 fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
+    let st_ws = st.clone();
     let st_jump = st.clone();
     let st_btns = st.clone();
     view()
@@ -196,6 +223,25 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
+                .child(when(
+                    move || {
+                        let it = item.get();
+                        is_input_bearing_attention(&it) && !it.task_id.is_empty()
+                    },
+                    move || {
+                        let it0 = item.get();
+                        let tid = format!("gate-{}-goto-workspace", it0.gate_id);
+                        let label = attention_workspace_cta_label(&it0.kind);
+                        let st_open = st_ws.clone();
+                        k::btn_small(label, k::BtnKind::Primary, &tid, move || {
+                            let cur = item.get();
+                            if !cur.task_id.is_empty() {
+                                st_open.open_gate_in_workspace(&cur.task_id, &cur.gate_id);
+                            }
+                        })
+                        .into_element()
+                    },
+                ))
                 .child(each(
                     move || attention_choices(&item.get()),
                     |act: &crate::ui_copy::GateChoiceAction| act.id.clone(),
@@ -220,7 +266,10 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                     },
                 ))
                 .child(when(
-                    move || !item.get().task_id.is_empty(),
+                    move || {
+                        let it = item.get();
+                        !it.task_id.is_empty() && !is_input_bearing_attention(&it)
+                    },
                     move || {
                         let st_j = st_jump.clone();
                         k::btn_small("查看任务 →", k::BtnKind::Secondary, "", move || {

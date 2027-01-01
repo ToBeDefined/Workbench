@@ -259,7 +259,7 @@ impl Store {
         serde_json::from_str(&s).unwrap_or_else(|_| json!({}))
     }
 
-    pub(crate) async fn list_gates(
+    pub async fn list_gates(
         &self,
         status: Option<String>,
         task_id: Option<String>,

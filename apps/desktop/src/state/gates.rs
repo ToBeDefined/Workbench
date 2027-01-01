@@ -1,6 +1,7 @@
 use super::*;
 use workstation_desktop_core::{
-    GateEffect, GateEvent, GateIntent, GateResolveError, GateState, GateStepUpError, reduce_gate,
+    GateEffect, GateEvent, GateIntent, GateResolveError, GateResolveInputMeta, GateState,
+    GateStepUpError, reduce_gate,
 };
 
 impl Store {
@@ -12,6 +13,8 @@ impl Store {
             step_up_busy: self.step_up_busy.get(),
             step_up_code: self.step_up_code.get(),
             step_up_error: self.step_up_error.get(),
+            gate_input_error_id: self.gate_input_error_id.get(),
+            gate_input_error: self.gate_input_error.get(),
         }
     }
 
@@ -22,6 +25,8 @@ impl Store {
         self.step_up_busy.set(next.step_up_busy);
         self.step_up_code.set(next.step_up_code);
         self.step_up_error.set(next.step_up_error);
+        self.gate_input_error_id.set(next.gate_input_error_id);
+        self.gate_input_error.set(next.gate_input_error);
     }
 
     fn dispatch_gate_event(&self, event: GateEvent) -> Vec<GateEffect> {
@@ -37,6 +42,9 @@ impl Store {
                 GateEffect::CallResolveRpc { .. } | GateEffect::CallStepUpRpc { .. } => {}
                 GateEffect::ClearGateNote { gate_id } => {
                     self.gate_note_signal(&gate_id).set(String::new());
+                    if self.focused_gate_id.get_untracked() == gate_id {
+                        self.focused_gate_id.set(String::new());
+                    }
                 }
                 GateEffect::SetNotice { message, tone } => {
                     self.set_notice(message, tone.as_str());
@@ -111,6 +119,40 @@ impl Store {
             })
     }
 
+    pub fn lookup_gate_input_meta(&self, gate_id: &str) -> Option<GateResolveInputMeta> {
+        let ledger = self.ledger.get();
+        if let Some(g) = ledger
+            .open_gates
+            .iter()
+            .chain(ledger.child_open_gates.iter())
+            .find(|g| g.id == gate_id)
+        {
+            return Some(GateResolveInputMeta {
+                kind: g.kind.clone(),
+                is_secret: g.is_secret,
+                prefill: g.prefill.clone(),
+            });
+        }
+        let overview = self.overview.get();
+        if let Some(g) = overview.open_gates.iter().find(|g| g.id == gate_id) {
+            return Some(GateResolveInputMeta {
+                kind: g.kind.clone(),
+                is_secret: g.is_secret,
+                prefill: g.prefill.clone(),
+            });
+        }
+        overview
+            .attention
+            .items
+            .iter()
+            .find(|a| a.gate_id == gate_id)
+            .map(|a| GateResolveInputMeta {
+                kind: a.kind.clone(),
+                is_secret: None,
+                prefill: None,
+            })
+    }
+
     pub fn resolve_gate(&self, gate_id: &str, choice: &str, digest: &str, revision: i64) {
         self.resolve_gate_with_note(gate_id, choice, digest, revision, "");
     }
@@ -124,6 +166,7 @@ impl Store {
         note: &str,
     ) {
         let transport = self.transport();
+        let input_meta = self.lookup_gate_input_meta(gate_id);
         let effects = self.dispatch_gate_event(GateEvent::Intent(GateIntent::Resolve {
             gate_id: gate_id.to_string(),
             choice: choice.to_string(),
@@ -131,14 +174,23 @@ impl Store {
             revision,
             note: note.to_string(),
             has_transport: transport.is_some(),
+            input_meta,
         }));
+        let mut payload = None;
+        let mut immediate_effects = Vec::new();
+        for fx in effects {
+            match fx {
+                GateEffect::CallResolveRpc { payload: p } => payload = Some(p),
+                other => immediate_effects.push(other),
+            }
+        }
+        if !immediate_effects.is_empty() {
+            self.apply_gate_effects(immediate_effects);
+        }
         let Some(tr) = transport else {
             return;
         };
-        let Some(payload) = effects.into_iter().find_map(|fx| match fx {
-            GateEffect::CallResolveRpc { payload } => Some(payload),
-            _ => None,
-        }) else {
+        let Some(payload) = payload else {
             return;
         };
 

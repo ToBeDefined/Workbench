@@ -969,3 +969,610 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test]
+async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes() {
+    use workstation_server::types::{GateChoice, LaunchRequest};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let sock = tmp.path().join("events-scope.sock");
+    let handle = start_server(ServerConfig {
+        home,
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![repo_dir.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let req: LaunchRequest = serde_json::from_value(json!({
+        "goal": "event scope test task",
+        "cwd": repo_dir.to_string_lossy().to_string(),
+    }))
+    .unwrap();
+    let (task, _) = handle
+        .state
+        .store
+        .create_task(&req, "workflow")
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "agent_message",
+            json!({ "text": "msg-before-gate" }),
+        )
+        .await
+        .unwrap();
+
+    let (gate, _) = handle
+        .state
+        .store
+        .create_gate(
+            Some(task.id.clone()),
+            "approval",
+            "CANARY_GATE_MARKER_863",
+            "Approve canary gate",
+            "medium",
+            &json!({ "title": "CANARY_GATE_MARKER_863" }),
+            vec![
+                GateChoice {
+                    id: "approve".into(),
+                    label: "Approve".into(),
+                },
+                GateChoice {
+                    id: "deny".into(),
+                    label: "Deny".into(),
+                },
+            ],
+            Some("approve".into()),
+            json!({ "title": "CANARY_GATE_MARKER_863" }),
+            None,
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "workflow_approval_requested",
+            json!({ "nodeId": "n_gate", "gateId": gate.id, "attempt": 1 }),
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "gate_cancelled",
+            json!({ "gateId": "gate_cancelled_1", "reason": "superseded" }),
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "mobile_verify_completed",
+            json!({
+                "runId": "mrun_hist_1",
+                "platform": "ios",
+                "passed": true,
+                "status": "passed",
+                "summary": "historical mobile verify",
+                "screenshots": ["/tmp/canary-shot-hist.png"],
+                "stepCount": 2
+            }),
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "agent_message",
+            json!({ "text": "msg-after-restricted" }),
+        )
+        .await
+        .unwrap();
+
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[77u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let make_token = |principal: &str, scopes: Vec<&str>| {
+        let local = &local;
+        let jwk = &jwk;
+        let principal = principal.to_string();
+        let scopes: Vec<String> = scopes.into_iter().map(String::from).collect();
+        async move {
+            local
+                .request(
+                    "auth.createToken",
+                    json!({
+                        "principalId": principal,
+                        "scopes": scopes,
+                        "ttlMs": 600_000,
+                        "jwk": jwk,
+                    }),
+                    5_000,
+                )
+                .await
+                .unwrap()["token"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+
+    let task_only_token = make_token("ev-task-only", vec!["task:read"]).await;
+    let gate_token = make_token("ev-gate-reader", vec!["task:read", "gate:read"]).await;
+    let evidence_token = make_token("ev-evidence-reader", vec!["task:read", "evidence:read"]).await;
+    let full_remote_token = make_token(
+        "ev-full-reader",
+        vec!["task:read", "gate:read", "evidence:read"],
+    )
+    .await;
+
+    let gate_event_kinds = [
+        "gate_opened",
+        "gate_resolved",
+        "gate_cancelled",
+        "workflow_approval_requested",
+    ];
+    let event_kind = |v: &Value| -> String {
+        v.get("kind")
+            .or_else(|| v.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // 1) task:read-only caller: gate.list denied, task.get omits openGates, history & context.events filter restricted events
+    let mut ws_task_only =
+        connect_and_login_ws(&ws_url, &task_only_token, &sk, "jti_ev_task_only").await;
+
+    let gate_list_err = ws_call(&mut ws_task_only, "gl-1", "gate.list", json!({})).await;
+    assert_eq!(gate_list_err["error"]["code"], "POLICY_DENIED");
+
+    let task_get_resp = ws_call(
+        &mut ws_task_only,
+        "tg-1",
+        "task.get",
+        json!({ "taskId": task.id }),
+    )
+    .await;
+    assert_eq!(
+        task_get_resp["result"]["openGates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    for (rpc_id, method) in [("eh-1", "events.history"), ("ce-1", "context.events")] {
+        let resp = ws_call(
+            &mut ws_task_only,
+            rpc_id,
+            method,
+            json!({ "taskId": task.id, "afterSeq": 0, "limit": 100 }),
+        )
+        .await;
+        let evs = resp["result"]["events"].as_array().unwrap();
+        let kinds: Vec<String> = evs.iter().map(event_kind).collect();
+        for forbidden in gate_event_kinds
+            .iter()
+            .chain(std::iter::once(&"mobile_verify_completed"))
+        {
+            assert!(
+                !kinds.iter().any(|k| k == forbidden),
+                "{method} leaked restricted event {forbidden} to task:read-only caller: {resp}"
+            );
+        }
+        assert!(
+            !resp.to_string().contains("CANARY_GATE_MARKER_863"),
+            "{method} leaked canary gate title: {resp}"
+        );
+        assert!(
+            !resp.to_string().contains("canary-shot-hist.png"),
+            "{method} leaked mobile screenshot path: {resp}"
+        );
+        assert_eq!(
+            kinds,
+            vec!["task_created", "agent_message", "agent_message"],
+            "{method} must still return visible task events"
+        );
+        assert_eq!(resp["result"]["hasMore"], false);
+    }
+
+    // Verify accurate forward and backward pagination when restricted events are interleaved
+    let fwd_p1 = ws_call(
+        &mut ws_task_only,
+        "eh-fwd-1",
+        "events.history",
+        json!({ "taskId": task.id, "afterSeq": 0, "limit": 2 }),
+    )
+    .await;
+    let fwd_evs1 = fwd_p1["result"]["events"].as_array().unwrap();
+    assert_eq!(fwd_evs1.len(), 2);
+    assert_eq!(fwd_p1["result"]["hasMore"], true);
+    assert_eq!(event_kind(&fwd_evs1[0]), "task_created");
+    assert_eq!(fwd_evs1[1]["payload"]["text"], "msg-before-gate");
+
+    let fwd_cursor = fwd_evs1[1]["seq"].as_i64().unwrap();
+    let fwd_p2 = ws_call(
+        &mut ws_task_only,
+        "eh-fwd-2",
+        "events.history",
+        json!({ "taskId": task.id, "afterSeq": fwd_cursor, "limit": 2 }),
+    )
+    .await;
+    let fwd_evs2 = fwd_p2["result"]["events"].as_array().unwrap();
+    assert_eq!(fwd_evs2.len(), 1);
+    assert_eq!(fwd_p2["result"]["hasMore"], false);
+    assert_eq!(fwd_evs2[0]["payload"]["text"], "msg-after-restricted");
+
+    let bwd_p1 = ws_call(
+        &mut ws_task_only,
+        "eh-bwd-1",
+        "events.history",
+        json!({ "taskId": task.id, "tail": true, "limit": 2 }),
+    )
+    .await;
+    let bwd_evs1 = bwd_p1["result"]["events"].as_array().unwrap();
+    assert_eq!(bwd_evs1.len(), 2);
+    assert_eq!(bwd_p1["result"]["hasMore"], true);
+    assert_eq!(bwd_evs1[0]["payload"]["text"], "msg-before-gate");
+    assert_eq!(bwd_evs1[1]["payload"]["text"], "msg-after-restricted");
+
+    let bwd_cursor = bwd_evs1[0]["seq"].as_i64().unwrap();
+    let bwd_p2 = ws_call(
+        &mut ws_task_only,
+        "eh-bwd-2",
+        "events.history",
+        json!({ "taskId": task.id, "beforeSeq": bwd_cursor, "limit": 2 }),
+    )
+    .await;
+    let bwd_evs2 = bwd_p2["result"]["events"].as_array().unwrap();
+    assert_eq!(bwd_evs2.len(), 1);
+    assert_eq!(bwd_p2["result"]["hasMore"], false);
+    assert_eq!(event_kind(&bwd_evs2[0]), "task_created");
+
+    // Subscribe task:read-only caller via BOTH bridge.subscribe and generic task.subscribe
+    ws_task_only
+        .send(WsMsg::Text(
+            json!({
+                "id": "sub-bridge-restricted",
+                "method": "bridge.subscribe",
+                "params": {
+                    "channel": "bridge_ev_restricted",
+                    "method": "events.subscribe",
+                    "afterSeq": 0,
+                    "params": { "taskId": task.id }
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let bridge_catchup = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
+    let bridge_ev_frames: Vec<&Value> = bridge_catchup
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_restricted"))
+        .collect();
+    assert_eq!(bridge_ev_frames.len(), 3);
+    for frame in &bridge_ev_frames {
+        let k = event_kind(&frame["data"]);
+        assert!(
+            !gate_event_kinds.contains(&k.as_str()) && k != "mobile_verify_completed",
+            "bridge.subscribe catchup leaked restricted event: {frame}"
+        );
+    }
+
+    ws_task_only
+        .send(WsMsg::Text(
+            json!({
+                "id": "sub-task-restricted",
+                "method": "task.subscribe",
+                "params": {
+                    "channel": "task_ev_restricted",
+                    "taskId": task.id,
+                    "afterSeq": 0
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let task_sub_catchup = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
+    let task_ev_frames: Vec<&Value> = task_sub_catchup
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_restricted"))
+        .collect();
+    assert_eq!(task_ev_frames.len(), 3);
+    for frame in &task_ev_frames {
+        let k = event_kind(&frame["data"]);
+        assert!(
+            !gate_event_kinds.contains(&k.as_str()) && k != "mobile_verify_completed",
+            "task.subscribe catchup leaked restricted event: {frame}"
+        );
+    }
+
+    // 2) gate:read caller sees gate events but not mobile_verify_completed
+    let mut ws_gate = connect_and_login_ws(&ws_url, &gate_token, &sk, "jti_ev_gate").await;
+    let gate_hist = ws_call(
+        &mut ws_gate,
+        "eh-gate",
+        "events.history",
+        json!({ "taskId": task.id, "afterSeq": 0, "limit": 100 }),
+    )
+    .await;
+    let gate_hist_kinds: Vec<String> = gate_hist["result"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(event_kind)
+        .collect();
+    assert!(gate_hist_kinds.contains(&"gate_opened".to_string()));
+    assert!(gate_hist_kinds.contains(&"workflow_approval_requested".to_string()));
+    assert!(gate_hist_kinds.contains(&"gate_cancelled".to_string()));
+    assert!(!gate_hist_kinds.contains(&"mobile_verify_completed".to_string()));
+
+    ws_gate
+        .send(WsMsg::Text(
+            json!({
+                "id": "sub-bridge-gate",
+                "method": "bridge.subscribe",
+                "params": {
+                    "channel": "bridge_ev_gate",
+                    "method": "events.subscribe",
+                    "afterSeq": 0,
+                    "params": { "taskId": task.id }
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let gate_catchup: Vec<String> = common::drain_ws(&mut ws_gate, Duration::from_millis(120))
+        .await
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_gate"))
+        .map(|v| event_kind(&v["data"]))
+        .collect();
+    assert!(gate_catchup.contains(&"gate_opened".to_string()));
+    assert!(gate_catchup.contains(&"workflow_approval_requested".to_string()));
+    assert!(gate_catchup.contains(&"gate_cancelled".to_string()));
+    assert!(!gate_catchup.contains(&"mobile_verify_completed".to_string()));
+
+    // 3) evidence:read caller sees mobile_verify_completed but not gate events
+    let mut ws_evidence =
+        connect_and_login_ws(&ws_url, &evidence_token, &sk, "jti_ev_evidence").await;
+    let ev_hist = ws_call(
+        &mut ws_evidence,
+        "eh-evidence",
+        "events.history",
+        json!({ "taskId": task.id, "afterSeq": 0, "limit": 100 }),
+    )
+    .await;
+    let ev_hist_kinds: Vec<String> = ev_hist["result"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(event_kind)
+        .collect();
+    assert!(ev_hist_kinds.contains(&"mobile_verify_completed".to_string()));
+    for gkind in gate_event_kinds {
+        assert!(!ev_hist_kinds.iter().any(|k| k == gkind));
+    }
+
+    ws_evidence
+        .send(WsMsg::Text(
+            json!({
+                "id": "sub-bridge-evidence",
+                "method": "bridge.subscribe",
+                "params": {
+                    "channel": "bridge_ev_evidence",
+                    "method": "events.subscribe",
+                    "afterSeq": 0,
+                    "params": { "taskId": task.id }
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let evidence_catchup: Vec<String> =
+        common::drain_ws(&mut ws_evidence, Duration::from_millis(120))
+            .await
+            .iter()
+            .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_evidence"))
+            .map(|v| event_kind(&v["data"]))
+            .collect();
+    assert!(evidence_catchup.contains(&"mobile_verify_completed".to_string()));
+    for gkind in gate_event_kinds {
+        assert!(!evidence_catchup.iter().any(|k| k == gkind));
+    }
+
+    // 4) Remote caller with both gate:read and evidence:read sees all events
+    let mut ws_full = connect_and_login_ws(&ws_url, &full_remote_token, &sk, "jti_ev_full").await;
+    ws_full
+        .send(WsMsg::Text(
+            json!({
+                "id": "sub-task-full",
+                "method": "task.subscribe",
+                "params": {
+                    "channel": "task_ev_full",
+                    "taskId": task.id,
+                    "afterSeq": 0
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let full_catchup: Vec<String> = common::drain_ws(&mut ws_full, Duration::from_millis(120))
+        .await
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_full"))
+        .map(|v| event_kind(&v["data"]))
+        .collect();
+    assert!(full_catchup.contains(&"gate_opened".to_string()));
+    assert!(full_catchup.contains(&"workflow_approval_requested".to_string()));
+    assert!(full_catchup.contains(&"gate_cancelled".to_string()));
+    assert!(full_catchup.contains(&"mobile_verify_completed".to_string()));
+
+    // 5) Trigger live gate_resolved, mobile_verify_completed, and visible agent_message
+    local
+        .request(
+            "gate.resolve",
+            json!({
+                "gateId": gate.id,
+                "choice": "approve",
+                "expectedRevision": 1,
+                "note": "approved on local UDS"
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "mobile_verify_completed",
+            json!({
+                "runId": "mrun_live_1",
+                "platform": "ios",
+                "passed": true,
+                "status": "passed",
+                "summary": "live mobile verify",
+                "screenshots": ["/tmp/canary-shot-live.png"],
+                "stepCount": 1
+            }),
+        )
+        .await
+        .unwrap();
+
+    handle
+        .state
+        .store
+        .append_event(
+            Some(task.id.clone()),
+            None,
+            "agent_message",
+            json!({ "text": "live-visible-after-restricted" }),
+        )
+        .await
+        .unwrap();
+
+    // task:read-only gets live agent_message on both channels, zero gate_resolved or mobile_verify_completed
+    let task_only_live = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
+    for ch in ["bridge_ev_restricted", "task_ev_restricted"] {
+        let ch_frames: Vec<&Value> = task_only_live
+            .iter()
+            .filter(|v| v.get("channel").and_then(Value::as_str) == Some(ch))
+            .collect();
+        let kinds: Vec<String> = ch_frames.iter().map(|v| event_kind(&v["data"])).collect();
+        assert_eq!(
+            kinds,
+            vec!["agent_message"],
+            "channel {ch} must only receive live visible event, got: {ch_frames:?}"
+        );
+        assert_eq!(
+            ch_frames[0]["data"]["payload"]["text"],
+            "live-visible-after-restricted"
+        );
+    }
+
+    // gate:read gets live gate_resolved + agent_message, zero mobile_verify_completed
+    let gate_live: Vec<String> = common::drain_ws(&mut ws_gate, Duration::from_millis(120))
+        .await
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_gate"))
+        .map(|v| event_kind(&v["data"]))
+        .collect();
+    assert!(gate_live.contains(&"gate_resolved".to_string()));
+    assert!(gate_live.contains(&"agent_message".to_string()));
+    assert!(!gate_live.contains(&"mobile_verify_completed".to_string()));
+
+    // evidence:read gets live mobile_verify_completed + agent_message, zero gate_resolved
+    let evidence_live: Vec<String> = common::drain_ws(&mut ws_evidence, Duration::from_millis(120))
+        .await
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_evidence"))
+        .map(|v| event_kind(&v["data"]))
+        .collect();
+    assert!(evidence_live.contains(&"mobile_verify_completed".to_string()));
+    assert!(evidence_live.contains(&"agent_message".to_string()));
+    assert!(!evidence_live.contains(&"gate_resolved".to_string()));
+
+    // full remote caller gets all three live events
+    let full_live: Vec<String> = common::drain_ws(&mut ws_full, Duration::from_millis(120))
+        .await
+        .iter()
+        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_full"))
+        .map(|v| event_kind(&v["data"]))
+        .collect();
+    assert!(full_live.contains(&"gate_resolved".to_string()));
+    assert!(full_live.contains(&"mobile_verify_completed".to_string()));
+    assert!(full_live.contains(&"agent_message".to_string()));
+
+    // 6) Local UDS (auth.full == true) receives all events via events.history
+    let local_hist = local
+        .request(
+            "events.history",
+            json!({ "taskId": task.id, "afterSeq": 0, "limit": 100 }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let local_kinds: Vec<String> = local_hist["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(event_kind)
+        .collect();
+    assert!(local_kinds.contains(&"gate_opened".to_string()));
+    assert!(local_kinds.contains(&"gate_resolved".to_string()));
+    assert!(local_kinds.contains(&"gate_cancelled".to_string()));
+    assert!(local_kinds.contains(&"workflow_approval_requested".to_string()));
+    assert!(local_kinds.contains(&"mobile_verify_completed".to_string()));
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
