@@ -1122,3 +1122,456 @@ async fn run_mobile_verify_reports_shell_policy_blocked_build_command() {
     assert_eq!(res.steps[0].action, "build");
     assert_eq!(res.steps[0].status, "failed");
 }
+
+#[tokio::test]
+async fn run_install_phase_ios_confines_app_path_to_cwd_and_art_dir() {
+    let (tmp, store) = make_test_store().await;
+    let cwd = tmp.path().join("workspace");
+    let outside = tmp.path().join("outside");
+    let inside_app = cwd.join("build/Demo.app");
+    let outside_app = outside.join("Evil.app");
+    let git_app = cwd.join(".git/Evil.app");
+    let ssh_app = cwd.join("build/.ssh/Secret.app");
+
+    for dir in [&inside_app, &outside_app, &git_app, &ssh_app] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("Info.plist"), b"plist").unwrap();
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_app, cwd.join("build/Escape.app")).unwrap();
+        std::os::unix::fs::symlink(&git_app, cwd.join("build/GitLink.app")).unwrap();
+    }
+
+    let make_ios_runner = || {
+        Arc::new(FakeCommandRunner::new(|prog, args, _, _| {
+            if prog == "xcrun" && args.get(1).map(String::as_str) == Some("list") {
+                return (
+                    0,
+                    ios_simctl_list_json("SIM-CONFINE", "iPhone 16", "Booted").into_bytes(),
+                    String::new(),
+                    false,
+                );
+            }
+            if prog == "/usr/bin/plutil" {
+                return (0, b"com.example.demo\n".to_vec(), String::new(), false);
+            }
+            (0, Vec::new(), String::new(), false)
+        }))
+    };
+
+    // 1. Out-of-workspace, traversal, sensitive dir, and symlink escapes must fail closed
+    //    before invoking /usr/bin/plutil or xcrun simctl install.
+    let mut bad_paths: Vec<String> = vec![
+        outside_app.to_string_lossy().into_owned(),
+        "../outside/Evil.app".into(),
+        ".git/Evil.app".into(),
+        "build/.ssh/Secret.app".into(),
+    ];
+    #[cfg(unix)]
+    {
+        bad_paths.push("build/Escape.app".into());
+        bad_paths.push("build/GitLink.app".into());
+    }
+
+    for (idx, bad) in bad_paths.iter().enumerate() {
+        let runner = make_ios_runner();
+        let ctx = MobileContext {
+            runner: runner.clone(),
+            env: Arc::new(FakeMobileEnv::default()),
+            clock: Arc::new(FakeMobileClock::new(now_ms())),
+        };
+        let mut spec = default_spec("ios");
+        spec.skip_build = Some(true);
+        spec.skip_install = Some(false);
+        spec.skip_launch = Some(true);
+        spec.shutdown_after = Some(false);
+        spec.app_path = Some(bad.clone());
+
+        let res = run_mobile_verify_with_ctx(
+            &store,
+            &format!("ios-bad-{}", idx),
+            &cwd,
+            &spec,
+            &default_tools(),
+            "A2",
+            &ctx,
+        )
+        .await;
+
+        assert!(!res.passed, "expected rejection for appPath={}", bad);
+        assert!(
+            res.summary.contains("workspace_root_forbidden"),
+            "appPath={} summary={}",
+            bad,
+            res.summary
+        );
+        let calls = runner.tool_calls();
+        assert!(
+            !calls.iter().any(|(prog, _)| prog == "/usr/bin/plutil"),
+            "plutil must not be invoked for rejected appPath={}: {:?}",
+            bad,
+            calls
+        );
+        assert!(
+            !calls.iter().any(|(prog, args)| prog == "xcrun"
+                && args.get(1).map(String::as_str) == Some("install")),
+            "simctl install must not be invoked for rejected appPath={}: {:?}",
+            bad,
+            calls
+        );
+    }
+
+    // 2. Valid workspace-relative appPath succeeds and passes canonicalized paths to plutil & simctl install.
+    let runner_rel = make_ios_runner();
+    let ctx_rel = MobileContext {
+        runner: runner_rel.clone(),
+        env: Arc::new(FakeMobileEnv::default()),
+        clock: Arc::new(FakeMobileClock::new(now_ms())),
+    };
+    let mut spec_rel = default_spec("ios");
+    spec_rel.skip_build = Some(true);
+    spec_rel.skip_install = Some(false);
+    spec_rel.skip_launch = Some(true);
+    spec_rel.shutdown_after = Some(false);
+    spec_rel.app_path = Some("build/Demo.app".into());
+
+    let res_rel = run_mobile_verify_with_ctx(
+        &store,
+        "ios-good-rel",
+        &cwd,
+        &spec_rel,
+        &default_tools(),
+        "A2",
+        &ctx_rel,
+    )
+    .await;
+    assert!(
+        res_rel.passed,
+        "expected relative appPath to pass: {:?}",
+        res_rel
+    );
+    let canon_inside = std::fs::canonicalize(&inside_app)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let calls_rel = runner_rel.tool_calls();
+    assert!(
+        calls_rel.iter().any(|(prog, args)| {
+            prog == "xcrun"
+                && args
+                    == &[
+                        "simctl".to_string(),
+                        "install".to_string(),
+                        "SIM-CONFINE".to_string(),
+                        canon_inside.clone(),
+                    ]
+        }),
+        "expected canonicalized simctl install call: {:?}",
+        calls_rel
+    );
+    assert!(
+        calls_rel.iter().any(|(prog, args)| {
+            prog == "/usr/bin/plutil"
+                && args
+                    .last()
+                    .is_some_and(|p| p == &format!("{}/Info.plist", canon_inside))
+        }),
+        "expected canonicalized plutil call: {:?}",
+        calls_rel
+    );
+
+    // 3. Server-built artifact inside art_dir is accepted.
+    let art_task_id = "ios-good-art";
+    let art_app = store
+        .artifacts_dir()
+        .join(art_task_id)
+        .join("derived-data/Build/Products/Debug-iphonesimulator/Built.app");
+    std::fs::create_dir_all(&art_app).unwrap();
+    std::fs::write(art_app.join("Info.plist"), b"plist").unwrap();
+
+    let runner_art = make_ios_runner();
+    let ctx_art = MobileContext {
+        runner: runner_art.clone(),
+        env: Arc::new(FakeMobileEnv::default()),
+        clock: Arc::new(FakeMobileClock::new(now_ms())),
+    };
+    let mut spec_art = default_spec("ios");
+    spec_art.skip_build = Some(true);
+    spec_art.skip_install = Some(false);
+    spec_art.skip_launch = Some(true);
+    spec_art.shutdown_after = Some(false);
+    spec_art.app_path = Some(art_app.to_string_lossy().into_owned());
+
+    let res_art = run_mobile_verify_with_ctx(
+        &store,
+        art_task_id,
+        &cwd,
+        &spec_art,
+        &default_tools(),
+        "A2",
+        &ctx_art,
+    )
+    .await;
+    assert!(
+        res_art.passed,
+        "expected art_dir appPath to pass: {:?}",
+        res_art
+    );
+    let canon_art = std::fs::canonicalize(&art_app)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        runner_art.tool_calls().iter().any(|(prog, args)| {
+            prog == "xcrun"
+                && args
+                    == &[
+                        "simctl".to_string(),
+                        "install".to_string(),
+                        "SIM-CONFINE".to_string(),
+                        canon_art.clone(),
+                    ]
+        }),
+        "expected canonicalized art_dir simctl install call"
+    );
+
+    // 4. Symlinked Info.plist inside an otherwise valid .app must not invoke /usr/bin/plutil.
+    #[cfg(unix)]
+    {
+        let plist_escape_app = cwd.join("build/SymlinkPlist.app");
+        std::fs::create_dir_all(&plist_escape_app).unwrap();
+        std::os::unix::fs::symlink(
+            outside_app.join("Info.plist"),
+            plist_escape_app.join("Info.plist"),
+        )
+        .unwrap();
+        let runner_plist = make_ios_runner();
+        let ctx_plist = MobileContext {
+            runner: runner_plist.clone(),
+            env: Arc::new(FakeMobileEnv::default()),
+            clock: Arc::new(FakeMobileClock::new(now_ms())),
+        };
+        assert!(
+            read_ios_bundle_id(&plist_escape_app, &ctx_plist)
+                .await
+                .is_none()
+        );
+        assert!(
+            runner_plist.tool_calls().is_empty(),
+            "plutil must not be invoked when Info.plist escapes .app"
+        );
+    }
+}
+
+#[tokio::test]
+async fn run_install_phase_android_confines_apk_path_to_cwd_and_art_dir() {
+    let (tmp, store) = make_test_store().await;
+    let cwd = tmp.path().join("workspace");
+    let outside = tmp.path().join("outside");
+    let inside_apk = cwd.join("app/build/outputs/apk/debug/app-debug.apk");
+    let outside_apk = outside.join("evil.apk");
+    let git_apk = cwd.join(".git/evil.apk");
+    let ssh_apk = cwd.join("build/.ssh/evil.apk");
+
+    for f in [&inside_apk, &outside_apk, &git_apk, &ssh_apk] {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, b"PK\x03\x04").unwrap();
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_apk, cwd.join("app/escape.apk")).unwrap();
+        std::os::unix::fs::symlink(&git_apk, cwd.join("app/git-link.apk")).unwrap();
+    }
+
+    let make_android_runner = || {
+        Arc::new(FakeCommandRunner::new(|prog, args, _, _| {
+            if prog == "adb" && args.first().map(String::as_str) == Some("devices") {
+                return (
+                    0,
+                    b"List of devices attached\nemulator-5554\tdevice product:sdk\n".to_vec(),
+                    String::new(),
+                    false,
+                );
+            }
+            if prog == "adb" && args.iter().any(|a| a == "getprop") {
+                return (0, b"1\n".to_vec(), String::new(), false);
+            }
+            if prog == "adb" && args.iter().any(|a| a == "wm") {
+                return (
+                    0,
+                    b"Physical size: 1080x2400\n".to_vec(),
+                    String::new(),
+                    false,
+                );
+            }
+            (0, b"Success\n".to_vec(), String::new(), false)
+        }))
+    };
+
+    // 1. Reject absolute outside path, parent traversal, sensitive dir, and symlink escapes
+    let mut bad_paths: Vec<String> = vec![
+        outside_apk.to_string_lossy().into_owned(),
+        "../outside/evil.apk".into(),
+        ".git/evil.apk".into(),
+        "build/.ssh/evil.apk".into(),
+    ];
+    #[cfg(unix)]
+    {
+        bad_paths.push("app/escape.apk".into());
+        bad_paths.push("app/git-link.apk".into());
+    }
+
+    for (idx, bad) in bad_paths.iter().enumerate() {
+        let runner = make_android_runner();
+        let ctx = MobileContext {
+            runner: runner.clone(),
+            env: Arc::new(FakeMobileEnv::default()),
+            clock: Arc::new(FakeMobileClock::new(now_ms())),
+        };
+        let mut spec = default_spec("android");
+        spec.device_id = Some("emulator-5554".into());
+        spec.skip_build = Some(true);
+        spec.skip_install = Some(false);
+        spec.skip_launch = Some(true);
+        spec.shutdown_after = Some(false);
+        spec.apk_path = Some(bad.clone());
+
+        let res = run_mobile_verify_with_ctx(
+            &store,
+            &format!("android-bad-{}", idx),
+            &cwd,
+            &spec,
+            &default_tools(),
+            "A2",
+            &ctx,
+        )
+        .await;
+
+        assert!(!res.passed, "expected rejection for apkPath={}", bad);
+        assert!(
+            res.summary.contains("workspace_root_forbidden"),
+            "apkPath={} summary={}",
+            bad,
+            res.summary
+        );
+        let calls = runner.tool_calls();
+        assert!(
+            !calls
+                .iter()
+                .any(|(prog, args)| prog == "adb" && args.iter().any(|a| a == "install")),
+            "adb install must not be invoked for rejected apkPath={}: {:?}",
+            bad,
+            calls
+        );
+    }
+
+    // 2. Valid workspace-relative apkPath succeeds and passes canonicalized path to adb install -r.
+    let runner_rel = make_android_runner();
+    let ctx_rel = MobileContext {
+        runner: runner_rel.clone(),
+        env: Arc::new(FakeMobileEnv::default()),
+        clock: Arc::new(FakeMobileClock::new(now_ms())),
+    };
+    let mut spec_rel = default_spec("android");
+    spec_rel.device_id = Some("emulator-5554".into());
+    spec_rel.skip_build = Some(true);
+    spec_rel.skip_install = Some(false);
+    spec_rel.skip_launch = Some(true);
+    spec_rel.shutdown_after = Some(false);
+    spec_rel.apk_path = Some("app/build/outputs/apk/debug/app-debug.apk".into());
+
+    let res_rel = run_mobile_verify_with_ctx(
+        &store,
+        "android-good-rel",
+        &cwd,
+        &spec_rel,
+        &default_tools(),
+        "A2",
+        &ctx_rel,
+    )
+    .await;
+    assert!(
+        res_rel.passed,
+        "expected relative apkPath to pass: {:?}",
+        res_rel
+    );
+    let canon_inside = std::fs::canonicalize(&inside_apk)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        runner_rel.tool_calls().iter().any(|(prog, args)| {
+            prog == "adb"
+                && args
+                    == &[
+                        "-s".to_string(),
+                        "emulator-5554".to_string(),
+                        "install".to_string(),
+                        "-r".to_string(),
+                        canon_inside.clone(),
+                    ]
+        }),
+        "expected canonicalized adb install call: {:?}",
+        runner_rel.tool_calls()
+    );
+
+    // 3. Server-built artifact inside art_dir is accepted.
+    let art_task_id = "android-good-art";
+    let art_apk = store
+        .artifacts_dir()
+        .join(art_task_id)
+        .join("app-built.apk");
+    std::fs::create_dir_all(art_apk.parent().unwrap()).unwrap();
+    std::fs::write(&art_apk, b"PK\x03\x04").unwrap();
+
+    let runner_art = make_android_runner();
+    let ctx_art = MobileContext {
+        runner: runner_art.clone(),
+        env: Arc::new(FakeMobileEnv::default()),
+        clock: Arc::new(FakeMobileClock::new(now_ms())),
+    };
+    let mut spec_art = default_spec("android");
+    spec_art.device_id = Some("emulator-5554".into());
+    spec_art.skip_build = Some(true);
+    spec_art.skip_install = Some(false);
+    spec_art.skip_launch = Some(true);
+    spec_art.shutdown_after = Some(false);
+    spec_art.apk_path = Some(art_apk.to_string_lossy().into_owned());
+
+    let res_art = run_mobile_verify_with_ctx(
+        &store,
+        art_task_id,
+        &cwd,
+        &spec_art,
+        &default_tools(),
+        "A2",
+        &ctx_art,
+    )
+    .await;
+    assert!(
+        res_art.passed,
+        "expected art_dir apkPath to pass: {:?}",
+        res_art
+    );
+    let canon_art = std::fs::canonicalize(&art_apk)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        runner_art.tool_calls().iter().any(|(prog, args)| {
+            prog == "adb"
+                && args
+                    == &[
+                        "-s".to_string(),
+                        "emulator-5554".to_string(),
+                        "install".to_string(),
+                        "-r".to_string(),
+                        canon_art.clone(),
+                    ]
+        }),
+        "expected canonicalized art_dir adb install call"
+    );
+}

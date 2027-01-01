@@ -142,7 +142,7 @@ local baseModel = {
 }
 
 local recA = makeRecorder()
-local resA = viewsMr.renderMrTab(recA.ui, baseModel, {})
+local resA = viewsMr.renderMrTab(recA.ui, baseModel, { mrModel = mrModel })
 eq(resA.embedToken, tokA, "selected file A embed token")
 truthy(#recA.embeds >= 1, "ui.embed called for selected file A")
 eq(recA.embeds[#recA.embeds].kind, "native", "embed kind native")
@@ -159,12 +159,39 @@ modelB.discussions = baseModel.discussions
 modelB.ciJobs = baseModel.ciJobs
 
 local recB = makeRecorder()
-local resB = viewsMr.renderMrTab(recB.ui, modelB, {})
+local resB = viewsMr.renderMrTab(recB.ui, modelB, { mrModel = mrModel })
 eq(resB.embedToken, tokB, "selected file B embed token")
 truthy(resB.embedToken ~= resA.embedToken, "embed token differs after switching files")
 eq(baseModel.nativeLeaves[recB.embeds[#recB.embeds].token].text, patchB, "token B resolves to patch B")
 recA.assertTextLeaf()
 recB.assertTextLeaf()
+
+-- 2b. viewsMr delegates token resolution to injected mrModel (single-line file.token used, multi-line ignored, missing deps fails fast).
+do
+	local singleLineFile = { newPath = "Single.swift", token = "custom-single-line-tok" }
+	local multiLineFile = { newPath = "Multi.swift", token = "line1\nline2" }
+	local tokModel = {
+		activeTab = "mr",
+		selectedMrIid = 7,
+		selectedDiffFile = "Single.swift",
+		files = { singleLineFile, multiLineFile },
+	}
+	local recTok = makeRecorder()
+	local resTok = viewsMr.renderMrTab(recTok.ui, tokModel, { mrModel = mrModel })
+	eq(resTok.tokensByFile["Single.swift"], mrModel.resolveNativeToken(singleLineFile, 1, tokModel), "views-mr resolves single-line file.token identically to model-mr")
+	eq(resTok.tokensByFile["Single.swift"], "custom-single-line-tok", "single-line file.token preserved")
+	eq(resTok.embedToken, "custom-single-line-tok", "embed token uses single-line file.token")
+	eq(resTok.tokensByFile["Multi.swift"], mrModel.resolveNativeToken(multiLineFile, 2, tokModel), "views-mr ignores multi-line file.token identically to model-mr")
+	eq(resTok.tokensByFile["Multi.swift"], mrModel.nativeTokenForFile(multiLineFile, 2), "multi-line file.token falls back to nativeTokenForFile")
+	eq(viewsMr.nativeTokenForFile, nil, "views-mr no longer exports duplicate nativeTokenForFile")
+	eq(viewsMr.resolveNativeToken, nil, "views-mr no longer exports duplicate resolveNativeToken")
+
+	local okMissing, errMissing = pcall(function()
+		viewsMr.renderMrTab(makeRecorder().ui, tokModel, {})
+	end)
+	eq(okMissing, false, "renderMrTab fails fast when deps.mrModel is missing")
+	truthy(string.find(tostring(errMissing), "mrModel", 1, true) ~= nil, "missing mrModel error mentions mrModel")
+end
 
 -- Outdated discussion has list entry but NO data-line jump action and NO reply button.
 local oldDiscNode = recB.nodes["mr-discussion:D-old"]
@@ -232,7 +259,7 @@ do
 		discussions = { { id = "D-1", body = "请确认边界条件", line = 10, path = "a.luau" } },
 		mrError = nil,
 		mrNotice = "",
-	}, {})
+	}, { mrModel = mrModel })
 	eq(recCn.nodes["mr-page-title"].text, "合并请求", "page title is Chinese")
 	eq(recCn.nodes["mr-projects-title"].text, "GitLab 项目 (1)", "projects heading is Chinese")
 	eq(recCn.nodes["mr-list-title"].text, "合并请求 (1)", "MR list heading is Chinese")
@@ -859,6 +886,111 @@ do
 		eq(st.mrPanel.selectedMrIid, 16, "active select_mr keeps MR 16")
 		eq(st.mrData.mr.iid, 16, "active select_mr writes MR 16 detail")
 		eq(st.mrData.files[1].newPath, "src/metrics.rs", "active select_mr writes MR 16 diff")
+	end
+end
+
+-- 7. Lazy MR diff leaf formatting, cache reuse on revisit, single-leaf buildMrModelFields, and cache invalidation.
+do
+	local mrController = require("../mr/controller-mr")
+	local origBuildDiffLeafText = mrController.buildDiffLeafText
+	local buildCalls = 0
+	mrController.buildDiffLeafText = function(file)
+		buildCalls += 1
+		return origBuildDiffLeafText(file)
+	end
+
+	local function makeLargeFiles(count)
+		local files = {}
+		local bodyLines = {}
+		for l = 1, 50 do
+			table.insert(bodyLines, "line_" .. tostring(l))
+		end
+		local content = table.concat(bodyLines, "\n") .. "\n"
+		for i = 1, count do
+			table.insert(files, {
+				path = "src/file_" .. tostring(i) .. ".rs",
+				oldPath = "src/file_" .. tostring(i) .. ".rs",
+				status = "modified",
+				oldContent = content,
+				newContent = content .. "added_in_" .. tostring(i) .. "\n",
+				additions = 1,
+				deletions = 0,
+			})
+		end
+		return files
+	end
+
+	local mockFiles = makeLargeFiles(10)
+	local lazyBridge = {
+		request = function(_self, method, params, cb)
+			if method == "gitlab.getConfig" then
+				cb({ baseUrl = "https://gitlab.example.com", hasToken = true, tokenSource = "env" }, nil)
+			elseif method == "gitlab.listProjects" then
+				cb({ projects = { { id = 101, name = "app", pathWithNamespace = "org/app" } } }, nil)
+			elseif method == "gitlab.listMrs" then
+				cb({ mrs = { { iid = 7, title = "Big MR", state = "opened" }, { iid = 8, title = "Other MR", state = "opened" } } }, nil)
+			elseif method == "gitlab.getMr" then
+				cb({ iid = params.iid, title = "MR " .. tostring(params.iid), state = "opened", sha = "sha" .. tostring(params.iid) }, nil)
+			elseif method == "gitlab.getMrDiff" then
+				cb({ files = mockFiles, count = #mockFiles }, nil)
+			else
+				cb(nil, { code = "METHOD_NOT_FOUND", message = method })
+			end
+		end,
+	}
+
+	local st = {
+		nativeLeaves = { ["non-mr-leaf"] = { kind = "note", text = "keep-me" } },
+		mrPanel = mrModel.init({}),
+		mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
+		mrNotice = "",
+		mrError = nil,
+		mrLoading = false,
+	}
+	local deps = { bridge = lazyBridge, scheduleRender = function() end }
+
+	local okRun, runErr = pcall(function()
+		mrController.refreshMrFromCore(st, {}, deps)
+		eq(#st.mrData.files, 10, "all 10 file entries normalized")
+		eq(buildCalls, 1, "initial MR load formats only the 1 selected file leaf")
+
+		local tok1 = st.mrData.files[1].nativeToken
+		local tok2 = st.mrData.files[2].nativeToken
+		local tok3 = st.mrData.files[3].nativeToken
+		truthy(st.mrData.nativeLeaves[tok1] ~= nil, "selected file 1 leaf is populated")
+		eq(st.mrData.nativeLeaves[tok2], nil, "unselected file 2 leaf stays unformatted")
+		eq(st.mrData.nativeLeaves[tok3], nil, "unselected file 3 leaf stays unformatted")
+
+		-- Selecting file 2 lazily formats and caches it.
+		mrController.handleMrHostEvent(st, "mr-panel", "select_diff_file", "src/file_2.rs", {}, deps)
+		eq(buildCalls, 2, "select_diff_file formats file 2 on cache miss")
+		truthy(st.mrData.nativeLeaves[tok2] ~= nil, "file 2 leaf cached in mrData.nativeLeaves")
+
+		-- Revisiting file 1 reuses cached leaf without calling buildDiffLeafText again.
+		mrController.handleMrHostEvent(st, "mr-panel", "select_diff_file", "src/file_1.rs", {}, deps)
+		eq(buildCalls, 2, "revisiting cached file 1 does not re-run buildDiffLeafText")
+
+		-- buildMrModelFields emits ONLY the single selected MR leaf plus non-MR state.nativeLeaves.
+		local fields = mrController.buildMrModelFields(st)
+		truthy(fields.nativeLeaves["non-mr-leaf"] ~= nil, "non-MR nativeLeaves preserved")
+		truthy(fields.nativeLeaves[tok1] ~= nil, "selected MR leaf emitted")
+		eq(fields.nativeLeaves[tok2], nil, "cached unselected MR leaf omitted from model fields")
+		local leafCount = 0
+		for _ in pairs(fields.nativeLeaves) do
+			leafCount += 1
+		end
+		eq(leafCount, 2, "model nativeLeaves contains only 1 non-MR leaf + 1 selected MR leaf")
+
+		-- Switching MR invalidates cached leaves and formats only the new MR's selected file.
+		local callsBeforeSwitch = buildCalls
+		mrController.handleMrHostEvent(st, "mr-panel", "select_mr", 8, {}, deps)
+		eq(buildCalls, callsBeforeSwitch + 1, "select_mr invalidates cache and formats only 1 selected file")
+		eq(st.mrData.nativeLeaves[tok2], nil, "old cached file 2 leaf cleared after MR switch")
+	end)
+
+	mrController.buildDiffLeafText = origBuildDiffLeafText
+	if not okRun then
+		error(runErr)
 	end
 end
 

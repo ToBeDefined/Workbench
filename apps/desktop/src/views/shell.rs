@@ -5,6 +5,24 @@ use crate::ui_kit::card;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
+fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
+    crate::store_logic::ShellModalState {
+        cancel_modal_open: st.cancel_modal_open.get(),
+        theme_modal_open: st.theme_modal_open.get(),
+        omni_open: st.omni_open.get(),
+        composer_open: st.composer_open.get(),
+        step_up_open: st.step_up_open.get(),
+        mr_draft_open: st.mr_draft_open.get(),
+        shot_zoom_open: st.shot_zoom_open.get(),
+        wf_node_modal_open: st.wf_node_modal_open.get(),
+        wf_remove_open: st.wf_remove_open.get(),
+        rewind_modal_open: st.rewind_modal_open.get(),
+        diff_discard_open: !st.diff_discard_target.get().is_empty(),
+        workflow_studio_active: st.active_tab.get() == "workflow_studio",
+        studio_blocking_modal: st.studio_has_blocking_modal_in_window("main"),
+    }
+}
+
 pub fn app_shell(st: Store) -> AnyElement {
     let st_k = st.clone();
     let st_b = st.clone();
@@ -30,16 +48,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 EnterAction::OmniLaunch => st_enter.launch_omni(),
                 EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
                 EnterAction::SteerSubmit => {
-                    let other_modal_open = st_enter.theme_modal_open.get()
-                        || st_enter.step_up_open.get()
-                        || st_enter.mr_draft_open.get()
-                        || st_enter.shot_zoom_open.get()
-                        || st_enter.wf_node_modal_open.get()
-                        || st_enter.wf_remove_open.get()
-                        || st_enter.rewind_modal_open.get()
-                        || st_enter.cancel_modal_open.get()
-                        || !st_enter.diff_discard_target.get().is_empty()
-                        || st_enter.studio_has_blocking_modal_in_window("main");
+                    let other_modal_open = shell_modal_state(&st_enter).has_blocking_modal();
                     if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
                         st_enter.submit_steer();
                     }
@@ -70,62 +79,28 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            if st_esc.cancel_modal_open.get() {
-                st_esc.dismiss_cancel_modal();
-            } else if st_esc.theme_modal_open.get() {
-                st_esc.theme_modal_open.set(false);
-            } else if st_esc.omni_open.get() {
-                st_esc.omni_open.set(false);
-            } else if st_esc.composer_open.get() {
-                st_esc.close_composer();
-            } else if st_esc.step_up_open.get() {
-                st_esc.step_up_open.set(false);
-            } else if st_esc.mr_draft_open.get() {
-                st_esc.mr_draft_open.set(false);
-            } else if st_esc.shot_zoom_open.get() {
-                st_esc.shot_zoom_open.set(false);
-            } else if st_esc.active_tab.get() == "workflow_studio"
-                || st_esc.studio_has_blocking_modal_in_window("main")
-            {
-                st_esc.studio_escape_action_in_window("main");
+            use crate::store_logic::EscapeAction;
+            match crate::store_logic::resolve_escape_action(shell_modal_state(&st_esc)) {
+                EscapeAction::DismissCancelModal => st_esc.dismiss_cancel_modal(),
+                EscapeAction::CloseThemeModal => st_esc.theme_modal_open.set(false),
+                EscapeAction::CloseOmni => st_esc.omni_open.set(false),
+                EscapeAction::CloseComposer => st_esc.close_composer(),
+                EscapeAction::CloseStepUp => st_esc.step_up_open.set(false),
+                EscapeAction::CloseMrDraft => st_esc.mr_draft_open.set(false),
+                EscapeAction::CloseShotZoom => st_esc.shot_zoom_open.set(false),
+                EscapeAction::CloseWfNodeModal => st_esc.wf_node_modal_open.set(false),
+                EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
+                EscapeAction::CancelRewind => st_esc.cancel_rewind(),
+                EscapeAction::CancelDiscardDiffFile => st_esc.cancel_discard_diff_file(),
+                EscapeAction::WorkflowStudio => {
+                    st_esc.studio_escape_action_in_window("main");
+                }
+                EscapeAction::None => {}
             }
         },
     );
 
-    {
-        let key_opts_ne = || nsh_core::element::KeyOptions {
-            when: nsh_core::keymap::When::NotEditing,
-            ..Default::default()
-        };
-        let st_k = st.clone();
-        on_key_with("mod+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
-                && !st_k.studio_has_blocking_modal_in_window("main")
-            {
-                st_k.studio_undo();
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
-                && !st_k.studio_has_blocking_modal_in_window("main")
-            {
-                st_k.studio_redo();
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("backspace", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
-                st_k.studio_shortcut_delete_in_window("main");
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("delete", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
-                st_k.studio_shortcut_delete_in_window("main");
-            }
-        });
-    }
+    register_studio_shortcuts(st.clone(), "main", KeyScope::default());
 
     let st_sb_cond = st.clone();
     let st_sb_body = st.clone();
@@ -756,33 +731,11 @@ fn detached_windows(st: Store) -> AnyElement {
                                         st_esc.studio_escape_action_in_window("studio-detached");
                                     },
                                 );
-                                let key_opts_ne = || KeyOptions {
-                                    scope: KeyScope::Window,
-                                    when: nsh_core::keymap::When::NotEditing,
-                                    ..Default::default()
-                                };
-                                let st_u = sb.clone();
-                                on_key_with("mod+z", key_opts_ne(), move |_| {
-                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached")
-                                    {
-                                        st_u.studio_undo();
-                                    }
-                                });
-                                let st_r = sb.clone();
-                                on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached")
-                                    {
-                                        st_r.studio_redo();
-                                    }
-                                });
-                                let st_d1 = sb.clone();
-                                on_key_with("backspace", key_opts_ne(), move |_| {
-                                    st_d1.studio_shortcut_delete_in_window("studio-detached");
-                                });
-                                let st_d2 = sb.clone();
-                                on_key_with("delete", key_opts_ne(), move |_| {
-                                    st_d2.studio_shortcut_delete_in_window("studio-detached");
-                                });
+                                register_studio_shortcuts(
+                                    sb.clone(),
+                                    "studio-detached",
+                                    KeyScope::Window,
+                                );
 
                                 let mut root = view()
                                     .test_id("studio-detached-window-root")
@@ -810,4 +763,166 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .into_element()
+}
+
+fn can_handle_studio_shortcut(st: &Store, window_id: &str) -> bool {
+    let active = if window_id == "main" {
+        st.active_tab.get() == "workflow_studio"
+    } else {
+        st.wf_studio.window_open.get()
+    };
+    active && !st.studio_has_blocking_modal_in_window(window_id)
+}
+
+fn register_studio_shortcuts(st: Store, window_id: &'static str, scope: KeyScope) {
+    let key_opts_ne = move || KeyOptions {
+        scope,
+        when: nsh_core::keymap::When::NotEditing,
+        ..Default::default()
+    };
+
+    let st_k = st.clone();
+    on_key_with("mod+z", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_undo();
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("mod+shift+z", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_redo();
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("backspace", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_shortcut_delete_in_window(window_id);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("delete", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_shortcut_delete_in_window(window_id);
+        }
+    });
+
+    const PAN_STEP: f64 = 64.0;
+    const PAN_FINE: f64 = 16.0;
+    const NUDGE_FINE: f64 = 2.0;
+
+    // Directional arrows: nudge selected node by GRID_SNAP, or pan viewport when no node selected.
+    for (key, dx, dy) in [
+        ("left", -1.0_f64, 0.0_f64),
+        ("right", 1.0_f64, 0.0_f64),
+        ("up", 0.0_f64, -1.0_f64),
+        ("down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if !can_handle_studio_shortcut(&st_k, window_id) {
+                return;
+            }
+            if !st_k.wf_studio.selected_node.get().is_empty() {
+                let step = crate::studio_model::GRID_SNAP;
+                st_k.studio_nudge_selected_node(dx * step, dy * step, true);
+            } else {
+                st_k.studio_pan_by(-dx * PAN_STEP, -dy * PAN_STEP);
+            }
+        });
+    }
+
+    // Shift + arrows: fine nudge (unsnapped) when node selected, or fine pan otherwise.
+    for (key, dx, dy) in [
+        ("shift+left", -1.0_f64, 0.0_f64),
+        ("shift+right", 1.0_f64, 0.0_f64),
+        ("shift+up", 0.0_f64, -1.0_f64),
+        ("shift+down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if !can_handle_studio_shortcut(&st_k, window_id) {
+                return;
+            }
+            if !st_k.wf_studio.selected_node.get().is_empty() {
+                st_k.studio_nudge_selected_node(dx * NUDGE_FINE, dy * NUDGE_FINE, false);
+            } else {
+                st_k.studio_pan_by(-dx * PAN_FINE, -dy * PAN_FINE);
+            }
+        });
+    }
+
+    // Alt + arrows: always pan the viewport even while a node is selected.
+    for (key, dx, dy) in [
+        ("alt+left", -1.0_f64, 0.0_f64),
+        ("alt+right", 1.0_f64, 0.0_f64),
+        ("alt+up", 0.0_f64, -1.0_f64),
+        ("alt+down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_pan_by(-dx * PAN_STEP, -dy * PAN_STEP);
+            }
+        });
+    }
+
+    // Node cycling: '[' (previous) and ']' (next).
+    let st_k = st.clone();
+    on_key_with("[", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_node(-1);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("]", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_node(1);
+        }
+    });
+
+    // Edge cycling: 'shift+[' (previous) and 'shift+]' (next).
+    let st_k = st.clone();
+    on_key_with("shift+[", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_edge(-1);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("shift+]", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_edge(1);
+        }
+    });
+
+    // Zoom & fit shortcuts.
+    for key in ["=", "mod+="] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_step(1.1);
+            }
+        });
+    }
+    for key in ["-", "mod+-"] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_step(0.9);
+            }
+        });
+    }
+    for key in ["0", "mod+0"] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_reset();
+            }
+        });
+    }
+    let st_k = st.clone();
+    on_key_with("f", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_fit_canvas();
+        }
+    });
 }

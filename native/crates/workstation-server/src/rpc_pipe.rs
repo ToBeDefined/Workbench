@@ -29,16 +29,12 @@ impl RpcPipe {
         ))
     }
 
-    pub fn from_stream(stream: UnixStream) -> Self {
-        Self::from_stream_with_path(stream, PathBuf::new())
-    }
-
-    pub fn from_stream_with_path(stream: UnixStream, socket_path: PathBuf) -> Self {
+    pub(crate) fn from_stream_with_path(stream: UnixStream, socket_path: PathBuf) -> Self {
         let (r, w) = tokio::io::split(stream);
         Self::from_halves_with_path(r, w, socket_path)
     }
 
-    pub fn from_halves_with_path<R, W>(r: R, w: W, socket_path: PathBuf) -> Self
+    pub(crate) fn from_halves_with_path<R, W>(r: R, w: W, socket_path: PathBuf) -> Self
     where
         R: tokio::io::AsyncRead + Unpin + Send + 'static,
         W: tokio::io::AsyncWrite + Unpin + Send + 'static,

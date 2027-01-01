@@ -10,11 +10,18 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import sys
 import tomllib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_PACKAGE_DIR = REPO_ROOT / "clients" / "tern-plugin"
+
+SEMVER_RE = re.compile(
+    r"^[0-9]+\.[0-9]+\.[0-9]+"
+    r"(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"
+    r"(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+)
 
 
 class ManifestError(Exception):
@@ -30,6 +37,12 @@ def validate_manifest(pkg: pathlib.Path) -> tuple[pathlib.Path, int, int]:
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ManifestError(f"failed to parse {manifest_path}: {exc}") from exc
+
+    version = data.get("version")
+    if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
+        raise ManifestError(
+            f"plugin.toml version must be a valid semantic version string, got {version!r}"
+        )
 
     for key in ("host", "window"):
         rel = data.get(key)
