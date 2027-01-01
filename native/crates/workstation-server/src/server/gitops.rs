@@ -13,6 +13,9 @@ const METHODS: &[&str] = &[
     "repo.stage",
     "repo.unstage",
     "repo.discard",
+    "repo.stageHunk",
+    "repo.unstageHunk",
+    "repo.discardHunk",
     "repo.commit",
     "repo.push",
     "repo.tree",
@@ -84,6 +87,22 @@ async fn resolve_gitops_target(
         .ok_or_else(|| RpcError::invalid("taskId or cwd required"))?;
     let canon = crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, cwd).await?;
     Ok((canon, None))
+}
+
+async fn load_task_protected_paths(
+    state: &crate::AppState,
+    task_id: Option<&str>,
+) -> RpcResult<Vec<String>> {
+    if let Some(tid) = task_id {
+        Ok(state
+            .store
+            .get_task(tid)
+            .await?
+            .map(|t| t.protected_paths)
+            .unwrap_or_default())
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 impl RpcCapabilityModule for GitopsCapability {
@@ -191,17 +210,52 @@ impl RpcCapabilityModule for GitopsCapability {
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
                     let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
-                    let protected_paths = if let Some(ref task_id) = tid {
-                        state
-                            .store
-                            .get_task(task_id)
-                            .await?
-                            .map(|t| t.protected_paths)
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
+                    let protected_paths = load_task_protected_paths(state, tid.as_deref()).await?;
                     crate::gitops::repo_discard(&canon_cwd, path, &protected_paths).await
+                }
+
+                "repo.stageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    let path = params
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("path required"))?;
+                    let patch = params
+                        .get("patch")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("patch required"))?;
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    crate::gitops::repo_stage_hunk(&canon_cwd, path, patch).await
+                }
+
+                "repo.unstageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    let path = params
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("path required"))?;
+                    let patch = params
+                        .get("patch")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("patch required"))?;
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    crate::gitops::repo_unstage_hunk(&canon_cwd, path, patch).await
+                }
+
+                "repo.discardHunk" => {
+                    need_scope(auth, "local:control")?;
+                    let path = params
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("path required"))?;
+                    let patch = params
+                        .get("patch")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("patch required"))?;
+                    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
+                    let protected_paths = load_task_protected_paths(state, tid.as_deref()).await?;
+                    crate::gitops::repo_discard_hunk(&canon_cwd, path, patch, &protected_paths)
+                        .await
                 }
 
                 "repo.tree" => {

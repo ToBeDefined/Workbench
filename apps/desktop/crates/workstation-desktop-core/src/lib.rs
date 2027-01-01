@@ -15,9 +15,9 @@ pub use capabilities::{
     reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
 };
 pub use diff_review::{
-    add_review_comment, clear_review_comments, format_diff_summary, format_review_comments_prompt,
-    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
-    DiffReviewComment, PreparedReviewSubmission,
+    add_review_comment, build_single_hunk_patch, clear_review_comments, format_diff_summary,
+    format_hunk_header, format_review_comments_prompt, null_to_default, prepare_review_submission,
+    remove_review_comment, sort_diff_items_and_select, DiffReviewComment, PreparedReviewSubmission,
 };
 pub use gates::{
     build_resolve_payload, has_non_empty_verify_command, is_input_bearing_gate_kind,

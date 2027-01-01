@@ -16,6 +16,7 @@ struct DiffMockState {
     lib_unstaged: bool,
     untracked_present: bool,
     github_pr_error: Option<String>,
+    discard_hunk_protected_error: bool,
 }
 
 fn serial_lock() -> &'static Mutex<()> {
@@ -32,6 +33,7 @@ fn mock_state() -> &'static Mutex<DiffMockState> {
             lib_unstaged: true,
             untracked_present: true,
             github_pr_error: None,
+            discard_hunk_protected_error: false,
         })
     })
 }
@@ -43,6 +45,7 @@ fn reset_mock_state() {
     s.lib_unstaged = true;
     s.untracked_present = true;
     s.github_pr_error = None;
+    s.discard_hunk_protected_error = false;
 }
 
 struct DiffMockTransport;
@@ -160,6 +163,29 @@ impl RpcTransport for DiffMockTransport {
                     s.untracked_present = false;
                 }
                 Ok(json!({"ok": true, "action": "discard"}))
+            }
+            "repo.stageHunk" => {
+                if params["path"] == "src/lib.rs" {
+                    s.lib_staged = true;
+                    s.lib_unstaged = true;
+                }
+                Ok(json!({"ok": true, "action": "stageHunk"}))
+            }
+            "repo.unstageHunk" => {
+                if params["path"] == "src/lib.rs" {
+                    s.lib_staged = false;
+                    s.lib_unstaged = true;
+                }
+                Ok(json!({"ok": true, "action": "unstageHunk"}))
+            }
+            "repo.discardHunk" => {
+                if s.discard_hunk_protected_error {
+                    return Err(RpcError::new(
+                        "POLICY_DENIED",
+                        "受保护路径不允许丢弃: src/lib.rs",
+                    ));
+                }
+                Ok(json!({"ok": true, "action": "discardHunk"}))
             }
             "repo.branchInfo" => Ok(json!({
                 "isGitRepo": true,
@@ -654,4 +680,190 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         assert_eq!(mr_call.1["sourceBranch"], "workstation/task_diff_1");
         assert_eq!(mr_call.1["targetBranch"], "main");
     }
+}
+
+#[test]
+fn diff_hunk_actions_stage_unstage_discard_in_split_and_unified_layouts() {
+    let _guard = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    reset_mock_state();
+    let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start DiffMockRoot");
+    app.first_render().expect("first render");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("Diff 审阅测试任务") {
+            break;
+        }
+    }
+
+    // Open Changes tab and select src/lib.rs
+    app.press("id:tab-changes").expect("open changes tab");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app.shows("lib.rs") {
+            break;
+        }
+    }
+    app.press("lib.rs").expect("select src/lib.rs");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app.shows("暂存块") {
+            break;
+        }
+    }
+    assert!(
+        app.shows("暂存块"),
+        "per-hunk Stage button must appear in Split layout; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("丢弃块"),
+        "per-hunk Discard button must appear in Split layout"
+    );
+
+    // 1. Stage hunk in Split layout -> calls repo.stageHunk with patch and shows staged badge + Unstage button
+    app.press("id:local-hunk-stage-0")
+        .expect("press stage hunk");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app.shows("取消暂存块") {
+            break;
+        }
+    }
+    assert!(
+        app.shows("取消暂存块"),
+        "per-hunk Unstage button must appear after staging hunk"
+    );
+    {
+        let s = mock_state().lock().unwrap();
+        let call = s
+            .calls
+            .iter()
+            .find(|(m, _)| m == "repo.stageHunk")
+            .expect("repo.stageHunk must be called");
+        assert_eq!(call.1["path"], "src/lib.rs");
+        let patch = call.1["patch"].as_str().unwrap_or("");
+        assert!(
+            patch.contains("diff --git a/src/lib.rs b/src/lib.rs") && patch.contains("@@ "),
+            "repo.stageHunk must include unified diff patch: {patch}"
+        );
+    }
+
+    // 2. Switch to Unified layout and verify hunk controls remain mounted and functional
+    app.press("id:local-diff-unified")
+        .expect("switch to unified layout");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("取消暂存块") {
+            break;
+        }
+    }
+    assert!(
+        app.shows("取消暂存块"),
+        "per-hunk Unstage button must appear in Unified layout"
+    );
+    app.press("id:local-hunk-unstage-0")
+        .expect("press unstage hunk in unified layout");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if mock_state()
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(m, _)| m == "repo.unstageHunk")
+        {
+            break;
+        }
+    }
+    {
+        let s = mock_state().lock().unwrap();
+        assert!(
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.unstageHunk" && p["path"] == "src/lib.rs"),
+            "repo.unstageHunk must be invoked for src/lib.rs"
+        );
+    }
+
+    // 3. Click Discard Hunk -> opens confirmation modal with file path AND hunk header; does NOT call RPC yet
+    app.press("id:local-hunk-discard-0")
+        .expect("press discard hunk");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("确认丢弃代码块改动"),
+        "hunk discard confirmation modal must open; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("@@ -1,1 +1,1 @@")),
+        "discard modal must display hunk header line range; texts: {:?}",
+        app.screen().texts()
+    );
+    {
+        let s = mock_state().lock().unwrap();
+        assert!(
+            !s.calls.iter().any(|(m, _)| m == "repo.discardHunk"),
+            "repo.discardHunk must NOT be called before confirmation"
+        );
+    }
+
+    // 4. Confirm discard -> calls repo.discardHunk
+    app.press("id:local-btn-discard-confirm")
+        .expect("confirm hunk discard");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if mock_state()
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(m, _)| m == "repo.discardHunk")
+        {
+            break;
+        }
+    }
+    {
+        let s = mock_state().lock().unwrap();
+        assert!(
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.discardHunk" && p["path"] == "src/lib.rs"),
+            "repo.discardHunk must be invoked after confirmation"
+        );
+    }
+
+    // 5. Protected-path rejection surfaces clear warning notice
+    {
+        mock_state().lock().unwrap().discard_hunk_protected_error = true;
+    }
+    app.press("id:local-hunk-discard-0")
+        .expect("press discard hunk for protected error");
+    advance(&mut app, 200);
+    app.press("id:local-btn-discard-confirm")
+        .expect("confirm protected hunk discard");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("受保护路径不允许丢弃"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("受保护路径不允许丢弃")),
+        "protected path warning must be shown; texts: {:?}",
+        app.screen().texts()
+    );
 }

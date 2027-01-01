@@ -450,6 +450,8 @@ impl Store {
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.diff_discard_target.set(String::new());
         self.diff_discard_untracked.set(false);
+        self.diff_discard_hunk_header.set(String::new());
+        self.diff_discard_hunk_patch.set(String::new());
         self.diff_review_line_range.set(String::new());
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
