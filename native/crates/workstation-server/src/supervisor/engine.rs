@@ -793,4 +793,378 @@ mod tests {
             "cancel_task must clear pending_restart to prevent spurious relaunch"
         );
     }
+
+    #[tokio::test]
+    async fn run_loop_queues_and_times_out_when_workspace_lease_busy() {
+        use crate::supervisor::test_support::make_supervisor_with_driver_and_clock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new("omp-rpc", |_spec, _cmd_rx, _ev_tx| {}));
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock.clone());
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+
+        let holder = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let waiter = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+
+        // Hold the in-place workspace lease with `holder`.
+        let _prepared = workspace::prepare_workspace(&state.store, &holder, dir.path())
+            .await
+            .unwrap();
+
+        let rt = supervisor.get_or_create_rt(&waiter.id).await;
+        let err = supervisor
+            .run_loop(state.clone(), waiter.id.clone(), rt, None)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("workspace lease wait timed out"),
+            "unexpected error: {}",
+            err
+        );
+
+        let updated = state.store.get_task(&waiter.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "queued_lease");
+        let events = state.store.recent_events(&waiter.id, 50).await;
+        assert!(
+            events.iter().any(|e| e.kind == "workspace_lease_queued"),
+            "expected workspace_lease_queued event"
+        );
+        assert!(clock.recorded_sleeps().len() >= 600);
+    }
+
+    #[tokio::test]
+    async fn run_loop_applies_steer_and_interrupt_precedence() {
+        use crate::supervisor::test_support::make_supervisor_with_driver_and_clock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let captured_prompts = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let captured_c = captured_prompts.clone();
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                let cap = captured_c.clone();
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { text, reply, .. } => {
+                                cap.lock().push(text);
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                    status: "completed".into(),
+                                    error: None,
+                                    prompt_id: None,
+                                });
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+
+        state
+            .store
+            .enqueue_steer(&task.id, "normal follow-up guidance", "user")
+            .await
+            .unwrap();
+        state
+            .store
+            .enqueue_steer(&task.id, "__INTERRUPT__urgent redirect", "user")
+            .await
+            .unwrap();
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        supervisor
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt.clone(),
+                Some("initial".into()),
+            )
+            .await
+            .unwrap();
+
+        // Second run with only a normal steer queued verifies normal steer delivery.
+        state
+            .store
+            .enqueue_steer(&task.id, "only normal follow-up", "user")
+            .await
+            .unwrap();
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, Some("second".into()))
+            .await
+            .unwrap();
+
+        let prompts = captured_prompts.lock().clone();
+        assert_eq!(prompts.len(), 2);
+        assert!(
+            prompts[0].contains("urgent redirect"),
+            "interrupt steer should be delivered: {}",
+            prompts[0]
+        );
+        assert!(
+            !prompts[0].contains("normal follow-up guidance"),
+            "interrupt steer should supersede normal steers: {}",
+            prompts[0]
+        );
+        assert!(
+            prompts[1].contains("only normal follow-up"),
+            "normal steer should be delivered when no interrupt is queued: {}",
+            prompts[1]
+        );
+    }
+
+    #[tokio::test]
+    async fn run_loop_opens_budget_gate_when_max_attempts_reached() {
+        use crate::supervisor::test_support::{
+            create_test_task_with, make_supervisor_with_driver_and_clock,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new("omp-rpc", |_spec, _cmd_rx, _ev_tx| {}));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task_with(
+            &state,
+            json!({
+                "mode": "task",
+                "cwd": ws_dir.to_string_lossy(),
+                "driverKind": "omp-rpc",
+                "maxAttempts": 2
+            }),
+        )
+        .await;
+        state
+            .store
+            .patch_task(&task.id, json!({ "attempt": 2 }))
+            .await
+            .unwrap();
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fake.spawn_count.load(Ordering::SeqCst),
+            0,
+            "driver must not spawn once attempt budget is exhausted"
+        );
+        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "budget_exhausted");
+        let gates = state
+            .store
+            .list_gates(Some("open".into()), Some(task.id.clone()), 10)
+            .await
+            .unwrap();
+        assert!(gates.iter().any(|g| g.kind == "budget"));
+    }
+
+    #[tokio::test]
+    async fn run_loop_recovers_from_driver_crash_and_retries() {
+        use crate::supervisor::test_support::make_supervisor_with_driver_and_clock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let attempt_num = Arc::new(AtomicUsize::new(0));
+        let attempt_c = attempt_num.clone();
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                let n = attempt_c.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                if n == 1 {
+                                    let _ = ev_tx.send(AgentEvent::Exited {
+                                        code: 137,
+                                        stderr_tail: "killed".into(),
+                                    });
+                                    break;
+                                } else {
+                                    let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                        status: "completed".into(),
+                                        error: None,
+                                        prompt_id: None,
+                                    });
+                                }
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, Some("recover".into()))
+            .await
+            .unwrap();
+
+        assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
+        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "ready");
+        let runs = state.store.recent_runs(&task.id, 10).await.unwrap();
+        assert!(runs.iter().any(|r| r.failure_sig == "driver_exited"));
+    }
+
+    #[tokio::test]
+    async fn run_loop_handles_pause_and_rewind_flags_cleanly() {
+        use crate::supervisor::test_support::make_supervisor_with_driver_and_clock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                    status: "completed".into(),
+                                    error: None,
+                                    prompt_id: None,
+                                });
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+
+        // 1. Pause requested before workspace acquisition exits cleanly with paused status.
+        let t_pause = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt_pause = supervisor.get_or_create_rt(&t_pause.id).await;
+        rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
+        supervisor
+            .run_loop(state.clone(), t_pause.id.clone(), rt_pause.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .store
+                .get_task(&t_pause.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "paused"
+        );
+        assert!(!rt_pause.flags.pause_requested.load(Ordering::SeqCst));
+
+        // 2. Rewind requested after workspace acquisition exits cleanly before spawning driver.
+        let t_rewind = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt_rewind = supervisor.get_or_create_rt(&t_rewind.id).await;
+        rt_rewind
+            .flags
+            .rewind_requested
+            .store(true, Ordering::SeqCst);
+        supervisor
+            .run_loop(state.clone(), t_rewind.id.clone(), rt_rewind.clone(), None)
+            .await
+            .unwrap();
+        assert!(rt_rewind.workspace.lock().is_some());
+    }
+
+    #[tokio::test]
+    async fn run_loop_opens_stagnation_gate_on_repeated_verification_failure() {
+        use crate::supervisor::test_support::{
+            create_test_task_with, make_supervisor_with_driver_and_clock,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        std::fs::write(ws_dir.join("main.txt"), "unchanged\n").unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                    status: "completed".into(),
+                                    error: None,
+                                    prompt_id: None,
+                                });
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task_with(
+            &state,
+            json!({
+                "mode": "task",
+                "cwd": ws_dir.to_string_lossy(),
+                "driverKind": "omp-rpc",
+                "maxAttempts": 5,
+                "verifyCommands": ["false"]
+            }),
+        )
+        .await;
+        supervisor.authorize_local_task(&task.id);
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, None)
+            .await
+            .unwrap();
+
+        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "stagnated");
+        let gates = state
+            .store
+            .list_gates(Some("open".into()), Some(task.id.clone()), 10)
+            .await
+            .unwrap();
+        assert!(gates.iter().any(|g| g.kind == "stagnation"));
+    }
 }

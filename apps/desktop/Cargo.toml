@@ -1,6 +1,6 @@
 [package]
 name = "workstation-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
@@ -9,6 +9,9 @@ publish = false
 members = [".", "crates/*"]
 default-members = ["."]
 resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
 
 [lib]
 name = "workstation_desktop"
@@ -36,8 +39,7 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 
 tokio = { version = "1", features = ["rt", "time", "net", "sync", "io-util"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake", "connect", "rustls-tls-webpki-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pemfile = "2"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 futures-util = "0.3"
 
 log = "0.4"

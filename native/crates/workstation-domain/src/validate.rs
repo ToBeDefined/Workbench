@@ -7,7 +7,7 @@ use crate::graph::{
 };
 use crate::model::{WorkflowNodeSpec, WorkflowSpec};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -47,6 +47,7 @@ pub struct PreflightContext<'a> {
     pub base_cwd: &'a str,
     pub parent_verify: &'a [String],
     pub detected_cmds: &'a [String],
+    pub has_parent_mobile: bool,
     /// `"template"` or `"instance"`.
     pub mode: &'a str,
 }
@@ -142,6 +143,13 @@ where
                 format!("节点 {} 类型非法: {}", n.id, n.kind),
             ));
         }
+        if n.title.chars().count() > 300 {
+            errors.push(issue(
+                "invalid_title",
+                Some(&n.id),
+                format!("节点 {} 标题超过 300 字符上限", n.id),
+            ));
+        }
         if let Some(t) = n.timeout_sec
             && !(10..=14_400).contains(&t)
         {
@@ -167,9 +175,19 @@ where
                 format!("节点「{}」onFailure 必须是 gate/skip/fail", n.title),
             ));
         }
-        let mut local_d: HashSet<&str> = HashSet::new();
+    }
+
+    let known: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let mut edge_count = 0usize;
+    for n in nodes {
+        let mut local_seen: HashSet<&str> = HashSet::new();
         for d in &n.depends_on {
-            if !local_d.insert(d.as_str()) {
+            if !local_seen.insert(d.as_str()) {
+                hints.push(issue(
+                    "duplicate_dependency",
+                    Some(&n.id),
+                    format!("节点 {} 重复声明了依赖 {}（已自动去重）", n.id, d),
+                ));
                 continue;
             }
             if d == &n.id {
@@ -178,34 +196,62 @@ where
                     Some(&n.id),
                     format!("节点「{}」不能依赖自身", n.title),
                 ));
+                continue;
             }
-        }
-    }
-
-    let known: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-    let mut edge_count = 0usize;
-    for n in nodes {
-        let uniq: HashSet<&str> = n.depends_on.iter().map(|s| s.as_str()).collect();
-        for d in &uniq {
-            if *d == n.id || !known.contains(d) {
+            if !known.contains(d.as_str()) {
                 errors.push(issue(
                     "dangling_dependency",
                     Some(&n.id),
-                    format!("节点「{}」依赖了不存在或自身的节点 {}", n.title, d),
+                    format!("节点「{}」依赖了不存在的节点 {}", n.title, d),
                 ));
-            } else {
-                edge_count += 1;
+                continue;
             }
+            edge_count += 1;
         }
     }
 
-    let layers = topo_layers_nodes(nodes);
-    let layered_count: usize = layers.iter().map(|l| l.len()).sum();
-    let has_cycle = layered_count < known.len();
+    // Kahn topological check on valid unique non-self edges.
+    let mut indeg: HashMap<&str, usize> = HashMap::new();
+    for n in nodes {
+        let uniq: HashSet<&str> = n
+            .depends_on
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|d| known.contains(d) && *d != n.id.as_str())
+            .collect();
+        indeg.entry(n.id.as_str()).or_insert(uniq.len());
+    }
+    let mut q: VecDeque<&str> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(k, _)| *k)
+        .collect();
+    let mut seen_topo = 0usize;
+    while let Some(cur) = q.pop_front() {
+        seen_topo += 1;
+        for n in nodes {
+            if n.id != cur
+                && n.depends_on.iter().any(|d| d == cur)
+                && let Some(e) = indeg.get_mut(n.id.as_str())
+            {
+                if *e > 0 {
+                    *e -= 1;
+                }
+                if *e == 0 {
+                    q.push_back(n.id.as_str());
+                }
+            }
+        }
+    }
+    let has_cycle = seen_topo < indeg.len();
     if has_cycle {
+        let mut cyclic_seen: HashSet<&str> = HashSet::new();
         let involved: Vec<String> = nodes
             .iter()
-            .filter(|n| !layers.iter().any(|l| l.contains(&n.id)))
+            .filter(|n| {
+                indeg.get(n.id.as_str()).copied().unwrap_or(0) > 0
+                    && cyclic_seen.insert(n.id.as_str())
+            })
             .map(|n| n.id.clone())
             .collect();
         errors.push(issue(
@@ -214,6 +260,7 @@ where
             format!("存在循环依赖，涉及节点: {}", involved.join(", ")),
         ));
     }
+    let layers = topo_layers_nodes(nodes);
 
     for n in nodes {
         match n.kind.as_str() {
@@ -266,17 +313,23 @@ where
                 }
             }
             "mobile" => {
-                let no_steps = n
-                    .mobile
-                    .as_ref()
-                    .map(|m| m.steps.is_empty())
-                    .unwrap_or(true);
-                if no_steps {
+                if let Some(ms) = &n.mobile {
+                    if ms.steps.is_empty() {
+                        hints.push(issue(
+                            "mobile_no_steps",
+                            Some(&n.id),
+                            format!(
+                                "移动端节点「{}」未配置 steps 断言，默认验证构建/安装/启动",
+                                n.title
+                            ),
+                        ));
+                    }
+                } else if !ctx.has_parent_mobile {
                     hints.push(issue(
-                        "mobile_no_steps",
+                        "mobile_default_platform",
                         Some(&n.id),
                         format!(
-                            "移动端节点「{}」未配置 steps 断言，默认验证构建/安装/启动",
+                            "移动端节点「{}」未单独配置 mobile 参数，默认使用 platform=ios 与父级默认配置",
                             n.title
                         ),
                     ));
@@ -340,20 +393,28 @@ where
             }
         }
         let mut cwd_warned = 0;
-        for i in 0..nodes.len() {
+        let mut resolved_cwds: Vec<Option<String>> = vec![None; nodes.len()];
+        'cwd_pairs: for i in 0..nodes.len() {
             for j in (i + 1)..nodes.len() {
                 if cwd_warned >= 8 {
-                    break;
+                    break 'cwd_pairs;
                 }
                 let (a, b) = (&nodes[i], &nodes[j]);
+                if a.id == b.id {
+                    continue;
+                }
                 if reachable_upstream_from(nodes, &a.id, &b.id)
                     || reachable_upstream_from(nodes, &b.id, &a.id)
                 {
                     continue;
                 }
-                if resolve_cwd(a.cwd.as_deref(), ctx.base_cwd)
-                    == resolve_cwd(b.cwd.as_deref(), ctx.base_cwd)
-                {
+                if resolved_cwds[i].is_none() {
+                    resolved_cwds[i] = Some(resolve_cwd(a.cwd.as_deref(), ctx.base_cwd));
+                }
+                if resolved_cwds[j].is_none() {
+                    resolved_cwds[j] = Some(resolve_cwd(b.cwd.as_deref(), ctx.base_cwd));
+                }
+                if resolved_cwds[i] == resolved_cwds[j] {
                     cwd_warned += 1;
                     warnings.push(issue(
                         "parallel_cwd_contention",
@@ -442,6 +503,7 @@ mod tests {
             base_cwd: "/tmp",
             parent_verify: &[],
             detected_cmds: &[],
+            has_parent_mobile: false,
             mode: "template",
         };
         let v_tpl =
@@ -486,6 +548,7 @@ mod tests {
             base_cwd: "/repo",
             parent_verify: &[],
             detected_cmds: &[],
+            has_parent_mobile: false,
             mode: "instance",
         };
         let r = preflight_validate_nodes(&cyclic, &ctx, resolve_cwd_lexical);
@@ -503,5 +566,180 @@ mod tests {
                 .iter()
                 .any(|w| w.code == "parallel_cwd_contention")
         );
+    }
+
+    #[test]
+    fn enforces_title_limit_duplicate_and_self_dependency_rules() {
+        let ctx = PreflightContext {
+            max_parallel: 3,
+            base_cwd: "/repo",
+            parent_verify: &[],
+            detected_cmds: &[],
+            has_parent_mobile: false,
+            mode: "instance",
+        };
+
+        let mut long_title = node("a", "command", &[]);
+        long_title.title = "标".repeat(301);
+        let r_title = preflight_validate_nodes(&[long_title], &ctx, resolve_cwd_lexical);
+        assert!(!r_title.ok);
+        assert!(r_title.errors.iter().any(|e| e.code == "invalid_title"));
+
+        let mut exact_title = node("a", "command", &[]);
+        exact_title.title = "标".repeat(300);
+        let r_ok_title = preflight_validate_nodes(&[exact_title], &ctx, resolve_cwd_lexical);
+        assert!(r_ok_title.ok);
+        assert!(!r_ok_title.errors.iter().any(|e| e.code == "invalid_title"));
+
+        let dup_dep = vec![node("a", "command", &[]), node("b", "command", &["a", "a"])];
+        let r_dup = preflight_validate_nodes(&dup_dep, &ctx, resolve_cwd_lexical);
+        assert!(r_dup.ok);
+        assert_eq!(r_dup.stats.edge_count, 1);
+        assert!(
+            r_dup
+                .hints
+                .iter()
+                .any(|h| h.code == "duplicate_dependency" && h.node_id.as_deref() == Some("b"))
+        );
+
+        let self_dep = vec![node("a", "command", &["a"])];
+        let r_self = preflight_validate_nodes(&self_dep, &ctx, resolve_cwd_lexical);
+        assert!(!r_self.ok);
+        assert_eq!(
+            r_self
+                .errors
+                .iter()
+                .filter(|e| e.code == "self_dependency")
+                .count(),
+            1
+        );
+        assert!(
+            !r_self
+                .errors
+                .iter()
+                .any(|e| e.code == "dangling_dependency")
+        );
+        assert!(!r_self.errors.iter().any(|e| e.code == "cycle_dependency"));
+    }
+
+    #[test]
+    fn mobile_default_platform_duplicate_id_cwd_guard_and_unified_timeouts() {
+        let mut mob = node("m", "mobile", &[]);
+        mob.timeout_sec = None;
+
+        let ctx_no_parent = PreflightContext {
+            max_parallel: 3,
+            base_cwd: "/repo",
+            parent_verify: &[],
+            detected_cmds: &[],
+            has_parent_mobile: false,
+            mode: "instance",
+        };
+        let r_no_parent = preflight_validate_nodes(
+            std::slice::from_ref(&mob),
+            &ctx_no_parent,
+            resolve_cwd_lexical,
+        );
+        assert!(r_no_parent.ok);
+        assert!(
+            r_no_parent
+                .hints
+                .iter()
+                .any(|h| h.code == "mobile_default_platform")
+        );
+        assert!(
+            !r_no_parent
+                .hints
+                .iter()
+                .any(|h| h.code == "mobile_no_steps")
+        );
+        assert_eq!(
+            r_no_parent.stats.estimated_timeout_sec,
+            crate::model::DEFAULT_NODE_TIMEOUT_SEC
+        );
+
+        let ctx_with_parent = PreflightContext {
+            has_parent_mobile: true,
+            ..ctx_no_parent
+        };
+        let r_with_parent = preflight_validate_nodes(&[mob], &ctx_with_parent, resolve_cwd_lexical);
+        assert!(r_with_parent.ok);
+        assert!(
+            !r_with_parent
+                .hints
+                .iter()
+                .any(|h| h.code == "mobile_default_platform")
+        );
+        assert!(
+            !r_with_parent
+                .hints
+                .iter()
+                .any(|h| h.code == "mobile_no_steps")
+        );
+
+        // Duplicate node IDs must not trigger parallel_cwd_contention against themselves.
+        let dup_ids = vec![node("same", "command", &[]), node("same", "command", &[])];
+        let r_dup_ids = preflight_validate_nodes(&dup_ids, &ctx_no_parent, resolve_cwd_lexical);
+        assert!(!r_dup_ids.ok);
+        assert!(
+            r_dup_ids
+                .errors
+                .iter()
+                .any(|e| e.code == "duplicate_node_id")
+        );
+        assert!(
+            !r_dup_ids
+                .warnings
+                .iter()
+                .any(|w| w.code == "parallel_cwd_contention")
+        );
+
+        // Non-agent and agent nodes without explicit timeout_sec both default to 2700s.
+        let mut cmd = node("c", "command", &[]);
+        cmd.timeout_sec = None;
+        let mut ag = node("a", "agent", &["c"]);
+        ag.timeout_sec = None;
+        let r_to = preflight_validate_nodes(&[cmd, ag], &ctx_no_parent, resolve_cwd_lexical);
+        assert!(r_to.ok);
+        assert_eq!(r_to.stats.estimated_timeout_sec, 5400);
+    }
+
+    #[test]
+    fn preflight_validate_resolves_cwd_at_most_once_per_node_on_parallel_graph() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut parallel = Vec::new();
+        for i in 0..15 {
+            let mut n = node(&format!("p{i}"), "command", &[]);
+            n.cwd = Some(format!("/repo/dir-{}", i % 5));
+            parallel.push(n);
+        }
+        let ctx = PreflightContext {
+            max_parallel: 4,
+            base_cwd: "/repo",
+            parent_verify: &[],
+            detected_cmds: &[],
+            has_parent_mobile: false,
+            mode: "instance",
+        };
+        let calls = AtomicUsize::new(0);
+        let r = preflight_validate_nodes(&parallel, &ctx, |node_cwd, base_cwd| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            resolve_cwd_lexical(node_cwd, base_cwd)
+        });
+        assert!(r.ok);
+        let total_calls = calls.load(Ordering::SeqCst);
+        assert!(
+            total_calls <= parallel.len(),
+            "resolve_cwd must be called at most N={} times, got {}",
+            parallel.len(),
+            total_calls
+        );
+        let contention_warnings = r
+            .warnings
+            .iter()
+            .filter(|w| w.code == "parallel_cwd_contention")
+            .count();
+        assert_eq!(contention_warnings, 8);
     }
 }
