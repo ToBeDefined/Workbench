@@ -2,6 +2,35 @@ use crate::tokens as t;
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PillColors {
+    bg: AdaptiveColor,
+    text: AdaptiveColor,
+}
+
+fn pill_test_id(test_prefix: &str, value: &str) -> Option<String> {
+    if test_prefix.is_empty() {
+        None
+    } else {
+        Some(format!("{test_prefix}{value}"))
+    }
+}
+
+fn pill_colors(selected: bool) -> PillColors {
+    PillColors {
+        bg: if selected {
+            t::seg_active()
+        } else {
+            t::hover_tint(0.0)
+        },
+        text: if selected {
+            t::accent_soft()
+        } else {
+            t::text_muted()
+        },
+    }
+}
+
 pub fn select_pills(
     options: &[(&str, &str)],
     selected: Signal<String>,
@@ -30,24 +59,14 @@ pub fn select_pills(
         let v_sel = v.clone();
         let l2 = l.clone();
         let cb = on_change.clone();
-        let tid = if test_prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{test_prefix}{v}")
-        };
+        let tid = pill_test_id(test_prefix, &v);
         let item = nsh_base::button()
             .px(px(10.0))
             .py(px(t::spacing::XS))
             .rounded(px(7.5))
             .cursor_pointer()
             .selected(move || selected.get() == v_sel)
-            .bg(move || {
-                if selected.get() == v_bg {
-                    t::seg_active()
-                } else {
-                    t::hover_tint(0.0)
-                }
-            })
+            .bg(move || pill_colors(selected.get() == v_bg).bg)
             .transition_all()
             .duration(150.0)
             .ease_bezier(0.23, 1.0, 0.32, 1.0)
@@ -62,18 +81,11 @@ pub fn select_pills(
                 text(l2)
                     .text_size(px(t::typography::SIZE_SM))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || {
-                        if selected.get() == v2 {
-                            t::accent_soft()
-                        } else {
-                            t::text_muted()
-                        }
-                    }),
+                    .text_color(move || pill_colors(selected.get() == v2).text),
             );
-        let item = if tid.is_empty() {
-            item
-        } else {
-            item.test_id(&tid)
+        let item = match tid {
+            Some(ref tid) => item.test_id(tid),
+            None => item,
         };
         kids.push(item.into_element());
     }
@@ -137,16 +149,12 @@ pub fn select_pills_dynamic_rich(
         .border_color(t::hairline())
         .child(each(
             options_fn,
-            |opt: &SelectPillOption| format!("{}|{}|{}", opt.value, opt.label, opt.available),
+            SelectPillOption::key,
             move |opt: ReadSignal<SelectPillOption>, _idx: ReadSignal<usize>| -> AnyElement {
                 let item_opt = opt.get();
                 let v = item_opt.value;
                 let l = item_opt.label;
-                let tid = if prefix.is_empty() {
-                    String::new()
-                } else {
-                    format!("{prefix}{v}")
-                };
+                let tid = pill_test_id(&prefix, &v);
 
                 if !item_opt.available {
                     let disabled_pill = view()
@@ -160,10 +168,9 @@ pub fn select_pills_dynamic_rich(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t::text_muted()),
                         );
-                    let disabled_pill = if tid.is_empty() {
-                        disabled_pill
-                    } else {
-                        disabled_pill.test_id(&tid)
+                    let disabled_pill = match tid {
+                        Some(ref tid) => disabled_pill.test_id(tid),
+                        None => disabled_pill,
                     };
                     return disabled_pill.into_element();
                 }
@@ -178,13 +185,7 @@ pub fn select_pills_dynamic_rich(
                     .rounded(px(7.5))
                     .cursor_pointer()
                     .selected(move || selected.get() == v_sel)
-                    .bg(move || {
-                        if selected.get() == v_bg {
-                            t::seg_active()
-                        } else {
-                            t::hover_tint(0.0)
-                        }
-                    })
+                    .bg(move || pill_colors(selected.get() == v_bg).bg)
                     .transition_all()
                     .duration(150.0)
                     .ease_bezier(0.23, 1.0, 0.32, 1.0)
@@ -199,18 +200,11 @@ pub fn select_pills_dynamic_rich(
                         text(l)
                             .text_size(px(t::typography::SIZE_SM))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                if selected.get() == v2 {
-                                    t::accent_soft()
-                                } else {
-                                    t::text_muted()
-                                }
-                            }),
+                            .text_color(move || pill_colors(selected.get() == v2).text),
                     );
-                let item = if tid.is_empty() {
-                    item
-                } else {
-                    item.test_id(&tid)
+                let item = match tid {
+                    Some(ref tid) => item.test_id(tid),
+                    None => item,
                 };
                 item.into_element()
             },
@@ -262,5 +256,27 @@ mod tests {
         assert_eq!(ok.test_id("drv-"), "drv-acp");
         assert_eq!(disabled.test_id("drv-"), "drv-acp");
         assert_eq!(disabled.test_id(""), "");
+    }
+
+    #[test]
+    fn pill_test_id_handles_empty_and_non_empty_prefixes() {
+        assert_eq!(pill_test_id("", "fast"), None);
+        assert_eq!(
+            pill_test_id("mode-pill-", "fast"),
+            Some("mode-pill-fast".to_string())
+        );
+        assert_eq!(pill_test_id("tab:", ""), Some("tab:".to_string()));
+    }
+
+    #[test]
+    fn pill_colors_distinguish_selected_and_unselected_states() {
+        let selected = pill_colors(true);
+        let unselected = pill_colors(false);
+
+        assert_ne!(selected.bg, unselected.bg);
+        assert_ne!(selected.text, unselected.text);
+        let transparent_light = t::ac(0x162235).opacity(0.0);
+        let transparent_dark = t::ac(0xFFFFFF).opacity(0.0);
+        assert!(unselected.bg == transparent_light || unselected.bg == transparent_dark);
     }
 }
