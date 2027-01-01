@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use workstation_application::supervisor_policy;
 
 impl Supervisor {
-    pub async fn spawn_loop(
+    pub(crate) async fn spawn_loop(
         self: &Arc<Self>,
         state: Arc<AppState>,
         task_id: &str,
@@ -38,7 +38,7 @@ impl Supervisor {
     /// reactivations during the window where an exiting loop has already left
     /// its inner loop (e.g. after persisting `done`/`failed`) but has not yet
     /// released `loop_running`.
-    pub async fn ensure_loop_running(
+    pub(crate) async fn ensure_loop_running(
         self: &Arc<Self>,
         state: Arc<AppState>,
         task_id: &str,
@@ -1958,14 +1958,16 @@ mod tests {
             }))
             .unwrap();
             let res = supervisor
-                .apply_workflow_mutation(
+                .mutate_workflow_request(
                     &state,
-                    &task.id,
-                    None,
-                    None,
-                    "test",
-                    "rapid append",
-                    vec![op],
+                    workstation_protocol::WorkflowMutateRequest {
+                        task_id: task.id.clone(),
+                        ops: vec![op],
+                        expected_graph_version: None,
+                        idempotency_key: None,
+                        actor: Some("test".to_string()),
+                        reason: Some("rapid append".to_string()),
+                    },
                 )
                 .await
                 .unwrap();

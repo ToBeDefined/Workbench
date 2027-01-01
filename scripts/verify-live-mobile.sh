@@ -39,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> Building workstation-server (debug) for live verification"
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bin workstation-server --bin workstation
+cargo build --locked --manifest-path native/Cargo.toml -p workstation-server --bin workstation-server --bin workstation
 
 # Pick an iOS simulator that is CURRENTLY Shutdown (never touch user's booted simulators)
 IOS_UDID="$(python3 - <<'PY'

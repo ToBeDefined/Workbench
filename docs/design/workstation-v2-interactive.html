@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Workstation · 高保真可点击交互稿（自主闭环原型）</title>
+<link rel="stylesheet" href="./assets/prototype-a11y.css">
 <style>
 :root {
   --bg: #10151C;
@@ -53,6 +54,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font-family: inherit; color: inherit; }
+button.task-item, button.tool-head, button.diff-file, button.card, button[data-act="zoom-shot"] {
+  background: transparent; border: none; text-align: left; width: 100%; font: inherit; color: inherit; appearance: none;
+}
 .mono { font-family: var(--mono); }
 .muted { color: var(--text-muted); }
 .sec { color: var(--text-sec); }
@@ -437,6 +441,8 @@ textarea.input { resize: vertical; min-height: 52px; }
 .term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #DCE5EF; white-space: pre-wrap; }
 .term-input-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-family: var(--mono); font-size: 12.5px; }
 .term-input { flex: 1; background: transparent; border: none; outline: none; color: #DCE5EF; font-family: var(--mono); font-size: 12.5px; }
+button.conn-pill, button.omni-trigger, button.task-item, button.tool-head, button.diff-file, button.card { font: inherit; color: inherit; text-align: left; }
+button.task-item, button.tool-head, button.diff-file, button.card { width: 100%; }
 
 /* Generic page view cards */
 .page-scroll { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
@@ -514,8 +520,9 @@ body { background: #0B0A09; }
 </svg>
 
 
-<div class="proto-top">
-  <div class="brand"><svg width="24" height="24" viewBox="0 0 128 128"><use href="#i-logo-tile"/></svg><span>Workstation 可点击交互稿</span><span class="chip">交互原型 v2 · 离线可运行</span></div>
+<a class="skip-link" href="#main-root">跳到主要内容</a>
+<header class="proto-top">
+  <div class="brand"><svg width="24" height="24" viewBox="0 0 128 128" aria-hidden="true"><use href="#i-logo-tile"/></svg><h1 style="font-size:inherit;font-weight:inherit;margin:0">Workstation 可点击交互稿</h1><span class="chip">交互原型 v2 · 离线可运行</span></div>
   <button class="btn btn-primary btn-sm" data-act="auto-demo">▶ 一键演示自主闭环</button>
   <button class="btn btn-secondary btn-sm" data-act="stop-demo">⏸ 停止</button>
   <button class="btn btn-ghost btn-sm" data-act="reset-demo">↺ 重置演示数据</button>
@@ -532,52 +539,54 @@ body { background: #0B0A09; }
     <button class="seg-item proto-theme-btn" data-theme-preset="violet" title="星云紫晶（暗肤）">暗·紫晶</button>
   </div>
   <span style="flex:1"></span>
-  <a class="nav-a" href="./workstation-v2-ui-design.html">← 视觉设计稿</a>
-  <a class="nav-a" href="../screenshots/nsh/themes/index.html">原生主题实拍 ↗</a>
-  <a class="nav-a" href="../screenshots/nsh/gallery.html">21 张画廊 ↗</a>
-</div>
+  <nav aria-label="设计文档导航" style="display:flex;align-items:center;gap:10px">
+    <a class="nav-a" href="./workstation-v2-ui-design.html">← 视觉设计稿</a>
+    <a class="nav-a" href="../screenshots/nsh/themes/index.html">原生主题实拍 ↗</a>
+    <a class="nav-a" href="../screenshots/nsh/gallery.html">21 张画廊 ↗</a>
+  </nav>
+</header>
 
 <div class="proto-stage">
   <div id="proto-scale-wrap">
     <div class="app-frame" id="proto-app">
       <div class="titlebar">
         <div class="tb-left">
-          <button class="tb-icon-btn" data-act="toggle-sidebar" title="折叠/展开侧栏（⌘B）"><svg class="ic" style="width:15px;height:15px"><use href="#i-sidebar"/></svg></button>
-          <svg width="21" height="21" viewBox="0 0 128 128" style="flex-shrink:0"><use href="#i-logo-tile"/></svg>
+          <button type="button" class="tb-icon-btn" data-act="toggle-sidebar" title="折叠/展开侧栏（⌘B）" aria-label="折叠或展开侧栏"><svg class="ic" style="width:15px;height:15px" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+          <svg width="21" height="21" viewBox="0 0 128 128" style="flex-shrink:0" aria-hidden="true"><use href="#i-logo-tile"/></svg>
           <span class="tb-brand-name">Workstation</span>
-          <span class="tb-sep">›</span>
+          <span class="tb-sep" aria-hidden="true">›</span>
           <span class="tb-crumb" id="tb-crumb">任务工作台</span>
         </div>
         <div class="tb-right">
-          <div class="conn-pill" id="conn-pill" data-act="toggle-conn" title="点击切换本地 UDS / 远程 WSS（远程下批准门禁触发 TOTP 提权）"><span class="conn-dot"></span>本地 UDS</div>
-          <div class="omni-trigger" data-act="open-omni"><svg class="ic" style="width:13px;height:13px;color:#8C8579"><use href="#i-search"/></svg><span class="ph">搜索或派发任务…</span><span class="kbd">⌘K</span></div>
-          <button class="btn btn-primary btn-sm" style="padding:7px 12px" data-act="open-composer">+ 新建任务</button>
+          <button type="button" class="conn-pill" id="conn-pill" data-act="toggle-conn" title="点击切换本地 UDS / 远程 WSS（远程下批准门禁触发 TOTP 提权）"><span class="conn-dot" aria-hidden="true"></span>本地 UDS</button>
+          <button type="button" class="omni-trigger" data-act="open-omni" aria-label="搜索或派发任务（⌘K）"><svg class="ic" style="width:13px;height:13px;color:#8C8579" aria-hidden="true"><use href="#i-search"/></svg><span class="ph">搜索或派发任务…</span><span class="kbd">⌘K</span></button>
+          <button type="button" class="btn btn-primary btn-sm" style="padding:7px 12px" data-act="open-composer">+ 新建任务</button>
         </div>
       </div>
       <div class="app-body">
-        <div class="sidebar" id="sidebar">
+        <nav class="sidebar" id="sidebar" aria-label="任务列表与工具导航">
           <div class="sb-header"><div class="sb-title">任务<span class="count-badge" id="sb-count">4</span></div><span class="kbd">⌘N</span></div>
-          <div class="sb-pad"><input class="input sb-search" id="input-task-search" placeholder="搜索任务、目标或目录…" autocomplete="off"></div>
+          <div class="sb-pad"><input class="input sb-search" id="input-task-search" aria-label="搜索任务、目标或目录" placeholder="搜索任务、目标或目录…" autocomplete="off"></div>
           <div class="sb-pad"><div class="seg sb-seg" id="sb-filter-seg"><button class="seg-item on" data-filter="all">全部</button><button class="seg-item" data-filter="gates">待审批</button><button class="seg-item" data-filter="active">进行中</button></div></div>
           <div id="sb-gate-holder"></div>
           <div class="sb-list" id="sb-tasks"></div>
           <div class="sb-tools">
             <div class="sb-tools-label">工具与资源</div>
-            <button class="tool-row" data-tool-nav="board"><svg class="ic"><use href="#i-board"/></svg><span>任务看板</span></button>
-            <button class="tool-row" data-tool-nav="pool"><svg class="ic"><use href="#i-pool"/></svg><span>资源与设备</span></button>
-            <button class="tool-row" data-tool-nav="mr"><svg class="ic"><use href="#i-mr"/></svg><span>GitLab MR</span></button>
-            <button class="tool-row" data-tool-nav="code"><svg class="ic"><use href="#i-code"/></svg><span>代码浏览</span></button>
-            <button class="tool-row" data-tool-nav="settings"><svg class="ic"><use href="#i-settings"/></svg><span>连接与设置</span></button>
+            <button class="tool-row" data-tool-nav="board"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg><span>任务看板</span></button>
+            <button class="tool-row" data-tool-nav="pool"><svg class="ic" aria-hidden="true"><use href="#i-pool"/></svg><span>资源与设备</span></button>
+            <button class="tool-row" data-tool-nav="mr"><svg class="ic" aria-hidden="true"><use href="#i-mr"/></svg><span>GitLab MR</span></button>
+            <button class="tool-row" data-tool-nav="code"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg><span>代码浏览</span></button>
+            <button class="tool-row" data-tool-nav="settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><span>连接与设置</span></button>
             <div class="win-row"><span>↗ 独立窗口</span><span style="display:flex;gap:4px"><button class="btn btn-xs btn-ghost" data-act="open-float" data-kind="diff">Diff</button><button class="btn btn-xs btn-ghost" data-act="open-float" data-kind="term">终端</button></span></div>
           </div>
-        </div>
-        <div class="main-col" id="main-root"></div>
+        </nav>
+        <main class="main-col" id="main-root" tabindex="-1"><h2 class="sr-only">工作台主视图</h2></main>
       </div>
       <div id="float-win-root"></div>
-      <div id="drawer">
+      <div id="drawer" aria-hidden="true">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--hairline);background:var(--bg-side);color:var(--text)">
-          <div style="font-size:13px;font-weight:700">交互标注 · 流程与状态机</div>
-          <button class="btn btn-ghost btn-xs" data-act="toggle-drawer">✕</button>
+          <div id="drawer-title" style="font-size:13px;font-weight:700">交互标注 · 流程与状态机</div>
+          <button type="button" class="btn btn-ghost btn-xs" data-act="toggle-drawer" aria-label="关闭交互标注抽屉">✕</button>
         </div>
         <div id="drawer-scroll" style="flex:1;overflow:auto;padding:14px"><div id="drawer-body"></div></div>
       </div>
@@ -591,6 +600,7 @@ body { background: #0B0A09; }
   </div>
 </div>
 
+<script src="./assets/prototype-a11y.js"></script>
 <script>
 const PIPE_LABELS = ["方案设计", "编码实现", "独立验证", "交付发布"];
 const STATUS_META = {
@@ -966,7 +976,7 @@ function mdLite(md) {
       }
     }
     if (/^###\s+/.test(l)) { closeBlocks(); html += `<h3>${inline(l.replace(/^###\s+/, ""))}</h3>`; i++; continue; }
-    if (/^##\s+/.test(l)) { closeBlocks(); html += `<h3 style="font-size:14.5px;margin-bottom:8px">${inline(l.replace(/^##\s+/, ""))}</h3>`; i++; continue; }
+    if (/^##\s+/.test(l)) { closeBlocks(); html += `<h2 style="font-size:14.5px;margin-bottom:8px">${inline(l.replace(/^##\s+/, ""))}</h2>`; i++; continue; }
     if (/^-\s+/.test(l)) {
       if (!inList) { closeBlocks(); html += '<ul style="padding-left:18px;margin:4px 0;display:flex;flex-direction:column;gap:4px">'; inList = true; }
       html += `<li>${inline(l.replace(/^-\s+/, ""))}</li>`; i++; continue;
@@ -1319,10 +1329,14 @@ function applyProtoTheme(id) {
   for (const [k, v] of Object.entries(vars)) {
     document.getElementById('proto-app').style.setProperty(k, v);
   }
+  document.getElementById('proto-app').dataset.theme = id;
+  document.documentElement.dataset.theme = id;
   state.themeId = id;
   document.querySelectorAll("[data-theme-preset]").forEach(el => {
     if (el.classList.contains("proto-theme-btn")) {
-      el.classList.toggle("on", el.dataset.themePreset === id);
+      const on = el.dataset.themePreset === id;
+      el.classList.toggle("on", on);
+      el.setAttribute("aria-pressed", on ? "true" : "false");
     }
   });
 }
@@ -1382,14 +1396,14 @@ function updateSidebar() {
     const sel = state.activeTab === "task" && t.id === state.selectedId;
     const left = t.status === "waiting_gate" ? '<span class="ti-diamond">◆</span>' : `<span class="ti-dot" style="background:${dotColor(t.status)}"></span>`;
     const right = t.status === "waiting_gate" ? '<span class="pill pill-warn">待审批</span>' : `<span class="ti-time">${timeAgo(t.updatedAt)}</span>`;
-    return `<div class="task-item ${sel ? "sel" : ""}" data-act="select-task" data-tid="${t.id}">
+    return `<button type="button" class="task-item ${sel ? "sel" : ""}" data-act="select-task" data-tid="${t.id}" aria-current="${sel ? "true" : "false"}">
       <div class="ti-dot-col">${left}</div>
       <div class="ti-main">
         <div class="ti-row1"><span class="ti-title">${esc(t.title)}</span>${right}</div>
         <div class="ti-phase">${esc(t.phaseText || t.objective)}</div>
         <div class="ti-meta"><span class="ti-driver">${esc(driverLabel(t.driver))}</span><span>#${t.attempt}/${t.maxAttempts} · $${t.spent.toFixed(2)}</span></div>
       </div>
-    </div>`;
+    </button>`;
   }).join("") : `<div class="muted" style="padding:20px 10px;text-align:center;font-size:11.2px">暂无匹配任务 · 点击「新建任务」派发自主任务</div>`;
 
   document.querySelectorAll("[data-tool-nav]").forEach(el => {
@@ -1442,11 +1456,11 @@ function timelineItemHTML(it) {
     const sum = String(it.text || "").split("\n")[0];
     const body = it.expanded ? `<div class="tool-body">${esc(it.text)}</div>` : "";
     return `<div class="tool-card ${st === "fail" ? "fail" : ""}">
-      <div class="tool-head" data-act="toggle-tool" data-iid="${it.id}">
-        <span class="tool-chev">${it.expanded ? "▾" : "▸"}</span><span class="${dcls}"></span>
+      <button type="button" class="tool-head a11y-btn-reset" data-act="toggle-tool" data-iid="${it.id}" aria-expanded="${it.expanded ? "true" : "false"}">
+        <span class="tool-chev" aria-hidden="true">${it.expanded ? "▾" : "▸"}</span><span class="${dcls}"></span>
         <span class="tool-name">${esc(it.title)}</span><span class="tool-sum">${esc(sum)}</span>
         <span class="pill ${pillCls} pill-nodot">${lbl}</span>
-      </div>${body}</div>`;
+      </button>${body}</div>`;
   }
   const kindCls = (it.tone === "ok") ? "ok" : (it.tone === "bad" || it.kind === "error" ? "bad" : "warn");
   const glyph = { ok: "✓", bad: "✕", warn: it.kind === "gate" ? "◆" : "!" }[kindCls];
@@ -1516,7 +1530,7 @@ function detailSkeleton(dt) {
           <span class="composer-status" id="steer-q-status"></span>
         </div>
         <div class="composer-input-row">
-          <input class="input composer-input" id="steer-input" placeholder="给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…" autocomplete="off">
+          <input class="input composer-input" id="steer-input" aria-label="给 Agent 输入补充指令或纠偏" placeholder="给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…" autocomplete="off">
           <button class="btn btn-primary" data-act="send-steer">发送指令</button>
         </div>
       </div>
@@ -1563,7 +1577,7 @@ function detailSkeleton(dt) {
       <div class="term-scroll" id="term-lines"></div>
       <form class="term-input-row" id="term-form" onsubmit="return false;">
         <span class="accent-txt">tbd@Mac Workstation %</span>
-        <input class="term-input" id="term-input" placeholder="输入命令（试试 help / git status / ls / ./verify.sh）…" autocomplete="off">
+        <input class="term-input" id="term-input" aria-label="内嵌终端命令输入" placeholder="输入命令（试试 help / git status / ls / ./verify.sh）…" autocomplete="off">
       </form>
     </div>`;
   }
@@ -1665,10 +1679,10 @@ function renderDiffDynamic(t) {
   const fh = document.getElementById("diff-file-holder");
   if (!fh) return;
   fh.innerHTML = `<div class="muted" style="font-size:11px;padding:2px 6px 8px">改动文件 (3)</div>` + DIFF_FILES.map(f =>
-    `<div class="diff-file ${(!state.diffAll && state.diffFile === f.name) ? "on" : ""}" data-act="diff-file" data-file="${f.name}">
+    `<button type="button" class="diff-file ${(!state.diffAll && state.diffFile === f.name) ? "on" : ""}" data-act="diff-file" data-file="${f.name}" aria-pressed="${(!state.diffAll && state.diffFile === f.name) ? "true" : "false"}">
       <div class="diff-file-name">${f.name}</div>
       <div style="display:flex;justify-content:space-between"><span class="diff-file-path">${f.name === "result.txt" ? "root" : "src/"}</span><span class="diff-file-ch"><span class="ok-txt">${f.ch.split(" ")[0]}</span> <span class="bad-txt">${f.ch.split(" ")[1]}</span></span></div>
-    </div>`).join("");
+    </button>`).join("");
   document.getElementById("diff-code-holder").innerHTML = diffCodeHTML(state.diffFile, state.diffLayout, state.diffAll);
   document.querySelectorAll("#diff-mode-seg .seg-item").forEach(el => el.classList.toggle("on", String(state.diffAll ? 1 : 0) === el.dataset.diffAll));
   document.querySelectorAll("#diff-layout-seg .seg-item").forEach(el => el.classList.toggle("on", state.diffLayout === el.dataset.diffLayout));
@@ -1728,8 +1742,8 @@ function renderVerifyDynamic(t) {
       </div>
       <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;flex:1">
         <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:12.5px;font-weight:600">移动验证运行</span><button class="btn btn-primary btn-xs" data-act="run-mobile-inline">${state.mobileRunning ? "验证运行中…" : "▶ 运行移动验证"}</button></div>
-        <div class="diff-file ${state.mobileOs === "ios" ? "on" : ""}" data-act="mobile-os" data-os="ios"><div style="display:flex;justify-content:space-between"><span style="font-weight:600;font-size:12px">iOS 27 · iPhone 17 Pro</span><span class="ok-txt" style="font-size:11px">${state.mobileHasRun && !state.mobileRunning ? "✓ 5/5" : "…"}</span></div><div class="diff-file-path" style="margin-top:4px">无头模式 · 不干扰前台窗口</div></div>
-        <div class="diff-file ${state.mobileOs === "android" ? "on" : ""}" data-act="mobile-os" data-os="android"><div style="display:flex;justify-content:space-between"><span style="font-weight:600;font-size:12px">Android 35 · Pixel 9</span><span class="ok-txt" style="font-size:11px">${state.mobileHasRun && !state.mobileRunning ? "✓ 4/4" : "…"}</span></div><div class="diff-file-path" style="margin-top:4px">无头模式 · Compose 语义断言</div></div>
+        <button type="button" class="diff-file ${state.mobileOs === "ios" ? "on" : ""}" data-act="mobile-os" data-os="ios" aria-pressed="${state.mobileOs === "ios" ? "true" : "false"}"><div style="display:flex;justify-content:space-between"><span style="font-weight:600;font-size:12px">iOS 27 · iPhone 17 Pro</span><span class="ok-txt" style="font-size:11px">${state.mobileHasRun && !state.mobileRunning ? "✓ 5/5" : "…"}</span></div><div class="diff-file-path" style="margin-top:4px">无头模式 · 不干扰前台窗口</div></button>
+        <button type="button" class="diff-file ${state.mobileOs === "android" ? "on" : ""}" data-act="mobile-os" data-os="android" aria-pressed="${state.mobileOs === "android" ? "true" : "false"}"><div style="display:flex;justify-content:space-between"><span style="font-weight:600;font-size:12px">Android 35 · Pixel 9</span><span class="ok-txt" style="font-size:11px">${state.mobileHasRun && !state.mobileRunning ? "✓ 4/4" : "…"}</span></div><div class="diff-file-path" style="margin-top:4px">无头模式 · Compose 语义断言</div></button>
       </div>
     </div>
     <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:12px;overflow:auto">
@@ -1743,7 +1757,7 @@ function renderVerifyDynamic(t) {
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted)" class="mono">
         <span>${state.mobileHasRun ? "证据已落盘 PNG · SHA256 已写入账本" : "点击「运行移动验证」查看完整流水线"}</span>
-        <span class="accent-txt" style="cursor:pointer" data-act="zoom-shot">点击截图放大原图 ↗</span>
+        <button type="button" class="accent-txt a11y-btn-reset" data-act="zoom-shot">点击截图放大原图 ↗</button>
       </div>
     </div>`;
 }
@@ -1845,11 +1859,11 @@ function boardHTML() {
     </div>
     <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
       <div style="font-size:13px;font-weight:600;margin-bottom:4px">全部任务</div>
-      ${state.tasks.map(t => `<div class="card" style="padding:12px 14px;background:var(--sub-card);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px" data-act="board-open-task" data-tid="${t.id}">
+      ${state.tasks.map(t => `<button type="button" class="card" style="padding:12px 14px;background:var(--sub-card);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px" data-act="board-open-task" data-tid="${t.id}">
         <div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:600">${esc(t.title)}</div><div class="muted" style="font-size:11.5px;margin-top:4px">${esc(t.objective)}</div></div>
         <div class="mono" style="font-size:11px;color:var(--text-sec)">${esc(driverLabel(t.driver))} · #${t.attempt}/${t.maxAttempts}</div>
         ${statusPill(t.status)}
-      </div>`).join("")}
+      </button>`).join("")}
     </div>
   </div>`;
 }
@@ -1898,10 +1912,10 @@ function mrHTML() {
     </div>
     <div style="display:grid;grid-template-columns:380px 1fr;gap:14px;flex:1;min-height:0">
       <div class="card" style="padding:10px;overflow:auto;display:flex;flex-direction:column;gap:6px">
-        ${state.mrs.map(m => `<div class="card" style="padding:11px 12px;cursor:pointer;background:${m.id === sel.id ? "rgba(242,163,59,.11)" : "var(--sub-card)"};border-color:${m.id === sel.id ? "rgba(242,163,59,.3)" : "var(--hairline)"}" data-act="select-mr" data-mrid="${m.id}">
+        ${state.mrs.map(m => `<button type="button" class="card" style="padding:11px 12px;cursor:pointer;background:${m.id === sel.id ? "rgba(242,163,59,.11)" : "var(--sub-card)"};border-color:${m.id === sel.id ? "rgba(242,163,59,.3)" : "var(--hairline)"}" data-act="select-mr" data-mrid="${m.id}" aria-pressed="${m.id === sel.id ? "true" : "false"}">
           <div style="display:flex;justify-content:space-between;gap:6px"><span style="font-size:12.5px;font-weight:600;line-height:1.4">${esc(m.title)}</span>${m.draft ? '<span class="pill pill-warn">Draft</span>' : '<span class="pill pill-ok">Ready</span>'}</div>
           <div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:5px">!${m.id} · ${esc(m.branch)} · ${m.updated}</div>
-        </div>`).join("")}
+        </button>`).join("")}
       </div>
       <div class="card" style="padding:18px;overflow:auto;display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;justify-content:space-between;align-items:center"><span class="mono accent-txt" style="font-size:12px">!${sel.id} · ${esc(sel.branch)}</span><span class="pill pill-muted"> approvals ${sel.approvals}</span></div>
@@ -1926,7 +1940,7 @@ function codeHTML() {
     <div style="flex:1;display:grid;grid-template-columns:260px 1fr;gap:12px;min-height:0">
       <div class="card" style="padding:10px;overflow:auto">
         <div class="muted" style="font-size:11px;padding:4px 8px 8px">/Users/tbd/Git/FutuClient2</div>
-        ${files.map(f => `<div class="diff-file ${f === state.codeSel ? "on" : ""}" data-act="code-file" data-file="${f}"><div class="diff-file-name">${f.split("/").pop()}</div><div class="diff-file-path">${f}</div></div>`).join("")}
+        ${files.map(f => `<button type="button" class="diff-file ${f === state.codeSel ? "on" : ""}" data-act="code-file" data-file="${f}" aria-pressed="${f === state.codeSel ? "true" : "false"}"><div class="diff-file-name">${f.split("/").pop()}</div><div class="diff-file-path">${f}</div></button>`).join("")}
       </div>
       <div class="diff-view" style="padding:12px 0" id="code-file-editor">
         ${code.map((l, i) => `<div class="diff-line" style="padding-right:20px"><span class="diff-ln">${i + 1}</span><span style="color:var(--diff-ctx-fg)">${colorLine(l) || " "}</span></div>`).join("")}
@@ -1950,7 +1964,7 @@ function settingsHTML() {
       <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">Server 连接与作用域</span>${statusPill("done")}</div>
       <div class="kv-line"><span class="muted">当前通道</span><span class="mono">${isWss ? "WSS · wss://workstation.example.local:8443/workstation" : "UDS · ~/.workstation/workstation.sock"}</span></div>
       <div class="kv-line"><span class="muted">有效权限 Scopes</span><span>${isWss ? "operator（读+任务+审批，写操作需 TOTP 提权）" : "本机全权（local UDS）"}</span></div>
-      <div class="field" style="margin-top:4px"><div class="field-label">远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）</div><input class="input mono" id="settings-wss-url" value="wss://workstation.example.local:8443/workstation" readonly></div>
+      <div class="field" style="margin-top:4px"><label class="field-label" for="settings-wss-url">远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）</label><input class="input mono" id="settings-wss-url" value="wss://workstation.example.local:8443/workstation" readonly></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
         <button class="btn ${isWss ? "btn-secondary" : "btn-primary"} btn-sm" data-act="conn-uds">切换到本地 UDS</button>
         <button class="btn ${isWss ? "btn-secondary" : "btn-primary"} btn-sm" data-act="conn-wss">${isWss ? "已连接远程 WSS" : "连接远程服务器（DPoP）"}</button>
@@ -1971,10 +1985,10 @@ function omniModalHTML() {
       <div class="modal-body" style="padding:20px 24px 16px;gap:14px">
         <div style="display:flex;align-items:center;gap:11px">
           ${logoTile(36)}
-          <div style="flex:1"><div class="modal-title">一句话交给 Super-agent</div><div class="modal-sub">自动设计、实现、独立验收并自修复，只在门禁处请求你拍板</div></div>
-          <button class="btn btn-ghost btn-sm" data-act="close-omni">✕</button>
+          <div style="flex:1"><div class="modal-title" id="omni-modal-title">一句话交给 Super-agent</div><div class="modal-sub">自动设计、实现、独立验收并自修复，只在门禁处请求你拍板</div></div>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="close-omni" aria-label="关闭快速派发弹窗">✕</button>
         </div>
-        <textarea class="input" id="input-omni-goal" placeholder="例如：给 iOS 结算确认页补上 3D Secure 回跳处理，并在模拟器跑通验收…" style="min-height:86px;font-size:14px;line-height:1.55"></textarea>
+        <textarea class="input" id="input-omni-goal" aria-label="输入任务目标交给 Super-agent" placeholder="例如：给 iOS 结算确认页补上 3D Secure 回跳处理，并在模拟器跑通验收…" style="min-height:86px;font-size:14px;line-height:1.55"></textarea>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-ghost btn-xs" style="background:var(--chip-bg)" data-act="omni-preset" data-goal="优化 Android Compose 账单列表滑动帧率至 120fps">优化 Android 列表帧率</button>
           <button class="btn btn-ghost btn-xs" style="background:var(--chip-bg)" data-act="omni-preset" data-goal="修复支付超时重试导致的重复扣款并跑通幂等验收">修复支付重试幂等</button>
@@ -1997,11 +2011,11 @@ function composerModalHTML() {
   const seg = (items, cur, actName) => `<div class="seg">` + items.map(([v, l]) => `<button class="seg-item ${v === cur ? "on" : ""}" data-act="${actName}" data-v="${v}">${l}</button>`).join("") + `</div>`;
   return `<div class="overlay" data-overlay="composer">
     <div class="modal" style="width:680px" data-modal-box="composer">
-      <div class="modal-head"><div><div class="modal-title">新建 Super-agent 任务</div><div class="modal-sub">发送目标后，Agent 自主设计、实现、运行独立验证并自修复直至验收通过</div></div><button class="btn btn-ghost btn-sm" data-act="close-composer">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="composer-modal-title">新建 Super-agent 任务</div><div class="modal-sub">发送目标后，Agent 自主设计、实现、运行独立验证并自修复直至验收通过</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="close-composer" aria-label="关闭新建任务弹窗">✕</button></div>
       <div class="modal-body">
-        <div class="field"><div class="field-label">任务目标 Goal *</div><textarea class="input" id="comp-goal" style="min-height:72px" placeholder="描述你要达成的事（目标、约束、验收标准）…">${esc(state.compGoal)}</textarea></div>
-        <div class="field"><div class="field-label">工程目录 CWD（单仓可 Worktree，多仓可选目录池）</div><input class="input mono" id="comp-cwd" value="${esc(state.compCwd)}" style="font-size:12px"></div>
-        <div class="field"><div class="field-label">独立验收命令 Verify Commands</div><input class="input mono" id="comp-verify" value="${esc(state.compVerify)}" style="font-size:12px"></div>
+        <div class="field"><label class="field-label" for="comp-goal">任务目标 Goal *</label><textarea class="input" id="comp-goal" style="min-height:72px" placeholder="描述你要达成的事（目标、约束、验收标准）…">${esc(state.compGoal)}</textarea></div>
+        <div class="field"><label class="field-label" for="comp-cwd">工程目录 CWD（单仓可 Worktree，多仓可选目录池）</label><input class="input mono" id="comp-cwd" value="${esc(state.compCwd)}" style="font-size:12px"></div>
+        <div class="field"><label class="field-label" for="comp-verify">独立验收命令 Verify Commands</label><input class="input mono" id="comp-verify" value="${esc(state.compVerify)}" style="font-size:12px"></div>
         <div class="field-row"><span class="field-label">运行模式</span>${seg([["autonomy","自主闭环"],["workflow","工作流 DAG"],["session","会话"]], state.compMode, "comp-mode")}</div>
         <div class="field-row"><span class="field-label">工作区隔离</span>${seg([["in-place","原地"],["worktree","Worktree"],["directory-pool","并行目录池"]], state.compIso, "comp-iso")}</div>
         <div class="field-row"><span class="field-label">自主级别</span>${seg([["A1","A1 保守"],["A2","A2 标准"],["A3","A3 高度自主"]], state.compProfile, "comp-profile")}</div>
@@ -2019,14 +2033,14 @@ function composerModalHTML() {
 function stepUpModalHTML() {
   return `<div class="overlay" data-overlay="stepup">
     <div class="modal" style="width:480px" id="stepup-box" data-modal-box="stepup">
-      <div class="modal-head"><div><div class="modal-title">远程高危操作 · 二次提权确认</div><div class="modal-sub">远程 WSS 通道下执行外部写操作需一次性动态口令确认</div></div><button class="btn btn-ghost btn-sm" data-act="close-stepup">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="stepup-modal-title">远程高危操作 · 二次提权确认</div><div class="modal-sub">远程 WSS 通道下执行外部写操作需一次性动态口令确认</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="close-stepup" aria-label="关闭二次提权确认弹窗">✕</button></div>
       <div class="modal-body" style="gap:13px">
         <div style="display:flex;gap:10px;align-items:flex-start;background:rgba(242,180,74,.07);border:1px solid rgba(242,180,74,.22);border-radius:10px;padding:11px 12px">
           <div style="margin-top:1px">${icon("shield",20,"#F2B44A")}</div>
           <div style="font-size:12px;line-height:1.6;color:#E8DCC6"><b>git push（外部写操作）</b><br><span class="muted" style="font-size:11px">已通过 DPoP Ed25519 设备绑定 · Scope: operator</span></div>
         </div>
         <div class="field">
-          <div class="field-label">输入 6 位动态验证码（TOTP）</div>
+          <label class="field-label" for="stepup-input">输入 6 位动态验证码（TOTP）</label>
           <input class="input mono" id="stepup-input" maxlength="6" inputmode="numeric" autocomplete="off" value="${esc(state.stepUpCode)}" placeholder="• • • • • •" style="text-align:center;font-size:24px;letter-spacing:10px;height:56px;padding-left:20px">
           <div id="stepup-err" class="${state.stepUpErr ? "bad-txt" : "muted"}" style="font-size:11px;min-height:16px">${state.stepUpErr ? esc(state.stepUpErr) : `演示环境口令：<b class="accent-txt">482910</b>（输入满 6 位自动校验）`}</div>
         </div>
@@ -2043,11 +2057,11 @@ function draftMrModalHTML() {
   const t = selTask();
   return `<div class="overlay" data-overlay="mr">
     <div class="modal" style="width:520px" data-modal-box="mr">
-      <div class="modal-head"><div><div class="modal-title">创建 GitLab Draft MR</div><div class="modal-sub">默认创建 Draft 草稿，不会自动合并到受保护分支</div></div><button class="btn btn-ghost btn-sm" data-act="close-mr">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="mr-modal-title">创建 GitLab Draft MR</div><div class="modal-sub">默认创建 Draft 草稿，不会自动合并到受保护分支</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="close-mr" aria-label="关闭创建 Draft MR 弹窗">✕</button></div>
       <div class="modal-body">
-        <div class="field"><div class="field-label">标题</div><input class="input" id="mr-draft-title" value="Draft: ${esc(t ? t.title.replace(/（.*?）/, "") : "支付网关幂等改动")}"></div>
-        <div class="field"><div class="field-label">目标分支</div><input class="input mono" value="main" readonly style="font-size:12px"></div>
-        <div class="field"><div class="field-label">描述（自动附带独立验收与移动验证证据摘要）</div><textarea class="input" id="mr-draft-desc" style="min-height:80px">## 变更摘要\n- 幂等键稳定派生，防止重试重复扣款\n- 退避封顶 2s\n\n## 验收证据\n- ./verify.sh 独立验收通过（result=42）\n- iOS / Android 无头验证通过</textarea></div>
+        <div class="field"><label class="field-label" for="mr-draft-title">标题</label><input class="input" id="mr-draft-title" value="Draft: ${esc(t ? t.title.replace(/（.*?）/, "") : "支付网关幂等改动")}"></div>
+        <div class="field"><label class="field-label" for="mr-draft-target">目标分支</label><input class="input mono" id="mr-draft-target" value="main" readonly style="font-size:12px"></div>
+        <div class="field"><label class="field-label" for="mr-draft-desc">描述（自动附带独立验收与移动验证证据摘要）</label><textarea class="input" id="mr-draft-desc" style="min-height:80px">## 变更摘要\n- 幂等键稳定派生，防止重试重复扣款\n- 退避封顶 2s\n\n## 验收证据\n- ./verify.sh 独立验收通过（result=42）\n- iOS / Android 无头验证通过</textarea></div>
       </div>
       <div class="modal-foot"><button class="btn btn-ghost" data-act="close-mr">取消</button><button class="btn btn-primary" data-act="submit-draft-mr">创建 Draft MR</button></div>
     </div>
@@ -2057,7 +2071,7 @@ function draftMrModalHTML() {
 function shotZoomModalHTML() {
   return `<div class="overlay" data-overlay="shot">
     <div class="modal" style="width:620px;max-height:92%" data-modal-box="shot">
-      <div class="modal-head"><div><div class="modal-title">移动端验证证据原图</div><div class="modal-sub">无头模拟器真实截图 · 已计入任务证据链</div></div><button class="btn btn-ghost btn-sm" data-act="close-shot">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="shot-modal-title">移动端验证证据原图</div><div class="modal-sub">无头模拟器真实截图 · 已计入任务证据链</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="close-shot" aria-label="关闭原图预览弹窗">✕</button></div>
       <div class="modal-body" style="align-items:center;background:var(--well)">${phoneMockHTML(state.mobileOs, true)}</div>
     </div>
   </div>`;
@@ -2070,14 +2084,28 @@ function renderModals(force = false) {
   lastModalKey = key;
   const root = document.getElementById("modal-root");
   let html = "";
-  if (state.omniOpen) html += omniModalHTML();
-  if (state.composerOpen) html += composerModalHTML();
-  if (state.stepUpOpen) html += stepUpModalHTML();
-  if (state.draftMrOpen) html += draftMrModalHTML();
-  if (state.shotZoom) html += shotZoomModalHTML();
-  if (state.wfDraft.open) html += wfNodeModalHTML();
-  if (state.wfRemove.open) html += wfRemoveModalHTML();
+  let activeModal = null;
+  if (state.omniOpen) { html += omniModalHTML(); activeModal = { key: "omni", box: "omni", close: () => { state.omniOpen = false; renderModals(true); }, focusId: "input-omni-goal" }; }
+  if (state.composerOpen) { html += composerModalHTML(); activeModal = { key: "composer", box: "composer", close: () => { state.composerOpen = false; renderModals(true); }, focusId: "comp-goal" }; }
+  if (state.stepUpOpen) { html += stepUpModalHTML(); activeModal = { key: "stepup", box: "stepup", close: () => { state.stepUpOpen = false; state.stepUpPending = null; renderModals(true); }, focusId: "stepup-input" }; }
+  if (state.draftMrOpen) { html += draftMrModalHTML(); activeModal = { key: "mr", box: "mr", close: () => { state.draftMrOpen = false; renderModals(true); }, focusId: "mr-draft-title" }; }
+  if (state.shotZoom) { html += shotZoomModalHTML(); activeModal = { key: "shot", box: "shot", close: () => { state.shotZoom = false; renderModals(true); } }; }
+  if (state.wfDraft.open) { html += wfNodeModalHTML(); activeModal = { key: "wfnode", box: "wfnode", close: () => { state.wfDraft.open = false; renderModals(true); }, focusId: state.wfDraft.mode === "add" ? "wf-draft-id" : "wf-draft-title" }; }
+  if (state.wfRemove.open) { html += wfRemoveModalHTML(); activeModal = { key: "wfremove", box: "wfremove", close: () => { state.wfRemove.open = false; renderModals(true); } }; }
   root.innerHTML = html;
+  if (activeModal && window.PrototypeA11y) {
+    const boxEl = root.querySelector(`[data-modal-box="${activeModal.box}"]`);
+    const titleEl = boxEl ? boxEl.querySelector(".modal-title") : null;
+    const focusEl = activeModal.focusId ? document.getElementById(activeModal.focusId) : null;
+    window.PrototypeA11y.DialogManager.activate(boxEl, {
+      key: activeModal.key,
+      labelEl: titleEl,
+      initialFocus: focusEl,
+      onClose: activeModal.close
+    });
+  } else if (window.PrototypeA11y && window.PrototypeA11y.DialogManager.getActiveKey() !== "drawer") {
+    window.PrototypeA11y.DialogManager.deactivate();
+  }
   if (state.omniOpen) {
     const el = document.getElementById("input-omni-goal");
     if (el) { el.value = state.omniGoal || ""; el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -2110,7 +2138,7 @@ function renderFloatWins() {
   root.innerHTML = state.floatWins.map(w => {
     const body = w.kind === "diff"
       ? `<div style="padding:8px 12px;border-bottom:1px solid var(--hairline);display:flex;gap:6px;align-items:center"><span class="muted" style="font-size:11px">共享选中任务 Diff：</span><span class="accent-txt" style="font-size:11.5px">${esc(selTask() ? selTask().title.slice(0, 22) : "")}</span></div><div class="diff-view" style="flex:1;border:none;border-radius:0">${diffCodeHTML("PaymentGateway.swift", state.diffLayout, false)}</div>`
-      : `<div class="term-scroll" style="flex:1">${(selTask() ? selTask().termLines : []).map(l => `<div style="color:${l.c || "#D8D1C4"}">${esc(l.t)}</div>`).join("")}</div><div class="term-input-row"><span class="accent-txt">% </span><input class="term-input" data-float-term="${w.id}" placeholder="输入命令回车…" autocomplete="off"></div>`;
+      : `<div class="term-scroll" style="flex:1">${(selTask() ? selTask().termLines : []).map(l => `<div style="color:${l.c || "#D8D1C4"}">${esc(l.t)}</div>`).join("")}</div><div class="term-input-row"><span class="accent-txt">% </span><input class="term-input" data-float-term="${w.id}" aria-label="独立终端窗口命令输入" placeholder="输入命令回车…" autocomplete="off"></div>`;
     return `<div class="card" style="position:absolute;left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px;z-index:${w.z};box-shadow:0 28px 70px rgba(0,0,0,.6);background:var(--sub-card);border-color:#4A4337;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:420px;min-height:260px" data-float-win="${w.id}">
       <div class="float-drag" data-win-drag="${w.id}" style="height:34px;flex-shrink:0;background:#211F1B;border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;padding:0 12px;cursor:move;user-select:none">
         <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600">${icon(w.kind === "diff" ? "code" : "terminal", 14, "var(--accent-soft)")}<span>Workstation · ${w.kind === "diff" ? "独立 Diff 审阅" : "交互式终端"}</span></div>
@@ -2185,7 +2213,18 @@ function drawerGuide(t) {
 function renderDrawer() {
   const el = document.getElementById("drawer");
   el.style.transform = state.showDrawer ? "translateX(0)" : "translateX(104%)";
-  if (!state.showDrawer) return;
+  el.setAttribute("aria-hidden", state.showDrawer ? "false" : "true");
+  if (!state.showDrawer) {
+    if (window.PrototypeA11y) window.PrototypeA11y.DialogManager.deactivate("drawer");
+    return;
+  }
+  if (window.PrototypeA11y) {
+    window.PrototypeA11y.DialogManager.activate(el, {
+      key: "drawer",
+      labelEl: document.getElementById("drawer-title"),
+      onClose: () => { state.showDrawer = false; renderDrawer(); }
+    });
+  }
   const t = selTask();
   const _sc = document.getElementById("drawer-scroll");
   const _st = _sc ? _sc.scrollTop : 0;
@@ -2230,6 +2269,9 @@ function renderMain(force = false) {
         : state.activeTab === "code" ? codeHTML()
         : settingsHTML();
       root.innerHTML = `<div class="ws">${body}</div>`;
+    }
+    if (!root.querySelector("h2")) {
+      root.insertAdjacentHTML("afterbegin", '<h2 class="sr-only">工作台主视图</h2>');
     }
     const termForm = document.getElementById("term-form");
     if (termForm) {
@@ -3522,13 +3564,13 @@ function wfNodeModalHTML() {
     `<button class="seg-item ${d.kind === v ? "on" : ""}" data-act="wf-draft-kind" data-v="${v}">${l}</button>`).join("");
   return `<div class="overlay" data-overlay="wfnode">
     <div class="modal" style="width:660px" data-modal-box="wfnode">
-      <div class="modal-head"><div><div class="modal-title">动态工作流节点编辑</div><div class="modal-sub">版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留</div></div><button class="btn btn-ghost btn-sm" data-act="wf-node-close" id="btn-close-wf-node">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="wfnode-modal-title">动态工作流节点编辑</div><div class="modal-sub">版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="wf-node-close" id="btn-close-wf-node" aria-label="关闭节点编辑弹窗">✕</button></div>
       <div class="modal-body" style="max-height:560px;overflow:auto;gap:12px">
-        ${d.mode === "add" ? `<div class="field"><div class="field-label">节点 ID（留空自动生成）</div><input class="input mono" id="wf-draft-id" value="${esc(d.id)}" placeholder="例如 sec_scan"></div>` : `<div class="chip">正在编辑节点：${esc(d.origId)}</div>`}
-        <div class="field"><div class="field-label">节点标题 *</div><input class="input" id="wf-draft-title" value="${esc(d.title)}" placeholder="例如 安全依赖扫描"></div>
+        ${d.mode === "add" ? `<div class="field"><label class="field-label" for="wf-draft-id">节点 ID（留空自动生成）</label><input class="input mono" id="wf-draft-id" value="${esc(d.id)}" placeholder="例如 sec_scan"></div>` : `<div class="chip">正在编辑节点：${esc(d.origId)}</div>`}
+        <div class="field"><label class="field-label" for="wf-draft-title">节点标题 *</label><input class="input" id="wf-draft-title" value="${esc(d.title)}" placeholder="例如 安全依赖扫描"></div>
         <div class="field-row"><span class="field-label">节点类型</span><div class="seg">${segKind}</div></div>
-        <div class="field"><div class="field-label">执行命令（command 类型；留空继承父级验收命令）</div><input class="input mono" id="wf-draft-command" value="${esc(d.command)}" placeholder="例如 ./verify.sh 或 cargo test"></div>
-        <div class="field"><div class="field-label">节点目标 Goal（agent 类型职责说明）</div><textarea class="input" id="wf-draft-goal" style="min-height:56px" placeholder="说明此节点要完成什么、交付什么证据">${esc(d.goal)}</textarea></div>
+        <div class="field"><label class="field-label" for="wf-draft-command">执行命令（command 类型；留空继承父级验收命令）</label><input class="input mono" id="wf-draft-command" value="${esc(d.command)}" placeholder="例如 ./verify.sh 或 cargo test"></div>
+        <div class="field"><label class="field-label" for="wf-draft-goal">节点目标 Goal（agent 类型职责说明）</label><textarea class="input" id="wf-draft-goal" style="min-height:56px" placeholder="说明此节点要完成什么、交付什么证据">${esc(d.goal)}</textarea></div>
         <div class="field" style="gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between">
             <span class="field-label">依赖前置节点（点击切换）</span>
@@ -3557,7 +3599,7 @@ function wfRemoveModalHTML() {
   const preview = wfBypassRewirePreview(t.wfNodes, state.wfRemove.id);
   return `<div class="overlay" data-overlay="wfremove">
     <div class="modal" style="width:560px" data-modal-box="wfremove">
-      <div class="modal-head"><div><div class="modal-title">确认移除工作流节点</div><div class="modal-sub">bypass 自动接线预览 · 软删除保留历史审计</div></div><button class="btn btn-ghost btn-sm" data-act="wf-remove-close" id="btn-cancel-wf-remove-x">✕</button></div>
+      <div class="modal-head"><div><div class="modal-title" id="wfremove-modal-title">确认移除工作流节点</div><div class="modal-sub">bypass 自动接线预览 · 软删除保留历史审计</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="wf-remove-close" id="btn-cancel-wf-remove-x" aria-label="关闭移除确认弹窗">✕</button></div>
       <div class="modal-body" style="gap:12px">
         <div style="font-size:13px;font-weight:700" id="wf-rm-target-text">目标节点：${esc(state.wfRemove.id)}</div>
         <div class="well-box" id="wf-rm-preview" style="font-family:var(--sans);font-size:12px;line-height:1.75">${preview.map(esc).join("<br>")}</div>
