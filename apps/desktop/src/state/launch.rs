@@ -92,6 +92,14 @@ impl Store {
         self.apply_driver_defaults_to_composer(&driver);
     }
 
+    pub fn set_launch_model(&self, model: String) {
+        self.launch_model.set(model);
+    }
+
+    pub fn set_launch_reasoning_effort(&self, effort: String) {
+        self.launch_reasoning_effort.set(effort);
+    }
+
     pub fn close_composer(&self) {
         self.composer_open.set(false);
         self.composer_advanced_open.set(false);

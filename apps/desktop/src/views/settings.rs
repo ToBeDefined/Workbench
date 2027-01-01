@@ -70,7 +70,7 @@ fn model_defaults_card(st: Store) -> View {
                         workstation_desktop_core::model_presets_for_driver(&drv)
                     },
                     st.settings_default_model,
-                    move |v| st_model_set.settings_default_model.set(v),
+                    move |v| st_model_set.set_settings_default_model(v),
                     "settings-default-model-",
                 )),
         )
@@ -95,7 +95,7 @@ fn model_defaults_card(st: Store) -> View {
                         ("high", "High"),
                     ],
                     st.settings_default_reasoning,
-                    move |v| st_reason_set.settings_default_reasoning.set(v),
+                    move |v| st_reason_set.set_settings_default_reasoning(v),
                     "settings-default-reasoning-",
                 )),
         )

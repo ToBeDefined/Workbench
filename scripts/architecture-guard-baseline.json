@@ -1,0 +1,30 @@
+{
+  "guard3_view_signal_mutations": {
+    "board.rs": 3,
+    "context_panel.rs": 2,
+    "diff_panel.rs": 15,
+    "modals.rs": 19,
+    "mr_code.rs": 2,
+    "pool_mobile.rs": 6,
+    "settings.rs": 6,
+    "shell.rs": 11,
+    "task_nav.rs": 2,
+    "task_workspace.rs": 6,
+    "terminal_view.rs": 10,
+    "theme_picker.rs": 3,
+    "titlebar.rs": 3
+  },
+  "guard4_oversized_rpc_arms": {
+    "server/mod.rs::bridge.subscribe": 161,
+    "server/mod.rs::bridge.unsubscribe | subscription.unsubscribe | rpc.unsubscribe | unsubscribe": 21
+  },
+  "guard4_non_server_append_event": {
+    "mobile/runner.rs": 1,
+    "store/events.rs": 3,
+    "store/tasks.rs": 2,
+    "supervisor/engine.rs": 10,
+    "supervisor/lifecycle.rs": 5,
+    "supervisor/ui_gates.rs": 4,
+    "workflow.rs": 18
+  }
+}

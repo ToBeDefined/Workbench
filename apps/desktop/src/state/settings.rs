@@ -197,6 +197,14 @@ impl Store {
         self.settings_model_status.set(String::new());
     }
 
+    pub fn set_settings_default_model(&self, model: String) {
+        self.settings_default_model.set(model);
+    }
+
+    pub fn set_settings_default_reasoning(&self, effort: String) {
+        self.settings_default_reasoning.set(effort);
+    }
+
     pub fn save_model_defaults(&self) {
         let driver = self.settings_model_driver.get();
         let driver = if driver.trim().is_empty() {

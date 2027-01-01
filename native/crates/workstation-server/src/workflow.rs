@@ -281,7 +281,7 @@ async fn execute_node_inner(
         }
     };
     let effective_cwd = cwd_pb.to_string_lossy().into_owned();
-    let timeout_secs = node.timeout_sec.unwrap_or(45 * 60).clamp(10, 4 * 60 * 60);
+    let timeout_secs = node.effective_timeout_sec().clamp(10, 4 * 60 * 60);
     let timeout_ms = timeout_secs * 1000;
 
     match node.kind.as_str() {
@@ -2291,17 +2291,17 @@ mod tests {
     }
 
     async fn wait_for_overview_reason(
-        push_rx: &mut tokio::sync::broadcast::Receiver<(String, Value)>,
+        push_rx: &mut tokio::sync::broadcast::Receiver<Arc<(String, Value)>>,
         task_id: &str,
         reason: &str,
     ) {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 match push_rx.recv().await {
-                    Ok((ch, data))
-                        if ch == "overview"
-                            && data.get("reason").and_then(Value::as_str) == Some(reason)
-                            && data.get("taskId").and_then(Value::as_str) == Some(task_id) =>
+                    Ok(item)
+                        if item.0 == "overview"
+                            && item.1.get("reason").and_then(Value::as_str) == Some(reason)
+                            && item.1.get("taskId").and_then(Value::as_str) == Some(task_id) =>
                     {
                         return;
                     }
