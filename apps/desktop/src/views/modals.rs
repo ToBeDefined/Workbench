@@ -350,21 +350,25 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                     .map(|name| format!("{name} ({path})"))
                                     .unwrap_or_else(|| path.clone());
                                 let tid = format!("{id_prefix}{}", idx.get());
+                                let p_sel = path.clone();
                                 let p_bg = path.clone();
                                 let p_bd = path.clone();
                                 let p_tx = path.clone();
                                 let p_press = path.clone();
+                                let st_sel = st_chip.clone();
                                 let st_bg = st_chip.clone();
                                 let st_bd = st_chip.clone();
                                 let st_tx = st_chip.clone();
                                 let st_pr = st_chip.clone();
-                                view()
+                                k::interactive_row(&tid, move || st_pr.select_recent_repo(&p_press))
+                                    .flex_row()
+                                    .items_center()
+                                    .min_h(px(k::MIN_POINTER_TARGET_PX))
                                     .px(px(9.0))
                                     .py(px(4.0))
                                     .rounded(px(7.0))
                                     .border(px(1.0))
-                                    .cursor_pointer()
-                                    .test_id(&tid)
+                                    .selected(move || st_sel.launch_cwd.get().trim() == p_sel)
                                     .bg(move || {
                                         if st_bg.launch_cwd.get().trim() == p_bg {
                                             t::accent().opacity(0.18)
@@ -379,7 +383,6 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                             t::border()
                                         }
                                     })
-                                    .on_press(move || st_pr.select_recent_repo(&p_press))
                                     .child(
                                         text(label)
                                             .text_size(px(11.0))

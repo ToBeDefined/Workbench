@@ -183,6 +183,9 @@ pub struct Store {
     pub cancel_confirm_task_id: Signal<String>,
 
     pub busy_gate: Signal<String>,
+    pub focused_gate_id: Signal<String>,
+    pub gate_input_error_id: Signal<String>,
+    pub gate_input_error: Signal<String>,
     pub cancel_modal_open: Signal<bool>,
     pub cancel_target_id: Signal<String>,
     pub cancel_target_title: Signal<String>,

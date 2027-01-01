@@ -166,7 +166,7 @@ pub fn gate_card_bg() -> AdaptiveColor {
     ac(current().gate_bg)
 }
 pub fn focus_ring() -> AdaptiveColor {
-    ac(FOCUS_RING)
+    ac(current().focus_ring)
 }
 pub fn code_fg() -> AdaptiveColor {
     ac(current().code_fg)
@@ -446,28 +446,39 @@ mod palette_tests {
     }
 
     #[test]
-    fn dark_palettes_meet_wcag_aa_text_pills_buttons_and_ui_boundaries() {
-        let darks: Vec<&Palette> = PALETTES.iter().filter(|p| !p.is_light).collect();
-        assert_eq!(darks.len(), 4);
+    fn all_palettes_meet_wcag_aa_text_pills_buttons_and_ui_boundaries() {
+        assert_eq!(PALETTES.len(), 7);
 
-        for p in darks {
-            // 1. Preserve visual text hierarchy: text > text_sec > text_muted
-            assert!(
-                lum(p.text) > lum(p.text_sec) && lum(p.text_sec) > lum(p.text_muted),
-                "{}: text luminance hierarchy broken ({:.3}, {:.3}, {:.3})",
-                p.id,
-                lum(p.text),
-                lum(p.text_sec),
-                lum(p.text_muted)
-            );
+        for p in &PALETTES {
+            // 1. Preserve visual text hierarchy per mode
+            if p.is_light {
+                assert!(
+                    lum(p.text) < lum(p.text_sec) && lum(p.text_sec) < lum(p.text_muted),
+                    "{}: light text luminance hierarchy broken ({:.3}, {:.3}, {:.3})",
+                    p.id,
+                    lum(p.text),
+                    lum(p.text_sec),
+                    lum(p.text_muted)
+                );
+            } else {
+                assert!(
+                    lum(p.text) > lum(p.text_sec) && lum(p.text_sec) > lum(p.text_muted),
+                    "{}: dark text luminance hierarchy broken ({:.3}, {:.3}, {:.3})",
+                    p.id,
+                    lum(p.text),
+                    lum(p.text_sec),
+                    lum(p.text_muted)
+                );
+            }
 
-            // 2. WCAG 2.2 SC 1.4.3 (>= 4.5:1): muted text & placeholders across dark surfaces
+            // 2. WCAG 2.2 SC 1.4.3 (>= 4.5:1): muted text & placeholders across all surfaces
             let text_surfaces = [
                 ("bg", p.bg),
                 ("bg_side", p.bg_side),
                 ("card", p.card),
                 ("card_alt", p.card_alt),
                 ("well", p.well),
+                ("muted", p.muted),
                 ("sub_card", p.sub_card),
                 ("modal_bg", p.modal_bg),
                 ("track_bg", p.track_bg),
@@ -513,6 +524,34 @@ mod palette_tests {
                 );
             }
 
+            // Accent text on primary & active surfaces
+            for (sname, surface) in [
+                ("bg", p.bg),
+                ("card_alt", p.card_alt),
+                ("seg_active", p.seg_active),
+            ] {
+                let c = contrast(p.accent, surface);
+                assert!(
+                    c >= 4.5,
+                    "{}: accent on {} contrast {:.2} < 4.5",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
+            // Bad/error semantic text on primary surfaces (catches dark copper.bad regressions)
+            for (sname, surface) in [("bg", p.bg), ("card", p.card), ("card_alt", p.card_alt)] {
+                let c = contrast(p.bad, surface);
+                assert!(
+                    c >= 4.5,
+                    "{}: bad on {} contrast {:.2} < 4.5",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
             // Select pill active text
             let seg_c = contrast(p.accent_soft, p.seg_active);
             assert!(
@@ -523,13 +562,14 @@ mod palette_tests {
             );
 
             // 3. Alpha-composited tone pills across bg_side, card, card_alt (>= 4.5:1)
+            let default_tint = if p.is_light { 0x162235 } else { 0xFFFFFF };
             let pill_tones = [
                 ("accent", p.accent_soft, p.accent, 0.13_f32),
                 ("ok", p.ok_soft, p.ok, 0.12),
                 ("warn", p.warn, p.warn, 0.12),
                 ("bad", p.bad_soft, p.bad, 0.12),
                 ("cyan", p.cyan, p.cyan, 0.12),
-                ("default", p.text_muted, 0xFFFFFF, 0.06),
+                ("default", p.text_muted, default_tint, 0.06),
             ];
             let pill_surfaces = [
                 ("bg_side", p.bg_side),
@@ -624,6 +664,30 @@ mod palette_tests {
                 );
             }
 
+            // WCAG 2.2 SC 1.4.11 & SC 2.4.7 (>= 3.0:1): per-palette focus_ring on every surface
+            for (sname, surface) in [
+                ("bg", p.bg),
+                ("bg_side", p.bg_side),
+                ("card", p.card),
+                ("card_alt", p.card_alt),
+                ("well", p.well),
+                ("muted", p.muted),
+                ("sub_card", p.sub_card),
+                ("modal_bg", p.modal_bg),
+                ("track_bg", p.track_bg),
+                ("seg_active", p.seg_active),
+                ("btn_sec", p.btn_sec),
+            ] {
+                let c = contrast(p.focus_ring, surface);
+                assert!(
+                    c >= 3.0,
+                    "{}: focus_ring on {} contrast {:.2} < 3.0",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
             // 5. WCAG 2.2 SC 1.4.11 / Technique G207 (>= 3.0:1): icon strokes using theme tokens
             let icon_tokens = [
                 ("text", p.text),
@@ -669,7 +733,8 @@ mod palette_tests {
 
     #[test]
     fn generated_design_tokens_match_expected_baselines() {
-        assert_eq!(FOCUS_RING, 0x818CF8);
+        assert_eq!(PALETTE_GLACIER.focus_ring, 0x818CF8);
+        assert_eq!(PALETTE_PORCELAIN.focus_ring, 0x4338CA);
         assert_eq!(MIN_POINTER_TARGET_PX, 24.0);
         assert_eq!(spacing::MD, 8.0);
         assert_eq!(radii::CARD, 12.0);

@@ -29,7 +29,7 @@ pub struct CommandOutcome {
     pub stderr: String,
 }
 
-pub fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     if !s.is_empty()
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'@' | b':' | b'-')
@@ -113,7 +113,7 @@ pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
     cmds
 }
 
-pub fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<String> {
+pub(crate) fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for cmd in commands {
         let normalized = cmd
@@ -156,7 +156,7 @@ pub fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<St
     out
 }
 
-pub fn tree_hash_of_sync(cwd: &Path) -> (String, u64) {
+pub(crate) fn tree_hash_of_sync(cwd: &Path) -> (String, u64) {
     let th = workstation_tree_hash::compute_tree_oid(
         cwd,
         &[
@@ -185,7 +185,7 @@ pub async fn tree_hash_of(cwd: &Path) -> (String, u64) {
     .unwrap_or_else(|_| (String::new(), 0))
 }
 
-pub async fn detect_verify_commands_async(cwd: &Path) -> Vec<String> {
+pub(crate) async fn detect_verify_commands_async(cwd: &Path) -> Vec<String> {
     let cwd_owned = cwd.to_path_buf();
     tokio::task::spawn_blocking(move || detect_verify_commands(&cwd_owned))
         .await
@@ -333,7 +333,7 @@ fn write_restored_safely(
     Ok(())
 }
 
-pub fn snapshot_protected(cwd: &Path, paths: &[String]) -> ProtectedSnapshot {
+pub(crate) fn snapshot_protected(cwd: &Path, paths: &[String]) -> ProtectedSnapshot {
     let mut files = HashMap::new();
     #[cfg(unix)]
     let mut modes = HashMap::new();
@@ -370,7 +370,7 @@ pub fn snapshot_protected(cwd: &Path, paths: &[String]) -> ProtectedSnapshot {
     }
 }
 
-pub fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<String> {
+pub(crate) fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<String> {
     let mut violations = Vec::new();
     let Ok(canon_cwd) = std::fs::canonicalize(cwd) else {
         return violations;
@@ -465,7 +465,7 @@ pub async fn snapshot_protected_async(cwd: &Path, paths: &[String]) -> Protected
         })
 }
 
-pub async fn check_and_restore_protected_async(
+pub(crate) async fn check_and_restore_protected_async(
     cwd: &Path,
     snap: &ProtectedSnapshot,
 ) -> Vec<String> {
@@ -488,15 +488,19 @@ where
     ("/bin/sh", "-c")
 }
 
-pub fn resolve_shell() -> (&'static str, &'static str) {
+pub(crate) fn resolve_shell() -> (&'static str, &'static str) {
     resolve_shell_with(|p| p.is_file())
 }
 
-pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> CommandOutcome {
+pub(crate) async fn run_shell_capture(
+    cmd_str: &str,
+    cwd: &Path,
+    timeout_ms: u64,
+) -> CommandOutcome {
     run_shell_capture_with_cancel(cmd_str, cwd, timeout_ms, None).await
 }
 
-pub async fn run_shell_capture_with_cancel(
+pub(crate) async fn run_shell_capture_with_cancel(
     cmd_str: &str,
     cwd: &Path,
     timeout_ms: u64,
@@ -707,17 +711,7 @@ pub async fn execute_verification(
     execute_verification_with_policy(commands, cwd, protected, timeout_ms, None, "A3").await
 }
 
-pub async fn execute_verification_with_cancel(
-    commands: &[String],
-    cwd: &Path,
-    protected: &ProtectedSnapshot,
-    timeout_ms: u64,
-    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-) -> VerificationRunResult {
-    execute_verification_with_policy(commands, cwd, protected, timeout_ms, cancel, "A3").await
-}
-
-pub async fn execute_verification_with_policy(
+pub(crate) async fn execute_verification_with_policy(
     commands: &[String],
     cwd: &Path,
     protected: &ProtectedSnapshot,
@@ -923,20 +917,7 @@ pub async fn execute_verification_with_policy(
     }
 }
 
-pub fn write_artifact(
-    artifacts_dir: &Path,
-    task_id: &str,
-    name: &str,
-    content: &str,
-) -> Option<String> {
-    let dir = artifacts_dir.join(task_id);
-    std::fs::create_dir_all(&dir).ok()?;
-    let path: PathBuf = dir.join(name);
-    std::fs::write(&path, content.as_bytes()).ok()?;
-    Some(path.to_string_lossy().into_owned())
-}
-
-pub async fn write_artifact_async(
+pub(crate) async fn write_artifact_async(
     artifacts_dir: &Path,
     task_id: &str,
     name: &str,

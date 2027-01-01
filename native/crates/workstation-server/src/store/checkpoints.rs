@@ -27,7 +27,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_checkpoint(&self, checkpoint_id: &str) -> RpcResult<Option<CheckpointRecord>> {
+    pub(crate) async fn get_checkpoint(
+        &self,
+        checkpoint_id: &str,
+    ) -> RpcResult<Option<CheckpointRecord>> {
         let cid = checkpoint_id.to_string();
         self.db
             .read(move |conn| Ok(infra_checkpoints::get_checkpoint_conn(conn, &cid)?))
@@ -35,7 +38,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn prune_old_checkpoints(
+    pub(crate) async fn prune_old_checkpoints(
         &self,
         task_id: &str,
         keep: usize,
@@ -52,7 +55,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn delete_task_checkpoints(&self, task_id: &str) -> RpcResult<Vec<CheckpointRecord>> {
+    pub(crate) async fn delete_task_checkpoints(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
         let tid = task_id.to_string();
         self.db
             .run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
@@ -65,7 +71,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn record_workspace_rewound(
+    pub(crate) async fn record_workspace_rewound(
         &self,
         task_id: &str,
         cp: &CheckpointRecord,
