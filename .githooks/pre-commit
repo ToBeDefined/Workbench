@@ -14,6 +14,9 @@ check_design_tokens=0
 check_desktop_purity_source=0
 check_desktop_purity_deps=0
 check_workflows=0
+check_all_scripts=0
+check_tern_manifest=0
+check_tern_luau=0
 staged_scripts=()
 
 while IFS= read -r -d '' file; do
@@ -44,6 +47,19 @@ while IFS= read -r -d '' file; do
     .github/workflows/*.yml|.github/workflows/*.yaml|scripts/lint-workflows.sh)
       check_workflows=1
       ;;
+    ruff.toml)
+      check_all_scripts=1
+      ;;
+  esac
+  case "$file" in
+    clients/tern-plugin/*.luau|clients/tern-plugin/plugin.toml|clients/tern-plugin/scripts/verify.py|scripts/check-tern-luau.sh)
+      check_tern_luau=1
+      ;;
+  esac
+  case "$file" in
+    clients/tern-plugin/*|scripts/tern-manifest-check.py)
+      check_tern_manifest=1
+      ;;
   esac
   case "$file" in
     .githooks/pre-commit|*.sh|*.py)
@@ -51,6 +67,24 @@ while IFS= read -r -d '' file; do
       ;;
   esac
 done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+while IFS= read -r -d '' file; do
+  case "$file" in
+    ruff.toml)
+      check_all_scripts=1
+      ;;
+  esac
+  case "$file" in
+    clients/tern-plugin/*.luau|clients/tern-plugin/plugin.toml|clients/tern-plugin/scripts/verify.py|scripts/check-tern-luau.sh)
+      check_tern_luau=1
+      ;;
+  esac
+  case "$file" in
+    clients/tern-plugin/*)
+      check_tern_manifest=1
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=D -z)
 
 if [ "$check_native_rs" -eq 1 ]; then
   echo "pre-commit: checking Rust formatting in native/Cargo.toml..."
@@ -116,9 +150,29 @@ if [ "$check_desktop_purity_deps" -eq 1 ]; then
   fi
 fi
 
-if [ "${#staged_scripts[@]}" -gt 0 ]; then
+if [ "$check_all_scripts" -eq 1 ]; then
+  echo "pre-commit: ruff.toml changed; linting all shell and Python scripts (scripts/lint-scripts.sh)..."
+  if ! bash scripts/lint-scripts.sh; then
+    echo "pre-commit: script linting failed." >&2
+    exit 1
+  fi
+elif [ "${#staged_scripts[@]}" -gt 0 ]; then
   if ! bash scripts/lint-scripts.sh "${staged_scripts[@]}"; then
     echo "pre-commit: script linting failed." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_tern_luau" -eq 1 ]; then
+  echo "pre-commit: running Tern Luau checks (scripts/check-tern-luau.sh)..."
+  if ! bash scripts/check-tern-luau.sh; then
+    echo "pre-commit: Tern Luau check failed." >&2
+    exit 1
+  fi
+elif [ "$check_tern_manifest" -eq 1 ]; then
+  echo "pre-commit: validating Tern plugin manifest (scripts/tern-manifest-check.py)..."
+  if ! PYTHONDONTWRITEBYTECODE=1 python3 scripts/tern-manifest-check.py; then
+    echo "pre-commit: Tern manifest check failed." >&2
     exit 1
   fi
 fi

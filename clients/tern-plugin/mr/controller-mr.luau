@@ -173,6 +173,48 @@ local function resolveWebUrl(state: any): string?
 	return nil
 end
 
+local function resolveSelectedDiffFile(md: any, mp: any): (any, number?)
+	local files = type(md) == "table" and type(md.files) == "table" and md.files or nil
+	if files == nil or #files == 0 then
+		return nil, nil
+	end
+	local wanted = if type(mp) == "table" then (mp.selectedDiffFile or mp.selectedFile) else nil
+	if wanted ~= nil and wanted ~= "" then
+		local wantedStr = tostring(wanted)
+		for i, f in ipairs(files) do
+			if type(f) == "table" then
+				local p = tostring(f.newPath or f.path or f.oldPath or "")
+				if p == wantedStr then
+					return f, i
+				end
+			end
+		end
+	end
+	if type(files[1]) == "table" then
+		return files[1], 1
+	end
+	return nil, nil
+end
+
+local function ensureSelectedDiffLeaf(md: any, mp: any): (string?, any)
+	if type(md) ~= "table" then
+		return nil, nil
+	end
+	local sel, idx = resolveSelectedDiffFile(md, mp)
+	if sel == nil or idx == nil then
+		return nil, nil
+	end
+	local tok = if type(sel.nativeToken) == "string" and sel.nativeToken ~= "" then sel.nativeToken else mrModel.nativeTokenForFile(sel, idx)
+	sel.nativeToken = tok
+	if type(md.nativeLeaves) ~= "table" then
+		md.nativeLeaves = {}
+	end
+	if md.nativeLeaves[tok] == nil then
+		md.nativeLeaves[tok] = { kind = "diff", text = M.buildDiffLeafText(sel), lang = "diff" }
+	end
+	return tok, md.nativeLeaves[tok]
+end
+
 function M.buildMrModelFields(state: any): { [string]: any }
 	local md = type(state.mrData) == "table" and state.mrData or {}
 	local mp = type(state.mrPanel) == "table" and state.mrPanel or {}
@@ -182,10 +224,9 @@ function M.buildMrModelFields(state: any): { [string]: any }
 			nativeLeaves[k] = v
 		end
 	end
-	if type(md.nativeLeaves) == "table" then
-		for k, v in pairs(md.nativeLeaves) do
-			nativeLeaves[k] = v
-		end
+	local selTok, selLeaf = ensureSelectedDiffLeaf(md, mp)
+	if selTok ~= nil and selLeaf ~= nil then
+		nativeLeaves[selTok] = selLeaf
 	end
 	return {
 		projects = md.projects or {},
@@ -245,7 +286,6 @@ end
 local function applyMrDiffResult(md: any, mp: any, diffRes: any)
 	local filesIn = type(diffRes.files) == "table" and diffRes.files or {}
 	local filesOut = {}
-	local leaves = {}
 	for i, f in ipairs(filesIn) do
 		if type(f) == "table" then
 			local copy = {}
@@ -257,12 +297,11 @@ local function applyMrDiffResult(md: any, mp: any, diffRes: any)
 			end
 			local tok = type(f.nativeToken) == "string" and f.nativeToken or mrModel.nativeTokenForFile(copy, i)
 			copy.nativeToken = tok
-			leaves[tok] = { kind = "diff", text = M.buildDiffLeafText(copy), lang = "diff" }
 			table.insert(filesOut, copy)
 		end
 	end
 	md.files = filesOut
-	md.nativeLeaves = leaves
+	md.nativeLeaves = {}
 	if diffRes.baseSha ~= nil then
 		md.baseSha = diffRes.baseSha
 	end
@@ -273,6 +312,7 @@ local function applyMrDiffResult(md: any, mp: any, diffRes: any)
 		mp.selectedDiffFile = filesOut[1].newPath or filesOut[1].path
 		mp.selectedFile = mp.selectedDiffFile
 	end
+	ensureSelectedDiffLeaf(md, mp)
 end
 
 function M.refreshMrDetail(state: any, cx: any, deps: any, opts: any?)
@@ -803,10 +843,16 @@ function M.handleMrHostEvent(state: any, key: string, name: string, value: any, 
 			state.mrPanel = mrModel.reduce(panel, { type = "select_mr", mrIid = tonumber(value) or value })
 			state.mrNotice = ""
 			state.mrError = nil
+			if type(state.mrData) == "table" then
+				state.mrData.nativeLeaves = {}
+			end
 			M.refreshMrDetail(state, cx, deps)
 			return true
 		elseif name == "select_diff_file" then
 			state.mrPanel = mrModel.reduce(panel, { type = "select_diff_file", path = value })
+			if type(state.mrData) == "table" then
+				ensureSelectedDiffLeaf(state.mrData, state.mrPanel)
+			end
 			scheduleRender(cx, deps)
 			return true
 		elseif name == "toggle_ci" then

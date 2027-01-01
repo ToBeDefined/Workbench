@@ -43,69 +43,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Validate Cargo manifest parity and release tag
+      - name: Validate manifest version parity and release tag
         id: check-version
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF: ${{ github.ref }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
-          import os, pathlib, re, sys, tomllib
-
-          semver_re = re.compile(
-              r"^[0-9]+\.[0-9]+\.[0-9]+"
-              r"(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"
-              r"(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
-          )
-
-          native_data = tomllib.loads(pathlib.Path("native/Cargo.toml").read_text(encoding="utf-8"))
-          desktop_data = tomllib.loads(pathlib.Path("apps/desktop/Cargo.toml").read_text(encoding="utf-8"))
-
-          native_version = native_data.get("workspace", {}).get("package", {}).get("version", "")
-          desktop_version = desktop_data.get("package", {}).get("version", "")
-
-          if not isinstance(native_version, str) or not semver_re.match(native_version):
-              sys.exit(f"ERROR: invalid version in native/Cargo.toml: {native_version!r}")
-          if not isinstance(desktop_version, str) or not semver_re.match(desktop_version):
-              sys.exit(f"ERROR: invalid version in apps/desktop/Cargo.toml: {desktop_version!r}")
-          if native_version != desktop_version:
-              sys.exit(
-                  f"ERROR: Cargo manifest version mismatch: "
-                  f"native/Cargo.toml={native_version} != apps/desktop/Cargo.toml={desktop_version}"
-              )
-
-          github_ref = os.environ.get("GITHUB_REF", "")
-          release_tag = os.environ.get("RELEASE_TAG", "")
-          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-
-          if github_ref.startswith("refs/tags/v"):
-              stripped_tag = release_tag.removeprefix("v")
-              if not semver_re.match(stripped_tag):
-                  sys.exit(f"ERROR: release tag {release_tag!r} is not a valid v-prefixed semver tag")
-              if stripped_tag != native_version:
-                  sys.exit(
-                      f"ERROR: release tag {release_tag!r} (version {stripped_tag}) "
-                      f"does not match Cargo manifests ({native_version})"
-                  )
-              print(f"OK: release tag {release_tag} matches native/Cargo.toml and apps/desktop/Cargo.toml ({native_version})")
-          else:
-              print(
-                  f"OK: manifest versions match ({native_version}); "
-                  f"skipping tag comparison for event={event_name!r}, ref={github_ref!r}"
-              )
-
-          github_output = os.environ.get("GITHUB_OUTPUT")
-          if github_output:
-              with open(github_output, "a", encoding="utf-8") as fh:
-                  fh.write(f"version={native_version}\n")
-          PY
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-version-parity.py --check-tag --write-github-output
 
   verify:
     name: Full macOS verification
-    needs: validate-version
-    runs-on: macos-26
+    needs: [validate-version, audit]
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -133,14 +82,16 @@ jobs:
 
   build-server:
     name: Build workstation-server (${{ matrix.os }} / ${{ matrix.arch }})
-    needs: validate-version
+    needs: [validate-version, audit]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    outputs:
+      signing_enabled: ${{ steps.signing-config.outputs.enabled }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-latest
             arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -162,8 +113,79 @@ jobs:
         with:
           workspaces: native
 
+      - name: Check Apple signing and notarization configuration
+        id: signing-config
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/macos-signing.sh check-config
+
       - name: Build locked workstation-server release binaries
         run: cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
+
+      - name: Import Developer ID certificate into ephemeral keychain
+        id: import-cert
+        if: steps.signing-config.outputs.enabled == 'true'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: bash scripts/macos-signing.sh import-cert
+
+      - name: Sign and notarize workstation-server release binaries
+        env:
+          SIGNING_ENABLED: ${{ steps.signing-config.outputs.enabled }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_KEYCHAIN: ${{ steps.import-cert.outputs.keychain_path }}
+          SIGNING_DIR: ${{ steps.import-cert.outputs.signing_dir }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="native/target/release"
+          BINS=(workstation-server workstation workstation-stdio-bridge)
+          for bin in "${BINS[@]}"; do
+            test -x "$BIN_DIR/$bin"
+          done
+
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            for bin in "${BINS[@]}"; do
+              codesign \
+                --force \
+                --sign "$APPLE_SIGNING_IDENTITY" \
+                --options runtime \
+                --timestamp \
+                --keychain "$SIGNING_KEYCHAIN" \
+                "$BIN_DIR/$bin"
+              codesign --verify --strict --verbose=2 "$BIN_DIR/$bin"
+            done
+
+            STAGE_DIR="${SIGNING_DIR}/server-notary-stage"
+            NOTARY_ZIP="${SIGNING_DIR}/workstation-server-notary.zip"
+            rm -rf "$STAGE_DIR" "$NOTARY_ZIP"
+            mkdir -p "$STAGE_DIR"
+            for bin in "${BINS[@]}"; do
+              cp "$BIN_DIR/$bin" "$STAGE_DIR/$bin"
+            done
+            ditto -c -k "$STAGE_DIR" "$NOTARY_ZIP"
+            xcrun notarytool submit "$NOTARY_ZIP" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            rm -rf "$STAGE_DIR" "$NOTARY_ZIP"
+          else
+            for bin in "${BINS[@]}"; do
+              codesign --force --sign - --timestamp=none "$BIN_DIR/$bin"
+              codesign --verify --verbose=1 "$BIN_DIR/$bin"
+            done
+          fi
 
       - name: Smoke-test workstation-server release binaries
         run: |
@@ -236,16 +258,25 @@ jobs:
           path: release-artifacts/workstation-server-macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
+      - name: Clean up temporary signing keychain and certificate files
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ steps.import-cert.outputs.keychain_path }}
+          SIGNING_DIR: ${{ steps.import-cert.outputs.signing_dir }}
+        run: bash scripts/macos-signing.sh cleanup
+
   build-desktop:
     name: Build Workstation.app (${{ matrix.os }} / ${{ matrix.arch }})
-    needs: validate-version
+    needs: [validate-version, audit]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    outputs:
+      signing_enabled: ${{ steps.signing-config.outputs.enabled }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-latest
             arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -278,31 +309,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for var in \
-            APPLE_CERTIFICATE_P12_BASE64 \
-            APPLE_CERTIFICATE_PASSWORD \
-            APPLE_SIGNING_IDENTITY \
-            APPLE_ID \
-            APPLE_APP_SPECIFIC_PASSWORD \
-            APPLE_TEAM_ID; do
-            if [ -z "${!var:-}" ]; then
-              missing+=("$var")
-            fi
-          done
-
-          if [ "${#missing[@]}" -eq 0 ]; then
-            echo "Apple Developer ID signing and notarization secrets are configured."
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "::error::Missing required Apple signing/notarization secrets for tagged release (${GITHUB_REF}): ${missing[*]}" >&2
-            exit 1
-          else
-            echo "::warning::Missing Apple signing/notarization secrets (${missing[*]}) for ${GITHUB_EVENT_NAME} (${GITHUB_REF}); falling back to ad-hoc signing without notarization."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/macos-signing.sh check-config
 
       - name: Build locked workstation-desktop release binary
         run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
@@ -313,49 +320,7 @@ jobs:
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          SIGNING_DIR="${RUNNER_TEMP}/workstation-signing"
-          mkdir -p "$SIGNING_DIR"
-          chmod 700 "$SIGNING_DIR"
-
-          CERT_PATH="$SIGNING_DIR/certificate.p12"
-          KEYCHAIN_PATH="$SIGNING_DIR/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
-          echo "::add-mask::$KEYCHAIN_PASSWORD"
-
-          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | tr -d '\r\n' | base64 --decode > "$CERT_PATH"
-          chmod 600 "$CERT_PATH"
-
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12 \
-            -k "$KEYCHAIN_PATH"
-          rm -f "$CERT_PATH"
-
-          security set-key-partition-list \
-            -S apple-tool:,apple:,codesign: \
-            -s -k "$KEYCHAIN_PASSWORD" \
-            "$KEYCHAIN_PATH"
-
-          existing_keychains=()
-          while IFS= read -r kc; do
-            kc="${kc#"${kc%%[![:space:]]*}"}"
-            kc="${kc%"${kc##*[![:space:]]}"}"
-            kc="${kc#\"}"
-            kc="${kc%\"}"
-            if [ -n "$kc" ]; then
-              existing_keychains+=("$kc")
-            fi
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "$KEYCHAIN_PATH" ${existing_keychains[@]+"${existing_keychains[@]}"}
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
-
-          echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
-          echo "signing_dir=$SIGNING_DIR" >> "$GITHUB_OUTPUT"
+        run: bash scripts/macos-signing.sh import-cert
 
       - name: Assemble and sign Workstation.app bundle
         env:
@@ -428,25 +393,15 @@ jobs:
         env:
           KEYCHAIN_PATH: ${{ steps.import-cert.outputs.keychain_path }}
           SIGNING_DIR: ${{ steps.import-cert.outputs.signing_dir }}
-        run: |
-          set -euo pipefail
-          FALLBACK_DIR="${RUNNER_TEMP}/workstation-signing"
-          TARGET_KEYCHAIN="${KEYCHAIN_PATH:-$FALLBACK_DIR/signing.keychain-db}"
-          if [ -f "$TARGET_KEYCHAIN" ]; then
-            security delete-keychain "$TARGET_KEYCHAIN" || true
-          fi
-          if [ -n "${SIGNING_DIR:-}" ] && [ -d "$SIGNING_DIR" ]; then
-            rm -rf "$SIGNING_DIR"
-          fi
-          rm -rf "$FALLBACK_DIR"
+        run: bash scripts/macos-signing.sh cleanup
 
   smoke-test-release:
-    name: Smoke-test packaged release archives (macos-26 / arm64)
+    name: Smoke-test packaged release archives (macos-latest / arm64)
     needs:
       - verify
       - build-server
       - build-desktop
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -472,8 +427,19 @@ jobs:
           path: release-assets
 
       - name: Extract and smoke-test packaged release binaries
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          SERVER_SIGNING_ENABLED: ${{ needs.build-server.outputs.signing_enabled }}
+          DESKTOP_SIGNING_ENABLED: ${{ needs.build-desktop.outputs.signing_enabled }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [ "$SERVER_SIGNING_ENABLED" != "true" ] || [ "$DESKTOP_SIGNING_ENABLED" != "true" ]; then
+              echo "::error::Tagged release (${GITHUB_REF}) requires Developer ID signing on both build-server (signing_enabled=${SERVER_SIGNING_ENABLED}) and build-desktop (signing_enabled=${DESKTOP_SIGNING_ENABLED})" >&2
+              exit 1
+            fi
+          fi
+
           TMP="$(mktemp -d /tmp/workstation-smoke-XXXXXX)"
           SRV_PID=""
           cleanup() {
@@ -491,12 +457,35 @@ jobs:
           ditto -x -k "release-assets/Workstation-macos-arm64.zip" "$TMP/desktop"
 
           for bin in workstation-server workstation workstation-stdio-bridge; do
-            test -x "$TMP/server/$bin"
+            BIN_PATH="$TMP/server/$bin"
+            test -x "$BIN_PATH"
+            if [ "$SERVER_SIGNING_ENABLED" = "true" ]; then
+              codesign --verify --strict --verbose=2 "$BIN_PATH"
+              SIG_INFO="$(codesign -dv --verbose=4 "$BIN_PATH" 2>&1)"
+              if ! printf '%s\n' "$SIG_INFO" | grep -Eq 'flags=.*runtime'; then
+                echo "ERROR: $bin is missing Hardened Runtime flag" >&2
+                printf '%s\n' "$SIG_INFO" >&2
+                exit 1
+              fi
+              if ! printf '%s\n' "$SIG_INFO" | grep -Fq 'Authority=Developer ID Application:'; then
+                echo "ERROR: $bin is missing Developer ID Application authority" >&2
+                printf '%s\n' "$SIG_INFO" >&2
+                exit 1
+              fi
+            else
+              codesign --verify --verbose=1 "$BIN_PATH"
+            fi
           done
           APP_DIR="$TMP/desktop/Workstation.app"
           APP_BIN="$APP_DIR/Contents/MacOS/Workstation"
           test -x "$APP_BIN"
-          codesign --verify --verbose=1 "$APP_DIR"
+          if [ "$DESKTOP_SIGNING_ENABLED" = "true" ]; then
+            codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+            xcrun stapler validate "$APP_DIR"
+            spctl --assess --type execute --verbose=4 "$APP_DIR"
+          else
+            codesign --verify --verbose=1 "$APP_DIR"
+          fi
 
           "$TMP/server/workstation-server" --version
           "$TMP/server/workstation" --version
