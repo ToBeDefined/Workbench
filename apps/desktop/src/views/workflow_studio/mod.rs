@@ -74,42 +74,6 @@ pub(crate) fn dyn_btn(
         )
 }
 
-pub(crate) fn studio_input(
-    value: Signal<String>,
-    placeholder: &str,
-    test_id: &str,
-    multiline: bool,
-    height: f32,
-    on_change: impl Fn(&str) + 'static,
-) -> Input {
-    nsh_base::input()
-        .value(value)
-        .placeholder(placeholder.to_string())
-        .on_change(move |s: &str| on_change(s))
-        .multiline(multiline)
-        .w_full()
-        .h(px(height))
-        .px(px(10.0))
-        .py(px(7.0))
-        .bg(t::well())
-        .text_color(t::text())
-        .placeholder_color(t::hsla(t::current().text_muted))
-        .caret_color(t::hsla(t::current().accent))
-        .selection_color(t::hsla_op(t::current().accent, 0.28))
-        .text_size(px(t::typography::SIZE_MD))
-        .rounded(px(t::radii::CONTROL))
-        .border(px(1.0))
-        .border_color(t::border())
-        .transition_all()
-        .duration(140.0)
-        .focus(|s| {
-            s.border_color(t::focus_ring())
-                .ring(px(t::FOCUS_RING_WIDTH_PX))
-                .ring_color(t::focus_ring())
-        })
-        .test_id(test_id)
-}
-
 pub(crate) fn field_label(s: &str) -> Text {
     k::text_label(s.to_string(), 11.0, t::text_sec()).font_weight(FontWeight::MEDIUM)
 }

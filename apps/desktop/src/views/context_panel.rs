@@ -67,7 +67,6 @@ fn context_router(st: Store) -> AnyElement {
 
 fn plan_approval_bar(st: Store) -> AnyElement {
     let st_cond = st.clone();
-    let revise_open = signal(false);
     when(
         move || {
             st_cond
@@ -84,9 +83,7 @@ fn plan_approval_bar(st: Store) -> AnyElement {
             let st_note = st.clone();
             let st_busy_rev = st.clone();
             let st_busy_app = st.clone();
-            let rev_toggle = revise_open;
-            let rev_cond = revise_open;
-            let rev_close = revise_open;
+            let st_rev_cond = st.clone();
 
             view()
                 .flex_col()
@@ -142,12 +139,12 @@ fn plan_approval_bar(st: Store) -> AnyElement {
                                             .cloned()
                                         {
                                             let note = st_revise.gate_note_signal(&g.id).get();
-                                            if !rev_toggle.get() {
-                                                rev_toggle.set(true);
+                                            if !st_revise.plan_revise_open.get() {
+                                                st_revise.set_plan_revise_open(true);
                                             } else if !note.trim().is_empty()
                                                 && st_busy_rev.busy_gate.get() != g.id
                                             {
-                                                rev_toggle.set(false);
+                                                st_revise.set_plan_revise_open(false);
                                                 st_revise.resolve_gate_with_note(
                                                     &g.id,
                                                     "revise_plan",
@@ -156,7 +153,7 @@ fn plan_approval_bar(st: Store) -> AnyElement {
                                                     &note,
                                                 );
                                             } else {
-                                                rev_toggle.set(false);
+                                                st_revise.set_plan_revise_open(false);
                                             }
                                         }
                                     },
@@ -190,7 +187,7 @@ fn plan_approval_bar(st: Store) -> AnyElement {
                         ),
                 )
                 .child(when(
-                    move || rev_cond.get(),
+                    move || st_rev_cond.plan_revise_open.get(),
                     move || {
                         let gid = st_note
                             .ledger
@@ -202,7 +199,6 @@ fn plan_approval_bar(st: Store) -> AnyElement {
                             .unwrap_or_default();
                         let note_sig = st_note.gate_note_signal(&gid);
                         let st_sub = st_submit_rev.clone();
-                        let rev_done = rev_close;
                         view()
                             .flex_col()
                             .gap(px(8.0))
@@ -232,7 +228,7 @@ fn plan_approval_bar(st: Store) -> AnyElement {
                                             return;
                                         }
                                         let note = st_sub.gate_note_signal(&g.id).get();
-                                        rev_done.set(false);
+                                        st_sub.set_plan_revise_open(false);
                                         st_sub.resolve_gate_with_note(
                                             &g.id,
                                             "revise_plan",
