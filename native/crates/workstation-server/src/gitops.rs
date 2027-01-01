@@ -1614,10 +1614,6 @@ async fn validate_branch_name_with_runner(
     Ok(name)
 }
 
-pub async fn validate_branch_name(cwd: &Path, raw: &str) -> RpcResult<String> {
-    validate_branch_name_with_runner(&TokioCommandRunner, cwd, raw).await
-}
-
 pub fn validate_remote_name(raw: &str) -> RpcResult<String> {
     let name = raw.trim();
     if name.is_empty() || name.len() > 128 || name.starts_with('-') {
