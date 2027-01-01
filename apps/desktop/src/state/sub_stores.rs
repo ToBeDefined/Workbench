@@ -173,6 +173,14 @@ pub struct OmniboxStore {
 
 #[derive(Clone)]
 pub struct GitLabMrStore {
+    pub mr_provider: Signal<String>,
+    pub mr_gh_repo: Signal<String>,
+    pub mr_gh_auth_error: Signal<String>,
+    pub mr_checks: Signal<Vec<PrCheckItem>>,
+    pub mr_checks_loading: Signal<bool>,
+    pub mr_comments: Signal<Vec<PrCommentItem>>,
+    pub mr_comments_loading: Signal<bool>,
+    pub mr_steer_sending: Signal<bool>,
     pub mr_project_id: Signal<String>,
     pub mr_state_filter: Signal<String>,
     pub mr_search: Signal<String>,

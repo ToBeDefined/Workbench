@@ -153,6 +153,7 @@ pub struct StoreInfra {
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
     pub studio_history_seq: AtomicU64,
+    pub mr_last_poll_ms: AtomicU64,
 }
 
 #[derive(Clone)]

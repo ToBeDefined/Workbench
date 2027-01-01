@@ -242,13 +242,41 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(6.0))
                         .child(
-                            text(move || {
-                                k::sh(crate::timeline::driver_label(&item.get().driver_kind))
-                            })
-                            .text_size(px(10.5))
-                            .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::driver_color()),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(
+                                    text(move || {
+                                        k::sh(crate::timeline::driver_label(
+                                            &item.get().driver_kind,
+                                        ))
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::driver_color()),
+                                )
+                                .child(when(
+                                    move || item.get().pr_number.is_some(),
+                                    move || {
+                                        let m = item.get();
+                                        let num = m.pr_number.unwrap_or(0);
+                                        let label = if m.pr_provider.as_deref() == Some("gitlab") {
+                                            format!("MR !{num}")
+                                        } else {
+                                            format!("PR #{num}")
+                                        };
+                                        let tone = match m.ci_status.as_deref() {
+                                            Some("pass") => "ok",
+                                            Some("fail") => "bad",
+                                            Some("pending") => "warn",
+                                            _ => "accent",
+                                        };
+                                        k::pill(label, tone).into_element()
+                                    },
+                                )),
                         )
                         .child(
                             text(move || {
