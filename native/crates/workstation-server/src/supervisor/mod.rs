@@ -277,7 +277,7 @@ pub(crate) mod test_support {
     use crate::drivers::{AgentEvent, DriverCmd, DriverHandle, SpawnDriverSpec};
     use crate::gitlab::GitlabClient;
     use crate::hub::Hub;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::path::Path;
     use tokio::sync::mpsc;
 
@@ -384,18 +384,104 @@ pub(crate) mod test_support {
         cwd: &Path,
         driver_kind: &str,
     ) -> TaskRecord {
-        let req: LaunchRequest = serde_json::from_value(json!({
+        create_test_task_with(
+            state,
+            json!({
+                "mode": mode,
+                "cwd": cwd.to_string_lossy(),
+                "driverKind": driver_kind,
+            }),
+        )
+        .await
+    }
+
+    pub(crate) async fn create_test_task_with(state: &AppState, overrides: Value) -> TaskRecord {
+        let mut base = json!({
             "goal": "unit test goal",
-            "mode": mode,
-            "cwd": cwd.to_string_lossy(),
-            "driverKind": driver_kind,
+            "mode": "task",
+            "cwd": ".",
+            "driverKind": "omp-rpc",
             "isolationMode": "in_place",
             "autonomyProfile": "A2",
             "maxAttempts": 3,
             "autoStart": false
-        }))
-        .unwrap();
-        let (task, _) = state.store.create_task(&req, mode).await.unwrap();
+        });
+        if let (Some(dst), Some(src)) = (base.as_object_mut(), overrides.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+        let mode = base
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("task")
+            .to_string();
+        let req: LaunchRequest = serde_json::from_value(base).unwrap();
+        let (task, _) = state.store.create_task(&req, &mode).await.unwrap();
         task
+    }
+
+    pub(crate) async fn create_open_gate(
+        state: &AppState,
+        task_id: Option<&str>,
+        kind: &str,
+        risk_class: &str,
+        choices: Vec<GateChoice>,
+        context: Value,
+    ) -> GateRecord {
+        let (gate, _) = state
+            .store
+            .create_gate(
+                task_id.map(str::to_string),
+                kind,
+                &format!("test gate {}", kind),
+                "unit test gate summary",
+                risk_class,
+                &json!({ "kind": kind }),
+                choices,
+                None,
+                context,
+                None,
+            )
+            .await
+            .unwrap();
+        gate
+    }
+
+    pub(crate) fn make_ui_responder() -> (
+        crate::drivers::UiResponder,
+        mpsc::UnboundedReceiver<DriverCmd>,
+    ) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (crate::drivers::UiResponder { tx }, rx)
+    }
+
+    pub(crate) fn make_supervisor_with_driver_and_clock(
+        dir: &Path,
+        driver: Arc<FakeAgentDriver>,
+        clock: Arc<dyn Clock>,
+    ) -> Arc<Supervisor> {
+        let reg = Arc::new(AgentDriverRegistry::new(driver));
+        Arc::new(Supervisor::with_registry_and_clock(
+            dir.to_path_buf(),
+            None,
+            reg,
+            clock,
+        ))
+    }
+
+    pub(crate) async fn wait_for_open_gate(state: &AppState, task_id: &str) -> GateRecord {
+        for _ in 0..400 {
+            let gates = state
+                .store
+                .list_gates(Some("open".into()), Some(task_id.to_string()), 10)
+                .await
+                .unwrap();
+            if let Some(g) = gates.into_iter().next() {
+                return g;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("timed out waiting for open gate for task {}", task_id);
     }
 }
