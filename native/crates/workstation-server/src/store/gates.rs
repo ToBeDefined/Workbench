@@ -125,7 +125,7 @@ impl Store {
         self.resolve_gate_with_transition(req).await.map(|(g, _)| g)
     }
 
-    pub async fn resolve_gate_with_transition(
+    pub(crate) async fn resolve_gate_with_transition(
         &self,
         req: &GateResolveRequest,
     ) -> RpcResult<(GateRecord, bool)> {
@@ -187,7 +187,10 @@ impl Store {
         }).await
     }
 
-    pub async fn cancel_gate_from_driver(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
+    pub(crate) async fn cancel_gate_from_driver(
+        &self,
+        gate_id: &str,
+    ) -> RpcResult<Option<GateRecord>> {
         let gid = gate_id.to_string();
         self.tx(move |conn, hub| -> anyhow::Result<Option<GateRecord>> {
             let tx = conn.transaction()?;
@@ -204,7 +207,7 @@ impl Store {
         }).await
     }
 
-    pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
+    pub(crate) async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
         let gid = gate_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Option<String>> {
@@ -238,7 +241,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_gate_context(&self, gate_id: &str) -> Value {
+    pub(crate) async fn get_gate_context(&self, gate_id: &str) -> Value {
         let gid = gate_id.to_string();
         let s = self
             .db
@@ -256,7 +259,7 @@ impl Store {
         serde_json::from_str(&s).unwrap_or_else(|_| json!({}))
     }
 
-    pub async fn list_gates(
+    pub(crate) async fn list_gates(
         &self,
         status: Option<String>,
         task_id: Option<String>,
@@ -287,7 +290,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn drain_queued_steer(
+    pub(crate) async fn drain_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
@@ -311,7 +314,11 @@ impl Store {
 
     /// Read-only view of queued steer items. Items stay 'queued' until explicitly acknowledged via
     /// consume_steer_ids, so a workflow tick that does not start any agent node never drops user directives.
-    pub async fn peek_queued_steer(&self, task_id: &str, limit: i64) -> Vec<(String, String)> {
+    pub(crate) async fn peek_queued_steer(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> Vec<(String, String)> {
         let tid = task_id.to_string();
         self.db.read(move |conn| -> anyhow::Result<Vec<(String, String)>> {
             let mut stmt = conn.prepare("SELECT id,text FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2")?;
@@ -322,7 +329,7 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
+    pub(crate) async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
         if ids.is_empty() {
             return Ok(0);
         }
@@ -337,7 +344,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
+    pub(crate) async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -357,7 +364,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn list_unconsumed_resolved_gates(
+    pub(crate) async fn list_unconsumed_resolved_gates(
         &self,
         task_id: &str,
         kinds: &[&str],
@@ -414,7 +421,8 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn has_open_gates(&self, task_id: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) async fn has_open_gates(&self, task_id: &str) -> bool {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<bool> {
@@ -428,7 +436,7 @@ impl Store {
             .unwrap_or(false)
     }
 
-    pub async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
+    pub(crate) async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
         let tid = task_id.to_string();
         self.db.read(move |conn| -> anyhow::Result<Option<f64>> {
             let cx: Option<String> = conn.query_row(
@@ -439,7 +447,7 @@ impl Store {
         }).await.ok().flatten()
     }
 
-    pub async fn cancel_open_workflow_gates(
+    pub(crate) async fn cancel_open_workflow_gates(
         &self,
         task_id: &str,
         reason: &str,
@@ -466,7 +474,8 @@ impl Store {
         }).await
     }
 
-    pub async fn queued_steer_count(&self, task_id: &str) -> i64 {
+    #[cfg(test)]
+    pub(crate) async fn queued_steer_count(&self, task_id: &str) -> i64 {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<i64> { Ok(queued_steer_count_conn(conn, &tid)) })

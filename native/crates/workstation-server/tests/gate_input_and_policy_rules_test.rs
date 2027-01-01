@@ -1,14 +1,16 @@
+mod common;
+
 use base64::Engine;
-use ed25519_dalek::{Signer, SigningKey};
-use futures::{SinkExt, StreamExt};
+use ed25519_dalek::SigningKey;
+use futures::SinkExt;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::{ServerConfig, types::now_ms};
 
 const FAKE_GATE_OMP_PY: &str = r#"#!/usr/bin/env python3
 import sys, json, os
@@ -157,41 +159,6 @@ async fn wait_for_task_done(rpc: &RpcPipe, task_id: &str) -> Value {
     );
 }
 
-async fn recv_ws_rpc(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Value {
-    for _ in 0..50 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
-            if let Ok(v) = serde_json::from_str::<Value>(&t)
-                && v.get("id").is_some()
-            {
-                return v;
-            }
-        } else {
-            break;
-        }
-    }
-    Value::Null
-}
-
-fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let vk = sk.verifying_key();
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(vk.to_bytes()) });
-    let hdr =
-        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_vec(&json!({
-        "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000
-    }))
-    .unwrap();
-    let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
-
 async fn connect_and_login_ws(
     ws_url: &str,
     token: &str,
@@ -216,7 +183,7 @@ async fn connect_and_login_ws(
             "method": "auth.login",
             "params": {
                 "token": token,
-                "dpop": make_dpop(sk, "WS", &expected_htu, jti),
+                "dpop": common::make_dpop(sk, "WS", &expected_htu, jti),
                 "htu": expected_htu,
             }
         })
@@ -225,7 +192,7 @@ async fn connect_and_login_ws(
     ))
     .await
     .unwrap();
-    let lr = recv_ws_rpc(&mut ws).await;
+    let lr = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(lr["result"]["ok"], true, "WS login must succeed: {lr}");
     ws
 }
@@ -245,7 +212,7 @@ async fn ws_call(
     ))
     .await
     .unwrap();
-    recv_ws_rpc(ws).await
+    common::recv_ws_rpc(ws).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
