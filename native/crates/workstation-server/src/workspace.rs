@@ -366,11 +366,11 @@ fn parse_adb_devices(stdout: &str) -> Vec<DeviceLease> {
 
 pub async fn discover_devices_with_tools(
     store: &Store,
-    tools: &crate::mobile::MobileToolBins,
+    tools: &workstation_application::MobileToolBins,
     timeout_ms: u64,
 ) -> Vec<DeviceLease> {
-    let xcrun_bin = tools.xcrun_bin();
-    let adb_bin = tools.adb_bin();
+    let xcrun_bin = crate::app_runtime::mobile_resolve_xcrun_bin(tools);
+    let adb_bin = crate::app_runtime::mobile_resolve_adb_bin(tools);
     let sim_args: Vec<String> = ["simctl", "list", "devices", "available", "-j"]
         .into_iter()
         .map(String::from)
@@ -381,8 +381,8 @@ pub async fn discover_devices_with_tools(
         (sim_code, sim_out, _sim_err, sim_timed_out),
         (adb_code, adb_out, _adb_err, adb_timed_out),
     ) = tokio::join!(
-        crate::mobile::run_tool(&xcrun_bin, &sim_args, timeout_ms),
-        crate::mobile::run_tool(&adb_bin, &adb_args, timeout_ms),
+        crate::app_runtime::mobile_run_tool(&xcrun_bin, &sim_args, timeout_ms),
+        crate::app_runtime::mobile_run_tool(&adb_bin, &adb_args, timeout_ms),
     );
 
     let mut devices = Vec::new();
@@ -409,7 +409,7 @@ pub async fn discover_devices_with_tools(
 }
 
 pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
-    let tools = crate::mobile::MobileToolBins::default();
+    let tools = workstation_application::MobileToolBins::default();
     discover_devices_with_tools(store, &tools, DEVICE_PROBE_TIMEOUT_MS).await
 }
 
@@ -418,9 +418,9 @@ mod tests {
     use super::*;
     use crate::db::Db;
     use crate::hub::Hub;
-    use crate::mobile::MobileToolBins;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+    use workstation_application::MobileToolBins;
 
     #[cfg(unix)]
     fn write_exec_script(path: &Path, content: &str) {

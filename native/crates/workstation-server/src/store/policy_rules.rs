@@ -80,7 +80,7 @@ impl Store {
             String::new()
         };
         let (prog_norm, tokens_clean) =
-            crate::policy::validate_policy_rule_spec(program, &prefix_tokens)
+            workstation_application::policy::validate_policy_rule_spec(program, &prefix_tokens)
                 .map_err(RpcError::invalid)?;
         let risk_norm = max_risk_class.trim().to_ascii_lowercase();
         if !matches!(risk_norm.as_str(), "low" | "medium") {

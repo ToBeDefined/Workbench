@@ -1,10 +1,27 @@
 use super::MobileVerifySpec;
-use super::ports::{MobileCommandRunner, MobileContext, run_tool_with};
+use super::ports::{MobileContext, run_tool_with};
 use super::tools::{
-    MobileToolBins, svec, validate_android_avd, validate_android_serial, validate_ios_udid,
+    MobileToolBinsExt, svec, validate_android_avd, validate_android_serial, validate_ios_udid,
 };
-use crate::store::Store;
-use crate::types::{DeviceLease, RpcError, RpcResult};
+use workstation_application::AppError;
+use workstation_application::ports::{MobileCommandRunner, MobileDeviceLeaseStore, MobileToolBins};
+use workstation_protocol::DeviceLease;
+
+fn invalid_err(msg: impl Into<String>) -> AppError {
+    AppError::Infra {
+        code: "INVALID_INPUT".into(),
+        message: msg.into(),
+        retryable: false,
+    }
+}
+
+fn upstream_err(msg: impl Into<String>) -> AppError {
+    AppError::Infra {
+        code: "UPSTREAM_ERROR".into(),
+        message: msg.into(),
+        retryable: false,
+    }
+}
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -142,7 +159,7 @@ pub(super) fn parse_android_screen_size_output(out: &str) -> (f64, f64) {
 }
 
 pub async fn list_ios_simulators(tools: &MobileToolBins) -> Vec<Value> {
-    list_ios_simulators_with(tools, &MobileContext::system()).await
+    list_ios_simulators_with(tools, &MobileContext::system_tools_only()).await
 }
 
 pub(super) async fn list_ios_simulators_with(
@@ -163,7 +180,7 @@ pub(super) async fn list_ios_simulators_with(
 }
 
 pub async fn list_android_targets(tools: &MobileToolBins) -> Vec<Value> {
-    list_android_targets_with(tools, &MobileContext::system()).await
+    list_android_targets_with(tools, &MobileContext::system_tools_only()).await
 }
 
 pub(super) async fn list_android_targets_with(
@@ -190,7 +207,7 @@ pub(super) async fn list_android_targets_with(
 }
 
 pub async fn list_mobile_devices(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     platform: Option<&str>,
     tools: &MobileToolBins,
     include_tool_paths: bool,
@@ -200,13 +217,13 @@ pub async fn list_mobile_devices(
         platform,
         tools,
         include_tool_paths,
-        &MobileContext::system(),
+        &MobileContext::system_tools_only(),
     )
     .await
 }
 
 pub(super) async fn list_mobile_devices_with(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     platform: Option<&str>,
     tools: &MobileToolBins,
     include_tool_paths: bool,
@@ -420,7 +437,7 @@ async fn boot_ios_simulator(
 }
 
 async fn try_acquire_ios_session(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     spec: &MobileVerifySpec,
     tools: &MobileToolBins,
@@ -605,7 +622,7 @@ pub(super) fn select_android_target(
 }
 
 async fn acquire_android_serial_session(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     serial: String,
     tools: &MobileToolBins,
@@ -661,7 +678,7 @@ async fn acquire_android_serial_session(
 }
 
 async fn acquire_android_avd_session(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     avd: String,
     tools: &MobileToolBins,
@@ -728,7 +745,7 @@ async fn acquire_android_avd_session(
 }
 
 async fn try_acquire_android_session(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     spec: &MobileVerifySpec,
     tools: &MobileToolBins,
@@ -748,7 +765,7 @@ async fn try_acquire_android_session(
 }
 
 pub(super) async fn acquire_session_with(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     spec: &MobileVerifySpec,
     tools: &MobileToolBins,
@@ -817,7 +834,7 @@ async fn android_screen_size(
 }
 
 pub(super) async fn cleanup_session(
-    store: &Store,
+    store: &dyn MobileDeviceLeaseStore,
     task_id: &str,
     sess: &mut DeviceSession,
     shutdown_after: bool,
@@ -862,17 +879,20 @@ pub(super) async fn cleanup_session(
     }
 }
 
-pub async fn shutdown_mobile_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
-    shutdown_mobile_device_with(device_key, tools, &MobileContext::system()).await
+pub async fn shutdown_mobile_device(
+    device_key: &str,
+    tools: &MobileToolBins,
+) -> Result<bool, AppError> {
+    shutdown_mobile_device_with(device_key, tools, &MobileContext::system_tools_only()).await
 }
 
 pub(super) async fn shutdown_mobile_device_with(
     device_key: &str,
     tools: &MobileToolBins,
     ctx: &MobileContext,
-) -> RpcResult<bool> {
+) -> Result<bool, AppError> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
-        validate_ios_udid(udid).map_err(RpcError::invalid)?;
+        validate_ios_udid(udid).map_err(invalid_err)?;
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &tools.xcrun_bin_with(ctx.env.as_ref()),
@@ -881,19 +901,16 @@ pub(super) async fn shutdown_mobile_device_with(
         )
         .await;
         if c != 0 {
-            return Err(RpcError::new(
-                "UPSTREAM_ERROR",
-                format!("simctl shutdown failed: {}", e),
-            ));
+            return Err(upstream_err(format!("simctl shutdown failed: {}", e)));
         }
         Ok(true)
     } else if let Some(avd) = device_key.strip_prefix("android-avd:") {
-        validate_android_avd(avd).map_err(RpcError::invalid)?;
-        Err(RpcError::invalid(
+        validate_android_avd(avd).map_err(invalid_err)?;
+        Err(invalid_err(
             "shut down Android emulator by its serial (android:emulator-XXXX)",
         ))
     } else if let Some(serial) = device_key.strip_prefix("android:") {
-        validate_android_serial(serial).map_err(RpcError::invalid)?;
+        validate_android_serial(serial).map_err(invalid_err)?;
         let adb = tools.adb_bin_with(ctx.env.as_ref());
         let (c, _, _e, _) = run_tool_with(
             ctx.runner.as_ref(),
@@ -913,23 +930,26 @@ pub(super) async fn shutdown_mobile_device_with(
         }
         Ok(true)
     } else {
-        Err(RpcError::invalid(
+        Err(invalid_err(
             "invalid deviceKey (expected ios:<udid> or android:<serial>)",
         ))
     }
 }
 
-pub async fn boot_mobile_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
-    boot_mobile_device_with(device_key, tools, &MobileContext::system()).await
+pub async fn boot_mobile_device(
+    device_key: &str,
+    tools: &MobileToolBins,
+) -> Result<bool, AppError> {
+    boot_mobile_device_with(device_key, tools, &MobileContext::system_tools_only()).await
 }
 
 pub(super) async fn boot_mobile_device_with(
     device_key: &str,
     tools: &MobileToolBins,
     ctx: &MobileContext,
-) -> RpcResult<bool> {
+) -> Result<bool, AppError> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
-        validate_ios_udid(udid).map_err(RpcError::invalid)?;
+        validate_ios_udid(udid).map_err(invalid_err)?;
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &tools.baguette_bin_with(ctx.env.as_ref()),
@@ -955,14 +975,11 @@ pub(super) async fn boot_mobile_device_with(
         )
         .await;
         if bc != 0 {
-            return Err(RpcError::new(
-                "UPSTREAM_ERROR",
-                format!("bootstatus failed: {} {}", e, be),
-            ));
+            return Err(upstream_err(format!("bootstatus failed: {} {}", e, be)));
         }
         Ok(true)
     } else {
-        Err(RpcError::invalid(
+        Err(invalid_err(
             "boot via task verification for Android AVDs (or start emulator)",
         ))
     }
@@ -996,25 +1013,33 @@ mod tests {
             let err = shutdown_mobile_device(bad, &tools)
                 .await
                 .expect_err(&format!("shutdown must reject {}", bad));
-            assert_eq!(err.code, "INVALID_INPUT", "bad={}", bad);
+            assert!(
+                matches!(err, AppError::Infra { ref code, .. } if code == "INVALID_INPUT"),
+                "bad={}: {:?}",
+                bad,
+                err
+            );
         }
 
         for bad in ["ios:-H", "ios:--help", "ios:", "ios:UDID;id"] {
             let err = boot_mobile_device(bad, &tools)
                 .await
                 .expect_err(&format!("boot must reject {}", bad));
-            assert_eq!(err.code, "INVALID_INPUT", "bad={}", bad);
+            assert!(
+                matches!(err, AppError::Infra { ref code, .. } if code == "INVALID_INPUT"),
+                "bad={}: {:?}",
+                bad,
+                err
+            );
         }
     }
 }
 
 #[cfg(all(test, unix))]
 mod unix_tests {
+    use super::super::tests::FakeMobileStore;
     use super::*;
-    use crate::db::Db;
-    use crate::hub::Hub;
     use std::path::Path;
-    use std::sync::Arc;
     use std::time::Instant;
 
     fn write_exec_script(path: &Path, content: &str) {
@@ -1025,9 +1050,8 @@ mod unix_tests {
         std::fs::set_permissions(path, perms).unwrap();
     }
 
-    async fn test_store(dir: &Path) -> Store {
-        let db = Db::open(&dir.join("test.db")).await.unwrap();
-        Store::new(db, Arc::new(Hub::new()))
+    async fn test_store(dir: &Path) -> FakeMobileStore {
+        FakeMobileStore::with_artifacts_dir(dir.join("artifacts"))
     }
 
     #[tokio::test]
@@ -1279,7 +1303,7 @@ JSON
                     adb: Some(fake_adb.to_string_lossy().into_owned()),
                     ..Default::default()
                 };
-                let port = free_emulator_port(&tools, &MobileContext::system()).await;
+                let port = free_emulator_port(&tools, &MobileContext::system_tools_only()).await;
                 let calls = std::fs::read_to_string(&count_file)
                     .unwrap_or_default()
                     .lines()

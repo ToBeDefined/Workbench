@@ -50,8 +50,8 @@ impl RpcCapabilityModule for MobileCapability {
             match method {
                 "mobile.devices" => {
                     need_scope(auth, "evidence:read")?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(crate::mobile::list_mobile_devices(
+                    let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+                    Ok(crate::app_runtime::mobile_list_devices(
                         &state.store,
                         params.get("platform").and_then(Value::as_str),
                         &tools,
@@ -82,8 +82,8 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
+                    let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+                    Ok(json!({ "ok": crate::app_runtime::mobile_boot_device(dk, &tools).await? }))
                 }
                 "mobile.shutdown" => {
                     need_scope(auth, "local:control")?;
@@ -91,8 +91,10 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
+                    let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+                    Ok(
+                        json!({ "ok": crate::app_runtime::mobile_shutdown_device(dk, &tools).await? }),
+                    )
                 }
                 _ => Err(
                     RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))
@@ -159,7 +161,7 @@ async fn handle_mobile_verify(
         }
     }
     let inline_spec = params.get("spec").is_some();
-    let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
+    let m_spec: workstation_domain::MobileVerifySpec = if let Some(sv) = params.get("spec") {
         serde_json::from_value(sv.clone())
             .map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
     } else if let Some(tid) = &tid_opt {
@@ -173,7 +175,7 @@ async fn handle_mobile_verify(
     } else {
         return Err(RpcError::invalid("either taskId or spec is required"));
     };
-    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
+    workstation_application::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
     if inline_spec {
         reject_remote_mobile_build_override(auth, &m_spec)?;
     }
@@ -212,14 +214,15 @@ async fn handle_mobile_verify(
     {
         check_remote_verify_commands(auth, &[bc.to_string()], &cwd_str, task_profile)?;
     }
-    let policy_profile = if auth.full && crate::policy::autonomy_rank(task_profile) < 3 {
-        "A3".to_string()
-    } else {
-        task_profile.to_string()
-    };
+    let policy_profile =
+        if auth.full && workstation_application::policy::autonomy_rank(task_profile) < 3 {
+            "A3".to_string()
+        } else {
+            task_profile.to_string()
+        };
     let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
     let st_c = state.store.clone();
-    let tools = crate::mobile::MobileToolBins::from(&state.config);
+    let tools = crate::app_runtime::mobile_tool_bins(&state.config);
     if params
         .get("background")
         .and_then(Value::as_bool)
@@ -227,7 +230,7 @@ async fn handle_mobile_verify(
     {
         let bg_tid = run_task_id.clone();
         tokio::spawn(async move {
-            let r = crate::mobile::run_mobile_verify_with_policy(
+            let r = crate::app_runtime::mobile_run_verify_with_policy(
                 &st_c,
                 &bg_tid,
                 &cwd_p,
@@ -240,7 +243,7 @@ async fn handle_mobile_verify(
         });
         Ok(json!({ "started": true, "taskId": run_task_id }))
     } else {
-        let r = crate::mobile::run_mobile_verify_with_policy(
+        let r = crate::app_runtime::mobile_run_verify_with_policy(
             &st_c,
             &run_task_id,
             &cwd_p,
@@ -249,7 +252,7 @@ async fn handle_mobile_verify(
             &policy_profile,
         )
         .await;
-        Ok(crate::mobile::to_value(&r))
+        Ok(crate::app_runtime::mobile_to_value(&r))
     }
 }
 

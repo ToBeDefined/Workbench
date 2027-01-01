@@ -264,6 +264,38 @@ for f in sorted(srv.rglob("*.rs")):
             f"ARCH_GUARD_FAIL: {rel} imports workstation_infrastructure directly (only {sorted(allowed_infra_files)} may wire infrastructure adapters)"
         )
 
+if (srv / "mobile").exists() or (srv / "mobile.rs").exists():
+    raise SystemExit(
+        "ARCH_GUARD_FAIL: workstation-server/src/mobile* must not exist (mobile adapters belong in workstation-infrastructure/src/mobile/)"
+    )
+
+policy_rs = srv / "policy.rs"
+if policy_rs.is_file():
+    policy_txt = policy_rs.read_text(encoding="utf-8")
+    policy_lines = [l for l in policy_txt.splitlines() if l.strip()]
+    if len(policy_lines) > 5 or "fn " in policy_txt or "workstation_cmd_guard" in policy_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: workstation-server/src/policy.rs must stay a thin re-export of workstation_application::policy"
+        )
+
+allowed_libc_kill_files = {"drivers.rs", "verify.rs"}
+for f in sorted(srv.rglob("*.rs")):
+    rel = str(f.relative_to(srv))
+    prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+    if "libc::kill" in prod_txt and rel not in allowed_libc_kill_files:
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code (process-group teardown for mobile belongs in workstation-infrastructure)"
+        )
+
+for mobile_cli_rel in ("server", "supervisor", "workflow.rs", "store"):
+    for f in rs_files(srv / mobile_cli_rel):
+        prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for forbidden in ("uiautomator", "baguette", "simctl"):
+            if forbidden in prod_txt:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {f.relative_to(srv)} contains mobile CLI adapter token {forbidden!r} (delegate via app_runtime -> workstation-infrastructure)"
+                )
+
 def find_arm_body(files: list[pathlib.Path], name: str) -> tuple[pathlib.Path, str]:
     pattern = re.compile(rf'^(?P<indent>[ \t]*)"{re.escape(name)}"\s*=>\s*\{{\n', re.M)
     matches = []

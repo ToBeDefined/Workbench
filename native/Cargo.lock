@@ -2167,9 +2167,12 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workstation-application"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "workstation-cmd-guard",
  "workstation-domain",
  "workstation-protocol",
 ]
@@ -2198,14 +2201,17 @@ name = "workstation-infrastructure"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "parking_lot",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
  "workstation-application",
  "workstation-domain",
+ "workstation-log-digest",
  "workstation-protocol",
 ]
 

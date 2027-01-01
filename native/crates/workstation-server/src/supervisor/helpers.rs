@@ -1,5 +1,5 @@
-use crate::policy;
 use crate::types::*;
+use workstation_application::policy;
 
 pub(crate) use workstation_application::supervisor_policy::floor_char_boundary;
 pub(super) use workstation_application::supervisor_policy::{

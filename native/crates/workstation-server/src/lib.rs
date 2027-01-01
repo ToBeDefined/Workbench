@@ -8,7 +8,6 @@ pub mod drivers;
 pub mod gitlab;
 pub mod gitops;
 pub mod hub;
-pub mod mobile;
 pub mod ndjson;
 pub mod policy;
 pub mod read_model;
