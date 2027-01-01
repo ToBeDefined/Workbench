@@ -16,7 +16,7 @@ pub struct NodeViewRuntime {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeViewDto {
     pub node_id: String,
@@ -90,7 +90,7 @@ pub fn build_node_view_dto(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetGraphResp {
     pub task_id: String,
@@ -306,7 +306,7 @@ pub struct WorkflowValidation {
     pub stats: WorkflowStats,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GateChoice {
     pub id: String,
@@ -334,7 +334,7 @@ pub struct CheckpointRecord {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
     pub id: String,
@@ -367,7 +367,7 @@ pub struct TaskRecord {
     pub archived_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyRuleRecord {
     pub id: String,
@@ -378,6 +378,148 @@ pub struct PolicyRuleRecord {
     pub max_risk_class: String,
     pub created_at: i64,
     pub created_by: String,
+}
+
+impl PolicyRuleRecord {
+    pub fn command_prefix_display(&self) -> String {
+        if self.prefix_tokens.is_empty() {
+            self.program.clone()
+        } else {
+            format!("{} {}", self.program, self.prefix_tokens.join(" "))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HypothesisRecord {
+    pub id: String,
+    pub task_id: String,
+    pub statement: String,
+    pub status: String,
+    pub evidence: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRecord {
+    pub id: String,
+    pub task_id: String,
+    pub title: String,
+    pub rationale: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkUnitRecord {
+    pub id: String,
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationRecord {
+    pub id: String,
+    pub task_id: String,
+    pub run_id: Option<String>,
+    pub attempt: i64,
+    pub status: String,
+    pub commands: Vec<String>,
+    pub tree_hash: String,
+    pub baseline_tree_hash: String,
+    pub protected_violations: Vec<String>,
+    pub log_digest: Value,
+    pub log_artifact_id: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GateRecord {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub kind: String,
+    pub status: String,
+    pub title: String,
+    pub summary: String,
+    pub risk_class: String,
+    pub action_digest: String,
+    pub choices: Vec<GateChoice>,
+    pub recommended: Option<String>,
+    pub revision: i64,
+    pub choice: Option<String>,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_secret: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiline: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolSlot {
+    pub id: String,
+    pub root_path: String,
+    pub label: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+    pub project_mode: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLease {
+    pub device_id: String,
+    pub platform: String,
+    pub name: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFileEntry {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: String,
+    pub old_content: String,
+    pub new_content: String,
+    pub additions: i64,
+    pub deletions: i64,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub unstaged: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub default_target_branch: String,
+    pub dirty_count: i64,
+    pub staged_count: i64,
+    pub unstaged_count: i64,
+    pub ahead: i64,
+    pub behind: i64,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub provider: String,
+    pub repo_slug: Option<String>,
+    pub suggested_branch: Option<String>,
 }
 
 #[cfg(test)]
@@ -556,5 +698,161 @@ mod tests {
 
         let none = TemplateInput::default();
         assert_eq!(none.resolved_id(), None);
+    }
+
+    #[test]
+    fn promoted_records_round_trip_reject_missing_required_and_preserve_nulls() {
+        let diff: DiffFileEntry = serde_json::from_value(json!({
+            "path": "src/new.rs",
+            "oldPath": null,
+            "status": "added",
+            "oldContent": "",
+            "newContent": "fn main() {}",
+            "additions": 1,
+            "deletions": 0
+        }))
+        .unwrap();
+        assert_eq!(diff.old_path, None);
+        assert!(!diff.staged);
+        assert!(!diff.unstaged);
+        let diff_rt: DiffFileEntry =
+            serde_json::from_value(serde_json::to_value(&diff).unwrap()).unwrap();
+        assert_eq!(diff_rt, diff);
+
+        // Missing required field must be rejected instead of silently defaulted
+        let missing_path = serde_json::from_value::<DiffFileEntry>(json!({
+            "oldPath": null,
+            "status": "modified",
+            "oldContent": "",
+            "newContent": "",
+            "additions": 0,
+            "deletions": 0
+        }));
+        assert!(missing_path.is_err());
+
+        // Unexpected null on required String field must be rejected
+        let null_path = serde_json::from_value::<DiffFileEntry>(json!({
+            "path": null,
+            "oldPath": null,
+            "status": "modified",
+            "oldContent": "",
+            "newContent": "",
+            "additions": 0,
+            "deletions": 0
+        }));
+        assert!(null_path.is_err());
+
+        let ver: VerificationRecord = serde_json::from_value(json!({
+            "id": "ver_1",
+            "taskId": "task_1",
+            "runId": null,
+            "attempt": 2,
+            "status": "passed",
+            "commands": ["cargo test"],
+            "treeHash": "abc123",
+            "baselineTreeHash": "def456",
+            "protectedViolations": [],
+            "logDigest": { "summary": "ok" },
+            "logArtifactId": null,
+            "createdAt": 1700000000
+        }))
+        .unwrap();
+        assert_eq!(ver.run_id, None);
+        assert_eq!(ver.log_artifact_id, None);
+        assert_eq!(ver.baseline_tree_hash, "def456");
+        assert!(
+            serde_json::from_value::<VerificationRecord>(json!({
+                "id": "ver_1",
+                "attempt": 1,
+                "status": "passed"
+            }))
+            .is_err()
+        );
+
+        let gate: GateRecord = serde_json::from_value(json!({
+            "id": "gate_1",
+            "taskId": null,
+            "kind": "permission",
+            "status": "open",
+            "title": "Approve",
+            "summary": "Run command",
+            "riskClass": "medium",
+            "actionDigest": "sha256:abc",
+            "choices": [{ "id": "allow", "label": "Allow" }],
+            "recommended": null,
+            "revision": 1,
+            "choice": null,
+            "createdAt": 100,
+            "resolvedAt": null
+        }))
+        .unwrap();
+        assert_eq!(gate.task_id, None);
+        assert_eq!(gate.resolved_at, None);
+        assert_eq!(gate.is_secret, None);
+
+        let slot: PoolSlot = serde_json::from_value(json!({
+            "id": "slot_1",
+            "rootPath": "/tmp/ws",
+            "label": "slot-a",
+            "state": "idle",
+            "holderTaskId": null,
+            "leaseExpiresAt": null,
+            "projectMode": "git"
+        }))
+        .unwrap();
+        assert_eq!(slot.holder_task_id, None);
+        assert_eq!(slot.lease_expires_at, None);
+
+        let lease: DeviceLease = serde_json::from_value(json!({
+            "deviceId": "dev_1",
+            "platform": "ios",
+            "name": "iPhone 16",
+            "state": "free",
+            "holderTaskId": null,
+            "leaseExpiresAt": null
+        }))
+        .unwrap();
+        assert_eq!(lease.lease_expires_at, None);
+
+        let rule = PolicyRuleRecord {
+            program: "cargo".into(),
+            prefix_tokens: vec!["test".into(), "--workspace".into()],
+            ..Default::default()
+        };
+        assert_eq!(rule.command_prefix_display(), "cargo test --workspace");
+        let bare_rule = PolicyRuleRecord {
+            program: "git".into(),
+            ..Default::default()
+        };
+        assert_eq!(bare_rule.command_prefix_display(), "git");
+
+        // NodeViewDto rejects null on required fields and preserves Option<String> childStatus
+        assert!(
+            serde_json::from_value::<NodeViewDto>(json!({
+                "nodeId": "n1",
+                "title": null,
+                "childStatus": null
+            }))
+            .is_err()
+        );
+        let node = build_node_view_dto(
+            &sample_node("n1"),
+            "Command",
+            NodeViewRuntime {
+                status: "pending".into(),
+                child_task_id: None,
+                child_status: None,
+                child_open_gates: 0,
+                blocked_by_child_gate: false,
+                attempt: 0,
+                summary: String::new(),
+                updated_at: 42,
+            },
+        );
+        let node_val = serde_json::to_value(&node).unwrap();
+        assert_eq!(node_val["childStatus"], Value::Null);
+        let node_rt: NodeViewDto = serde_json::from_value(node_val).unwrap();
+        assert_eq!(node_rt.child_status, None);
+        assert_eq!(node_rt, node);
     }
 }

@@ -85,12 +85,17 @@ impl RpcTransport for DiffMockTransport {
                     "cwd": "/tmp/demo",
                     "effectiveCwd": "/tmp/demo",
                     "isolationMode": "in-place",
+                    "workspaceMode": "git",
                     "verifyCommands": [],
+                    "protectedPaths": [],
                     "spentUsd": 0.05,
                     "attempt": 1,
                     "maxAttempts": 4,
+                    "lastSeq": 0,
                     "createdAt": 900,
-                    "updatedAt": 1000
+                    "updatedAt": 1000,
+                    "failureSig": "",
+                    "repeatFailCount": 0
                 },
                 "mode": "autonomy",
                 "phaseText": "执行中",

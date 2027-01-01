@@ -155,12 +155,17 @@ fn init_base_state() {
             "cwd": "/tmp",
             "effectiveCwd": "/tmp",
             "isolationMode": "in-place",
+            "workspaceMode": "git",
             "verifyCommands": [],
+            "protectedPaths": [],
             "spentUsd": 0.050,
             "attempt": 1,
             "maxAttempts": 4,
+            "lastSeq": 10,
             "createdAt": 900,
-            "updatedAt": 1000
+            "updatedAt": 1000,
+            "failureSig": "",
+            "repeatFailCount": 0
         },
         "mode": "autonomy",
         "phaseText": "正在执行第一轮工具调用",

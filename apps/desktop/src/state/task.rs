@@ -724,7 +724,7 @@ impl Store {
             .cloned()
     }
 
-    pub fn checkpoint_for_verification(&self, v: &Verification) -> Option<Checkpoint> {
+    pub fn checkpoint_for_verification(&self, v: &VerificationRecord) -> Option<Checkpoint> {
         let ledger = self.ledger.get();
         if let Some(rid) = v.run_id.as_deref()
             && let Some(found) = ledger.checkpoints.iter().find(|c| c.run_id == rid)

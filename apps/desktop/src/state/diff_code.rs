@@ -53,7 +53,7 @@ impl Store {
                             f.path.as_str()
                         });
                     let is_empty = files.is_empty();
-                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                    let arc_files: Arc<Vec<Arc<DiffFileEntry>>> =
                         Arc::new(files.into_iter().map(Arc::new).collect());
                     st.diff_sel.set(next_sel);
                     st.diff_files.set(arc_files);

@@ -728,7 +728,7 @@ impl Store {
         window_id: &str,
     ) {
         let win_cb = window_id.to_string();
-        self.rpc_silent::<crate::types::WfGraphResp, _>(
+        self.rpc_silent::<crate::types::GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             15,
@@ -749,7 +749,7 @@ impl Store {
                             studio_nodes.iter().map(to_domain_node).collect();
                         let pos = m::positions_from_layout(&studio_nodes, &g.layout);
                         let mp = if g.max_parallel > 0 {
-                            g.max_parallel as usize
+                            g.max_parallel
                         } else {
                             3
                         };
@@ -1213,7 +1213,7 @@ impl Store {
         self.launch_mode.set("workflow".to_string());
     }
 
-    pub fn studio_apply_polled_remote_graph(&self, g: &crate::types::WfGraphResp) {
+    pub fn studio_apply_polled_remote_graph(&self, g: &crate::types::GetGraphResp) {
         let s = &self.wf_studio;
         if s.mode.get() != "instance" || s.instance_task_id.get() != g.task_id {
             return;
@@ -1236,7 +1236,7 @@ impl Store {
             ),
         );
         let mp = if g.max_parallel > 0 {
-            g.max_parallel as usize
+            g.max_parallel
         } else {
             3
         };

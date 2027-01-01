@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{Gate, TimelineItem};
+use crate::types::{GateRecord, TimelineItem};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -1390,8 +1390,8 @@ fn gate_strip(st: Store) -> AnyElement {
                 .gap(px(8.0))
                 .child(each(
                     move || st_items.ledger.get().open_gates.clone(),
-                    |g: &Gate| g.id.clone(),
-                    move |g: ReadSignal<Gate>, _| -> AnyElement {
+                    |g: &GateRecord| g.id.clone(),
+                    move |g: ReadSignal<GateRecord>, _| -> AnyElement {
                         gate_card(st_rows.clone(), g).into_element()
                     },
                 ))
@@ -1414,8 +1414,8 @@ fn gate_strip(st: Store) -> AnyElement {
                             )
                             .child(each(
                                 move || st_ci.ledger.get().child_open_gates.clone(),
-                                |g: &Gate| g.id.clone(),
-                                move |g: ReadSignal<Gate>, _| -> AnyElement {
+                                |g: &GateRecord| g.id.clone(),
+                                move |g: ReadSignal<GateRecord>, _| -> AnyElement {
                                     gate_card(st_cr.clone(), g).into_element()
                                 },
                             ))
@@ -1427,7 +1427,7 @@ fn gate_strip(st: Store) -> AnyElement {
     .into_element()
 }
 
-pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
+pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
     let m = motion().entering(MotionPreset::FadeInDown);
     let st_badge = st.clone();
     let st_note = st.clone();

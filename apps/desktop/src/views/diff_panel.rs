@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{DiffFile, DiffReviewComment};
+use crate::types::{DiffFileEntry, DiffReviewComment};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
@@ -8,9 +8,9 @@ use nsh_core::prelude::*;
 use std::sync::Arc;
 
 pub(crate) fn select_diff_file_from_arc(
-    files: &Arc<Vec<Arc<DiffFile>>>,
+    files: &Arc<Vec<Arc<DiffFileEntry>>>,
     sel: usize,
-) -> Option<Arc<DiffFile>> {
+) -> Option<Arc<DiffFileEntry>> {
     if files.is_empty() {
         return None;
     }
@@ -19,16 +19,16 @@ pub(crate) fn select_diff_file_from_arc(
 }
 
 pub(crate) fn selected_diff_file(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     sel_sig: Signal<usize>,
-) -> Option<Arc<DiffFile>> {
+) -> Option<Arc<DiffFileEntry>> {
     let files = files_sig.get();
     select_diff_file_from_arc(&files, sel_sig.get())
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn diff_panel(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     patch_sig: Signal<Arc<String>>,
     summary_sig: Signal<String>,
     sel_sig: Signal<usize>,
@@ -348,8 +348,8 @@ pub fn diff_panel(
             )
             .child(each(
                 move || files_sig.get().as_ref().clone(),
-                |f: &Arc<DiffFile>| f.path.clone(),
-                move |item: ReadSignal<Arc<DiffFile>>, idx: ReadSignal<usize>| -> AnyElement {
+                |f: &Arc<DiffFileEntry>| f.path.clone(),
+                move |item: ReadSignal<Arc<DiffFileEntry>>, idx: ReadSignal<usize>| -> AnyElement {
                     file_row(
                         item,
                         idx,
@@ -488,8 +488,8 @@ pub fn diff_panel(
                                     )
                                     .child(each(
                                         move || files_sig.get().as_ref().clone(),
-                                        |f: &Arc<DiffFile>| f.path.clone(),
-                                        move |item: ReadSignal<Arc<DiffFile>>,
+                                        |f: &Arc<DiffFileEntry>| f.path.clone(),
+                                        move |item: ReadSignal<Arc<DiffFileEntry>>,
                                               idx: ReadSignal<usize>|
                                               -> AnyElement {
                                             file_row(
@@ -542,7 +542,7 @@ pub fn diff_panel(
 }
 
 fn file_row(
-    item: ReadSignal<Arc<DiffFile>>,
+    item: ReadSignal<Arc<DiffFileEntry>>,
     idx: ReadSignal<usize>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
@@ -872,7 +872,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
 
 fn review_drawer(
     st: Store,
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     sel_sig: Signal<usize>,
     prefix: &str,
 ) -> View {
@@ -1109,9 +1109,9 @@ mod tests {
     fn selected_diff_file_shares_arc_without_cloning_unselected_buffers() {
         let mut raw_files = Vec::new();
         for i in 0..50 {
-            raw_files.push(Arc::new(DiffFile {
+            raw_files.push(Arc::new(DiffFileEntry {
                 path: format!("src/module_{i}.rs"),
-                old_path: String::new(),
+                old_path: None,
                 old_content: "a".repeat(8192),
                 new_content: "b".repeat(8192),
                 additions: i as i64,

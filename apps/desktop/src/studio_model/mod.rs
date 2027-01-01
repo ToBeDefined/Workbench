@@ -41,11 +41,11 @@ pub use workstation_domain::{
     reachable_upstream_from, rename_node, valid_node_id, valid_node_kind,
 };
 
-use crate::types::WorkflowNode;
+use crate::types::NodeViewDto;
 use std::collections::HashMap;
 use workstation_domain::{downstream_closure_nodes, remove_node_and_bypass, topo_layers_nodes};
 
-pub fn studio_node_from_workflow_node(n: &WorkflowNode) -> StudioNodeSpec {
+pub fn studio_node_from_workflow_node(n: &NodeViewDto) -> StudioNodeSpec {
     StudioNodeSpec {
         id: if n.node_id.is_empty() {
             n.id.clone()
@@ -64,7 +64,7 @@ pub fn studio_node_from_workflow_node(n: &WorkflowNode) -> StudioNodeSpec {
         isolation_mode: n.isolation_mode.clone(),
         verify_commands: n.verify_commands.clone(),
         command: n.command.clone(),
-        mobile: n.mobile.clone(),
+        mobile: n.mobile.as_ref().and_then(|m| serde_json::to_value(m).ok()),
         depends_on: n.depends_on.clone(),
         optional: Some(n.optional),
         timeout_sec: n.timeout_sec,

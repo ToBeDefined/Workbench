@@ -76,12 +76,17 @@ impl RpcTransport for MockGateTransport {
                     "cwd": "/tmp/repo",
                     "effectiveCwd": "/tmp/repo",
                     "isolationMode": "in-place",
+                    "workspaceMode": "git",
                     "verifyCommands": ["./verify.sh"],
+                    "protectedPaths": [],
                     "spentUsd": 0.0,
                     "attempt": 1,
                     "maxAttempts": 4,
+                    "lastSeq": 1,
                     "createdAt": 900,
-                    "updatedAt": 1000
+                    "updatedAt": 1000,
+                    "failureSig": "",
+                    "repeatFailCount": 0
                 },
                 "mode": "autonomy",
                 "phaseText": "待审批",

@@ -22,7 +22,7 @@ pub struct StudioRuntimeRow {
     pub attempt: i64,
     pub summary: String,
     pub child_task_id: String,
-    pub child_status: String,
+    pub child_status: Option<String>,
     pub child_open_gates: i64,
     pub blocked_by_child_gate: bool,
 }

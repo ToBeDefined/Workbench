@@ -177,7 +177,7 @@ impl Store {
             wf_busy: signal(false),
             wf_studio: workflow_studio::WorkflowStudioState::new(),
 
-            diff_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            diff_files: signal(Arc::new(Vec::<Arc<DiffFileEntry>>::new())),
             diff_patch: signal(Arc::new(String::new())),
             diff_summary: signal(String::new()),
             diff_sel: signal(0_usize),
@@ -253,7 +253,7 @@ impl Store {
             mr_projects: signal(Vec::<GitLabProject>::new()),
             mr_sel: signal(0_i64),
             mr_detail: signal(MRItem::default()),
-            mr_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            mr_files: signal(Arc::new(Vec::<Arc<DiffFileEntry>>::new())),
             mr_patch: signal(Arc::new(String::new())),
             mr_summary: signal(String::new()),
             mr_all_files: signal(false),

@@ -97,12 +97,17 @@ impl RpcTransport for RecordingTransport {
                         "cwd": "/tmp",
                         "effectiveCwd": "/tmp",
                         "isolationMode": "in-place",
+                        "workspaceMode": "git",
                         "verifyCommands": [],
+                        "protectedPaths": [],
                         "spentUsd": 0.1,
                         "attempt": 1,
                         "maxAttempts": 3,
+                        "lastSeq": 0,
                         "createdAt": 900,
-                        "updatedAt": 1000
+                        "updatedAt": 1000,
+                        "failureSig": "",
+                        "repeatFailCount": 0
                     },
                     "mode": "autonomy",
                     "phaseText": "执行中",

@@ -143,7 +143,7 @@ impl Store {
                     return;
                 }
                 if let Ok(v) = res {
-                    let files: Vec<DiffFile> =
+                    let files: Vec<DiffFileEntry> =
                         serde_json::from_value(v.get("files").cloned().unwrap_or(json!([])))
                             .unwrap_or_default();
                     let patch = v
@@ -166,7 +166,7 @@ impl Store {
                     } else {
                         format!("+{adds}   -{dels}")
                     };
-                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                    let arc_files: Arc<Vec<Arc<DiffFileEntry>>> =
                         Arc::new(files.into_iter().map(Arc::new).collect());
                     st.mr_files.set(arc_files);
                     st.mr_patch.set(Arc::new(patch));
