@@ -9,9 +9,10 @@ use workstation_domain::{MobileVerifySpec, WorkflowSpec};
 use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput, DecisionRecord, DeviceLease,
     EventEnvelope, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest,
-    MissionSnapshot, OverviewSnapshot, PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, RunRecord,
-    TaskRecord, TemplateInput, TemplateSeedOwned, VerificationRecord, VerifiedAuthToken,
-    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
+    PoolSlotReleaseCheck, RunRecord, TaskRecord, TemplateInput, TemplateSeedOwned,
+    VerificationRecord, VerifiedAuthToken, WorkUnitRecord, WorkflowGraphSnapshot,
+    WorkflowNodesSnapshot,
 };
 
 pub trait Clock: Send + Sync {
@@ -157,6 +158,10 @@ pub trait EngineControlPort: Send + Sync {
 
 pub trait TaskRepository: Send + Sync {
     fn create_task(&self, req: LaunchRequest, mode: String) -> BoxFuture<'_, (TaskRecord, bool)>;
+    fn create_launched_task_bundle(
+        &self,
+        bundle: LaunchTaskBundle,
+    ) -> BoxFuture<'_, (TaskRecord, bool)>;
     fn get_task(&self, id: &str) -> BoxFuture<'_, Option<TaskRecord>>;
     fn get_task_by_thread(&self, thread_id: &str) -> BoxFuture<'_, Option<TaskRecord>>;
     fn list_tasks(

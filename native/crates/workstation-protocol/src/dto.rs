@@ -684,6 +684,31 @@ pub struct TemplateSeedOwned {
     pub note: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct LaunchWorkflowNodeSeed {
+    pub node_id: String,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchTaskBundle {
+    pub req: LaunchRequest,
+    pub mode: String,
+    pub origin: String,
+    pub mobile_spec_json: Option<String>,
+    pub workflow_spec_json: Option<String>,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub layout_json: Option<String>,
+    pub workflow_nodes: Vec<LaunchWorkflowNodeSeed>,
+    pub initial_graph_version_spec_json: Option<String>,
+    pub initial_graph_version_actor: Option<String>,
+    pub initial_graph_version_reason: Option<String>,
+    pub touch_template_id: Option<String>,
+    pub work_units: Vec<(String, String, String)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

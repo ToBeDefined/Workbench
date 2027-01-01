@@ -387,10 +387,6 @@ impl Store {
             .map_err(Into::into)
     }
 
-    pub(crate) async fn touch_template_used(&self, template_id: &str) {
-        let _ = self.templates.touch_template_used(template_id).await;
-    }
-
     pub async fn record_initial_workflow_graph_version(
         &self,
         task_id: &str,

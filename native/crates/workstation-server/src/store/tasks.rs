@@ -2,7 +2,7 @@ use super::Store;
 use crate::types::*;
 use serde_json::{Value, json};
 
-pub use workstation_protocol::ArchiveFilter;
+pub use workstation_protocol::{ArchiveFilter, LaunchTaskBundle};
 
 impl Store {
     pub async fn create_task(
@@ -12,6 +12,16 @@ impl Store {
     ) -> RpcResult<(TaskRecord, bool)> {
         self.tasks
             .create_task(req.clone(), mode.to_string())
+            .await
+            .map_err(RpcError::from)
+    }
+
+    pub async fn create_launched_task_bundle(
+        &self,
+        bundle: LaunchTaskBundle,
+    ) -> RpcResult<(TaskRecord, bool)> {
+        self.tasks
+            .create_launched_task_bundle(bundle)
             .await
             .map_err(RpcError::from)
     }
@@ -262,7 +272,7 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub(crate) async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
+    pub async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
         self.tasks
             .list_work_units(task_id)
             .await

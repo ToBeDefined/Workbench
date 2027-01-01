@@ -2,18 +2,34 @@ use super::Store;
 use crate::types::*;
 use std::path::PathBuf;
 
-pub(crate) fn canonical_workspace_root(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let canon = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+fn format_canonical_path(canon: PathBuf) -> String {
     let s = canon.to_string_lossy().into_owned();
     if s.len() > 1 {
         s.trim_end_matches('/').to_string()
     } else {
         s
     }
+}
+
+#[cfg(test)]
+fn canonical_workspace_root(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let canon = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    format_canonical_path(canon)
+}
+
+async fn canonical_workspace_root_async(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let canon = tokio::fs::canonicalize(trimmed)
+        .await
+        .unwrap_or_else(|_| PathBuf::from(trimmed));
+    format_canonical_path(canon)
 }
 
 impl Store {
@@ -25,9 +41,13 @@ impl Store {
         let scope_f = scope
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let ws_f = workspace_root
-            .map(|s| canonical_workspace_root(&s))
-            .filter(|s| !s.is_empty());
+        let ws_f = match workspace_root {
+            Some(s) => {
+                let norm = canonical_workspace_root_async(&s).await;
+                if norm.is_empty() { None } else { Some(norm) }
+            }
+            None => None,
+        };
         self.policy_rules
             .list_policy_rules(scope_f, ws_f)
             .await
@@ -38,7 +58,7 @@ impl Store {
         &self,
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
-        let ws = canonical_workspace_root(workspace_root);
+        let ws = canonical_workspace_root_async(workspace_root).await;
         self.policy_rules
             .list_active_policy_rules_for_workspace(&ws)
             .await
@@ -59,9 +79,10 @@ impl Store {
             return Err(RpcError::invalid("scope must be 'workspace' or 'global'"));
         }
         let ws_norm = if scope_norm == "workspace" {
-            let ws = workspace_root
-                .map(canonical_workspace_root)
-                .unwrap_or_default();
+            let ws = match workspace_root {
+                Some(raw) => canonical_workspace_root_async(raw).await,
+                None => String::new(),
+            };
             if ws.is_empty() {
                 return Err(RpcError::invalid(
                     "workspaceRoot is required for workspace-scoped policy rules",
@@ -113,5 +134,121 @@ impl Store {
             return Err(RpcError::not_found("policy rule not found"));
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::hub::Hub;
+    use std::sync::Arc;
+
+    async fn file_backed_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let db = Db::open(&dir.path().join("policy.db"))
+            .await
+            .expect("open file db");
+        (dir, Store::new(db, Arc::new(Hub::new())))
+    }
+
+    #[tokio::test]
+    async fn async_canonical_workspace_root_matches_sync_semantics() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real_ws");
+        std::fs::create_dir_all(&real_dir).unwrap();
+
+        let existing_str = real_dir.to_string_lossy().to_string();
+        let with_trailing = format!("{existing_str}///");
+        let with_spaces = format!("  {existing_str}/  ");
+        let missing = format!("{}/does-not-exist///", dir.path().display());
+
+        for input in [
+            "",
+            "   ",
+            "/",
+            &existing_str,
+            &with_trailing,
+            &with_spaces,
+            &missing,
+        ] {
+            assert_eq!(
+                canonical_workspace_root_async(input).await,
+                canonical_workspace_root(input),
+                "mismatch for input {input:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let link_path = dir.path().join("ws_link");
+            std::os::unix::fs::symlink(&real_dir, &link_path).unwrap();
+            let link_str = link_path.to_string_lossy().to_string();
+            let async_norm = canonical_workspace_root_async(&link_str).await;
+            let sync_norm = canonical_workspace_root(&link_str);
+            assert_eq!(async_norm, sync_norm);
+            assert_eq!(async_norm, canonical_workspace_root(&existing_str));
+        }
+    }
+
+    #[tokio::test]
+    async fn policy_rule_reads_use_wal_read_pool_without_writer_jobs() {
+        let (dir, store) = file_backed_store().await;
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        store
+            .add_policy_rule(
+                "workspace",
+                Some(&ws_str),
+                "cargo",
+                vec!["test".into()],
+                "low",
+                "tester",
+            )
+            .await
+            .unwrap();
+        store
+            .add_policy_rule(
+                "global",
+                None,
+                "git",
+                vec!["status".into()],
+                "low",
+                "tester",
+            )
+            .await
+            .unwrap();
+
+        store.db.reset_read_count();
+        store.db.reset_run_count();
+
+        let listed = store
+            .list_policy_rules(Some("workspace".into()), Some(ws_str.clone()))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(store.db.read_count(), 1);
+        assert_eq!(store.db.run_count(), 0);
+
+        let active = store.list_active_policy_rules_for_workspace(&ws_str).await;
+        assert_eq!(active.len(), 2);
+        assert_eq!(store.db.read_count(), 2);
+        assert_eq!(store.db.run_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn policy_rule_reads_work_on_in_memory_db() {
+        let db = Db::open_in_memory().await.unwrap();
+        let store = Store::new(db, Arc::new(Hub::new()));
+        store
+            .add_policy_rule("global", None, "git", vec!["diff".into()], "low", "tester")
+            .await
+            .unwrap();
+        let rules = store.list_policy_rules(None, None).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        let active = store.list_active_policy_rules_for_workspace("/tmp").await;
+        assert_eq!(active.len(), 1);
     }
 }

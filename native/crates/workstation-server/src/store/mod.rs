@@ -7,8 +7,8 @@ mod tasks;
 mod workflows;
 
 pub use workstation_protocol::{
-    ArchiveFilter, CapsuleInputs, MissionSnapshot, OverviewSnapshot, WorkflowGraphSnapshot,
-    WorkflowNodesSnapshot,
+    ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
+    OverviewSnapshot, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 use crate::app_runtime::HubEventBroadcaster;
@@ -18,6 +18,7 @@ use crate::types::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use workstation_application::{
     AuthRepository, CheckpointRepository, EventBroadcaster, EventRepository, GateRepository,
     LeaseRepository, MaintenanceRepository, MetaRepository, PolicyRuleRepository, TaskRepository,
@@ -47,6 +48,7 @@ pub struct Store {
     pub(crate) meta: Arc<dyn MetaRepository>,
     pub(crate) maintenance: Arc<dyn MaintenanceRepository>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
+    pool_roots_generation: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -67,7 +69,16 @@ impl Store {
             db,
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
+            pool_roots_generation: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn pool_roots_generation(&self) -> u64 {
+        self.pool_roots_generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn bump_pool_roots_generation(&self) {
+        self.pool_roots_generation.fetch_add(1, Ordering::Release);
     }
 
     pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {

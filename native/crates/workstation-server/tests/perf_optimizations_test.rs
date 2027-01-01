@@ -469,17 +469,20 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
     let auth = AuthManager::load_or_init(store.clone(), &home);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     let state = Arc::new(AppState {
-        config: ServerConfig {
-            home: home.clone(),
-            socket_path: home.join("workstation.sock"),
-            ..Default::default()
-        },
+        config: cfg,
         store: store.clone(),
         hub,
         supervisor: supervisor.clone(),
         gitlab,
         auth,
+        workspace_roots_cache,
         started_at: now_ms(),
         shutdown_tx,
     });
@@ -678,5 +681,303 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     assert!(
         reduction_pct >= 80.0,
         "expected >= 80% median latency reduction (serial={serial_median:?}, batched={batched_median:?}, reduction={reduction_pct:.1}%)"
+    );
+}
+
+#[tokio::test]
+async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publishes_atomically() {
+    use std::sync::Arc;
+    use workstation_server::{
+        AppState, ServerConfig,
+        auth::AuthManager,
+        db::Db,
+        gitlab::GitlabClient,
+        hub::Hub,
+        server::{ConnAuth, invoke_method},
+        store::Store,
+        supervisor::Supervisor,
+        types::now_ms,
+        workspace::WorkspaceRootsCache,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&home.join("launch_batch.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+    let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
+    let auth = AuthManager::load_or_init(store.clone(), &home);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new(AppState {
+        config: cfg,
+        store: store.clone(),
+        hub: hub.clone(),
+        supervisor,
+        gitlab,
+        auth,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
+    });
+
+    // Seed a workflow template via RPC so we can verify use_count increments once on launch and not on idempotency retry.
+    let local_auth = ConnAuth {
+        scopes: vec!["*".into()],
+        full: true,
+        principal: "local".into(),
+        peer: "uds".into(),
+    };
+    let created_tpl = invoke_method(
+        &state,
+        "workflow.createTemplate",
+        json!({
+            "name": "Test Tpl",
+            "category": "custom",
+            "publish": true,
+            "spec": {
+                "name": "seed",
+                "nodes": [
+                    { "id": "n0", "title": "Seed", "kind": "agent", "goal": "seed" }
+                ]
+            },
+        }),
+        &local_auth,
+    )
+    .await
+    .unwrap();
+    let tpl_id = created_tpl["template"]["id"]
+        .as_str()
+        .expect("template id")
+        .to_string();
+
+    let mut nodes = Vec::with_capacity(64);
+    for i in 0..64 {
+        let deps = if i == 0 {
+            vec![]
+        } else {
+            vec![format!("n{}", i - 1)]
+        };
+        nodes.push(json!({
+            "id": format!("n{i}"),
+            "title": format!("Step {i}"),
+            "kind": "agent",
+            "goal": format!("Execute step {i}"),
+            "deps": deps,
+        }));
+    }
+    let criteria: Vec<_> = (0..12)
+        .map(|i| json!({ "description": format!("Acceptance criterion {i}") }))
+        .collect();
+
+    let launch_params = json!({
+        "goal": "Run 64-node batched workflow",
+        "mode": "workflow",
+        "cwd": ws.to_string_lossy().to_string(),
+        "autoStart": false,
+        "idempotencyKey": "idem-64-nodes-1",
+        "templateId": tpl_id,
+        "templateVersion": 1,
+        "workflowSpec": {
+            "name": "sixty-four",
+            "maxParallel": 4,
+            "nodes": nodes,
+        },
+        "acceptanceContract": {
+            "criteria": criteria,
+        },
+    });
+
+    let mut sub = hub.event_tx.subscribe();
+    store.db.reset_run_count();
+    let resp = invoke_method(
+        &state,
+        "workstation.launch",
+        launch_params.clone(),
+        &local_auth,
+    )
+    .await
+    .unwrap();
+    let writer_jobs = store.db.run_count();
+    assert_eq!(
+        writer_jobs, 1,
+        "64-node, 10-criterion workflow launch must commit in exactly 1 SQLite writer job, got {writer_jobs}"
+    );
+    assert_eq!(resp["reused"], json!(false));
+    assert_eq!(resp["graphVersion"], json!(1));
+    assert!(resp["preflight"].is_object());
+    let task_id = resp["taskId"].as_str().unwrap().to_string();
+
+    // Subscriber receiving `task_created` must immediately observe complete workflow rows.
+    let ev = tokio::time::timeout(Duration::from_secs(1), sub.recv())
+        .await
+        .expect("expected task_created event")
+        .expect("hub broadcast ok");
+    assert_eq!(ev.kind, "task_created");
+    assert_eq!(ev.task_id.as_deref(), Some(task_id.as_str()));
+    assert!(store.get_workflow_spec(&task_id).await.is_some());
+    assert_eq!(store.list_workflow_nodes(&task_id).await.len(), 64);
+    assert_eq!(store.list_work_units(&task_id).await.unwrap().len(), 10);
+    assert_eq!(
+        store
+            .meta_get(&format!("task_origin:{task_id}"))
+            .await
+            .as_deref(),
+        Some("local")
+    );
+    let history = store
+        .list_workflow_graph_history(&task_id, 10)
+        .await
+        .unwrap();
+    assert_eq!(history["versions"].as_array().unwrap().len(), 1);
+    let tpl_after = invoke_method(
+        &state,
+        "workflow.getTemplate",
+        json!({ "id": tpl_id }),
+        &local_auth,
+    )
+    .await
+    .unwrap();
+    let use_count = tpl_after["template"]["useCount"].as_i64().unwrap();
+    assert_eq!(use_count, 1);
+
+    // Retrying with the same idempotencyKey returns reused=true and does NOT bump template use_count.
+    store.db.reset_run_count();
+    let retry_resp = invoke_method(&state, "workstation.launch", launch_params, &local_auth)
+        .await
+        .unwrap();
+    assert_eq!(retry_resp["reused"], json!(true));
+    assert_eq!(retry_resp["taskId"].as_str(), Some(task_id.as_str()));
+    assert_eq!(store.db.run_count(), 1);
+    let tpl_after_retry = invoke_method(
+        &state,
+        "workflow.getTemplate",
+        json!({ "id": tpl_id }),
+        &local_auth,
+    )
+    .await
+    .unwrap();
+    let use_count_after = tpl_after_retry["template"]["useCount"].as_i64().unwrap();
+    assert_eq!(use_count_after, 1);
+}
+
+#[tokio::test]
+async fn workflow_launch_64_nodes_10_criteria_latency_benchmark_20_iters() {
+    use std::sync::Arc;
+    use workstation_server::{
+        AppState, ServerConfig,
+        auth::AuthManager,
+        db::Db,
+        gitlab::GitlabClient,
+        hub::Hub,
+        server::{ConnAuth, invoke_method},
+        store::Store,
+        supervisor::Supervisor,
+        types::now_ms,
+        workspace::WorkspaceRootsCache,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&home.join("launch_bench.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+    let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
+    let auth = AuthManager::load_or_init(store.clone(), &home);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new(AppState {
+        config: cfg,
+        store: store.clone(),
+        hub,
+        supervisor,
+        gitlab,
+        auth,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
+    });
+
+    let nodes: Vec<_> = (0..64)
+        .map(|i| {
+            let deps = if i == 0 {
+                vec![]
+            } else {
+                vec![format!("n{}", i - 1)]
+            };
+            json!({
+                "id": format!("n{i}"),
+                "title": format!("Step {i}"),
+                "kind": "agent",
+                "goal": format!("Execute step {i}"),
+                "deps": deps,
+            })
+        })
+        .collect();
+    let criteria: Vec<_> = (0..10)
+        .map(|i| json!({ "description": format!("Criterion {i}") }))
+        .collect();
+    let local_auth = ConnAuth {
+        scopes: vec!["*".into()],
+        full: true,
+        principal: "local".into(),
+        peer: "uds".into(),
+    };
+
+    let mut samples = Vec::with_capacity(20);
+    for i in 0..20 {
+        let params = json!({
+            "goal": format!("Bench workflow launch {i}"),
+            "mode": "workflow",
+            "cwd": ws.to_string_lossy().to_string(),
+            "autoStart": false,
+            "workflowSpec": { "name": format!("bench-{i}"), "maxParallel": 4, "nodes": nodes },
+            "acceptanceContract": { "criteria": criteria },
+        });
+        store.db.reset_run_count();
+        let t0 = Instant::now();
+        let resp = invoke_method(&state, "workstation.launch", params, &local_auth)
+            .await
+            .unwrap();
+        let dt = t0.elapsed();
+        assert_eq!(resp["reused"], json!(false));
+        assert_eq!(store.db.run_count(), 1);
+        samples.push(dt);
+    }
+
+    samples.sort();
+    let p50 = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95) / 100];
+    eprintln!(
+        "[workflow-launch-bench] 64 nodes + 10 criteria (20 iters, 1 writer job/launch): p50={p50:?} p95={p95:?}"
+    );
+    assert!(
+        p95 < Duration::from_millis(250),
+        "expected p95 batched 64-node launch < 250ms, got p50={p50:?} p95={p95:?}"
     );
 }

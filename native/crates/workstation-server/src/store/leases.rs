@@ -9,10 +9,13 @@ impl Store {
         labels: Vec<String>,
         reset_cmd: Option<String>,
     ) -> RpcResult<Vec<PoolSlot>> {
-        self.leases
+        let out = self
+            .leases
             .import_pool_slots(paths, labels, reset_cmd)
             .await
-            .map_err(RpcError::from)
+            .map_err(RpcError::from)?;
+        self.bump_pool_roots_generation();
+        Ok(out)
     }
 
     pub async fn list_pool_slots(&self) -> Vec<PoolSlot> {

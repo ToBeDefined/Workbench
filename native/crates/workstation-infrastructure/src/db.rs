@@ -21,6 +21,7 @@ struct DbInner {
     read_pool_size: usize,
     read_closed: AtomicBool,
     read_count: AtomicU64,
+    run_count: AtomicU64,
     is_in_memory: bool,
     pub path: PathBuf,
 }
@@ -154,6 +155,7 @@ impl Db {
                         read_pool_size,
                         read_closed: AtomicBool::new(false),
                         read_count: AtomicU64::new(0),
+                        run_count: AtomicU64::new(0),
                         is_in_memory,
                         path: db_path,
                     }),
@@ -175,11 +177,20 @@ impl Db {
         self.inner.read_count.store(0, Ordering::Relaxed);
     }
 
+    pub fn run_count(&self) -> u64 {
+        self.inner.run_count.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_run_count(&self) {
+        self.inner.run_count.store(0, Ordering::Relaxed);
+    }
+
     pub(crate) async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,
     {
+        self.inner.run_count.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.inner
             .tx

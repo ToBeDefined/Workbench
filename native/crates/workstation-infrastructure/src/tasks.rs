@@ -1,6 +1,7 @@
 use crate::checkpoints::list_checkpoints_conn;
 use crate::db::Db;
 use crate::gates::{list_gates_conn, list_task_open_gates_conn, queued_steer_count_conn};
+use crate::meta::meta_set_conn;
 use crate::outbox::{emit_event_tx, now_ms};
 use crate::util::{map_repo_anyhow, new_id};
 use crate::workflows::{
@@ -15,8 +16,8 @@ use workstation_application::{BoxFuture, EventBroadcaster, TaskRepository};
 use workstation_domain::model::truncate_chars;
 use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, DecisionRecord, EventEnvelope, HypothesisRecord, LaunchRequest,
-    MissionSnapshot, OverviewSnapshot, RunRecord, TaskRecord, VerificationRecord, WorkUnitRecord,
-    WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, RunRecord, TaskRecord, VerificationRecord,
+    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at";
@@ -368,6 +369,214 @@ impl TaskRepository for SqliteTaskRepo {
                             params![id],
                             task_from_row,
                         )?;
+                        let ev_tx = emit_event_tx(
+                            &tx,
+                            Some(&t.id),
+                            None,
+                            "task_created",
+                            serde_json::to_value(&t).unwrap_or(Value::Null),
+                        )?;
+                        tx.commit()?;
+                        Ok((t, false, Some(ev_tx)))
+                    },
+                )
+                .await
+                .map_err(map_repo_anyhow)?;
+            if let Some(ev) = ev {
+                bus.broadcast(&ev);
+            }
+            Ok((t, dedup))
+        })
+    }
+
+    fn create_launched_task_bundle(
+        &self,
+        bundle: LaunchTaskBundle,
+    ) -> BoxFuture<'_, (TaskRecord, bool)> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        Box::pin(async move {
+            let (t, dedup, ev) = db
+                .run(
+                    move |conn| -> anyhow::Result<(TaskRecord, bool, Option<EventEnvelope>)> {
+                        let tx = conn.transaction()?;
+                        if let Some(k) = &bundle.req.idempotency_key {
+                            let existing: Option<TaskRecord> = tx
+                                .query_row(
+                                    &format!(
+                                        "SELECT {} FROM tasks WHERE idempotency_key = ?",
+                                        TASK_COLS
+                                    ),
+                                    params![k],
+                                    task_from_row,
+                                )
+                                .optional()?;
+                            if let Some(t) = existing {
+                                tx.commit()?;
+                                return Ok((t, true, None));
+                            }
+                        }
+
+                        let goal = truncate_chars(bundle.req.goal.trim(), 32 * 1024);
+                        if goal.is_empty() {
+                            return Err(anyhow::anyhow!("INVALID_INPUT:goal must not be empty"));
+                        }
+                        let id = new_id("task");
+                        let now = now_ms();
+                        let title = bundle
+                            .req
+                            .title
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| truncate_chars(&goal, 60));
+                        let cwd = bundle.req.cwd.clone().unwrap_or_else(|| ".".into());
+                        let iso = bundle
+                            .req
+                            .isolation_mode
+                            .clone()
+                            .unwrap_or_else(|| "auto".into());
+                        let autonomy = bundle
+                            .req
+                            .autonomy_profile
+                            .clone()
+                            .unwrap_or_else(|| "A2".into());
+                        let driver = bundle
+                            .req
+                            .driver_kind
+                            .clone()
+                            .unwrap_or_else(|| "omp-rpc".into());
+                        let max_attempts = bundle.req.max_attempts.unwrap_or(4).clamp(1, 20);
+                        let vj =
+                            serde_json::to_string(&bundle.req.verify_commands).unwrap_or_default();
+                        let pj =
+                            serde_json::to_string(&bundle.req.protected_paths).unwrap_or_default();
+
+                        tx.execute(
+                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            params![
+                                id,
+                                title,
+                                goal,
+                                "ready",
+                                bundle.mode,
+                                driver,
+                                cwd,
+                                cwd,
+                                iso,
+                                iso,
+                                autonomy,
+                                vj,
+                                pj,
+                                bundle.req.budget_usd,
+                                0.0f64,
+                                0,
+                                max_attempts,
+                                bundle.req.parent_task_id,
+                                now,
+                                now,
+                                bundle.req.idempotency_key,
+                                1i64,
+                            ],
+                        )?;
+                        let t: TaskRecord = tx.query_row(
+                            &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                            params![id],
+                            task_from_row,
+                        )?;
+
+                        let mobile_spec_json = bundle
+                            .mobile_spec_json
+                            .as_deref()
+                            .map(|s| truncate_chars(s, 128 * 1024));
+                        let workflow_spec_json = bundle
+                            .workflow_spec_json
+                            .as_deref()
+                            .map(|s| truncate_chars(s, 256 * 1024));
+                        let source_template_id = bundle
+                            .source_template_id
+                            .as_deref()
+                            .map(|s| truncate_chars(s, 80));
+                        let layout_json = bundle
+                            .layout_json
+                            .as_deref()
+                            .map(|s| truncate_chars(s, 256 * 1024));
+                        if mobile_spec_json.is_some()
+                            || workflow_spec_json.is_some()
+                            || source_template_id.is_some()
+                            || bundle.source_template_version.is_some()
+                            || layout_json.is_some()
+                        {
+                            tx.execute(
+                                "INSERT INTO task_specs(task_id, mobile_spec_json, workflow_spec_json, source_template_id, source_template_version, layout_json, updated_at) VALUES(?1,?2,?3,?4,?5,COALESCE(?6,'{}'),?7) \
+                                 ON CONFLICT(task_id) DO UPDATE SET mobile_spec_json=COALESCE(excluded.mobile_spec_json, task_specs.mobile_spec_json), workflow_spec_json=COALESCE(excluded.workflow_spec_json, task_specs.workflow_spec_json), source_template_id=COALESCE(excluded.source_template_id, task_specs.source_template_id), source_template_version=COALESCE(excluded.source_template_version, task_specs.source_template_version), layout_json=CASE WHEN ?6 IS NOT NULL THEN excluded.layout_json ELSE task_specs.layout_json END, updated_at=excluded.updated_at",
+                                params![
+                                    &t.id,
+                                    mobile_spec_json,
+                                    workflow_spec_json,
+                                    source_template_id,
+                                    bundle.source_template_version,
+                                    layout_json,
+                                    now,
+                                ],
+                            )?;
+                        }
+
+                        if !bundle.workflow_nodes.is_empty() {
+                            let mut stmt = tx.prepare_cached(
+                                "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,'pending',NULL,0,'',?5) \
+                                 ON CONFLICT(parent_task_id, node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status=excluded.status, child_task_id=COALESCE(excluded.child_task_id, child_task_id), attempt=excluded.attempt, summary=excluded.summary, updated_at=excluded.updated_at",
+                            )?;
+                            for node in &bundle.workflow_nodes {
+                                let node_title = truncate_chars(&node.title, 300);
+                                stmt.execute(params![
+                                    &t.id,
+                                    &node.node_id,
+                                    node_title,
+                                    &node.kind,
+                                    now
+                                ])?;
+                            }
+                        }
+
+                        if let Some(spec_json) = &bundle.initial_graph_version_spec_json {
+                            let actor = truncate_chars(
+                                bundle
+                                    .initial_graph_version_actor
+                                    .as_deref()
+                                    .unwrap_or("launch"),
+                                120,
+                            );
+                            let reason = truncate_chars(
+                                bundle.initial_graph_version_reason.as_deref().unwrap_or(""),
+                                300,
+                            );
+                            tx.execute(
+                                "INSERT INTO workflow_graph_versions(task_id, graph_version, previous_version, spec_json, ops_json, actor, reason, idempotency_key, created_at) VALUES(?1,1,1,?2,'[]',?3,?4,NULL,?5) \
+                                 ON CONFLICT(task_id, graph_version) DO NOTHING",
+                                params![&t.id, spec_json, actor, reason, now],
+                            )?;
+                        }
+
+                        if let Some(tid) = &bundle.touch_template_id {
+                            tx.execute(
+                                "UPDATE workflow_templates SET use_count=use_count+1, last_used_at=?1 WHERE id=?2",
+                                params![now, tid],
+                            )?;
+                        }
+
+                        meta_set_conn(&tx, &format!("task_origin:{}", t.id), &bundle.origin)?;
+
+                        if !bundle.work_units.is_empty() {
+                            let mut stmt = tx.prepare_cached(
+                                "INSERT INTO work_units(id,task_id,title,status,updated_at) VALUES (?,?,?,?,?) \
+                                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, status=excluded.status, updated_at=excluded.updated_at",
+                            )?;
+                            for (wid, wu_title, st) in &bundle.work_units {
+                                let wu_title_t = truncate_chars(wu_title, 512);
+                                stmt.execute(params![wid, &t.id, wu_title_t, st, now])?;
+                            }
+                        }
+
                         let ev_tx = emit_event_tx(
                             &tx,
                             Some(&t.id),
@@ -1349,5 +1558,90 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn create_launched_task_bundle_rolls_back_completely_on_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use workstation_protocol::LaunchWorkflowNodeSeed;
+
+        struct CountingBroadcaster(AtomicUsize);
+        impl EventBroadcaster for CountingBroadcaster {
+            fn broadcast(&self, _ev: &EventEnvelope) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Db::open(&tmp.path().join("rollback.db")).await.unwrap();
+        let bus = Arc::new(CountingBroadcaster(AtomicUsize::new(0)));
+        let repo = SqliteTaskRepo::new(db.clone(), bus.clone());
+
+        db.run(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER fail_wu_insert BEFORE INSERT ON work_units BEGIN SELECT RAISE(ABORT, 'injected_wu_failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "Rollback atomicity test",
+            "cwd": tmp.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        let bundle = LaunchTaskBundle {
+            req,
+            mode: "workflow".into(),
+            origin: "local".into(),
+            mobile_spec_json: None,
+            workflow_spec_json: Some("{\"nodes\":[]}".into()),
+            source_template_id: None,
+            source_template_version: None,
+            layout_json: Some("{}".into()),
+            workflow_nodes: vec![LaunchWorkflowNodeSeed {
+                node_id: "n0".into(),
+                title: "Node 0".into(),
+                kind: "agent".into(),
+            }],
+            initial_graph_version_spec_json: Some("{\"nodes\":[]}".into()),
+            initial_graph_version_actor: Some("launch".into()),
+            initial_graph_version_reason: Some("test".into()),
+            touch_template_id: None,
+            work_units: vec![("wu_crit_0".into(), "Criterion 0".into(), "pending".into())],
+        };
+
+        let err = repo.create_launched_task_bundle(bundle).await;
+        assert!(
+            err.is_err(),
+            "expected injected trigger error to fail transaction"
+        );
+
+        let counts: (i64, i64, i64, i64, i64, i64) = db
+            .read(|conn| {
+                Ok((
+                    conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?,
+                    conn.query_row("SELECT COUNT(*) FROM task_specs", [], |r| r.get(0))?,
+                    conn.query_row("SELECT COUNT(*) FROM workflow_nodes", [], |r| r.get(0))?,
+                    conn.query_row("SELECT COUNT(*) FROM workflow_graph_versions", [], |r| {
+                        r.get(0)
+                    })?,
+                    conn.query_row("SELECT COUNT(*) FROM work_units", [], |r| r.get(0))?,
+                    conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            counts,
+            (0, 0, 0, 0, 0, 0),
+            "all rows must roll back atomically"
+        );
+        assert_eq!(
+            bus.0.load(Ordering::Relaxed),
+            0,
+            "task_created must not be published when transaction rolls back"
+        );
     }
 }
