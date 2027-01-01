@@ -128,6 +128,12 @@
     gap: 8px;
     align-items: center;
   }
+  .workstation-omni-group-hint {
+    margin: -6px 0 0;
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--t3);
+  }
   .workstation-omni-pill {
     display: inline-flex;
     align-items: center;

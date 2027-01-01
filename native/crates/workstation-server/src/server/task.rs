@@ -83,76 +83,49 @@ impl RpcCapabilityModule for TaskCapability {
 
                 "task.get" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
                     read_model::build_mission(state, tid, include_gates).await
                 }
 
                 "turn.interrupt" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let t = state.supervisor.interrupt_turn(state, tid).await?;
                     Ok(json!({ "ok": true, "task": t, "status": t.status }))
                 }
 
                 "task.cancel" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, false)?;
                     let t = state.supervisor.cancel_task(state, tid).await?;
                     Ok(json!({ "task": t, "status": t.status }))
                 }
 
                 "task.pause" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let t = state.supervisor.pause_task(state, tid).await?;
                     Ok(json!({ "task": t, "status": t.status }))
                 }
 
                 "task.resume" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let t = state.supervisor.resume_task(state, tid).await?;
                     Ok(json!({ "task": t, "status": t.status }))
                 }
 
                 "task.retry" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let t = state.supervisor.retry_task(state, tid).await?;
                     Ok(json!({ "task": t, "status": t.status }))
                 }
 
                 "task.checkpoints" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let task = state
                         .store
                         .get_task(tid)
@@ -168,25 +141,13 @@ impl RpcCapabilityModule for TaskCapability {
 
                 "task.rewind" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let cid = params
-                        .get("checkpointId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("checkpointId required"))?;
+                    let (tid, cid) = parse_rewind_params(&params)?;
                     state.supervisor.rewind_task(state, tid, cid).await
                 }
 
                 "task.archive" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     let archived = params
                         .get("archived")
                         .and_then(Value::as_bool)
@@ -196,11 +157,7 @@ impl RpcCapabilityModule for TaskCapability {
 
                 "task.delete" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = parse_task_id(&params, true)?;
                     state.supervisor.delete_task(state, tid).await
                 }
 
@@ -294,6 +251,64 @@ impl RpcCapabilityModule for TaskCapability {
     }
 }
 
+fn parse_task_id(params: &Value, allow_id_alias: bool) -> RpcResult<&str> {
+    let val = if allow_id_alias {
+        params.get("taskId").or_else(|| params.get("id"))
+    } else {
+        params.get("taskId")
+    };
+    val.and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("taskId required"))
+}
+
+fn parse_rewind_params(params: &Value) -> RpcResult<(&str, &str)> {
+    let tid = parse_task_id(params, true)?;
+    let cid = params
+        .get("checkpointId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("checkpointId required"))?;
+    Ok((tid, cid))
+}
+
+fn authorize_and_validate_gate_resolve(
+    auth: &ConnAuth,
+    existing: &GateRecord,
+    req: &GateResolveRequest,
+) -> RpcResult<()> {
+    let has_elevated = has_scope(&auth.scopes, false, "gate:resolve:elevated");
+    workstation_application::security_policy::authorize_gate_resolution(
+        auth.full,
+        has_elevated,
+        &existing.kind,
+        &existing.risk_class,
+        &req.choice,
+    )
+    .map_err(|v| {
+        let err = RpcError::forbidden(v.message);
+        match v.reason {
+            Some(r) => err.with_reason(r),
+            None => err,
+        }
+    })?;
+    if existing.status == "open" {
+        workstation_application::security_policy::validate_gate_resolution_input(
+            &existing.kind,
+            &req.choice,
+            req.note.as_deref(),
+            existing.is_secret,
+            existing.prefill.as_deref(),
+        )
+        .map_err(|v| {
+            let err = RpcError::invalid(v.message);
+            match v.reason {
+                Some(r) => err.with_reason(r),
+                None => err,
+            }
+        })?;
+    }
+    Ok(())
+}
+
 async fn handle_task_list(
     state: &Arc<AppState>,
     auth: &ConnAuth,
@@ -371,37 +386,7 @@ async fn handle_gate_resolve(
         .get_gate(&req.gate_id)
         .await?
         .ok_or_else(|| RpcError::not_found("gate not found"))?;
-    let has_elevated = has_scope(&auth.scopes, false, "gate:resolve:elevated");
-    workstation_application::security_policy::authorize_gate_resolution(
-        auth.full,
-        has_elevated,
-        &existing.kind,
-        &existing.risk_class,
-        &req.choice,
-    )
-    .map_err(|v| {
-        let err = RpcError::forbidden(v.message);
-        match v.reason {
-            Some(r) => err.with_reason(r),
-            None => err,
-        }
-    })?;
-    if existing.status == "open" {
-        workstation_application::security_policy::validate_gate_resolution_input(
-            &existing.kind,
-            &req.choice,
-            req.note.as_deref(),
-            existing.is_secret,
-            existing.prefill.as_deref(),
-        )
-        .map_err(|v| {
-            let err = RpcError::invalid(v.message);
-            match v.reason {
-                Some(r) => err.with_reason(r),
-                None => err,
-            }
-        })?;
-    }
+    authorize_and_validate_gate_resolve(auth, &existing, &req)?;
     let is_secret_input = existing.kind == "input_request" && existing.is_secret == Some(true);
     if is_secret_input && let Some(note) = req.note.clone() {
         state
@@ -686,5 +671,347 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
+    }
+
+    #[test]
+    fn task_pure_helpers_validate_ids_rewind_and_gate_guards() {
+        assert_eq!(
+            parse_task_id(&json!({ "taskId": "t1" }), false).unwrap(),
+            "t1"
+        );
+        assert_eq!(parse_task_id(&json!({ "id": "t2" }), true).unwrap(), "t2");
+        assert_eq!(
+            parse_task_id(&json!({ "id": "t2" }), false)
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+        assert_eq!(
+            parse_task_id(&json!({}), true).unwrap_err().code,
+            "INVALID_INPUT"
+        );
+
+        assert_eq!(
+            parse_rewind_params(&json!({ "id": "t1", "checkpointId": "chk1" })).unwrap(),
+            ("t1", "chk1")
+        );
+        assert_eq!(
+            parse_rewind_params(&json!({ "taskId": "t1" }))
+                .unwrap_err()
+                .code,
+            "INVALID_INPUT"
+        );
+
+        let high_gate = GateRecord {
+            id: "g1".into(),
+            task_id: Some("t1".into()),
+            kind: "permission".into(),
+            title: "Dangerous".into(),
+            summary: "rm -rf".into(),
+            risk_class: "high".into(),
+            action_digest: "d1".into(),
+            choices: vec![],
+            recommended: None,
+            status: "open".into(),
+            choice: None,
+            revision: 1,
+            created_at: 0,
+            resolved_at: None,
+            is_secret: None,
+            multiline: None,
+            prefill: None,
+        };
+        let allow_req = GateResolveRequest {
+            gate_id: "g1".into(),
+            choice: "allow_once".into(),
+            note: None,
+            expected_revision: None,
+            action_digest: None,
+            idempotency_key: None,
+        };
+        let remote_basic = remote_test_auth(&["gate:resolve"]);
+        let remote_elevated = remote_test_auth(&["gate:resolve", "gate:resolve:elevated"]);
+        let local = local_test_auth();
+
+        let step_up_err =
+            authorize_and_validate_gate_resolve(&remote_basic, &high_gate, &allow_req).unwrap_err();
+        assert_eq!(step_up_err.code, "POLICY_DENIED");
+        assert_eq!(step_up_err.reason_code.as_deref(), Some("step_up_required"));
+
+        assert!(
+            authorize_and_validate_gate_resolve(&remote_elevated, &high_gate, &allow_req).is_ok()
+        );
+        assert!(authorize_and_validate_gate_resolve(&local, &high_gate, &allow_req).is_ok());
+
+        let mut verify_gate = high_gate.clone();
+        verify_gate.kind = "verify_required".into();
+        verify_gate.risk_class = "medium".into();
+        let mut verify_req = allow_req.clone();
+        verify_req.choice = "provide_and_retry".into();
+        let verify_err =
+            authorize_and_validate_gate_resolve(&remote_elevated, &verify_gate, &verify_req)
+                .unwrap_err();
+        assert_eq!(verify_err.code, "POLICY_DENIED");
+        assert_eq!(verify_err.reason_code.as_deref(), Some("local_only"));
+
+        let mut secret_input_gate = high_gate;
+        secret_input_gate.kind = "input_request".into();
+        secret_input_gate.risk_class = "medium".into();
+        secret_input_gate.is_secret = Some(true);
+        let submit_empty = GateResolveRequest {
+            gate_id: "g1".into(),
+            choice: "submit".into(),
+            note: Some("   ".into()),
+            expected_revision: None,
+            action_digest: None,
+            idempotency_key: None,
+        };
+        let secret_err =
+            authorize_and_validate_gate_resolve(&local, &secret_input_gate, &submit_empty)
+                .unwrap_err();
+        assert_eq!(secret_err.code, "INVALID_INPUT");
+    }
+
+    #[tokio::test]
+    async fn task_methods_enforce_scopes_validation_not_found_and_happy_paths() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local, dispatch_remote,
+        };
+
+        let (dir, state) = AppState::for_test().await;
+
+        // Table-driven missing scope checks across all 19 task methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("task.list", json!({}), &["gate:read"]),
+            ("thread.list", json!({}), &["gate:read"]),
+            ("task.get", json!({}), &["gate:read"]),
+            ("turn.interrupt", json!({}), &["task:read"]),
+            ("task.cancel", json!({}), &["task:read"]),
+            ("task.pause", json!({}), &["task:read"]),
+            ("task.resume", json!({}), &["task:read"]),
+            ("task.retry", json!({}), &["task:read"]),
+            ("task.checkpoints", json!({}), &["gate:read"]),
+            ("task.rewind", json!({}), &["task:read"]),
+            ("task.archive", json!({}), &["task:read"]),
+            ("task.delete", json!({}), &["task:read"]),
+            ("prompt.submit", json!({}), &["task:read"]),
+            ("gate.list", json!({}), &["task:read"]),
+            ("gate.resolve", json!({}), &["gate:read"]),
+            ("context.preview", json!({}), &["gate:read"]),
+            ("context.events", json!({}), &["gate:read"]),
+            ("events.history", json!({}), &["gate:read"]),
+            ("thread.switchDriver", json!({}), &["task:submit"]),
+        ];
+        assert_missing_scopes_rejected(&TASK_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters across parameter-validating methods.
+        let invalid_cases = [
+            ("task.get", json!({})),
+            ("turn.interrupt", json!({})),
+            ("task.cancel", json!({})),
+            ("task.pause", json!({})),
+            ("task.resume", json!({})),
+            ("task.retry", json!({})),
+            ("task.checkpoints", json!({})),
+            ("task.rewind", json!({})),
+            ("task.rewind", json!({ "taskId": "t1" })),
+            ("task.archive", json!({})),
+            ("task.delete", json!({})),
+            ("prompt.submit", json!({})),
+            ("gate.resolve", json!({})),
+            ("thread.switchDriver", json!({})),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&TASK_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        for (method, params) in [
+            ("task.get", json!({ "taskId": "missing" })),
+            ("turn.interrupt", json!({ "taskId": "missing" })),
+            ("task.pause", json!({ "taskId": "missing" })),
+            ("task.resume", json!({ "taskId": "missing" })),
+            ("task.retry", json!({ "taskId": "missing" })),
+            ("task.checkpoints", json!({ "taskId": "missing" })),
+            (
+                "task.rewind",
+                json!({ "taskId": "missing", "checkpointId": "chk_1" }),
+            ),
+            ("task.archive", json!({ "taskId": "missing" })),
+            ("task.delete", json!({ "taskId": "missing" })),
+            (
+                "gate.resolve",
+                json!({ "gateId": "missing_gate", "choice": "allow_once" }),
+            ),
+            ("context.preview", json!({ "taskId": "missing" })),
+            (
+                "thread.switchDriver",
+                json!({ "taskId": "missing", "targetDriverKind": "omp-rpc" }),
+            ),
+        ] {
+            let err = dispatch_local(&TASK_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "NOT_FOUND", None);
+        }
+
+        // Create a task and exercise SQLite-backed happy paths + remote guards.
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("task rpc happy", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let threads = dispatch_local(&TASK_CAPABILITY, &state, "thread.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
+        let thread_by_id = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "thread.list",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(thread_by_id["threads"][0]["taskId"], task.id);
+
+        let preview = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "context.preview",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview["taskId"], task.id);
+
+        let ctx_events = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "context.events",
+            json!({ "taskId": task.id, "limit": 10 }),
+        )
+        .await
+        .unwrap();
+        assert!(ctx_events["events"].is_array());
+
+        let hist_events = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["task:read"],
+            "events.history",
+            json!({ "taskId": task.id, "tail": true, "limit": 10 }),
+        )
+        .await
+        .unwrap();
+        assert!(hist_events["events"].is_array());
+
+        // Remote thread.switchDriver rejects driverCommand override.
+        let switch_blocked = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["local:control"],
+            "thread.switchDriver",
+            json!({
+                "taskId": task.id,
+                "targetDriverKind": "omp-rpc",
+                "driverCommand": "/tmp/evil"
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&switch_blocked, "POLICY_DENIED", Some("local_only"));
+
+        // Gate list & remote gate.resolve step-up guard + local resolve.
+        let (gate, _) = state
+            .store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Approve high risk",
+                "summary",
+                "high",
+                &json!({ "kind": "permission" }),
+                vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "Allow".into(),
+                }],
+                Some("allow_once".into()),
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let listed_gates = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "gate.list",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed_gates["gates"].as_array().unwrap().len(), 1);
+
+        let remote_gate_err = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["gate:resolve"],
+            "gate.resolve",
+            json!({ "gateId": gate.id, "choice": "allow_once" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_gate_err, "POLICY_DENIED", Some("step_up_required"));
+
+        let resolved = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "gate.resolve",
+            json!({ "gateId": gate.id, "choice": "allow_once" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved["status"], "resolved");
+
+        // Lifecycle operations: cancel, archive, delete.
+        let cancelled = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.cancel",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+
+        let archived = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.archive",
+            json!({ "taskId": task.id, "archived": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(archived["archived"], true);
+
+        let deleted = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.delete",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(deleted["deleted"], true);
+
+        let unknown = dispatch_local(&TASK_CAPABILITY, &state, "task.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
     }
 }

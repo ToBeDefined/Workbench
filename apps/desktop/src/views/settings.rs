@@ -996,7 +996,7 @@ fn mcp_servers_card(st: Store) -> View {
                         ("sse", "SSE"),
                     ],
                     st.mcp_transport,
-                    move |v| st_transport.mcp_transport.set(v),
+                    move |v| st_transport.set_mcp_transport(v),
                     "mcp-transport-",
                 )),
         )

@@ -411,6 +411,10 @@ impl Store {
         });
     }
 
+    pub fn set_mcp_transport(&self, transport: String) {
+        self.mcp_transport.set(transport);
+    }
+
     pub fn delete_mcp_server(&self, id: &str) {
         let sid = id.trim().to_string();
         if sid.is_empty() || self.mcp_busy.get() {
