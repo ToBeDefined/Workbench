@@ -143,6 +143,56 @@ impl Store {
     }
 
     pub fn studio_dispatch(&self, ev: StudioEvent, window_id: &str) {
+        if let StudioEvent::LocalDocEdited { .. } = &ev {
+            let (
+                draft_dirty,
+                graph_dirty,
+                layout_dirty,
+                draft_saving,
+                banner_text,
+                banner_kind_code,
+                autosave_status,
+            ) = {
+                let mut c = self.lock_studio_core();
+                let _ = workstation_desktop_core::reduce(&mut c, ev);
+                (
+                    c.draft_dirty(),
+                    c.graph_dirty(),
+                    c.layout_needs_save(),
+                    c.draft_saving(),
+                    c.banner_text(),
+                    c.banner_kind_code(),
+                    c.autosave_status.clone(),
+                )
+            };
+            let s = &self.wf_studio;
+            if s.draft_dirty.get_untracked() != draft_dirty {
+                s.draft_dirty.set(draft_dirty);
+            }
+            if s.graph_dirty.get_untracked() != graph_dirty {
+                s.graph_dirty.set(graph_dirty);
+            }
+            if s.layout_dirty.get_untracked() != layout_dirty {
+                s.layout_dirty.set(layout_dirty);
+            }
+            if s.banner.get_untracked() != banner_text {
+                s.banner.set(banner_text);
+            }
+            if s.banner_kind.get_untracked() != banner_kind_code {
+                s.banner_kind.set(banner_kind_code.to_string());
+            }
+            if !autosave_status.is_empty() && s.autosave_status.get_untracked() != autosave_status {
+                s.autosave_status.set(autosave_status);
+            }
+            if !draft_dirty
+                && s.mode.get_untracked() == "template"
+                && !draft_saving
+                && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0
+            {
+                self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
+            }
+            return;
+        }
         let is_intent = matches!(ev, StudioEvent::Intent(_));
         let sync_canvas = matches!(
             &ev,
@@ -355,6 +405,7 @@ impl Store {
             let mut nodes_changed = false;
             if s.nodes.get() != next_local_nodes {
                 s.nodes.set(next_local_nodes);
+                self.bump_studio_topology_and_cards();
                 nodes_changed = true;
             }
             if s.positions.get() != local.positions {
@@ -799,6 +850,7 @@ impl Store {
     }
 
     pub fn studio_reset_core_doc_from_signals(&self, preserve_autosave_status: bool) {
+        self.bump_studio_topology_and_cards();
         let snap = self.studio_snapshot_from_signals();
         let doc_key = if self.wf_studio.mode.get() == "instance" {
             self.wf_studio.instance_task_id.get()
@@ -898,6 +950,9 @@ impl Store {
     }
 
     pub fn studio_select_right_tab(&self, tab: &str) {
+        if tab == "check" {
+            self.flush_studio_local_validation_if_pending();
+        }
         self.studio_dispatch(
             StudioEvent::Intent(StudioIntent::SwitchRightTab(tab.to_string())),
             "main",
@@ -982,6 +1037,7 @@ impl Store {
     }
 
     pub fn studio_clear_selected_node_ui(&self) {
+        self.flush_studio_local_validation_if_pending();
         self.studio_dispatch(StudioEvent::Intent(StudioIntent::ClearSelectedNode), "main");
         self.sync_selected_form();
     }
