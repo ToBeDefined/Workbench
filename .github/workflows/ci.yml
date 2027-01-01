@@ -156,28 +156,7 @@ jobs:
           echo "${install_dir}" >> "${GITHUB_PATH}"
 
       - name: Check shell & Python script syntax and lint
-        run: |
-          set -euo pipefail
-          sh_files=(".githooks/pre-commit")
-          while IFS= read -r -d '' f; do
-            sh_files+=("$f")
-          done < <(git ls-files -z '*.sh')
-          for f in "${sh_files[@]}"; do
-            bash -n "$f"
-            if command -v shellcheck >/dev/null 2>&1; then
-              shellcheck "$f"
-            fi
-          done
-          pycache_dir="$(mktemp -d)"
-          trap 'rm -rf "$pycache_dir"' EXIT
-          py_files=()
-          while IFS= read -r -d '' f; do
-            py_files+=("$f")
-            PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$f"
-          done < <(git ls-files -z '*.py')
-          if [ "${#py_files[@]}" -gt 0 ]; then
-            ruff check "${py_files[@]}"
-          fi
+        run: bash scripts/lint-scripts.sh --strict
 
       - name: Check Rust formatting across workspaces
         run: |
@@ -314,9 +293,118 @@ jobs:
             bash scripts/verify.sh --ci
           fi
 
+  coverage:
+    name: Rust coverage gates (Linux)
+    needs: [changes, preflight]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_LLVM_COV_VERSION: '0.9.4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install llvm-tools-preview
+        run: |
+          rustup component add llvm-tools-preview
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo-llvm-cov binary
+        id: cache-llvm-cov
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}
+
+      - name: Install cargo-llvm-cov
+        if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xzf - -C "$HOME/.cargo/bin"
+          chmod +x "$HOME/.cargo/bin/cargo-llvm-cov"
+
+      - name: Verify cargo-llvm-cov
+        run: cargo llvm-cov --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: coverage
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Run cargo-llvm-cov and enforce line-coverage floors
+        run: bash scripts/coverage.sh --ci
+
+      - name: Upload LCOV coverage artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rust-coverage-lcov
+          path: |
+            coverage/lcov.info
+            coverage/summary.md
+          if-no-files-found: ignore
+
+  desktop-e2e:
+    name: Desktop headless E2E (macOS)
+    needs: [changes, preflight]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      NSH_CLI_VERSION: 'v0.11.1'
+      NSH_GALLERY_DIR: /tmp/workstation-nsh-gallery
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Fetch Cargo dependencies for offline guards
+        run: |
+          cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+
+      - name: Cache pinned nsh CLI binary
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .workbench-local/tools/nsh-0.11.1
+          key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}
+
+      - name: Install pinned nsh CLI
+        run: bash apps/desktop/scripts/setup-nsh-cli.sh
+
+      - name: Run headless NSH desktop E2E suites and screenshot assertions
+        run: |
+          NSH_BIN="$PWD/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh" \
+            bash apps/desktop/scripts/verify-e2e.sh "$NSH_GALLERY_DIR"
+
+      - name: Upload desktop E2E gallery screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-e2e-gallery
+          path: ${{ env.NSH_GALLERY_DIR }}
+          if-no-files-found: ignore
+
   ci-gate:
     name: CI gate
-    needs: [changes, preflight, native-and-desktop]
+    needs: [changes, preflight, native-and-desktop, coverage, desktop-e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -327,11 +415,15 @@ jobs:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NATIVE_RESULT: ${{ needs.native-and-desktop.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+          DESKTOP_E2E_RESULT: ${{ needs.desktop-e2e.result }}
         run: |
           set -euo pipefail
           echo "changes=${CHANGES_RESULT} (code=${CODE_CHANGED})"
           echo "preflight=${PREFLIGHT_RESULT}"
           echo "native-and-desktop=${NATIVE_RESULT}"
+          echo "coverage=${COVERAGE_RESULT}"
+          echo "desktop-e2e=${DESKTOP_E2E_RESULT}"
 
           if [ "${CHANGES_RESULT}" != "success" ]; then
             echo "::error::changes job did not succeed (${CHANGES_RESULT})"
@@ -348,9 +440,19 @@ jobs:
             exit 1
           fi
 
+          if [ "${COVERAGE_RESULT}" = "failure" ] || [ "${COVERAGE_RESULT}" = "cancelled" ]; then
+            echo "::error::coverage job did not pass (${COVERAGE_RESULT})"
+            exit 1
+          fi
+
+          if [ "${DESKTOP_E2E_RESULT}" = "failure" ] || [ "${DESKTOP_E2E_RESULT}" = "cancelled" ]; then
+            echo "::error::desktop-e2e job did not pass (${DESKTOP_E2E_RESULT})"
+            exit 1
+          fi
+
           if [ "${CODE_CHANGED}" = "true" ]; then
-            if [ "${PREFLIGHT_RESULT}" != "success" ] || [ "${NATIVE_RESULT}" != "success" ]; then
-              echo "::error::Code changes require both preflight (${PREFLIGHT_RESULT}) and native-and-desktop (${NATIVE_RESULT}) to succeed"
+            if [ "${PREFLIGHT_RESULT}" != "success" ] || [ "${NATIVE_RESULT}" != "success" ] || [ "${COVERAGE_RESULT}" != "success" ] || [ "${DESKTOP_E2E_RESULT}" != "success" ]; then
+              echo "::error::Code changes require preflight (${PREFLIGHT_RESULT}), native-and-desktop (${NATIVE_RESULT}), coverage (${COVERAGE_RESULT}), and desktop-e2e (${DESKTOP_E2E_RESULT}) to succeed"
               exit 1
             fi
             echo "CI gate passed: all required code verification jobs succeeded."

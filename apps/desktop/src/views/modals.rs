@@ -29,7 +29,7 @@ fn new_task_composer(st: Store) -> AnyElement {
         st.composer_open,
         "modal-new-task",
         720.0,
-        820.0,
+        620.0,
         move || st_dismiss.close_composer(),
         move || {
             let st_c1 = st.clone();
@@ -188,7 +188,7 @@ fn new_task_composer(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(740.0))
+                .h(px(580.0))
                 .child(k::modal_header(
                     "新建 Super-agent 任务",
                     "发送目标，Agent 自主设计、实现、运行独立验证并自修复直至验收通过",
@@ -522,7 +522,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
         st.mr_draft_open,
         "modal-draft-mr",
         620.0,
-        740.0,
+        620.0,
         move || st_dismiss.mr_draft_open.set(false),
         move || {
             let st_c = st.clone();
@@ -760,7 +760,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(660.0))
+                .h(px(580.0))
                 .child(k::modal_header(
                     "交付变更 · 创建 Draft PR / MR",
                     "安全提交、无强推推送分支，并仅创建 Draft PR/MR（绝不自动合并）",
@@ -858,7 +858,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
         st.wf_node_modal_open,
         "modal-wf-node",
         640.0,
-        740.0,
+        620.0,
         move || st_dismiss.wf_node_modal_open.set(false),
         move || {
             let st_title_f = st.clone();
@@ -1096,7 +1096,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(650.0))
+                .h(px(580.0))
                 .child(k::modal_header(
                     "动态工作流节点编辑",
                     "版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留",

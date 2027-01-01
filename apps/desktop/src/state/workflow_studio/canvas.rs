@@ -62,8 +62,8 @@ impl Store {
             .values()
             .map(|p| p.0)
             .fold(f64::INFINITY, f64::min);
-        if min_gx.is_finite() && npx + min_gx * z < 8.0 {
-            // Whole graph is wider than current viewport at this zoom: fit all nodes instead of cutting off leftmost cards.
+        if min_gx.is_finite() && npx + min_gx * z < 16.0 {
+            // Whole graph is wider than current viewport at this zoom: fit all nodes instead of cutting off leftmost cards/ports.
             self.studio_fit_canvas();
             return;
         }

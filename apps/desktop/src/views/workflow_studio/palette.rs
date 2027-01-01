@@ -26,8 +26,8 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
     };
 
     view()
-        .w(px(252.0))
-        .min_w(px(252.0))
+        .w(px(232.0))
+        .min_w(px(232.0))
         .h_full()
         .flex_col()
         .bg(t::bg_side())
