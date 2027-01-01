@@ -1,6 +1,6 @@
 use crate::model::DocSnapshot;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 pub use workstation_domain::dedup_strings;
 use workstation_domain::{DagNode, DagNodeMut, MobileVerifySpec, WorkflowNodeSpec};
 

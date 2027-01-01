@@ -95,6 +95,18 @@ where
     btn_sized(label, kind, test_id, BtnSize::Small, on_press)
 }
 
+pub fn btn_small_dyn<F>(
+    label: impl IntoReactive<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized_reactive(label, kind, test_id, BtnSize::Small, on_press)
+}
+
 pub fn btn_loading<F>(
     label: impl Into<SharedString>,
     busy_label: impl Into<SharedString>,
@@ -239,7 +251,19 @@ fn btn_sized<F>(
 where
     F: Fn() + 'static,
 {
-    let label_s: SharedString = label.into();
+    btn_sized_reactive(label.into(), kind, test_id, size, on_press)
+}
+
+fn btn_sized_reactive<F>(
+    label: impl IntoReactive<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    size: BtnSize,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
     let (font_size, pad_x, pad_y) = size.metrics();
     let colors = btn_colors(kind);
 
@@ -268,7 +292,7 @@ where
         .active(|s| s.scale(0.97).opacity(0.92))
         .on_press(on_press)
         .child(
-            text(label_s)
+            text(label)
                 .text_size(px(font_size))
                 .font_weight(colors.weight)
                 .text_color(colors.fg)

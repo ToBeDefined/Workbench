@@ -418,8 +418,9 @@ mod tests {
         assert!(opts.iter().any(|(k, _)| k == "omp-rpc"));
         assert!(opts.iter().any(|(k, _)| k == "acp:claude"));
         assert!(opts.iter().any(|(k, _)| k == "acp:codex"));
-        assert!(opts
-            .iter()
-            .any(|(k, l)| k == "custom-agent" && l == "Custom Agent"));
+        assert!(
+            opts.iter()
+                .any(|(k, l)| k == "custom-agent" && l == "Custom Agent")
+        );
     }
 }

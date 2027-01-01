@@ -27,3 +27,7 @@ pub fn well() -> View {
         .border_color(t::hairline())
         .rounded(px(t::radii::CONTROL))
 }
+
+pub fn divider() -> View {
+    view().w_full().h(px(1.0)).bg(t::border())
+}

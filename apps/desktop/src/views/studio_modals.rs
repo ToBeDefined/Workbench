@@ -6,8 +6,6 @@ use nsh_core::prelude::*;
 use workstation_desktop_core::ModalKind;
 use workstation_domain::MergeResolution;
 
-use super::workflow_studio::{dyn_btn, field_label};
-
 pub fn studio_modals(st: Store) -> Vec<AnyElement> {
     studio_modals_for_window(st, "main")
 }
@@ -84,7 +82,7 @@ fn save_as_body(st: Store, win: String) -> View {
                         ))
                         .child(
                             view().flex_col().gap(px(5.0))
-                                .child(field_label("分类 category"))
+                                .child(k::field_label("分类 category"))
                                 .child(k::select_pills(
                                     &[("custom", "自定义"), ("delivery", "交付"), ("ios", "iOS"), ("android", "Android"), ("fullstack", "多仓"), ("review", "审查")],
                                     s.save_as_cat,
@@ -134,7 +132,7 @@ fn save_as_body(st: Store, win: String) -> View {
             k::btn_small("取消", k::BtnKind::Secondary, "studio-save-as-cancel", {
                 let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::SaveAs, &cancel_win)
             }).into_element(),
-            dyn_btn(
+            k::btn_small_dyn(
                 {
                     let sig = s.save_as_publish;
                     move || if sig.get() { k::sh("保存并发布 v1") } else { k::sh("保存为草稿") }
@@ -213,7 +211,7 @@ fn publish_body(st: Store, win: String) -> View {
                                 .p(px(11.0))
                                 .rounded(px(9.0))
                                 .bg(t::well())
-                                .child(field_label("相对上一发布版本的差异"))
+                                .child(k::field_label("相对上一发布版本的差异"))
                                 .child(each(
                                     {
                                         let c = st.clone();
@@ -337,7 +335,7 @@ fn launch_body(st: Store, win: String) -> View {
                         ))
                         .child(
                             view().flex_col().gap(px(5.0))
-                                .child(field_label("父工作区隔离模式（子节点默认 in-place 共享父集成目录以传递代码成果）"))
+                                .child(k::field_label("父工作区隔离模式（子节点默认 in-place 共享父集成目录以传递代码成果）"))
                                 .child(k::select_pills(
                                     &[("in-place", "原地/共享"), ("auto", "自动"), ("worktree", "独立 worktree"), ("pool", "目录池")],
                                     s.launch_iso,
@@ -348,7 +346,7 @@ fn launch_body(st: Store, win: String) -> View {
                         .child(
                             view().flex_row().gap(px(14.0)).items_end()
                                 .child(view().flex_col().gap(px(5.0))
-                                    .child(field_label("自治档位"))
+                                    .child(k::field_label("自治档位"))
                                     .child(k::select_pills(
                                         &[("A1", "A1"), ("A2", "A2"), ("A3", "A3")],
                                         s.launch_auto,
@@ -356,7 +354,7 @@ fn launch_body(st: Store, win: String) -> View {
                                         "studio-lauto-",
                                     )))
                                 .child(view().flex_col().gap(px(5.0))
-                                    .child(field_label("父级 Harness"))
+                                    .child(k::field_label("父级 Harness"))
                                     .child(k::select_pills_dynamic(
                                         { let c = st.clone(); move || c.studio_driver_options(false) },
                                         s.launch_driver,
@@ -380,7 +378,7 @@ fn launch_body(st: Store, win: String) -> View {
             k::btn_small("取消", k::BtnKind::Secondary, "studio-launch-cancel", {
                 let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::Launch, &cancel_win)
             }).into_element(),
-            dyn_btn(
+            k::btn_small_dyn(
                 { let sig = s.launch_autostart; move || if sig.get() { k::sh("创建并启动任务") } else { k::sh("创建任务") } },
                 k::BtnKind::Primary,
                 "studio-confirm-launch",
@@ -811,7 +809,9 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(field_label("工作流蓝图（选择模板或在编排工坊自定义 DAG）"))
+                .child(k::field_label(
+                    "工作流蓝图（选择模板或在编排工坊自定义 DAG）",
+                ))
                 .child(k::btn_small(
                     "在编排工坊设计 DAG →",
                     k::BtnKind::Secondary,

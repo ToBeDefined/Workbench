@@ -1,4 +1,3 @@
-use super::dyn_btn;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
@@ -326,10 +325,15 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                         .bg(t::track_bg())
                         .border(px(1.0))
                         .border_color(t::hairline())
-                        .child(dyn_btn("-", k::BtnKind::Ghost, "btn-studio-zoom-out", {
-                            let c = st.clone();
-                            move || c.studio_zoom_step(0.9)
-                        }))
+                        .child(k::btn_small(
+                            "-",
+                            k::BtnKind::Ghost,
+                            "btn-studio-zoom-out",
+                            {
+                                let c = st.clone();
+                                move || c.studio_zoom_step(0.9)
+                            },
+                        ))
                         .child(
                             k::interactive_row("btn-studio-zoom-reset", {
                                 let c = st.clone();
@@ -351,14 +355,24 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                                 .text_color(t::text_sec()),
                             ),
                         )
-                        .child(dyn_btn("+", k::BtnKind::Ghost, "btn-studio-zoom-in", {
-                            let c = st.clone();
-                            move || c.studio_zoom_step(1.1)
-                        }))
-                        .child(dyn_btn("适应", k::BtnKind::Ghost, "btn-studio-fit", {
-                            let c = st.clone();
-                            move || c.studio_fit_canvas()
-                        })),
+                        .child(k::btn_small(
+                            "+",
+                            k::BtnKind::Ghost,
+                            "btn-studio-zoom-in",
+                            {
+                                let c = st.clone();
+                                move || c.studio_zoom_step(1.1)
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "适应",
+                            k::BtnKind::Ghost,
+                            "btn-studio-fit",
+                            {
+                                let c = st.clone();
+                                move || c.studio_fit_canvas()
+                            },
+                        )),
                 ),
         )
         .child(
@@ -367,7 +381,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(dyn_btn(
+                .child(k::btn_small_dyn(
                     preflight_label,
                     k::BtnKind::Secondary,
                     "btn-studio-preflight-jump",

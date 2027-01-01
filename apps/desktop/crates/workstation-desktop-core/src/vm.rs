@@ -2,7 +2,7 @@ use crate::model::*;
 use crate::reducer::StudioSessionState;
 use crate::store_helpers::truncate_chars;
 use serde_json::Value;
-use workstation_domain::{diff_workflow_specs, MergeConflictKind};
+use workstation_domain::{MergeConflictKind, diff_workflow_specs};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StudioMergeRowVm {

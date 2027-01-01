@@ -102,7 +102,7 @@ fn connection_card(st: Store) -> View {
                     .into_element()
             },
         ))
-        .child(divider())
+        .child(k::divider())
         .child(k::text_label(
             "本地 Unix Domain Socket（全权、零网络暴露）",
             12.0,
@@ -134,7 +134,7 @@ fn connection_card(st: Store) -> View {
                     },
                 )),
         )
-        .child(divider())
+        .child(k::divider())
         .child(k::text_label(
             "远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）",
             12.0,
@@ -223,7 +223,7 @@ fn connection_card(st: Store) -> View {
                     },
                 )),
         )
-        .child(divider())
+        .child(k::divider())
         .child(doctor_section(st_doc))
 }
 
@@ -431,7 +431,7 @@ fn dpop_card(st: Store) -> View {
                     },
                 )),
         )
-        .child(divider())
+        .child(k::divider())
         .child(
             view()
                 .flex_row()
@@ -638,7 +638,7 @@ fn developer_diagnostics_card(st: Store) -> View {
                     .flex_col()
                     .gap(px(8.0))
                     .test_id("dev-diagnostics-panel")
-                    .child(divider())
+                    .child(k::divider())
                     .child(
                         view()
                             .flex_row()
@@ -751,10 +751,6 @@ pub fn step_up_modal(st: Store) -> AnyElement {
     )
 }
 
-fn divider() -> View {
-    view().w_full().h(px(1.0)).bg(t::border())
-}
-
 fn allowlist_rules_card(st: Store) -> View {
     let st_ref = st.clone();
     let st_scope = st.clone();
@@ -843,7 +839,7 @@ fn allowlist_rules_card(st: Store) -> View {
             11.3,
             t::text_sec(),
         ))
-        .child(divider())
+        .child(k::divider())
         .child(when(
             move || st_empty.policy_rules.get().is_empty(),
             || {

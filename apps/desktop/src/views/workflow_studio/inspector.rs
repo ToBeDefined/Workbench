@@ -1,25 +1,9 @@
 use super::diagnostics::{check_view, history_view};
-use super::{field_label, format_min_sec, section_title, studio_input};
+use super::format_min_sec;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
-
-fn labeled_input(
-    label: &str,
-    value: Signal<String>,
-    placeholder: &str,
-    test_id: &str,
-    multiline: bool,
-    h: f32,
-    cb: impl Fn(&str) + 'static,
-) -> View {
-    view()
-        .flex_col()
-        .gap(px(5.0))
-        .child(field_label(label))
-        .child(studio_input(value, placeholder, test_id, multiline, h, cb))
-}
 
 pub(super) fn right_inspector(st: Store, window_id: &str) -> View {
     let tabs = k::select_pills(
@@ -141,7 +125,7 @@ pub(super) fn card_section() -> View {
 fn global_props_view(st: Store, window_id: &str) -> View {
     let s = st.wf_studio.clone();
     let stats_card = card_section()
-        .child(field_label("拓扑统计（实时本地计算）"))
+        .child(k::field_label("拓扑统计（实时本地计算）"))
         .child(k::kv_row("节点 / 连线", {
             let s = s.clone();
             move || {
@@ -176,13 +160,20 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         .gap(px(10.0))
         .p(px(12.0))
         .w_full()
-        .child(section_title(if st.wf_studio.mode.get() == "template" { "模板全局设置" } else { "实例编排设置" }))
-        .child(labeled_input("工作流名称（spec.name）", s.graph_name, "工作流名称", "studio-ins-graph-name", false, 33.0, {
+        .child(k::heading(
+            if st.wf_studio.mode.get() == "template" {
+                "模板全局设置"
+            } else {
+                "实例编排设置"
+            },
+            t::typography::SIZE_MD,
+        ))
+        .child(k::labeled_text_field_on_change("工作流名称（spec.name）", s.graph_name, "工作流名称", "studio-ins-graph-name", false, 33.0, {
             let c = st.clone(); move |v| c.studio_set_graph_name(v)
         }))
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("最大并发节点数（maxParallel）"))
+                .child(k::field_label("最大并发节点数（maxParallel）"))
                 .child(k::select_pills(
                     &[("1", "1 路"), ("2", "2 路"), ("3", "3 路"), ("4", "4 路"), ("6", "6 路"), ("8", "8 路")],
                     s.max_parallel,
@@ -202,7 +193,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                 let cb = st.clone();
                 move || {
                     card_section()
-                        .child(field_label("模板血缘（派生来源）"))
+                        .child(k::field_label("模板血缘（派生来源）"))
                         .child(text({
                             let s = cb.wf_studio.clone();
                             move || k::sh(s.instance_source_tpl_id.get())
@@ -220,14 +211,14 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         ))
         .child(
             card_section()
-                .child(field_label("画布可用模板变量（运行时自动替换）"))
+                .child(k::field_label("画布可用模板变量（运行时自动替换）"))
                 .child(k::mono_label("{{goal}} / {{task.goal}} → 父任务总目标", 10.5, t::text_sec()))
                 .child(k::mono_label("{{task.cwd}} → 父工作区集成目录", 10.5, t::text_sec()))
                 .child(k::mono_label("{{node.id}} / {{node.title}} → 节点信息", 10.5, t::text_sec())),
         )
         .child(
             card_section()
-                .child(field_label("操作提示"))
+                .child(k::field_label("操作提示"))
                 .child(k::text_label("点击画布节点编辑其属性；点击右侧圆点进入连线模式后点目标节点即可连线（自动防环）。", 10.8, t::text_muted()))
                 .child(
                     view().flex_row().gap(px(6.0))
@@ -254,7 +245,7 @@ fn edge_props_view(st: Store) -> View {
         .gap(px(10.0))
         .p(px(12.0))
         .w_full()
-        .child(section_title("连线依赖详情"))
+        .child(k::heading("连线依赖详情", t::typography::SIZE_MD))
         .child(
             card_section()
                 .child(k::mono_label(text_edge_str(&st), 12.0, t::accent_soft()))
@@ -290,7 +281,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(section_title("节点属性"))
+                .child(k::heading("节点属性", t::typography::SIZE_MD))
                 .child(k::btn_small(
                     "取消选中",
                     k::BtnKind::Ghost,
@@ -306,7 +297,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .gap(px(6.0))
                 .items_center()
-                .child(view().flex_1().child(labeled_input(
+                .child(view().flex_1().child(k::labeled_text_field_on_change(
                     "节点 ID（改名会同步所有引用）",
                     s.sel_id_draft,
                     "节点 ID",
@@ -328,7 +319,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     },
                 )),
         )
-        .child(labeled_input(
+        .child(k::labeled_text_field_on_change(
             "节点标题",
             s.sel_title,
             "输入清晰可读的节点名称",
@@ -344,7 +335,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("节点类型 kind"))
+                .child(k::field_label("节点类型 kind"))
                 .child(k::select_pills(
                     &[
                         ("agent", "智能体"),
@@ -413,7 +404,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
         .child(deps_fields(st.clone()))
         .child(
             card_section()
-                .child(labeled_input(
+                .child(k::labeled_text_field_on_change(
                     "工作目录 cwd（留空=父集成目录，支持相对路径）",
                     s.sel_cwd,
                     "例如 apps/ios 或 /abs/path",
@@ -429,7 +420,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     view()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(labeled_input(
+                        .child(k::labeled_text_field_on_change(
                             "超时时间 timeoutSec（秒，10..=14400；留空默认）",
                             s.sel_timeout,
                             "900",
@@ -456,7 +447,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                             },
                         )),
                 )
-                .child(labeled_input(
+                .child(k::labeled_text_field_on_change(
                     "额外受保护文件 protectedPaths（每行一个相对路径）",
                     s.sel_protected,
                     "verify.sh\nscripts/ci.py",
@@ -534,7 +525,7 @@ fn agent_fields(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(field_label("节点目标 goal（支持 {{goal}} 引用总目标）"))
+                        .child(k::field_label("节点目标 goal（支持 {{goal}} 引用总目标）"))
                         .child(k::btn_small(
                             "插入 {{goal}}",
                             k::BtnKind::Ghost,
@@ -545,7 +536,7 @@ fn agent_fields(st: Store) -> View {
                             },
                         )),
                 )
-                .child(studio_input(
+                .child(k::text_input(
                     s.sel_goal,
                     "描述本节点要交付什么、边界与验收标准",
                     "studio-ins-goal",
@@ -557,7 +548,7 @@ fn agent_fields(st: Store) -> View {
                     },
                 )),
         )
-        .child(labeled_input(
+        .child(k::labeled_text_field_on_change(
             "编排备注 notes（注入子任务 prompt）",
             s.sel_notes,
             "补充约束、重点文件或验收要点",
@@ -569,7 +560,7 @@ fn agent_fields(st: Store) -> View {
                 move |v| c.studio_set_sel_notes(v)
             },
         ))
-        .child(labeled_input(
+        .child(k::labeled_text_field_on_change(
             "独立验收命令 verifyCommands（每行一条，留空继承父级）",
             s.sel_verify,
             "cargo test\n./verify.sh",
@@ -585,7 +576,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("驱动 Harness（driverKind）"))
+                .child(k::field_label("驱动 Harness（driverKind）"))
                 .child(k::select_pills_dynamic(
                     {
                         let c = st.clone();
@@ -598,7 +589,7 @@ fn agent_fields(st: Store) -> View {
                     },
                     "studio-drv-",
                 ))
-                .child(studio_input(
+                .child(k::text_input(
                     s.sel_driver_kind,
                     "自定义如 acp:gemini 或 omp-rpc（留空继承父级）",
                     "studio-ins-driver",
@@ -614,7 +605,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("自治档位（autonomyProfile）"))
+                .child(k::field_label("自治档位（autonomyProfile）"))
                 .child(k::select_pills(
                     &[
                         ("", "继承"),
@@ -635,10 +626,10 @@ fn agent_fields(st: Store) -> View {
 fn command_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
-        .child(labeled_input("执行命令 command（留空走下方继承顺序）", s.sel_command, "例如 cargo test --workspace 或 ./verify.sh", "studio-ins-command", true, 72.0, {
+        .child(k::labeled_text_field_on_change("执行命令 command（留空走下方继承顺序）", s.sel_command, "例如 cargo test --workspace 或 ./verify.sh", "studio-ins-command", true, 72.0, {
             let c = st.clone(); move |v| c.studio_set_sel_command(v)
         }))
-        .child(labeled_input("备选验收命令 verifyCommands（每行一条）", s.sel_verify, "command 为空时使用这里的多条命令", "studio-ins-verify", true, 56.0, {
+        .child(k::labeled_text_field_on_change("备选验收命令 verifyCommands（每行一条）", s.sel_verify, "command 为空时使用这里的多条命令", "studio-ins-verify", true, 56.0, {
             let c = st.clone(); move |v| c.studio_set_sel_verify(v)
         }))
         .child(k::text_label("命令查找顺序：节点 command → 节点 verifyCommands → 父任务验收命令 → 目录自动探测（四者皆空时实例预检报错拒绝裸跑）。", 10.3, t::text_muted()))
@@ -649,7 +640,7 @@ fn mobile_fields(st: Store) -> View {
     card_section()
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("目标平台 platform"))
+                .child(k::field_label("目标平台 platform"))
                 .child(k::select_pills(
                     &[("ios", "iOS"), ("android", "Android")],
                     s.sel_mobile_platform,
@@ -666,7 +657,7 @@ fn mobile_fields(st: Store) -> View {
             {
                 let cb = st.clone();
                 let sig = s.sel_mobile_scheme;
-                move || labeled_input("Xcode Scheme", sig, crate::ui_copy::WORKFLOW_SCHEME_PLACEHOLDER, "studio-ins-mscheme", false, 32.0, {
+                move || k::labeled_text_field_on_change("Xcode Scheme", sig, crate::ui_copy::WORKFLOW_SCHEME_PLACEHOLDER, "studio-ins-mscheme", false, 32.0, {
                     let c = cb.clone(); move |v| c.studio_set_sel_mobile_scheme(v)
                 }).into_element()
             },
@@ -677,14 +668,14 @@ fn mobile_fields(st: Store) -> View {
                     let sig = s.sel_mobile_platform;
                     move || if sig.get() == "android" { k::sh("Package Name（应用包名）") } else { k::sh("Bundle ID") }
                 }).text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(t::text_sec()))
-                .child(studio_input(s.sel_mobile_id, "bundleId / packageName", "studio-ins-mid", false, 32.0, {
+                .child(k::text_input(s.sel_mobile_id, "bundleId / packageName", "studio-ins-mid", false, 32.0, {
                     let c = st.clone(); move |v| c.studio_set_sel_mobile_id(v)
                 })),
         )
-        .child(labeled_input("构建命令 buildCommand（留空自动探测工程）", s.sel_mobile_build, "例如 xcodebuild -scheme ... / ./gradlew assembleDebug", "studio-ins-mbuild", true, 50.0, {
+        .child(k::labeled_text_field_on_change("构建命令 buildCommand（留空自动探测工程）", s.sel_mobile_build, "例如 xcodebuild -scheme ... / ./gradlew assembleDebug", "studio-ins-mbuild", true, 50.0, {
             let c = st.clone(); move |v| c.studio_set_sel_mobile_build(v)
         }))
-        .child(labeled_input("UI 断言与操作步骤 steps（每行一条）", s.sel_mobile_steps, "tap_text: 登录\nassert_text: 登录成功\nscreenshot: done", "studio-ins-msteps", true, 108.0, {
+        .child(k::labeled_text_field_on_change("UI 断言与操作步骤 steps（每行一条）", s.sel_mobile_steps, "tap_text: 登录\nassert_text: 登录成功\nscreenshot: done", "studio-ins-msteps", true, 108.0, {
             let c = st.clone(); move |v| c.studio_set_sel_mobile_steps(v)
         }))
         .child(k::text_label("支持语法：tap_text: / type_text: / assert_text: / assert_not_text: / screenshot: / wait: ms，或直接写一行 JSON（如 {\"action\":\"swipe\",...}）。", 10.2, t::text_muted()))
@@ -693,7 +684,7 @@ fn mobile_fields(st: Store) -> View {
 fn gate_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
-        .child(labeled_input("审批说明 goal（门禁详情与放行标准）", s.sel_goal, "请确认……后放行", "studio-ins-goal", true, 88.0, {
+        .child(k::labeled_text_field_on_change("审批说明 goal（门禁详情与放行标准）", s.sel_goal, "请确认……后放行", "studio-ins-goal", true, 88.0, {
             let c = st.clone(); move |v| c.studio_set_sel_goal(v)
         }))
         .child(k::text_label("执行到本节点时向父任务发起 workflow_approval 门禁：• 批准通过 → 本节点完成并放行下游；• 知情跳过 → 记审计日志并放行下游；• 驳回 → 整个工作流标记失败（failed）并终止。审批等待期间不阻塞无依赖的并行分支。", 10.8, t::text_sec()))
@@ -704,7 +695,7 @@ fn policy_fields(st: Store) -> View {
     card_section()
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("失败后自动重试次数（autoRetry，免人工干预自愈）"))
+                .child(k::field_label("失败后自动重试次数（autoRetry，免人工干预自愈）"))
                 .child(k::select_pills(
                     &[("0", "0 次"), ("1", "1 次"), ("2", "2 次"), ("3", "3 次")],
                     s.sel_auto_retry,
@@ -716,7 +707,7 @@ fn policy_fields(st: Store) -> View {
         )
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("自动重试耗尽后的失败策略（onFailure）"))
+                .child(k::field_label("自动重试耗尽后的失败策略（onFailure）"))
                 .child(k::select_pills(
                     &[("gate", "人工门禁"), ("skip", "跳过"), ("fail", "终止")],
                     s.sel_on_failure,
@@ -827,7 +818,7 @@ fn deps_fields(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(field_label("前置依赖（点击连线/切换，自动防环）"))
+                .child(k::field_label("前置依赖（点击连线/切换，自动防环）"))
                 .child(
                     view()
                         .flex_row()
@@ -893,7 +884,7 @@ fn runtime_node_card(st: Store) -> View {
     };
 
     card_section()
-        .child(field_label("实例运行态（实时轮询）"))
+        .child(k::field_label("实例运行态（实时轮询）"))
         .child(
             text(info_text)
                 .text_size(px(11.2))

@@ -12,63 +12,63 @@ pub mod vm;
 pub mod workflow_apply;
 
 pub use capabilities::{
-    reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
+    CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState, reduce_capabilities,
 };
 pub use diff_review::{
-    add_review_comment, clear_review_comments, format_diff_summary, format_review_comments_prompt,
-    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
-    DiffReviewComment, PreparedReviewSubmission,
+    DiffReviewComment, PreparedReviewSubmission, add_review_comment, clear_review_comments,
+    format_diff_summary, format_review_comments_prompt, null_to_default, prepare_review_submission,
+    remove_review_comment, sort_diff_items_and_select,
 };
 pub use gates::{
-    build_resolve_payload, has_non_empty_verify_command, is_input_bearing_gate_kind,
-    is_input_submit_choice, is_step_up_required_error, is_valid_totp_code, reduce_gate,
-    validate_gate_resolve_input, GateEffect, GateEvent, GateIntent, GateNoticeTone,
-    GatePendingAction, GateResolveError, GateResolveInputMeta, GateResolvePayload, GateState,
-    GateStepUpError,
+    GateEffect, GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError,
+    GateResolveInputMeta, GateResolvePayload, GateState, GateStepUpError, build_resolve_payload,
+    has_non_empty_verify_command, is_input_bearing_gate_kind, is_input_submit_choice,
+    is_step_up_required_error, is_valid_totp_code, reduce_gate, validate_gate_resolve_input,
 };
 pub use geometry::{
-    bezier_controls, cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan,
-    point_to_polyline_dist, snap_grid, zoom_at, GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H,
-    NODE_W, ROW_GAP_Y,
+    GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H, NODE_W, ROW_GAP_Y, bezier_controls,
+    cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan, point_to_polyline_dist,
+    snap_grid, zoom_at,
 };
 pub use model::{
     ApplyAckOk, BannerKind, BannerState, DocSnapshot, DraftAckOk, Effect, InFlightSave, ModalKind,
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
 };
-pub use reducer::{reduce, StudioSessionState};
+pub use reducer::{StudioSessionState, reduce};
 pub use settings::{
-    build_mint_remote_token_payload, reduce_mint_remote_token_result, remote_token_scopes,
-    MintTokenOutcome, REMOTE_TOKEN_TTL_MS,
+    MintTokenOutcome, REMOTE_TOKEN_TTL_MS, build_mint_remote_token_payload,
+    reduce_mint_remote_token_result, remote_token_scopes,
 };
 pub use store_helpers::{
+    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, EventDedup,
+    FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS,
+    OverviewErrorResolution, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
     collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,
     format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
     resolve_overview_error, should_flush_dirty_window, should_skip_fallback_ledger_poll,
-    toast_ttl_ms, truncate_chars, CapsulePreviewVm, EventDedup, OverviewErrorResolution,
-    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, FALLBACK_POLL_INTERVAL_MS,
-    HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
+    toast_ttl_ms, truncate_chars,
 };
 pub use studio_bridge::{
-    clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,
-    to_domain_node, StudioNodeSpec,
+    StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot,
+    studio_nodes_vec, to_domain_node,
 };
 pub use task_state::{
-    derive_dag_node_actions, derive_gate_input_spec, derive_task_lifecycle_actions,
-    derive_tool_status_badge, derive_verification_card_vm, format_steer_queue_status,
-    format_task_header_meta, format_time_ago_cn, is_active_lifecycle, is_retryable_lifecycle,
-    is_terminal_lifecycle, is_terminal_task_status, mission_matches_sidebar_filter,
-    mission_subtitle, select_auto_task, select_first_pending_gate_task, short_digest,
-    should_auto_scroll_timeline, should_clear_stream, task_matches_filter, task_mode_label_zh,
-    timeline_event_glyph, DagNodeActionsVm, GateInputFieldSpec, TaskCandidate,
-    TaskLifecycleActions, ToolStatusBadge, VerificationCardVm,
+    DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions, ToolStatusBadge,
+    VerificationCardVm, derive_dag_node_actions, derive_gate_input_spec,
+    derive_task_lifecycle_actions, derive_tool_status_badge, derive_verification_card_vm,
+    format_steer_queue_status, format_task_header_meta, format_time_ago_cn, is_active_lifecycle,
+    is_retryable_lifecycle, is_terminal_lifecycle, is_terminal_task_status,
+    mission_matches_sidebar_filter, mission_subtitle, select_auto_task,
+    select_first_pending_gate_task, short_digest, should_auto_scroll_timeline, should_clear_stream,
+    task_matches_filter, task_mode_label_zh, timeline_event_glyph,
 };
 pub use vm::{
-    build_merge_rows, diff_summary_and_lines, summary_lines_from_diff_value, to_view_model,
-    BannerVm, StudioMergeRowVm, StudioViewModel,
+    BannerVm, StudioMergeRowVm, StudioViewModel, build_merge_rows, diff_summary_and_lines,
+    summary_lines_from_diff_value, to_view_model,
 };
 pub use workflow_apply::{
-    analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
-    ApplyModifiedNode, ApplyPrecheckError,
+    ApplyImpactAnalysis, ApplyImpactInput, ApplyModifiedNode, ApplyPrecheckError,
+    analyze_apply_impact, check_apply_preconditions,
 };
 
 #[cfg(test)]
