@@ -498,28 +498,46 @@ async fn p0_2_none_configured_opens_verify_required_gate_and_both_paths_work() {
     assert!(evs.iter().any(|e| e["kind"] == "task_done"
         && e["payload"]["verificationKind"] == "human_accepted_unverified"));
 
-    // Path B: empty note rejected with follow-up gate; then valid note command updates verifyCommands and verifies to done.
+    // Path B: empty note is rejected with invalid-argument error and keeps the original gate open;
+    // then valid note command on the same gate updates verifyCommands and verifies to done.
     let l2 = env.launch(json!({ "goal": "WRITE_ON_TURN 2 verified_by_cmd.txt ok\nREPLY 第一轮无命令验证", "cwd": bare2.to_string_lossy(), "verifyCommands": [], "autoStart": true })).await;
     let tid2 = l2["taskId"].as_str().unwrap();
     let g2 = env.wait_open_gate(tid2, "verify_required", 20).await;
-    env.rpc
+    let empty_err = env
+        .rpc
         .request(
             "gate.resolve",
             json!({ "gateId": g2["id"], "choice": "provide_and_retry" }),
             10_000,
         )
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(800)).await;
+        .await;
+    assert!(
+        empty_err.is_err(),
+        "empty note on provide_and_retry must be rejected by server validation: {empty_err:?}"
+    );
     assert_ne!(
         env.task_status(tid2).await,
         "done",
         "empty note on provide_and_retry must NOT mark done"
     );
-    let g2b = env.wait_open_gate(tid2, "verify_required", 5).await;
-    env.rpc.request("gate.resolve", json!({
-        "gateId": g2b["id"], "choice": "provide_and_retry", "note": "test -f verified_by_cmd.txt"
-    }), 10_000).await.unwrap();
+    let open_after = env.open_gates(tid2).await;
+    assert_eq!(
+        open_after.len(),
+        1,
+        "must keep the original verify_required gate open without spawning replacement gate: {open_after:?}"
+    );
+    assert_eq!(open_after[0]["id"], g2["id"]);
+    assert_ne!(open_after[0]["title"], "补充验收命令不能为空");
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({
+                "gateId": g2["id"], "choice": "provide_and_retry", "note": "test -f verified_by_cmd.txt"
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let m2 = env.wait_status(tid2, &["done"], 30).await;
     assert_eq!(m2["task"]["status"], "done");
     assert_eq!(

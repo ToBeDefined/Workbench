@@ -23,7 +23,7 @@ pub use ports::{
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key,
-    is_readable_setting_key, is_writable_setting_key,
+    is_readable_setting_key, is_writable_setting_key, validate_gate_resolution_input,
 };
 pub use services::{
     ApplyGraphOutcome, DiffGraphQuery, InstanceGraphAppService, TemplateAppService,

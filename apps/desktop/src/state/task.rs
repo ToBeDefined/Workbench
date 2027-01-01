@@ -421,10 +421,19 @@ impl Store {
         }
     }
 
+    pub fn open_gate_in_workspace(&self, task_id: &str, gate_id: &str) {
+        if task_id.is_empty() {
+            return;
+        }
+        self.select_task(task_id);
+        self.focused_gate_id.set(gate_id.to_string());
+    }
+
     pub fn select_task(&self, task_id: &str) {
         if task_id.is_empty() {
             return;
         }
+        self.focused_gate_id.set(String::new());
         self.selected_id.set(task_id.to_string());
         self.active_tab.set("task".to_string());
         self.detail_tab.set("session".to_string());

@@ -1431,6 +1431,8 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
     let m = motion().entering(MotionPreset::FadeInDown);
     let st_badge = st.clone();
     let st_note = st.clone();
+    let st_err_c = st.clone();
+    let st_err_b = st.clone();
     let st_btns = st.clone();
     let st_for_more = st.clone();
 
@@ -1607,6 +1609,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                 };
                 let note_sig_field = st_note.gate_note_signal_with_prefill(&g.id, prefill);
                 let is_secret = spec.is_secret;
+                let should_focus = st_note.focused_gate_id.get_untracked() == g.id;
                 k::labeled_text_field_with(
                     spec.label,
                     note_sig_field,
@@ -1615,10 +1618,27 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                     spec.is_multiline,
                     spec.height,
                     move |i| {
-                        if is_secret { i.masked(true) } else { i }
+                        let i = if is_secret { i.masked(true) } else { i };
+                        if should_focus { i.auto_focus(true) } else { i }
                     },
                 )
                 .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let g = gate.get();
+                st_err_c.gate_input_error_id.get() == g.id
+                    && !st_err_c.gate_input_error.get().is_empty()
+            },
+            move || {
+                let g = gate.get();
+                let st_msg = st_err_b.clone();
+                text(move || k::sh(st_msg.gate_input_error.get()))
+                    .test_id(&format!("gate-input-error-{}", g.id))
+                    .text_size(px(11.5))
+                    .text_color(t::bad())
+                    .into_element()
             },
         ))
         .child(
