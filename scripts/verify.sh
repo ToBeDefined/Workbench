@@ -146,7 +146,12 @@ bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Wor
 EXPECTED_DESKTOP_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/apps/desktop/Cargo.toml" <<'PY'
 import pathlib, sys, tomllib
 data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-print(data["package"]["version"])
+version = data.get("package", {}).get("version", "")
+if version == {"workspace": True}:
+    version = data.get("workspace", {}).get("package", {}).get("version", "")
+if not isinstance(version, str) or not version.strip():
+    sys.exit("FAIL: [package].version in Cargo.toml must resolve to a non-empty string")
+print(version.strip())
 PY
 )"
 PLIST_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$APP_DIR/Contents/Info.plist" <<'PY'
