@@ -1410,3 +1410,947 @@ async fn handle_generic_subscribe(
     }
     Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::future::Future;
+    use std::pin::Pin;
+
+    const B64_URL: base64::engine::GeneralPurpose =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    struct FakeWireRead {
+        rx: mpsc::Receiver<Value>,
+    }
+
+    impl WireRead for FakeWireRead {
+        fn recv_value(
+            &mut self,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<Value>>> + Send + '_>> {
+            Box::pin(async move { Ok(self.rx.recv().await) })
+        }
+    }
+
+    struct FakeWireWrite {
+        tx: mpsc::Sender<Value>,
+    }
+
+    impl WireWrite for FakeWireWrite {
+        fn send_value(
+            &mut self,
+            v: Value,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>> {
+            Box::pin(async move {
+                self.tx
+                    .send(v)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("fake wire write receiver closed"))
+            })
+        }
+    }
+
+    fn test_ed25519_keypair(seed_byte: u8) -> (SigningKey, Value) {
+        let sk = SigningKey::from_bytes(&[seed_byte; 32]);
+        let vk = sk.verifying_key();
+        let jwk = json!({
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": B64_URL.encode(vk.to_bytes()),
+        });
+        (sk, jwk)
+    }
+
+    fn sign_dpop_proof(sk: &SigningKey, jwk: &Value, htm: &str, htu: &str, jti: &str) -> String {
+        let header = json!({
+            "alg": "EdDSA",
+            "typ": "dpop+jwt",
+            "jwk": jwk,
+        });
+        let payload = json!({
+            "htm": htm,
+            "htu": htu,
+            "iat": now_ms() / 1000,
+            "jti": jti,
+        });
+        let h_b64 = B64_URL.encode(serde_json::to_vec(&header).unwrap());
+        let p_b64 = B64_URL.encode(serde_json::to_vec(&payload).unwrap());
+        let signing_input = format!("{h_b64}.{p_b64}");
+        let sig = sk.sign(signing_input.as_bytes());
+        format!("{signing_input}.{}", B64_URL.encode(sig.to_bytes()))
+    }
+
+    fn auth_with(scopes: &[&str], full: bool) -> ConnAuth {
+        ConnAuth {
+            scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
+            full,
+            principal: if full {
+                "principal-local-uds".into()
+            } else {
+                "principal-remote".into()
+            },
+            peer: if full {
+                "uds".into()
+            } else {
+                "ws:10.0.0.1".into()
+            },
+        }
+    }
+
+    async fn recv_timeout(rx: &mut mpsc::Receiver<Value>) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("timed out waiting for frame")
+            .expect("channel closed before receiving frame")
+    }
+
+    #[test]
+    fn split_origin_and_path_handles_valid_and_invalid_uris() {
+        assert_eq!(
+            split_origin_and_path("https://example.com/ws/v1"),
+            Some(("https://example.com", "/ws/v1"))
+        );
+        assert_eq!(
+            split_origin_and_path("http://127.0.0.1:8787/"),
+            Some(("http://127.0.0.1:8787", "/"))
+        );
+        assert_eq!(split_origin_and_path("https://example.com"), None);
+        assert_eq!(split_origin_and_path("example.com/ws"), None);
+        assert_eq!(split_origin_and_path(""), None);
+    }
+
+    #[test]
+    fn derive_expected_htu_handles_public_base_tls_host_fallback_and_stripping() {
+        // public_base_url with root path appends cleaned request path (stripping query/fragment)
+        assert_eq!(
+            derive_expected_htu(
+                Some("https://Workstation.Example.COM/"),
+                false,
+                Some("ignored.local"),
+                "127.0.0.1:8787",
+                "/ws/rpc?foo=bar#frag",
+            )
+            .as_deref(),
+            Some("https://workstation.example.com/ws/rpc")
+        );
+
+        // public_base_url with explicit subpath preserves the normalized base URL
+        assert_eq!(
+            derive_expected_htu(
+                Some("https://proxy.example.com/api/ws"),
+                false,
+                Some("ignored.local"),
+                "127.0.0.1:8787",
+                "/other?x=1",
+            )
+            .as_deref(),
+            Some("https://proxy.example.com/api/ws")
+        );
+
+        // TLS vs plain HTTP scheme selection with Host header
+        assert_eq!(
+            derive_expected_htu(
+                None,
+                true,
+                Some("relay.local:443"),
+                "127.0.0.1:9",
+                "/ws?a=1#b"
+            )
+            .as_deref(),
+            Some("https://relay.local/ws")
+        );
+        assert_eq!(
+            derive_expected_htu(None, false, Some("relay.local:80"), "127.0.0.1:9", "/ws")
+                .as_deref(),
+            Some("http://relay.local/ws")
+        );
+
+        // Host header missing or whitespace falls back to bound_addr
+        assert_eq!(
+            derive_expected_htu(None, false, None, "127.0.0.1:8787", "relative-no-slash")
+                .as_deref(),
+            Some("http://127.0.0.1:8787/")
+        );
+        assert_eq!(
+            derive_expected_htu(None, true, Some("   "), "127.0.0.1:8443", "").as_deref(),
+            Some("https://127.0.0.1:8443/")
+        );
+
+        // Empty Host and empty bound_addr rejected
+        assert_eq!(
+            derive_expected_htu(None, false, Some("   "), "", "/ws"),
+            None
+        );
+    }
+
+    #[test]
+    fn need_scope_checks_full_explicit_and_missing_scopes() {
+        assert!(need_scope(&auth_with(&[], true), "local:control").is_ok());
+        assert!(need_scope(&auth_with(&["task:read"], false), "task:read").is_ok());
+        assert!(need_scope(&auth_with(&["local:read"], false), "gate:read").is_ok());
+
+        let err = need_scope(&auth_with(&["task:read"], false), "gate:resolve").unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("scope_missing"));
+    }
+
+    #[tokio::test]
+    async fn handle_ws_auth_login_enforces_lockout_htu_dpop_thumbprint_and_clears_failures() {
+        let (_dir, state) = AppState::for_test().await;
+        let expected_htu = "https://workstation.local/ws";
+        let (sk_a, jwk_a) = test_ed25519_keypair(0x11);
+        let (sk_b, jwk_b) = test_ed25519_keypair(0x22);
+
+        let issued = state
+            .auth
+            .create_token(
+                "user-1",
+                vec!["task:read".into(), "gate:read".into()],
+                Some(60_000),
+                Some(jwk_a.clone()),
+                "remote",
+            )
+            .await
+            .unwrap();
+        let token = issued["token"].as_str().unwrap().to_string();
+
+        // Missing expected_htu records failures; 8 failures lock the IP (with ws: prefix stripped)
+        let lock_peer = "ws:198.51.100.10";
+        for _ in 0..8 {
+            let err = handle_ws_auth_login(&state, lock_peer, &json!({ "token": token }), None)
+                .await
+                .unwrap_err();
+            assert_eq!(err.0, "UNAUTHENTICATED");
+            assert_eq!(err.2, "bad_credentials");
+        }
+        assert!(state.auth.is_ip_locked("198.51.100.10"));
+        let locked_err = handle_ws_auth_login(
+            &state,
+            lock_peer,
+            &json!({
+                "token": token,
+                "dpop": sign_dpop_proof(&sk_a, &jwk_a, "WS", expected_htu, "jti-locked-0001"),
+            }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(locked_err.0, "RATE_LIMITED");
+        assert_eq!(locked_err.2, "locked");
+
+        // Fresh IP: missing/invalid DPoP proof rejected
+        let peer = "ws:198.51.100.20";
+        let err =
+            handle_ws_auth_login(&state, peer, &json!({ "token": token }), Some(expected_htu))
+                .await
+                .unwrap_err();
+        assert_eq!(err.0, "UNAUTHENTICATED");
+
+        let err = handle_ws_auth_login(
+            &state,
+            peer,
+            &json!({ "token": token, "dpop": "not.a.valid.jwt" }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, "UNAUTHENTICATED");
+
+        // Mismatched JWK thumbprint (valid DPoP signed by key B for token bound to key A) rejected
+        let wrong_proof = sign_dpop_proof(&sk_b, &jwk_b, "WS", expected_htu, "jti-mismatch-0001");
+        let err = handle_ws_auth_login(
+            &state,
+            peer,
+            &json!({ "token": token, "dpop": wrong_proof }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, "UNAUTHENTICATED");
+
+        // Accumulate 4 more failures (7 total, just under 8-failure lock threshold)
+        for _ in 0..4 {
+            let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+        }
+        assert!(!state.auth.is_ip_locked("198.51.100.20"));
+
+        // Valid token + matching DPoP succeeds and clears failure counter
+        let valid_proof = sign_dpop_proof(&sk_a, &jwk_a, "WS", expected_htu, "jti-valid-0001");
+        let (scopes, pid) = handle_ws_auth_login(
+            &state,
+            peer,
+            &json!({ "token": token, "dpop": valid_proof }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pid, "user-1");
+        assert_eq!(
+            scopes,
+            vec!["task:read".to_string(), "gate:read".to_string()]
+        );
+
+        // Confirm failure state was cleared: one subsequent failure does not trigger lockout
+        let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+        assert!(!state.auth.is_ip_locked("198.51.100.20"));
+    }
+
+    #[tokio::test]
+    async fn run_session_with_mode_gates_auth_routes_bridge_forwards_subs_and_cleans_up() {
+        let (_dir, state) = AppState::for_test().await;
+        let expected_htu = "https://workstation.local/ws";
+        let (sk, jwk) = test_ed25519_keypair(0x33);
+        let issued = state
+            .auth
+            .create_token(
+                "mobile-1",
+                vec!["task:read".into()],
+                Some(60_000),
+                Some(jwk.clone()),
+                "remote",
+            )
+            .await
+            .unwrap();
+        let token = issued["token"].as_str().unwrap().to_string();
+
+        let (in_tx, in_rx) = mpsc::channel::<Value>(64);
+        let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);
+
+        let st_session = state.clone();
+        let session_task = tokio::spawn(async move {
+            run_session_with_mode(
+                st_session,
+                FakeWireRead { rx: in_rx },
+                FakeWireWrite { tx: out_tx },
+                vec![],
+                false,
+                "pending-auth".into(),
+                "ws:203.0.113.5".into(),
+                true,
+                Some(expected_htu.to_string()),
+            )
+            .await;
+        });
+
+        // Unauthenticated RPC rejected with login_required
+        in_tx
+            .send(json!({ "id": 1, "method": "bridge.ping", "params": {} }))
+            .await
+            .unwrap();
+        let r1 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r1["id"], 1);
+        assert_eq!(r1["error"]["code"], "UNAUTHENTICATED");
+        assert_eq!(r1["error"]["reasonCode"], "login_required");
+
+        // Upgrade via auth.login
+        let proof1 = sign_dpop_proof(&sk, &jwk, "WS", expected_htu, "jti-session-0001");
+        in_tx
+            .send(json!({
+                "id": 2,
+                "method": "auth.login",
+                "params": { "token": token, "dpop": proof1 }
+            }))
+            .await
+            .unwrap();
+        let r2 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r2["id"], 2);
+        assert_eq!(r2["result"]["ok"], true);
+        assert_eq!(r2["result"]["principalId"], "mobile-1");
+
+        // Also verify auth.dpopLogin alias works
+        let proof2 = sign_dpop_proof(&sk, &jwk, "WS", expected_htu, "jti-session-0002");
+        in_tx
+            .send(json!({
+                "id": 3,
+                "method": "auth.dpopLogin",
+                "params": { "token": token, "dpop": proof2 }
+            }))
+            .await
+            .unwrap();
+        let r3 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r3["id"], 3);
+        assert_eq!(r3["result"]["ok"], true);
+
+        // bridge.ping now succeeds
+        in_tx
+            .send(json!({ "id": 4, "method": "bridge.ping", "params": {} }))
+            .await
+            .unwrap();
+        let r4 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r4["id"], 4);
+        assert_eq!(r4["result"]["ok"], true);
+        assert_eq!(r4["result"]["connected"], true);
+
+        // Subscribe to custom topic via live.subscribe and verify push forwarding adds _topic
+        in_tx
+            .send(json!({
+                "id": 5,
+                "method": "live.subscribe",
+                "params": { "channel": "ch-custom", "topic": "custom-topic" }
+            }))
+            .await
+            .unwrap();
+        let r5 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r5["id"], 5);
+        assert_eq!(r5["result"]["subscribed"], true);
+
+        state
+            .hub
+            .publish_push("custom-topic", json!({ "hello": "world" }));
+        let pushed = recv_timeout(&mut out_rx).await;
+        assert_eq!(pushed["type"], "push");
+        assert_eq!(pushed["channel"], "ch-custom");
+        assert_eq!(pushed["data"]["hello"], "world");
+        assert_eq!(pushed["data"]["_topic"], "custom-topic");
+
+        // Subscribe to events via bridge.subscribe and verify live event forwarding + gate visibility filtering
+        in_tx
+            .send(json!({
+                "id": 6,
+                "method": "bridge.subscribe",
+                "params": {
+                    "subscriptionId": "ev-sub-1",
+                    "channel": "ch-ev",
+                    "method": "events.subscribe"
+                }
+            }))
+            .await
+            .unwrap();
+        let r6 = recv_timeout(&mut out_rx).await;
+        assert_eq!(r6["id"], 6);
+        assert_eq!(r6["result"]["subscribed"], true);
+
+        // Caller lacks gate:read, so gate_opened is suppressed while task_log is forwarded
+        state.hub.publish_event(EventEnvelope {
+            seq: 10,
+            task_seq: 1,
+            task_id: Some("t1".into()),
+            run_id: None,
+            kind: "gate_opened".into(),
+            ts: now_ms(),
+            schema_version: 1,
+            payload: json!({ "secret": true }),
+        });
+        state.hub.publish_event(EventEnvelope {
+            seq: 11,
+            task_seq: 2,
+            task_id: Some("t1".into()),
+            run_id: None,
+            kind: "task_log".into(),
+            ts: now_ms(),
+            schema_version: 1,
+            payload: json!({ "line": "visible" }),
+        });
+        let ev_frame = recv_timeout(&mut out_rx).await;
+        assert_eq!(ev_frame["type"], "push");
+        assert_eq!(ev_frame["channel"], "ch-ev");
+        assert_eq!(ev_frame["data"]["seq"], 11);
+        assert_eq!(ev_frame["data"]["kind"], "task_log");
+        assert_eq!(ev_frame["data"]["payload"]["line"], "visible");
+
+        // Hub has the active client registered before shutdown
+        assert_eq!(state.hub.client_count(), 1);
+
+        // Closing input channel exits session cleanly and unregisters client from hub
+        drop(in_tx);
+        tokio::time::timeout(Duration::from_secs(3), session_task)
+            .await
+            .expect("session should exit on EOF")
+            .unwrap();
+        assert_eq!(state.hub.client_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn replay_events_catchup_paginates_500_boundary_dedups_and_errors_on_closed_channel() {
+        let (dir, state) = AppState::for_test().await;
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "replay catchup test task",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+
+        // Seed 504 more events (task_created is seq 1 => total seqs 1..=505) to exercise multi-batch replay across the 500-event page boundary
+        let seeded: Vec<_> = (2..=505i64)
+            .map(|i| {
+                let kind = if i == 504 { "gate_opened" } else { "task_log" };
+                (Some(task.id.clone()), kind.to_string(), json!({ "i": i }))
+            })
+            .collect();
+        state.store.seed_events_for_test(seeded).await.unwrap();
+
+        let (out_tx, mut out_rx) = mpsc::channel::<Value>(600);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
+        let ev_state = EventSubState::new_buffering(2);
+        replay_events_catchup(
+            &state,
+            None,
+            &Some(task.id.clone()),
+            &ev_state,
+            "ev-ch",
+            &out_tx,
+            &mut stop_rx,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+
+        // Expected: seqs 3..=505 minus hidden gate_opened at seq 504 => 502 frames
+        let mut received_seqs = Vec::new();
+        while let Ok(frame) = out_rx.try_recv() {
+            assert_eq!(frame["type"], "push");
+            assert_eq!(frame["channel"], "ev-ch");
+            received_seqs.push(frame["data"]["seq"].as_i64().unwrap());
+        }
+        assert_eq!(received_seqs.len(), 502);
+        assert_eq!(received_seqs.first().copied(), Some(3));
+        assert_eq!(received_seqs.last().copied(), Some(505));
+        assert!(!received_seqs.contains(&504));
+        assert_eq!(ev_state.lock().last_seq, 505);
+
+        // Closed client channel returns INTERNAL error
+        let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
+        drop(closed_rx);
+        let ev_state_closed = EventSubState::new_buffering(0);
+        let err = replay_events_catchup(
+            &state,
+            None,
+            &Some(task.id),
+            &ev_state_closed,
+            "ev-ch",
+            &closed_tx,
+            &mut stop_rx,
+            true,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert!(err.message.contains("client channel closed during replay"));
+    }
+
+    #[tokio::test]
+    async fn drain_pending_and_activate_live_sorts_dedups_transitions_and_errors_on_close() {
+        let ev_state = EventSubState::new_buffering(10);
+        {
+            let mut g = ev_state.lock();
+            let buf = g.pending.as_mut().unwrap();
+            buf.push((13, json!({ "seq": 13 })));
+            buf.push((9, json!({ "seq": 9 })));
+            buf.push((11, json!({ "seq": 11 })));
+            buf.push((11, json!({ "seq": 11, "dup": true })));
+            buf.push((12, json!({ "seq": 12 })));
+        }
+
+        let (out_tx, mut out_rx) = mpsc::channel::<Value>(16);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
+            .await
+            .unwrap();
+
+        let mut seqs = Vec::new();
+        while let Ok(frame) = out_rx.try_recv() {
+            assert_eq!(frame["type"], "push");
+            assert_eq!(frame["channel"], "live-ch");
+            seqs.push(frame["data"]["seq"].as_i64().unwrap());
+        }
+        assert_eq!(seqs, vec![11, 12, 13]);
+        assert_eq!(ev_state.lock().last_seq, 13);
+        assert!(ev_state.lock().pending.is_none());
+
+        // Calling again when already live (pending == None) is a no-op
+        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
+            .await
+            .unwrap();
+
+        // Closed channel during live handoff returns INTERNAL error
+        let ev_state_closed = EventSubState::new_buffering(0);
+        ev_state_closed
+            .lock()
+            .pending
+            .as_mut()
+            .unwrap()
+            .push((1, json!({ "seq": 1 })));
+        let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
+        drop(closed_rx);
+        let err = drain_pending_and_activate_live(
+            None,
+            &ev_state_closed,
+            "live-ch",
+            &closed_tx,
+            &mut stop_rx,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert!(
+            err.message
+                .contains("client channel closed during live handoff")
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_bridge_local_covers_control_auth_snapshot_and_rollback() {
+        let (_dir, state) = AppState::for_test().await;
+        let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
+        let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        let local_auth = auth_with(&["local:all"], true);
+        let remote_read_auth = auth_with(&["task:read", "local:read"], false);
+
+        // bridge.ping, bridge.status, bridge.resync, unknown method
+        let ping = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.ping",
+            json!({}),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ping["ok"], true);
+        assert_eq!(ping["subscriptions"], 0);
+
+        let status = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.status",
+            json!({}),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status["connected"], true);
+
+        let resync = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.resync",
+            json!({}),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resync["resynced"], 0);
+
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.unknown",
+            json!({}),
+            &local_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "METHOD_NOT_FOUND");
+
+        // Rejection of nested bridge.* and other *.subscribe methods
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({ "method": "bridge.ping" }),
+            &local_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({ "method": "overview.subscribe" }),
+            &local_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+
+        // Remote wildcard and custom topic denials (local_only)
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({ "method": "system.health", "params": { "topic": "*" } }),
+            &remote_read_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({ "method": "system.health", "params": { "topic": "custom" } }),
+            &remote_read_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+
+        // snapshotMethod: bridge.* rejected
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({ "method": "events.subscribe", "snapshotMethod": "bridge.ping" }),
+            &local_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        // snapshotMethod: fail-closed when caller lacks scope for snapshotMethod
+        let minimal_auth = auth_with(&["task:read"], false);
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({
+                "subscriptionId": "sub-fail-closed",
+                "channel": "ch-fc",
+                "method": "events.subscribe",
+                "snapshotMethod": "gate.list"
+            }),
+            &minimal_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert!(!subs.lock().contains_key("sub-fail-closed"));
+        assert!(out_rx.try_recv().is_err());
+
+        // Authorized snapshotMethod + events.subscribe pushes snapshot and registers subscription
+        let sub_res = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({
+                "subscriptionId": "sub-1",
+                "channel": "ch-1",
+                "method": "events.subscribe",
+                "snapshotMethod": "system.health"
+            }),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sub_res["subscribed"], true);
+        assert!(subs.lock().contains_key("sub-1"));
+        let snap_frame = out_rx.try_recv().expect("expected snapshot notification");
+        assert_eq!(snap_frame["type"], "push");
+        assert_eq!(snap_frame["channel"], "ch-1");
+        assert_eq!(snap_frame["data"]["kind"], "snapshot");
+
+        // Unsubscribe by subscriptionId
+        let unsub1 = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.unsubscribe",
+            json!({ "subscriptionId": "sub-1" }),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unsub1["unsubscribed"], true);
+        assert!(!subs.lock().contains_key("sub-1"));
+
+        // Subscribe again and unsubscribe by channel name
+        handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({
+                "subscriptionId": "sub-2",
+                "channel": "ch-by-name",
+                "method": "events.subscribe"
+            }),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        let unsub2 = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.unsubscribe",
+            json!({ "channel": "ch-by-name" }),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unsub2["unsubscribed"], true);
+        assert!(subs.lock().is_empty());
+
+        // Unsubscribe missing returns unsubscribed: false
+        let unsub_miss = handle_bridge_local(
+            &state,
+            &subs,
+            &out_tx,
+            &mut stop_rx,
+            "bridge.unsubscribe",
+            json!({ "subscriptionId": "does-not-exist" }),
+            &local_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unsub_miss["unsubscribed"], false);
+
+        // Failed replay on closed channel leaves no dangling subscription in subs
+        state
+            .store
+            .seed_events_for_test(vec![(None, "task_log".to_string(), json!({}))])
+            .await
+            .unwrap();
+        let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
+        drop(closed_rx);
+        let err = handle_bridge_local(
+            &state,
+            &subs,
+            &closed_tx,
+            &mut stop_rx,
+            "bridge.subscribe",
+            json!({
+                "subscriptionId": "sub-rollback",
+                "channel": "ch-rb",
+                "method": "events.subscribe"
+            }),
+            &local_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert!(!subs.lock().contains_key("sub-rollback"));
+    }
+
+    #[tokio::test]
+    async fn handle_generic_subscribe_handles_scopes_overview_snapshot_and_rollback() {
+        let (_dir, state) = AppState::for_test().await;
+        let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
+        let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+
+        // Missing task:read rejected
+        let no_scope_auth = auth_with(&[], false);
+        let err = handle_generic_subscribe(
+            &state,
+            &subs,
+            &json!(1),
+            "overview.subscribe",
+            json!({}),
+            &out_tx,
+            &mut stop_rx,
+            &no_scope_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("scope_missing"));
+
+        // overview.subscribe registers topic sub and pushes initial overview snapshot
+        let read_auth = auth_with(&["task:read"], false);
+        let ov_res = handle_generic_subscribe(
+            &state,
+            &subs,
+            &json!(2),
+            "overview.subscribe",
+            json!({ "channel": "ov-ch" }),
+            &out_tx,
+            &mut stop_rx,
+            &read_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ov_res["subscribed"], true);
+        assert_eq!(ov_res["channel"], "ov-ch");
+        let ov_sub_id = ov_res["subscriptionId"].as_str().unwrap().to_string();
+        assert!(subs.lock().contains_key(&ov_sub_id));
+
+        let ov_frame = out_rx
+            .try_recv()
+            .expect("expected initial overview snapshot push");
+        assert_eq!(ov_frame["type"], "push");
+        assert_eq!(ov_frame["channel"], "ov-ch");
+        assert!(ov_frame["data"].is_object());
+
+        // Generic events subscribe activates live mode (pending == None)
+        let ev_res = handle_generic_subscribe(
+            &state,
+            &subs,
+            &json!(3),
+            "tasks.subscribe",
+            json!({ "subscriptionId": "ev-generic-1" }),
+            &out_tx,
+            &mut stop_rx,
+            &read_auth,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ev_res["subscribed"], true);
+        assert_eq!(ev_res["subscriptionId"], "ev-generic-1");
+        {
+            let map = subs.lock();
+            let spec = map.get("ev-generic-1").unwrap();
+            assert_eq!(spec.channel, "events");
+            assert!(spec.ev_state.lock().pending.is_none());
+        }
+
+        // Failed replay on closed channel leaves no dangling subscription
+        state
+            .store
+            .seed_events_for_test(vec![(None, "task_log".to_string(), json!({}))])
+            .await
+            .unwrap();
+        let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
+        drop(closed_rx);
+        let err = handle_generic_subscribe(
+            &state,
+            &subs,
+            &json!(4),
+            "tasks.subscribe",
+            json!({ "subscriptionId": "ev-generic-rb" }),
+            &closed_tx,
+            &mut stop_rx,
+            &read_auth,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert!(!subs.lock().contains_key("ev-generic-rb"));
+    }
+}

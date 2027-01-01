@@ -30,6 +30,10 @@ impl Store {
         }
     }
 
+    pub fn close_mention_picker(&self, target: ComposerTarget) {
+        self.mention_picker_signal(target).set(false);
+    }
+
     pub fn composer_workspace_target(
         &self,
         target: ComposerTarget,

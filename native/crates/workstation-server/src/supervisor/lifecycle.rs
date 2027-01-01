@@ -185,7 +185,10 @@ impl Supervisor {
                             &req.attachments,
                         )
                         .await?;
-                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "steer", "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
+                    state
+                        .store
+                        .record_prompt_queued(&task_id, &sid, "steer", &req.text, att_summary)
+                        .await;
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );
@@ -200,7 +203,10 @@ impl Supervisor {
                             &req.attachments,
                         )
                         .await?;
-                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "auto", "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
+                    state
+                        .store
+                        .record_prompt_queued(&task_id, &sid, "auto", &req.text, att_summary)
+                        .await;
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );

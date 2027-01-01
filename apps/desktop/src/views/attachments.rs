@@ -178,7 +178,7 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                         ))
                         .child(
                             k::interactive_row(&format!("btn-close-mention-{prefix}"), move || {
-                                st_close.mention_picker_signal(target).set(false);
+                                st_close.close_mention_picker(target);
                             })
                             .px(px(6.0))
                             .py(px(2.0))

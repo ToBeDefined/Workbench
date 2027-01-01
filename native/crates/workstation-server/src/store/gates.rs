@@ -390,26 +390,6 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn record_prompt_submitted(
-        &self,
-        task_id: &str,
-        text: &str,
-        attachments: &[PromptAttachment],
-    ) {
-        let att_summary = crate::attachments::summarize_attachments_for_event(attachments);
-        self.append_event(
-            Some(task_id.to_string()),
-            None,
-            "prompt_submitted",
-            json!({
-                "text": truncate_chars(text, 500),
-                "attachments": att_summary,
-            }),
-        )
-        .await
-        .ok();
-    }
-
     pub(crate) async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
         if ids.is_empty() {
             return Ok(());
@@ -800,5 +780,332 @@ mod tests {
         let drained = store.drain_queued_steer(&task.id, 10).await.unwrap();
         assert_eq!(drained, vec![(s2, "second steer".to_string())]);
         assert_eq!(store.queued_steer_count(&task.id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn cancel_gate_from_driver_updates_db_emits_event_and_is_idempotent() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(
+                &test_launch_req("driver cancel gate", dir.path()),
+                "autonomy",
+            )
+            .await
+            .unwrap();
+        let (gate, _) = store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Run build?",
+                "Approve build",
+                "medium",
+                &json!({ "cmd": "cargo build" }),
+                allow_deny_choices(),
+                Some("allow".into()),
+                json!({ "nodeId": "n-build", "attempt": 1 }),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let mut ev_rx = store.hub.event_tx.subscribe();
+        let cancelled = store
+            .cancel_gate_from_driver(&gate.id)
+            .await
+            .unwrap()
+            .expect("open gate should be cancelled");
+        assert_eq!(cancelled.id, gate.id);
+        assert_eq!(cancelled.status, "cancelled");
+        assert_eq!(cancelled.revision, gate.revision + 1);
+        assert!(cancelled.resolved_at.is_some());
+
+        // Persisted in SQLite
+        let persisted = store.get_gate(&gate.id).await.unwrap().unwrap();
+        assert_eq!(persisted.status, "cancelled");
+        assert_eq!(persisted.revision, gate.revision + 1);
+
+        // Published to Hub
+        let ev = ev_rx.try_recv().expect("expected gate_cancelled event");
+        assert_eq!(ev.kind, "gate_cancelled");
+        assert_eq!(ev.task_id.as_deref(), Some(task.id.as_str()));
+        assert_eq!(ev.payload["gateId"], json!(gate.id));
+        assert_eq!(ev.payload["revision"], json!(cancelled.revision));
+
+        // Cancelling again or cancelling missing gate returns Ok(None) and emits no event
+        assert!(
+            store
+                .cancel_gate_from_driver(&gate.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .cancel_gate_from_driver("gate_nonexistent")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(ev_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn get_gate_context_mark_consumed_and_list_unconsumed_resolved_gates() {
+        let (dir, store) = test_store().await;
+        let (task_a, _) = store
+            .create_task(&test_launch_req("task a", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        let (task_b, _) = store
+            .create_task(&test_launch_req("task b", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let ctx_1 = json!({ "nodeId": "n1", "reason": "approval" });
+        let (g1, _) = store
+            .create_gate(
+                Some(task_a.id.clone()),
+                "workflow_approval",
+                "Approve n1",
+                "Proceed?",
+                "medium",
+                &json!({ "node": "n1" }),
+                allow_deny_choices(),
+                None,
+                ctx_1.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let ctx_2 = json!({ "nodeId": "n2", "prefill": "default-val", "multiline": true });
+        let (g2, _) = store
+            .create_gate(
+                Some(task_a.id.clone()),
+                "input_request",
+                "Provide input",
+                "Enter value",
+                "low",
+                &json!({ "node": "n2" }),
+                vec![GateChoice {
+                    id: "submit".into(),
+                    label: "Submit".into(),
+                }],
+                None,
+                ctx_2.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let (g_other_kind, _) = store
+            .create_gate(
+                Some(task_a.id.clone()),
+                "permission",
+                "Other kind",
+                "Perm",
+                "low",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "ignored": true }),
+                None,
+            )
+            .await
+            .unwrap();
+        let (_g_open, _) = store
+            .create_gate(
+                Some(task_a.id.clone()),
+                "workflow_approval",
+                "Still open",
+                "Open",
+                "low",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "nodeId": "open" }),
+                None,
+            )
+            .await
+            .unwrap();
+        let (g_task_b, _) = store
+            .create_gate(
+                Some(task_b.id.clone()),
+                "workflow_approval",
+                "Task B gate",
+                "Other task",
+                "low",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "nodeId": "b1" }),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // get_gate_context returns stored JSON and defaults to {} for unknown ID
+        assert_eq!(store.get_gate_context(&g1.id).await, ctx_1);
+        assert_eq!(store.get_gate_context("gate_missing").await, json!({}));
+
+        // Resolve g1, g2, g_other_kind, and g_task_b
+        for (gid, choice) in [
+            (&g1.id, "allow"),
+            (&g2.id, "submit"),
+            (&g_other_kind.id, "allow"),
+            (&g_task_b.id, "allow"),
+        ] {
+            store
+                .resolve_gate(&GateResolveRequest {
+                    gate_id: gid.clone(),
+                    choice: choice.into(),
+                    expected_revision: None,
+                    action_digest: None,
+                    note: None,
+                    idempotency_key: None,
+                })
+                .await
+                .unwrap();
+        }
+
+        // Empty kinds -> empty vec
+        assert!(
+            store
+                .list_unconsumed_resolved_gates(&task_a.id, &[])
+                .await
+                .is_empty()
+        );
+
+        // Multi-kind IN query returns only resolved, unconsumed gates for task_a matching kinds
+        let unconsumed = store
+            .list_unconsumed_resolved_gates(&task_a.id, &["workflow_approval", "input_request"])
+            .await;
+        assert_eq!(unconsumed.len(), 2);
+        assert_eq!(unconsumed[0].0.id, g1.id);
+        assert_eq!(unconsumed[0].1, ctx_1);
+        assert_eq!(unconsumed[1].0.id, g2.id);
+        assert_eq!(unconsumed[1].1, ctx_2);
+        assert_eq!(unconsumed[1].0.prefill.as_deref(), Some("default-val"));
+        assert_eq!(unconsumed[1].0.multiline, Some(true));
+
+        // mark_gates_consumed with empty slice is a no-op
+        store.mark_gates_consumed(&[]).await.unwrap();
+        assert_eq!(
+            store
+                .list_unconsumed_resolved_gates(&task_a.id, &["workflow_approval", "input_request"])
+                .await
+                .len(),
+            2
+        );
+
+        // Mark g1 consumed -> only g2 remains
+        store
+            .mark_gates_consumed(std::slice::from_ref(&g1.id))
+            .await
+            .unwrap();
+        let remaining = store
+            .list_unconsumed_resolved_gates(&task_a.id, &["workflow_approval", "input_request"])
+            .await;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].0.id, g2.id);
+
+        // Re-marking g1 and marking g2 leaves none
+        store
+            .mark_gates_consumed(&[g1.id.clone(), g2.id.clone()])
+            .await
+            .unwrap();
+        assert!(
+            store
+                .list_unconsumed_resolved_gates(&task_a.id, &["workflow_approval", "input_request"])
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn last_workflow_budget_gate_base_filters_by_kind_and_workflow_budget_flag() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("budget gate", dir.path()), "workflow")
+            .await
+            .unwrap();
+
+        assert_eq!(store.last_workflow_budget_gate_base(&task.id).await, None);
+
+        // Non-workflow budget gate is ignored
+        store
+            .create_gate(
+                Some(task.id.clone()),
+                "budget",
+                "Task budget",
+                "Limit reached",
+                "medium",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "workflowBudget": false, "budgetBase": 5.0 }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.last_workflow_budget_gate_base(&task.id).await, None);
+
+        // Non-budget gate with workflowBudget=true is ignored
+        store
+            .create_gate(
+                Some(task.id.clone()),
+                "workflow_approval",
+                "Approval",
+                "Check",
+                "medium",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "workflowBudget": true, "budgetBase": 99.0 }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.last_workflow_budget_gate_base(&task.id).await, None);
+
+        // First workflow budget gate
+        store
+            .create_gate(
+                Some(task.id.clone()),
+                "budget",
+                "Workflow budget 1",
+                "Limit 1",
+                "medium",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "workflowBudget": true, "budgetBase": 10.5 }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.last_workflow_budget_gate_base(&task.id).await,
+            Some(10.5)
+        );
+
+        // Newer workflow budget gate supersedes the earlier base
+        store
+            .create_gate(
+                Some(task.id.clone()),
+                "budget",
+                "Workflow budget 2",
+                "Limit 2",
+                "medium",
+                &json!({}),
+                allow_deny_choices(),
+                None,
+                json!({ "workflowBudget": true, "budgetBase": 25.75 }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.last_workflow_budget_gate_base(&task.id).await,
+            Some(25.75)
+        );
     }
 }

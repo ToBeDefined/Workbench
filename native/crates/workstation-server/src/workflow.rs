@@ -284,7 +284,7 @@ async fn execute_node_inner(
         }
     };
     let effective_cwd = cwd_pb.to_string_lossy().into_owned();
-    let timeout_secs = node.timeout_sec.unwrap_or(45 * 60).clamp(10, 4 * 60 * 60);
+    let timeout_secs = node.effective_timeout_sec().clamp(10, 4 * 60 * 60);
     let timeout_ms = timeout_secs * 1000;
 
     match node.kind.as_str() {

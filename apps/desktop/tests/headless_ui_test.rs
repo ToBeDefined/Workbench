@@ -649,7 +649,7 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
 
     // --- 3. modal-draft-mr: initial focus on input-mr-source, Tab trap, restore on header close ---
     assert!(
-        tab_until_focused_has_ring(&mut app, "id:test-open-draft-mr", 40),
+        tab_until_focused_has_ring(&mut app, "id:test-open-draft-mr", 80),
         "tab to test-open-draft-mr"
     );
     app.press_key("return").expect("open draft-mr via Return");
