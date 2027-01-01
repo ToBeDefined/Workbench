@@ -37,6 +37,7 @@ impl Store {
         }
         let requested_tid = task_id.to_string();
         self.diff_loading.set(true);
+        self.diff_error.set(String::new());
         self.diff_state.set(LoadState::Loading);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
             st.diff_loading.set(false);
@@ -63,6 +64,7 @@ impl Store {
                         d.summary.additions,
                         d.summary.deletions,
                     ));
+                    st.diff_error.set(String::new());
                     st.diff_state.set(if is_empty {
                         LoadState::Empty
                     } else {
@@ -71,7 +73,9 @@ impl Store {
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                 }
                 Err(e) => {
-                    st.diff_state.set(LoadState::Error(e.to_string()));
+                    let err_msg = e.to_string();
+                    st.diff_error.set(err_msg.clone());
+                    st.diff_state.set(LoadState::Error(err_msg));
                     st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
                 }
             }

@@ -446,6 +446,7 @@ impl Store {
         self.diff_files.set(Arc::new(Vec::new()));
         self.diff_patch.set(Arc::new(String::new()));
         self.diff_summary.set(String::new());
+        self.diff_error.set(String::new());
         self.diff_state.set(LoadState::Idle);
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.diff_discard_target.set(String::new());
@@ -453,6 +454,7 @@ impl Store {
         self.diff_review_line_range.set(String::new());
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
+        self.reset_draft_pr_state();
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
         self.mobile_runs_state.set(LoadState::Loading);
