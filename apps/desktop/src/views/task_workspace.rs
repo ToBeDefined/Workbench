@@ -887,6 +887,7 @@ fn timeline_scroll(st: Store) -> View {
                                 st_load_cond.timeline_state.get().is_loading()
                                     && st_load_cond.timeline.get().is_empty()
                                     && st_load_cond.stream_text.get().is_empty()
+                                    && st_load_cond.stream_thought.get().is_empty()
                             },
                             || {
                                 k::loading_state("正在加载执行时间线…", "timeline-loading-state")
@@ -922,6 +923,7 @@ fn timeline_scroll(st: Store) -> View {
                                     && !st_hint_cond.timeline_state.get().is_error()
                                     && st_hint_cond.timeline.get().is_empty()
                                     && st_hint_cond.stream_text.get().is_empty()
+                                    && st_hint_cond.stream_thought.get().is_empty()
                             },
                             move || {
                                 view()
@@ -939,35 +941,137 @@ fn timeline_scroll(st: Store) -> View {
 }
 
 fn live_stream_bubble(st: Store) -> AnyElement {
-    let st_md = st.clone();
+    let st_cond = st.clone();
     when(
-        move || !st.stream_text.get().is_empty(),
+        move || !st_cond.stream_text.get().is_empty() || !st_cond.stream_thought.get().is_empty(),
         move || {
+            let st_th_cond = st.clone();
+            let st_th_body = st.clone();
+            let st_txt_cond = st.clone();
+            let st_md = st.clone();
             view()
                 .w_full()
                 .flex_col()
                 .gap(px(8.0))
                 .p(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            view()
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(t::accent())
-                                .animate_pulse(),
-                        )
-                        .child(k::text_label("Agent 正在输出…", 11.5, t::accent_soft())),
-                )
-                .child(
-                    text_view()
-                        .w_full()
-                        .markdown(move || k::some_sh(st_md.stream_text.get()))
-                        .options(streaming_md_opts()),
-                )
+                .child(when(
+                    move || !st_th_cond.stream_thought.get().is_empty(),
+                    move || {
+                        let thought_expanded = signal(false);
+                        let st_th_txt = st_th_body.clone();
+                        k::flat_card()
+                            .w_full()
+                            .overflow_hidden()
+                            .bg(t::sub_card())
+                            .border_color(t::hairline())
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .child(
+                                        k::interactive_row(
+                                            "live-thought-drawer-toggle",
+                                            move || {
+                                                let e = !thought_expanded.get();
+                                                thought_expanded.set(e);
+                                            },
+                                        )
+                                        .w_full()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .px(px(12.0))
+                                        .py(px(7.0))
+                                        .expanded(move || Some(thought_expanded.get()))
+                                        .hover(|s| s.bg(t::hover_tint(0.025)))
+                                        .child(
+                                            text(move || {
+                                                if thought_expanded.get() { "▾" } else { "▸" }
+                                            })
+                                            .text_size(px(11.5))
+                                            .text_color(t::text_muted())
+                                            .w(px(12.0)),
+                                        )
+                                        .child(
+                                            view()
+                                                .size(px(6.5))
+                                                .rounded_full()
+                                                .bg(t::accent())
+                                                .animate_pulse(),
+                                        )
+                                        .child(k::text_label("思考过程", 11.5, t::text_sec()))
+                                        .child(
+                                            text(move || {
+                                                if thought_expanded.get() {
+                                                    "点击收起"
+                                                } else {
+                                                    "点击展开"
+                                                }
+                                            })
+                                            .text_size(px(10.5))
+                                            .text_color(t::text_muted()),
+                                        ),
+                                    )
+                                    .child(when(
+                                        move || thought_expanded.get(),
+                                        move || {
+                                            let st_inner = st_th_txt.clone();
+                                            k::well()
+                                                .mx(px(12.0))
+                                                .mb(px(10.0))
+                                                .p(px(10.0))
+                                                .child(
+                                                    scroll().max_h(px(220.0)).w_full().child(
+                                                        text(move || {
+                                                            k::sh(st_inner.stream_thought.get())
+                                                        })
+                                                        .text_size(px(11.5))
+                                                        .font_family("SF Mono, Menlo, monospace")
+                                                        .text_color(t::text_sec())
+                                                        .select_text(),
+                                                    ),
+                                                )
+                                                .into_element()
+                                        },
+                                    )),
+                            )
+                            .into_element()
+                    },
+                ))
+                .child(when(
+                    move || !st_txt_cond.stream_text.get().is_empty(),
+                    move || {
+                        let st_md_inner = st_md.clone();
+                        view()
+                            .w_full()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        view()
+                                            .size(px(7.0))
+                                            .rounded_full()
+                                            .bg(t::accent())
+                                            .animate_pulse(),
+                                    )
+                                    .child(k::text_label(
+                                        "Agent 正在输出…",
+                                        11.5,
+                                        t::accent_soft(),
+                                    )),
+                            )
+                            .child(
+                                text_view()
+                                    .w_full()
+                                    .markdown(move || k::some_sh(st_md_inner.stream_text.get()))
+                                    .options(streaming_md_opts()),
+                            )
+                            .into_element()
+                    },
+                ))
                 .into_element()
         },
     )
@@ -1046,40 +1150,64 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
                     ),
             )
             .into_element(),
-        "agent" => view()
-            .w_full()
-            .flex_col()
-            .gap(px(8.0))
-            .py(px(4.0))
-            .bind_motion(&m)
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(7.0))
-                            .child(k::brand_tile(19.0))
-                            .child(k::text_label("Agent", 11.5, t::accent_soft())),
-                    )
-                    .child(
-                        text(move || k::sh(crate::timeline::format_time_hms(item.get().ts)))
-                            .text_size(px(10.5))
-                            .text_color(t::text_muted())
-                            .font_family("SF Mono, Menlo, monospace"),
-                    ),
-            )
-            .child(
-                text_view()
-                    .w_full()
-                    .markdown(move || k::some_sh(item.get().text.as_str()))
-                    .options(static_md_opts()),
-            )
-            .into_element(),
-        "tool" | "tool_err" => tool_card(item, m).into_element(),
+        "agent" => {
+            let st_copy = st.clone();
+            let copy_tid = format!("btn-agent-copy-{}", init_item.seq);
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .bind_motion(&m)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(7.0))
+                                .child(k::brand_tile(19.0))
+                                .child(k::text_label("Agent", 11.5, t::accent_soft())),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(k::btn_small(
+                                    "复制",
+                                    k::BtnKind::Ghost,
+                                    &copy_tid,
+                                    move || {
+                                        let txt = item.get().text.clone();
+                                        spawn(async move {
+                                            let _ = set_clipboard_text(txt).await;
+                                        });
+                                        st_copy.set_notice("已复制 Agent 回复到剪贴板", "ok");
+                                    },
+                                ))
+                                .child(
+                                    text(move || {
+                                        k::sh(crate::timeline::format_time_hms(item.get().ts))
+                                    })
+                                    .text_size(px(10.5))
+                                    .text_color(t::text_muted())
+                                    .font_family("SF Mono, Menlo, monospace"),
+                                ),
+                        ),
+                )
+                .child(
+                    text_view()
+                        .w_full()
+                        .markdown(move || k::some_sh(item.get().text.as_str()))
+                        .options(static_md_opts()),
+                )
+                .into_element()
+        }
+        "tool" | "tool_err" => tool_card(st, item, m).into_element(),
         "checkpoint" => {
             let cp_id_for_tid = init_item.checkpoint_id.clone();
             let st_can = st.clone();
@@ -1225,11 +1353,12 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
     }
 }
 
-fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
+fn tool_card(st: Store, item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
     let init = item.get();
     let init_badge = workstation_desktop_core::derive_tool_status_badge(&init.state, &init.kind);
     let expanded = signal(init_badge.is_running || init_badge.is_failed);
     let toggle_tid = format!("tool-card-toggle-{}", init.seq);
+    let copy_output_tid = format!("btn-tool-copy-output-{}", init.seq);
 
     k::flat_card()
         .w_full()
@@ -1278,7 +1407,13 @@ fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
                     .child(
                         text(move || {
                             let it = item.get();
-                            let summary = it.text.lines().next().unwrap_or("");
+                            let summary = it
+                                .text
+                                .lines()
+                                .next()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| it.output.lines().next())
+                                .unwrap_or("");
                             k::sh(crate::timeline::truncate_chars(summary, 100))
                         })
                         .text_size(px(11.5))
@@ -1307,17 +1442,92 @@ fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
                 .child(when(
                     move || expanded.get(),
                     move || {
-                        k::well()
+                        let st_copy = st.clone();
+                        let copy_tid = copy_output_tid.clone();
+                        view()
+                            .flex_col()
+                            .gap(px(8.0))
                             .mx(px(12.0))
                             .mb(px(10.0))
-                            .p(px(11.0))
-                            .child(
-                                text(move || k::sh(item.get().text.as_str()))
-                                    .text_size(px(11.5))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_sec())
-                                    .select_text(),
-                            )
+                            .child(when(
+                                move || !item.get().text.is_empty(),
+                                move || {
+                                    view()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(k::text_label("输入参数", 10.5, t::text_muted()))
+                                        .child(
+                                            k::well().p(px(10.0)).child(
+                                                text(move || k::sh(item.get().text.as_str()))
+                                                    .text_size(px(11.5))
+                                                    .font_family("SF Mono, Menlo, monospace")
+                                                    .text_color(t::text_sec())
+                                                    .select_text(),
+                                            ),
+                                        )
+                                        .into_element()
+                                },
+                            ))
+                            .child(when(
+                                move || !item.get().output.is_empty(),
+                                move || {
+                                    let st_btn = st_copy.clone();
+                                    let btn_tid = copy_tid.clone();
+                                    view()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    text(move || {
+                                                        let it = item.get();
+                                                        if workstation_desktop_core::derive_tool_status_badge(
+                                                            &it.state,
+                                                            &it.kind,
+                                                        )
+                                                        .is_failed
+                                                        {
+                                                            "错误输出"
+                                                        } else {
+                                                            "输出结果"
+                                                        }
+                                                    })
+                                                    .text_size(px(10.5))
+                                                    .text_color(t::text_muted()),
+                                                )
+                                                .child(k::btn_small(
+                                                    "复制输出",
+                                                    k::BtnKind::Ghost,
+                                                    &btn_tid,
+                                                    move || {
+                                                        let out_txt = item.get().output.clone();
+                                                        spawn(async move {
+                                                            let _ = set_clipboard_text(out_txt).await;
+                                                        });
+                                                        st_btn.set_notice(
+                                                            "已复制工具输出到剪贴板",
+                                                            "ok",
+                                                        );
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            k::well().p(px(10.0)).child(
+                                                scroll().max_h(px(240.0)).w_full().child(
+                                                    text(move || k::sh(item.get().output.as_str()))
+                                                        .text_size(px(11.5))
+                                                        .font_family("SF Mono, Menlo, monospace")
+                                                        .text_color(t::text_sec())
+                                                        .select_text(),
+                                                ),
+                                            ),
+                                        )
+                                        .into_element()
+                                },
+                            ))
                             .into_element()
                     },
                 )),
