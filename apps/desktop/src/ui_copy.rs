@@ -161,6 +161,45 @@ pub fn mr_state_tone(state: &str) -> &'static str {
     }
 }
 
+pub fn format_verify_run_notice(status: &str, summary: &str) -> (String, &'static str) {
+    let short = crate::timeline::truncate_chars(summary.trim(), 90);
+    match status.trim().to_ascii_lowercase().as_str() {
+        "passed" => (
+            if short.is_empty() {
+                "验证已通过".to_string()
+            } else {
+                format!("验证已通过：{short}")
+            },
+            "ok",
+        ),
+        "none_configured" => ("未配置独立验证命令".to_string(), "warn"),
+        "cancelled" | "canceled" => (
+            if short.is_empty() {
+                "验证已取消".to_string()
+            } else {
+                format!("验证已取消：{short}")
+            },
+            "warn",
+        ),
+        "failed" => (
+            if short.is_empty() {
+                "验证未通过".to_string()
+            } else {
+                format!("验证未通过：{short}")
+            },
+            "bad",
+        ),
+        _ => (
+            if short.is_empty() {
+                "验证未通过（未知结果）".to_string()
+            } else {
+                format!("验证未通过：{short}")
+            },
+            "bad",
+        ),
+    }
+}
+
 fn known_gate_choice_label(choice_id: &str) -> Option<&'static str> {
     match choice_id.trim().to_ascii_lowercase().as_str() {
         "allow_once" | "allow" | "approve" | "approve_once" | "yes" => Some("批准一次"),
@@ -743,6 +782,46 @@ mod tests {
             format_connection_error("UDS_CONNECT_FAILED (/tmp/a.sock): refused"),
             "UDS 连接失败 (/tmp/a.sock): refused"
         );
+    }
+
+    #[test]
+    fn format_verify_run_notice_returns_plain_chinese_without_raw_enums() {
+        let cases = [
+            ("passed", "", "验证已通过", "ok"),
+            (
+                "passed",
+                "  all 12 tests ok ",
+                "验证已通过：all 12 tests ok",
+                "ok",
+            ),
+            ("none_configured", "", "未配置独立验证命令", "warn"),
+            ("cancelled", "", "验证已取消", "warn"),
+            ("cancelled", "用户中断", "验证已取消：用户中断", "warn"),
+            ("failed", "", "验证未通过", "bad"),
+            (
+                "failed",
+                "2 tests failed",
+                "验证未通过：2 tests failed",
+                "bad",
+            ),
+            ("unexpected_status", "", "验证未通过（未知结果）", "bad"),
+            (
+                "unexpected_status",
+                "超时退出",
+                "验证未通过：超时退出",
+                "bad",
+            ),
+        ];
+
+        for (status, summary, expected_msg, expected_tone) in cases {
+            let (msg, tone) = format_verify_run_notice(status, summary);
+            assert_eq!(msg, expected_msg);
+            assert_eq!(tone, expected_tone);
+            assert!(!msg.contains("passed"));
+            assert!(!msg.contains("none_configured"));
+            assert!(!msg.contains("cancelled"));
+            assert!(!msg.contains("unexpected_status"));
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use super::LoadState;
 use crate::types::*;
 use nsh_core::prelude::Signal;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -60,6 +61,7 @@ pub struct GatesRewindStore {
     pub rewind_modal_open: Signal<bool>,
     pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     pub rewind_busy: Signal<bool>,
+    pub lifecycle_busy: Signal<BTreeMap<String, &'static str>>,
 }
 
 #[derive(Clone)]
@@ -116,13 +118,19 @@ pub struct ResourcesPoolStore {
 #[derive(Clone)]
 pub struct MobileStore {
     pub mobile_devices: Signal<Vec<MobileDevice>>,
+    pub mobile_devices_state: Signal<LoadState<()>>,
+    pub mobile_device_busy: Signal<BTreeMap<String, &'static str>>,
     pub mobile_platform_filter: Signal<String>,
     pub mobile_runs: Signal<Vec<MobileRun>>,
     pub mobile_all_runs: Signal<Vec<MobileRun>>,
+    pub mobile_all_runs_state: Signal<LoadState<()>>,
     pub mobile_sel_run: Signal<usize>,
     pub mobile_sel_shot: Signal<usize>,
     pub mobile_sel_from_all: Signal<bool>,
     pub mobile_shot_uri: Signal<String>,
+    pub mobile_all_sel_run: Signal<usize>,
+    pub mobile_all_sel_shot: Signal<usize>,
+    pub mobile_all_shot_uri: Signal<String>,
     pub shot_zoom_open: Signal<bool>,
     pub mobile_busy: Signal<bool>,
     pub mobile_runs_state: Signal<LoadState<()>>,
