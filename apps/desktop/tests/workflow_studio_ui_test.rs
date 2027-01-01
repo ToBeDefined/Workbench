@@ -1106,3 +1106,93 @@ fn studio_instance_node_status_remains_visible_when_zoomed_out() {
         );
     }
 }
+
+#[test]
+fn studio_narrow_ci_viewport_port_and_connect_strip_unobstructed() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    *lock_shared() = MockStudioServer::new();
+
+    // Match the macOS CI runner's 1024x768 virtual display where Studio's canvas is ~454x520.
+    let mut config = EngineConfig::new(Root::of::<StudioTestRoot>());
+    config.viewport = Size::new(px(1024.0), px(768.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start Headless at 1024x768");
+    app.first_render().expect("first render");
+    pump_steps(&mut app, 8, 80);
+
+    app.press("id:nav-util-workflow_studio")
+        .expect("open workflow studio");
+    assert!(wait_text(&mut app, "标准双阶段交付", 40));
+
+    // Mirror workflow_studio_e2e.test.tsx step 4: new template -> select impl -> add cmd -> port-out.
+    app.press("id:studio-new-template-btn")
+        .expect("create fresh template");
+    advance(&mut app, 150);
+    app.press("id:studio-node-impl").expect("select impl");
+    advance(&mut app, 120);
+    app.press("id:studio-add-command")
+        .expect("add command node after impl");
+    assert!(wait_text(&mut app, "命令验证", 30));
+    advance(&mut app, 150);
+
+    let port_layout = app
+        .screen()
+        .layout("id:studio-port-out-cmd")
+        .expect("query studio-port-out-cmd layout")
+        .expect("studio-port-out-cmd must have layout");
+    let minimap_layout = app
+        .screen()
+        .layout("id:studio-minimap-overlay")
+        .expect("query studio-minimap-overlay layout")
+        .expect("studio-minimap-overlay must have layout");
+
+    assert!(
+        !port_layout.clipped && !port_layout.hidden,
+        "studio-port-out-cmd must not be clipped or hidden on 1024x768: {port_layout:?}"
+    );
+    let pb = port_layout.bounds;
+    let mb = minimap_layout.bounds;
+    let overlaps_x = pb.origin.x.0 < mb.origin.x.0 + mb.size.width.0
+        && pb.origin.x.0 + pb.size.width.0 > mb.origin.x.0;
+    let overlaps_y = pb.origin.y.0 < mb.origin.y.0 + mb.size.height.0
+        && pb.origin.y.0 + pb.size.height.0 > mb.origin.y.0;
+    assert!(
+        !(overlaps_x && overlaps_y),
+        "studio-minimap-overlay ({mb:?}) must not overlap studio-port-out-cmd ({pb:?}) on 1024x768"
+    );
+
+    // Inspector: "从此连线 →" must remain above the node position card.
+    let connect_btn_layout = app
+        .screen()
+        .layout("id:studio-node-connect-btn")
+        .expect("query studio-node-connect-btn layout")
+        .expect("studio-node-connect-btn must have layout");
+    let nudge_layout = app
+        .screen()
+        .layout("id:btn-studio-nudge-left")
+        .expect("query btn-studio-nudge-left layout")
+        .expect("btn-studio-nudge-left must have layout");
+    assert!(
+        connect_btn_layout.bounds.origin.y.0 < nudge_layout.bounds.origin.y.0,
+        "studio-node-connect-btn ({:?}) should appear above node_position_card ({:?})",
+        connect_btn_layout.bounds,
+        nudge_layout.bounds
+    );
+
+    // Pressing studio-port-out-cmd activates connect mode and keeps cancel button visible & unclipped.
+    app.press("id:studio-port-out-cmd")
+        .expect("press studio-port-out-cmd");
+    assert!(
+        wait_text(&mut app, "连线模式", 20),
+        "connect mode pill must appear after pressing studio-port-out-cmd on 1024x768"
+    );
+    let cancel_layout = app
+        .screen()
+        .layout("id:studio-cancel-connect")
+        .expect("query studio-cancel-connect layout")
+        .expect("studio-cancel-connect must have layout");
+    assert!(
+        !cancel_layout.clipped && cancel_layout.bounds.size.width.0 > 20.0,
+        "studio-cancel-connect must remain unclipped in bottom strip on 1024x768: {cancel_layout:?}"
+    );
+}

@@ -117,7 +117,6 @@ impl Store {
             last_conn_error: signal(String::new()),
             notice: signal(String::new()),
             notice_tone: signal("info".to_string()),
-            notice_seq: signal(0_u64),
             toast_visible: signal(false),
             theme_epoch: signal(0_u64),
             theme_modal_open: signal(false),
@@ -131,7 +130,6 @@ impl Store {
             task_search: signal(String::new()),
             task_filter: signal("all".to_string()),
             board_filter: signal("all".to_string()),
-            utility_open: signal(false),
 
             ledger: signal(Arc::new(Mission::default())),
             ledger_state: signal(LoadState::Idle),
@@ -144,7 +142,6 @@ impl Store {
             stream_text: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
-            cancel_confirm_task_id: signal(String::new()),
 
             busy_gate: signal(String::new()),
             focused_gate_id: signal(String::new()),
@@ -184,7 +181,6 @@ impl Store {
             diff_all_files: signal(false),
             diff_layout: signal("split".to_string()),
             diff_loading: signal(false),
-            diff_state: signal(LoadState::Idle),
             diff_mutating: signal(false),
             diff_discard_target: signal(String::new()),
             diff_discard_untracked: signal(false),
@@ -208,9 +204,6 @@ impl Store {
             mobile_sel_from_all: signal(false),
             mobile_shot_uri: signal(String::new()),
             shot_zoom_open: signal(false),
-            mobile_adhoc_cwd: signal(String::new()),
-            mobile_adhoc_assert: signal(String::new()),
-            mobile_adhoc_steps: signal(String::new()),
             mobile_busy: signal(false),
             mobile_runs_state: signal(LoadState::Idle),
 
@@ -219,7 +212,6 @@ impl Store {
             capsule_md: signal(String::new()),
             capsule_meta: signal(String::new()),
             capsule_loading: signal(false),
-            capsule_state: signal(LoadState::Idle),
 
             composer_open: signal(false),
             composer_advanced_open: signal(false),
@@ -260,7 +252,6 @@ impl Store {
             mr_diff_sel: signal(0_usize),
             mr_diff_layout: signal("split".to_string()),
             mr_loading: signal(false),
-            mr_state: signal(LoadState::Idle),
             gitlab_config: signal(GitLabConfig::default()),
             mr_draft_open: signal(false),
             mr_draft_provider: signal("gitlab".to_string()),
@@ -279,20 +270,17 @@ impl Store {
             mr_draft_desc: signal(String::new()),
             mr_draft_busy: signal(false),
             mr_draft_step_status: signal(String::new()),
-            mr_draft_url: signal(String::new()),
             mr_draft_result: signal(String::new()),
 
             code_root: signal(String::new()),
             code_root_input: signal(String::new()),
             code_subdir: signal(String::new()),
-            code_parent: signal(String::new()),
             code_entries: signal(Vec::<RepoEntry>::new()),
             code_sel_path: signal(String::new()),
             code_file_content: signal(String::new()),
             code_file_info: signal(String::new()),
             code_err: signal(String::new()),
             code_loading: signal(false),
-            code_state: signal(LoadState::Idle),
 
             local_socket_input: signal(local_socket),
             remote_url: signal(persisted.remote_url.clone()),
@@ -328,8 +316,6 @@ impl Store {
             diff_window_open: signal(false),
             board_window_open: signal(false),
             term_window_open: signal(false),
-            terminal_cwd: signal(String::new()),
-            terminal_session: signal(0_u64),
         };
         if let Some(warning) = dpop_ephemeral_warning {
             store.set_notice(warning, "warn");
