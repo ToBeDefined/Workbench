@@ -139,7 +139,7 @@ impl Store {
                     return tr.call("auth.createToken", payload, Duration::from_secs(8));
                 }
                 let one =
-                    UdsClient::new(sock, Arc::new(|_| {}), Arc::new(|_, _| {}), Arc::new(|| {}));
+                    UdsClient::new_with_lifecycle(sock, Arc::new(|_| {}), Arc::new(|_, _| {}));
                 let deadline = std::time::Instant::now() + Duration::from_secs(3);
                 while !one.is_connected() && std::time::Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(50));

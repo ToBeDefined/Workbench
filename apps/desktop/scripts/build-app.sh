@@ -77,8 +77,10 @@ import pathlib, sys, tomllib
 
 data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 version = data.get("package", {}).get("version", "")
+if version == {"workspace": True}:
+    version = data.get("workspace", {}).get("package", {}).get("version", "")
 if not isinstance(version, str):
-    sys.exit("FAIL: [package].version in Cargo.toml must be a string")
+    sys.exit("FAIL: [package].version in Cargo.toml must resolve to a string")
 print(version.strip())
 PY
 )"
