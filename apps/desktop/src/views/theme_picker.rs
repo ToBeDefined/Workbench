@@ -10,7 +10,7 @@ pub fn theme_modal(st: Store) -> AnyElement {
         st.theme_modal_open,
         "modal-theme",
         780.0,
-        880.0,
+        620.0,
         move || st_dismiss.theme_modal_open.set(false),
         move || {
             let st_c = st_close.clone();
@@ -44,7 +44,7 @@ pub fn theme_modal(st: Store) -> AnyElement {
                         .px(px(16.0))
                         .pt(px(10.0))
                         .pb(px(16.0))
-                        .h(px(590.0))
+                        .h(px(480.0))
                         .child(
                             scroll()
                                 .w_full()

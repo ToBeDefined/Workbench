@@ -5,8 +5,9 @@ pub const NODE_H: f64 = 112.0;
 pub const LAYER_GAP_X: f64 = 284.0;
 pub const ROW_GAP_Y: f64 = 150.0;
 pub const GRID_SNAP: f64 = 12.0;
-pub const MIN_ZOOM: f64 = 0.6;
+pub const MIN_ZOOM: f64 = 0.3;
 pub const MAX_ZOOM: f64 = 1.6;
+pub const PORT_OVERHANG_PX: f64 = 11.0;
 
 pub fn snap_grid(v: f64) -> f64 {
     (v / GRID_SNAP).round() * GRID_SNAP
@@ -126,7 +127,9 @@ pub fn fit_viewport(
     let bh = (max_y - min_y).max(NODE_H);
     let vw = viewport_w.max(200.0);
     let vh = viewport_h.max(200.0);
-    let zoom = ((vw - 100.0) / bw)
+    // Reserve horizontal padding for node port overhangs (±11px each side) plus breathing room.
+    let horiz_pad = 100.0_f64.max(PORT_OVERHANG_PX * 2.0 + 48.0);
+    let zoom = ((vw - horiz_pad) / bw)
         .min((vh - 100.0) / bh)
         .clamp(MIN_ZOOM, 1.0);
     let pan_x = (vw - bw * zoom) / 2.0 - min_x * zoom;
@@ -262,5 +265,61 @@ mod tests {
         let (ox, oy, oz) = fit_viewport(&one, 800.0, 600.0);
         assert!(((500.0 + NODE_W / 2.0) * oz + ox - 400.0).abs() < 1e-6);
         assert!(((500.0 + NODE_H / 2.0) * oz + oy - 300.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_viewport_fits_3_and_4_layer_graphs_in_narrow_ci_viewport_with_port_margins() {
+        let vw = 454.0;
+        let vh = 520.0;
+
+        // 3-layer iOS template-like graph (width = 2 * LAYER_GAP_X + NODE_W = 796px)
+        let graph_3 = HashMap::from([
+            ("impl".to_string(), (0.0, 0.0)),
+            ("build".to_string(), (LAYER_GAP_X, 0.0)),
+            ("lint".to_string(), (LAYER_GAP_X, ROW_GAP_Y)),
+            ("ios_ui_verify".to_string(), (2.0 * LAYER_GAP_X, 0.0)),
+        ]);
+        let (pan_x3, pan_y3, zoom3) = fit_viewport(&graph_3, vw, vh);
+        assert!((MIN_ZOOM..=1.0).contains(&zoom3));
+        for &(gx, gy) in graph_3.values() {
+            let left_port = pan_x3 + gx * zoom3 - PORT_OVERHANG_PX;
+            let right_port = pan_x3 + (gx + NODE_W) * zoom3 + PORT_OVERHANG_PX;
+            let top = pan_y3 + gy * zoom3;
+            let bottom = pan_y3 + (gy + NODE_H) * zoom3;
+            assert!(
+                left_port >= 0.0,
+                "3-layer left port clipped: left_port={left_port}, zoom={zoom3}"
+            );
+            assert!(
+                right_port <= vw,
+                "3-layer right port clipped: right_port={right_port} > vw={vw}, zoom={zoom3}"
+            );
+            assert!(top >= 0.0 && bottom <= vh, "3-layer vertical clip");
+        }
+
+        // 4-layer graph (e.g. step 10 with appended cmd_2: width = 3 * LAYER_GAP_X + NODE_W = 1080px)
+        let graph_4 = HashMap::from([
+            ("impl".to_string(), (0.0, 0.0)),
+            ("cmd".to_string(), (LAYER_GAP_X, 0.0)),
+            ("verify".to_string(), (2.0 * LAYER_GAP_X, 0.0)),
+            ("cmd_2".to_string(), (3.0 * LAYER_GAP_X, 0.0)),
+        ]);
+        let (pan_x4, pan_y4, zoom4) = fit_viewport(&graph_4, vw, vh);
+        assert!((MIN_ZOOM..=1.0).contains(&zoom4));
+        for &(gx, gy) in graph_4.values() {
+            let left_port = pan_x4 + gx * zoom4 - PORT_OVERHANG_PX;
+            let right_port = pan_x4 + (gx + NODE_W) * zoom4 + PORT_OVERHANG_PX;
+            let top = pan_y4 + gy * zoom4;
+            let bottom = pan_y4 + (gy + NODE_H) * zoom4;
+            assert!(
+                left_port >= 0.0,
+                "4-layer left port clipped: left_port={left_port}, zoom={zoom4}"
+            );
+            assert!(
+                right_port <= vw,
+                "4-layer right port clipped: right_port={right_port} > vw={vw}, zoom={zoom4}"
+            );
+            assert!(top >= 0.0 && bottom <= vh, "4-layer vertical clip");
+        }
     }
 }

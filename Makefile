@@ -70,12 +70,7 @@ e2e:
 	bash apps/desktop/scripts/verify-e2e.sh
 
 coverage:
-	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
-		echo "cargo-llvm-cov not installed. Install via: cargo install cargo-llvm-cov" >&2; \
-		exit 1; \
-	fi
-	$(CARGO) llvm-cov --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --summary-only
-	$(CARGO) llvm-cov --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --summary-only
+	CARGO="$(CARGO)" bash scripts/coverage.sh
 
 audit:
 	@if ! $(CARGO) audit --version >/dev/null 2>&1; then \

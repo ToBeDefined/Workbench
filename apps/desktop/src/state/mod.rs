@@ -1997,4 +1997,91 @@ mod signal_perf_tests {
             "current_task_lifecycle_state should not re-run on unrelated overview updates when ledger has selected task"
         );
     }
+
+    struct FailingBridgeTransport {
+        last_err: Option<String>,
+    }
+
+    impl RpcTransport for FailingBridgeTransport {
+        fn call(
+            &self,
+            method: &str,
+            _params: Value,
+            _timeout: Duration,
+        ) -> Result<Value, RpcError> {
+            Err(RpcError::new(
+                "BRIDGE_UNAVAILABLE",
+                format!("{method}: WSS 尚未连接或正在重连"),
+            ))
+        }
+
+        fn is_connected(&self) -> bool {
+            false
+        }
+
+        fn kind_label(&self) -> String {
+            "远程 WSS".to_string()
+        }
+
+        fn endpoint_label(&self) -> String {
+            "wss://test.local/ws".to_string()
+        }
+
+        fn last_error(&self) -> Option<String> {
+            self.last_err.clone()
+        }
+
+        fn close(&self) {}
+    }
+
+    #[test]
+    fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
+        let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+        cfg.viewport = Size::new(px(800.0), px(600.0));
+        cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+        let mut app = Headless::start(cfg).expect("start headless harness");
+        app.first_render().expect("first render");
+
+        // Case 1: transport.last_error() holds the exact WSS auth.login failure while
+        // workstation.overview returns generic BRIDGE_UNAVAILABLE during backoff.
+        run_on_perf(&mut app, |st| {
+            st.infra
+                .transport
+                .lock()
+                .unwrap()
+                .replace(Arc::new(FailingBridgeTransport {
+                    last_err: Some("WSS auth.login failed: invalid token".to_string()),
+                }));
+            st.last_conn_error.set(String::new());
+            st.refresh_overview();
+        });
+        pump_perf(&mut app);
+        run_on_perf(&mut app, |st| {
+            assert_eq!(
+                st.last_conn_error.get_untracked(),
+                "WSS auth.login failed: invalid token",
+                "BRIDGE_UNAVAILABLE must surface transport.last_error() instead of generic reconnecting message"
+            );
+        });
+
+        // Case 2: transport.last_error() is None, but last_conn_error already holds an exact error.
+        run_on_perf(&mut app, |st| {
+            st.infra
+                .transport
+                .lock()
+                .unwrap()
+                .replace(Arc::new(FailingBridgeTransport { last_err: None }));
+            st.last_conn_error
+                .set("WSS auth.login failed: existing".to_string());
+            st.refresh_overview();
+        });
+        pump_perf(&mut app);
+        run_on_perf(&mut app, |st| {
+            assert_eq!(
+                st.last_conn_error.get_untracked(),
+                "WSS auth.login failed: existing",
+                "BRIDGE_UNAVAILABLE must not clobber existing last_conn_error"
+            );
+        });
+    }
 }
