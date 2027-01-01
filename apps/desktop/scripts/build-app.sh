@@ -4,8 +4,20 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$ROOT/../.." && pwd)"
+CALLER_PWD="$PWD"
 PROFILE="${BUILD_PROFILE:-release}"
 OUT=""
+
+resolve_caller_path() {
+  local path="$1"
+  if [ -z "$path" ]; then
+    printf '%s' ""
+  elif [[ "$path" == /* ]]; then
+    printf '%s' "$path"
+  else
+    printf '%s' "$CALLER_PWD/$path"
+  fi
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -52,7 +64,7 @@ case "$PROFILE" in
     ;;
 esac
 
-OUT="${OUT:-$REPO/dist/desktop}"
+OUT="$(resolve_caller_path "${OUT:-$REPO/dist/desktop}")"
 APP_DIR="$OUT/Workstation.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
@@ -152,14 +164,14 @@ PLIST
 plutil -lint "$CONTENTS/Info.plist"
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
-SIGN_KEYCHAIN="${CODESIGN_KEYCHAIN:-}"
+SIGN_KEYCHAIN="$(resolve_caller_path "${CODESIGN_KEYCHAIN:-}")"
 
 if [ -z "$SIGN_IDENTITY" ] || [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --sign - --timestamp=none "$APP_DIR"
   codesign --verify --verbose=1 "$APP_DIR"
 else
   if [ "${CODESIGN_ENTITLEMENTS+x}" = "x" ]; then
-    SIGN_ENTITLEMENTS="$CODESIGN_ENTITLEMENTS"
+    SIGN_ENTITLEMENTS="$(resolve_caller_path "$CODESIGN_ENTITLEMENTS")"
   elif [ -f "$ROOT/assets/entitlements.plist" ]; then
     SIGN_ENTITLEMENTS="$ROOT/assets/entitlements.plist"
   else

@@ -111,11 +111,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify Rust toolchain
-        run: |
-          rustc --version
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
+        run: bash scripts/verify-rust-toolchain.sh --with-components
+
+      - name: Install pinned Luau tools (lune, luau-lsp)
+        run: bash scripts/install-luau-tools.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -157,17 +156,7 @@ jobs:
           fi
 
       - name: Verify Rust toolchain
-        run: |
-          set -euo pipefail
-          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
-          RUSTC_VERSION_LINE="$(rustc --version)"
-          echo "$RUSTC_VERSION_LINE"
-          cargo --version
-          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
-          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
-            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
-            exit 1
-          fi
+        run: bash scripts/verify-rust-toolchain.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -272,17 +261,7 @@ jobs:
           fi
 
       - name: Verify Rust toolchain
-        run: |
-          set -euo pipefail
-          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
-          RUSTC_VERSION_LINE="$(rustc --version)"
-          echo "$RUSTC_VERSION_LINE"
-          cargo --version
-          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
-          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
-            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
-            exit 1
-          fi
+        run: bash scripts/verify-rust-toolchain.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -390,7 +369,7 @@ jobs:
           set -euo pipefail
           if [ "$SIGNING_ENABLED" = "true" ]; then
             CODESIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" \
-            CODESIGN_ENTITLEMENTS="apps/desktop/assets/entitlements.plist" \
+            CODESIGN_ENTITLEMENTS="${{ github.workspace }}/apps/desktop/assets/entitlements.plist" \
             CODESIGN_KEYCHAIN="$SIGNING_KEYCHAIN" \
               bash apps/desktop/scripts/build-app.sh --release
           else

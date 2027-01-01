@@ -15,10 +15,10 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `crates/log-digest/` — Streaming log root-cause fingerprinting (`workstation-log-digest`).
 - `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, edition 2024, zero WebView, zero QuickJS):
   - `crates/workstation-desktop-core/` — Pure MVI reducer and state mapping core (no UI framework dependencies).
-  - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
+  - `scripts/` — `build-app.sh`, `test-build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), Rust toolchain verification (`verify-rust-toolchain.sh`), checksum-verified Luau tool installer (`install-luau-tools.sh`), architecture guards (`architecture-guard.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -60,7 +60,7 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint-scripts   # Check .githooks/pre-commit and all tracked/untracked .sh/.py scripts via scripts/lint-scripts.sh (shellcheck/ruff when in PATH)
 make lint           # Check formatting, lint scripts (make lint-scripts), run clippy (-D warnings), and lint .github/workflows/ (SHA-pinning + optional actionlint)
-make preflight      # Fast local preflight (fmt-check, lint-scripts, workflow linting, architecture guards, desktop purity checks, Tern manifest check, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
+make preflight      # Fast local preflight (fmt-check, lint-scripts, workflow linting, build-app.sh signing-path regression test, architecture guards, desktop purity checks, Tern manifest check, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -110,7 +110,8 @@ cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
 # 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, lint-scripts
 #    [CI runs scripts/lint-scripts.sh --strict], workflow linting via
-#    scripts/lint-workflows.sh [run with --strict in CI], architecture guards,
+#    scripts/lint-workflows.sh [run with --strict in CI], build-app.sh signing-path
+#    regression test via apps/desktop/scripts/test-build-app.sh, architecture guards,
 #    desktop purity checks, Tern manifest check, clippy --all-targets --locked -D warnings
 #    on native/ workspace + workstation-desktop-core + workstation-ui-kit, cargo test --locked
 #    across the 7 non-server native crates + workstation-desktop-core + workstation-ui-kit,
@@ -134,9 +135,14 @@ make audit
 
 ## Local Release Verification Parity (`.github/workflows/release.yml`)
 
-`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `audit` to pass on `ubuntu-latest` and `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. To run the matching verification and release binary smoke checks locally:
+`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `audit` to pass on `ubuntu-latest` and `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. Stage 8 of `bash scripts/verify.sh --ci --release-app` unconditionally runs headless Luau unit specs and `luau-lsp` typecheck, so both `lune` and `luau-lsp` must be installed on `PATH` (handled in CI and release workflows by the shared setup scripts `scripts/verify-rust-toolchain.sh` and `scripts/install-luau-tools.sh`). To run the matching verification and release binary smoke checks locally:
 
 ```bash
+# 0. Verify pinned Rust toolchain and install checksum-verified lune + luau-lsp
+bash scripts/verify-rust-toolchain.sh --with-components
+bash scripts/install-luau-tools.sh
+export PATH="$PWD/.workbench-local/tools/luau-tools:$PATH"
+
 # 1. Full offline verification with a release Workstation.app bundle (matches release `verify` job)
 bash scripts/verify.sh --ci --release-app
 
@@ -187,6 +193,9 @@ Tagged releases (`refs/tags/v*`) fail fast in `build-desktop` if any of these se
 Local signing and verification commands (macOS):
 
 ```bash
+# Run offline regression tests for caller-relative signing and output paths (Linux & macOS)
+bash apps/desktop/scripts/test-build-app.sh
+
 # Validate the minimal Hardened Runtime entitlements plist
 plutil -lint apps/desktop/assets/entitlements.plist
 
