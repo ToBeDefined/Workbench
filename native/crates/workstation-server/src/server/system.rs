@@ -360,6 +360,12 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "policy.addRule" => {
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "policy rule mutation is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
                     need_scope(auth, "local:control")?;
                     let workspace_root = params
                         .get("workspaceRoot")
@@ -393,8 +399,7 @@ impl RpcCapabilityModule for SystemCapability {
                             .filter(|s| !s.is_empty())
                             .ok_or_else(|| {
                                 RpcError::invalid("commandPrefix or program is required")
-                            })?
-                            .to_string();
+                            })?;
                         let tokens: Vec<String> = params
                             .get("prefixTokens")
                             .and_then(Value::as_array)
@@ -404,7 +409,8 @@ impl RpcCapabilityModule for SystemCapability {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        (prog, tokens)
+                        crate::policy::validate_policy_rule_spec(prog, &tokens)
+                            .map_err(RpcError::invalid)?
                     };
                     let created_by = if auth.principal.is_empty() {
                         "user"
@@ -426,6 +432,12 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "policy.deleteRule" => {
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "policy rule deletion is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
                     need_scope(auth, "local:control")?;
                     let id = params
                         .get("id")
