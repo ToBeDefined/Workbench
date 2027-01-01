@@ -28,7 +28,7 @@ schemars = "0.8"
 futures = "0.3"
 parking_lot = "0.12"
 base64 = "0.22"
-hmac = "0.12"
+hmac = "0.13"
 sha1 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
