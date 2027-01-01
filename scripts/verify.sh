@@ -146,7 +146,12 @@ bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Wor
 EXPECTED_DESKTOP_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/apps/desktop/Cargo.toml" <<'PY'
 import pathlib, sys, tomllib
 data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-print(data["package"]["version"])
+version = data.get("package", {}).get("version", "")
+if version == {"workspace": True}:
+    version = data.get("workspace", {}).get("package", {}).get("version", "")
+if not isinstance(version, str) or not version.strip():
+    sys.exit("FAIL: [package].version in Cargo.toml must resolve to a non-empty string")
+print(version.strip())
 PY
 )"
 PLIST_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$APP_DIR/Contents/Info.plist" <<'PY'
@@ -186,9 +191,9 @@ echo "  .app --self-test output: $SELF_OUT"
 echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-workstation-server' and 'NSH' in d.get('ui','')"
 
 echo "==> [7/8] Rust workstation CLI over UDS + schema export check + cross-client sync via CLI"
-"$BINS/workstation" --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
-"$BINS/workstation" --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
-"$BINS/workstation" --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
+"$BINS/workstation" --json --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
+"$BINS/workstation" --json --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
+"$BINS/workstation" --json --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
 SCHEMA_FILE="contracts/workstation-server-schemas.json"
 TMP_SCHEMA="$TMP/workstation-server-schemas.json"
 "$BINS/workstation-server" schema > "$TMP_SCHEMA"

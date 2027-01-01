@@ -22,9 +22,31 @@ pub struct LiveUsageUpdate {
     pub context_size: Option<i64>,
 }
 
+pub const STREAM_THOUGHT_MAX_BYTES: usize = 32 * 1024;
+
+/// Appends `delta` to `buf` while keeping the total byte length bounded to `max_bytes`
+/// (retaining the latest UTF-8-aligned suffix when truncated).
+pub fn append_bounded_thought(buf: &mut String, delta: &str, max_bytes: usize) {
+    if delta.is_empty() || max_bytes == 0 {
+        if max_bytes == 0 {
+            buf.clear();
+        }
+        return;
+    }
+    buf.push_str(delta);
+    if buf.len() > max_bytes {
+        let mut cut = buf.len() - max_bytes;
+        while cut < buf.len() && !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        buf.drain(..cut);
+    }
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct PushBatchOutcome {
     pub text_delta: String,
+    pub thought_delta: String,
     pub clear_stream: bool,
     pub live_usage: Option<LiveUsageUpdate>,
     pub dirty_overview: bool,
@@ -365,6 +387,7 @@ pub fn reduce_push_batch(
                             | "workspace_failed"
                     ) {
                         out.text_delta.clear();
+                        out.thought_delta.clear();
                         out.clear_stream = true;
                     }
                 }
@@ -383,11 +406,17 @@ pub fn reduce_push_batch(
                                     out.text_delta.push_str(txt);
                                 }
                             }
+                            Some("thought_delta") => {
+                                if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                    out.thought_delta.push_str(txt);
+                                }
+                            }
                             Some(
                                 "stream_end" | "turn_end" | "turn_settled" | "turn_completed"
                                 | "turn_error",
                             ) => {
                                 out.text_delta.clear();
+                                out.thought_delta.clear();
                                 out.clear_stream = true;
                             }
                             Some("usage_update") => {
@@ -435,11 +464,17 @@ pub fn reduce_push_batch(
                                 out.text_delta.push_str(txt);
                             }
                         }
+                        Some("thought_delta") => {
+                            if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                out.thought_delta.push_str(txt);
+                            }
+                        }
                         Some(
                             "stream_end" | "turn_end" | "turn_settled" | "turn_completed"
                             | "turn_error",
                         ) => {
                             out.text_delta.clear();
+                            out.thought_delta.clear();
                             out.clear_stream = true;
                         }
                         _ => {}
@@ -794,10 +829,93 @@ mod tests {
         }
         let out = reduce_push_batch(batch, "task_A", &mut seq);
         assert!(!out.text_delta.is_empty());
+        assert!(!out.thought_delta.is_empty());
         assert!(!out.dirty_overview);
         assert!(!out.dirty_mission);
         assert!(!out.dirty_timeline);
         assert!(!out.dirty_resources);
+    }
+
+    #[test]
+    fn push_reducer_accumulates_thought_delta_on_both_channels_and_clears_on_turn_settled_and_agent_message()
+     {
+        let mut seq = 0;
+        let accumulated = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_B", "kind": "thought_delta", "text": "IGNORE_OTHER"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "thought_delta", "text": "step 1; "}),
+                ),
+                (
+                    "workstation_stream:task_A".to_string(),
+                    json!({"kind": "thought_delta", "text": "step 2"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert_eq!(accumulated.thought_delta, "step 1; step 2");
+        assert!(!accumulated.clear_stream);
+        assert!(!accumulated.dirty_timeline);
+
+        // turn_settled clears accumulated thought_delta
+        let settled = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "thought_delta", "text": "stale"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "turn_settled"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert!(settled.clear_stream);
+        assert!(settled.thought_delta.is_empty());
+
+        // agent_message domain event clears accumulated thought_delta
+        let finalized = reduce_push_batch(
+            vec![
+                (
+                    "workstation_stream:task_A".to_string(),
+                    json!({"kind": "thought_delta", "text": "thinking before reply"}),
+                ),
+                (
+                    "workstation_domain_events".to_string(),
+                    json!({"seq": 42, "taskId": "task_A", "type": "agent_message"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert!(finalized.clear_stream);
+        assert!(finalized.thought_delta.is_empty());
+    }
+
+    #[test]
+    fn append_bounded_thought_enforces_byte_limit_on_utf8_boundaries() {
+        let mut buf = String::new();
+        // Multi-byte UTF-8 characters (3 bytes each)
+        for _ in 0..10 {
+            append_bounded_thought(&mut buf, "思考过程", 16);
+            assert!(buf.len() <= 16, "buffer exceeded max_bytes: {}", buf.len());
+        }
+        assert!(buf.ends_with("思考过程"));
+
+        // Exact 32 KiB bound check
+        let mut big = String::new();
+        let chunk = "x".repeat(5_000);
+        for _ in 0..10 {
+            append_bounded_thought(&mut big, &chunk, STREAM_THOUGHT_MAX_BYTES);
+        }
+        assert_eq!(big.len(), STREAM_THOUGHT_MAX_BYTES);
     }
 
     #[test]

@@ -27,6 +27,7 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
         ..Default::default()
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     Arc::new(AppState {
         config: cfg,
         store,
@@ -34,6 +35,7 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
         supervisor,
         gitlab: GitlabClient::from_env(),
         auth,
+        workspace_roots_cache,
         started_at: now_ms(),
         shutdown_tx,
     })
