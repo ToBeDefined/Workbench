@@ -217,8 +217,14 @@ fn pump_perf(app: &mut Headless) {
     }
 }
 
+fn perf_serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 #[test]
 fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
     cfg.viewport = Size::new(px(800.0), px(600.0));
     cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
@@ -357,6 +363,7 @@ impl RpcTransport for FailingBridgeTransport {
 
 #[test]
 fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
+    let _serial = perf_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
     cfg.viewport = Size::new(px(800.0), px(600.0));
     cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));

@@ -13,6 +13,11 @@ use workstation_desktop::views::shell::app_shell;
 
 struct MockTransport;
 
+fn mock_root_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn shared_calls() -> &'static Mutex<Vec<(String, Value)>> {
     static CALLS: OnceLock<Mutex<Vec<(String, Value)>>> = OnceLock::new();
     CALLS.get_or_init(|| Mutex::new(Vec::new()))
@@ -256,6 +261,7 @@ fn headless_offline_shell_modal_and_sidebar() {
 
 #[test]
 fn headless_mock_gate_button_invokes_resolve_rpc() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut config = EngineConfig::new(Root::of::<MockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
@@ -368,6 +374,7 @@ fn tab_until_focused_has_ring(app: &mut Headless, selector: &str, max_tabs: usiz
 
 #[test]
 fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot Headless");
     app.first_render().expect("first render");
     assert!(
@@ -509,6 +516,7 @@ fn ModalLifecycleRoot() -> impl IntoElement {
 
 #[test]
 fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<ModalLifecycleRoot>()).expect("start ModalLifecycleRoot");
     app.first_render().expect("first render");
@@ -695,6 +703,7 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
 
 #[test]
 fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -751,6 +760,7 @@ fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
 
 #[test]
 fn headless_composer_reset_omni_isolation_and_protected_paths() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -915,6 +925,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
 
 #[test]
 fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -1547,6 +1558,7 @@ fn StatusCuesRoot() -> impl IntoElement {
 
 #[test]
 fn headless_status_cues_and_toast_severity_badges() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
     app.first_render().expect("first render");
@@ -1621,6 +1633,7 @@ fn A11yHelpersRoot() -> impl IntoElement {
 
 #[test]
 fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<A11yHelpersRoot>()).expect("start A11yHelpersRoot");
     app.first_render().expect("first render");
@@ -1780,6 +1793,7 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
 
 #[test]
 fn headless_ux_filter_parity_single_cta_and_board_empty_reset() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -1831,6 +1845,7 @@ fn headless_ux_filter_parity_single_cta_and_board_empty_reset() {
 
 #[test]
 fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -1925,6 +1940,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
 
 #[test]
 fn headless_ux_toast_non_overlapping_and_diff_file_list_toggle() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     shared_calls().lock().unwrap().clear();
     let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
     app.first_render().expect("first render");
@@ -2449,6 +2465,7 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
 
 #[test]
 fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     static MISSING_CWD: OnceLock<Mutex<String>> = OnceLock::new();
 
     #[component]
@@ -2972,6 +2989,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
 
 #[test]
 fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     #[component]
     fn LiveTermPanelRoot() -> impl IntoElement {
         theme::apply_active_theme();

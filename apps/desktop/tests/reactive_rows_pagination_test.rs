@@ -19,6 +19,11 @@ struct ReactiveMockState {
     calls: Vec<(String, Value)>,
 }
 
+fn serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn mock_state() -> &'static Mutex<ReactiveMockState> {
     static STATE: OnceLock<Mutex<ReactiveMockState>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(ReactiveMockState::default()))
@@ -213,6 +218,7 @@ fn start_reactive_app() -> (Headless, Store) {
 
 #[test]
 fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revision() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     init_base_state();
     let (mut app, st) = start_reactive_app();
 
@@ -325,6 +331,7 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
 
 #[test]
 fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     init_base_state();
     let (mut app, st) = start_reactive_app();
 
@@ -385,6 +392,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
 
 #[test]
 fn board_task_row_and_attention_row_update_live_without_remount() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     init_base_state();
     let (mut app, st) = start_reactive_app();
 
@@ -432,6 +440,7 @@ fn board_task_row_and_attention_row_update_live_without_remount() {
 
 #[test]
 fn timeline_truncation_banner_loads_older_pages_via_before_seq_until_done() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     init_base_state();
     {
         let mut s = mock_state().lock().unwrap();

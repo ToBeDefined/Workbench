@@ -492,6 +492,11 @@ impl MockStudioServer {
     }
 }
 
+fn serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 static SHARED_MOCK: OnceLock<Arc<Mutex<MockStudioServer>>> = OnceLock::new();
 static SHARED_STORE: OnceLock<Store> = OnceLock::new();
 type EngineHook = Box<dyn FnOnce(&Store) + Send>;
@@ -603,6 +608,7 @@ fn start_app() -> Headless {
 
 #[test]
 fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
@@ -767,6 +773,7 @@ fn studio_template_canvas_connect_undo_autosave_publish_history_rollback_flow() 
 
 #[test]
 fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
@@ -878,6 +885,7 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
 #[test]
 fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
     use workstation_desktop_core::ModalKind;
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
@@ -999,6 +1007,7 @@ fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
 
 #[test]
 fn studio_instance_node_status_remains_visible_when_zoomed_out() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     use workstation_desktop::state::workflow_studio::StudioViewport;
 
     {

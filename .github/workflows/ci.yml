@@ -20,6 +20,7 @@ concurrency:
 env:
   LUNE_VERSION: "0.11.2"
   LUAU_LSP_VERSION: "1.71.0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   changes:
@@ -83,24 +84,80 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+      RUFF_VERSION: "0.17.6"
+      RUFF_SHA256: "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Lint GitHub Actions workflows
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+      - name: Cache pinned preflight tools (actionlint, ruff, lune, luau-lsp)
+        id: cache-preflight-tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/workstation-preflight-tools
+          key: preflight-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-${{ env.ACTIONLINT_VERSION }}-ruff-${{ env.RUFF_VERSION }}-lune-${{ env.LUNE_VERSION }}-luau-lsp-${{ env.LUAU_LSP_VERSION }}
+
+      - name: Install pinned preflight tools (Linux)
+        if: steps.cache-preflight-tools.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          TOOLS_DIR="$HOME/.cache/workstation-preflight-tools"
+          mkdir -p "$TOOLS_DIR"
           tmp_dir="$(mktemp -d)"
           trap 'rm -rf "$tmp_dir"' EXIT
-          archive="$tmp_dir/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+
+          actionlint_archive="$tmp_dir/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           curl -fsSL \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-            -o "$archive"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$tmp_dir" actionlint
-          PATH="$tmp_dir:$PATH" bash scripts/lint-workflows.sh --strict
+            -o "$actionlint_archive"
+          echo "${ACTIONLINT_SHA256}  ${actionlint_archive}" | sha256sum -c -
+          tar -xzf "$actionlint_archive" -C "$TOOLS_DIR" actionlint
+          chmod +x "${TOOLS_DIR}/actionlint"
+
+          ruff_archive="ruff-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL \
+            "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${ruff_archive}" \
+            -o "${tmp_dir}/${ruff_archive}"
+          echo "${RUFF_SHA256}  ${tmp_dir}/${ruff_archive}" | sha256sum -c -
+          mkdir -p "${tmp_dir}/ruff"
+          tar -xzf "${tmp_dir}/${ruff_archive}" -C "${tmp_dir}/ruff" --strip-components=1
+          cp "${tmp_dir}/ruff/ruff" "${TOOLS_DIR}/ruff"
+          chmod +x "${TOOLS_DIR}/ruff"
+
+          curl -fsSL -o "${tmp_dir}/lune.zip" \
+            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/lune-${LUNE_VERSION}-linux-x86_64.zip"
+          unzip -oq "${tmp_dir}/lune.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/lune"
+
+          curl -fsSL -o "${tmp_dir}/luau-lsp.zip" \
+            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
+          unzip -oq "${tmp_dir}/luau-lsp.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/luau-lsp"
+
+      - name: Configure preflight tools PATH
+        run: |
+          set -euo pipefail
+          TOOLS_DIR="$HOME/.cache/workstation-preflight-tools"
+          echo "$TOOLS_DIR" >> "$GITHUB_PATH"
+          "${TOOLS_DIR}/actionlint" -version
+          "${TOOLS_DIR}/ruff" --version
+          "${TOOLS_DIR}/lune" --version
+          "${TOOLS_DIR}/luau-lsp" --version
+
+      - name: Lint GitHub Actions workflows
+        run: bash scripts/lint-workflows.sh --strict
+
+      - name: Cache pinned Rust toolchain
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            !~/.rustup/toolchains/stable-*
+            !~/.rustup/toolchains/beta-*
+            !~/.rustup/toolchains/nightly-*
+          key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
         run: |
@@ -126,8 +183,8 @@ jobs:
 
       - name: Fetch Cargo dependencies for offline guards
         run: |
-          cargo fetch --manifest-path native/Cargo.toml --locked
-          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+          cargo fetch --manifest-path native/Cargo.toml --locked --offline || cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked --offline || cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
@@ -138,23 +195,6 @@ jobs:
           bash scripts/desktop-purity-check.sh source
           PYTHONDONTWRITEBYTECODE=1 python3 scripts/tern-manifest-check.py
 
-      - name: Install Ruff
-        env:
-          RUFF_VERSION: "0.17.6"
-          RUFF_SHA256: "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
-        run: |
-          set -euo pipefail
-          tmp_dir="$(mktemp -d)"
-          trap 'rm -rf "$tmp_dir"' EXIT
-          archive="ruff-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${archive}" -o "${tmp_dir}/${archive}"
-          echo "${RUFF_SHA256}  ${tmp_dir}/${archive}" | sha256sum -c -
-          install_dir="${RUNNER_TEMP}/ruff-${RUFF_VERSION}"
-          mkdir -p "${install_dir}"
-          tar -xzf "${tmp_dir}/${archive}" -C "${install_dir}" --strip-components=1
-          "${install_dir}/ruff" --version
-          echo "${install_dir}" >> "${GITHUB_PATH}"
-
       - name: Check shell & Python script syntax and lint
         run: bash scripts/lint-scripts.sh --strict
 
@@ -162,23 +202,6 @@ jobs:
         run: |
           cargo fmt --manifest-path native/Cargo.toml --all -- --check
           cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
-
-      - name: Install pinned Lune and luau-lsp (Linux)
-        run: |
-          set -euo pipefail
-          TOOLS_DIR="${RUNNER_TEMP}/luau-tools"
-          mkdir -p "$TOOLS_DIR"
-          curl -fsSL -o "${TOOLS_DIR}/lune.zip" \
-            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/lune-${LUNE_VERSION}-linux-x86_64.zip"
-          unzip -oq "${TOOLS_DIR}/lune.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/lune"
-          curl -fsSL -o "${TOOLS_DIR}/luau-lsp.zip" \
-            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
-          unzip -oq "${TOOLS_DIR}/luau-lsp.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/luau-lsp"
-          echo "$TOOLS_DIR" >> "$GITHUB_PATH"
-          "${TOOLS_DIR}/lune" --version
-          "${TOOLS_DIR}/luau-lsp" --version
 
       - name: Run headless Tern Luau unit specs and luau-lsp typecheck
         run: |
@@ -228,12 +251,24 @@ jobs:
 
   native-and-desktop:
     name: Full macOS verification
-    needs: [changes, preflight]
+    needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache pinned Rust toolchain
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            !~/.rustup/toolchains/stable-*
+            !~/.rustup/toolchains/beta-*
+            !~/.rustup/toolchains/nightly-*
+          key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
         run: |
@@ -252,6 +287,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          key: macos-verify-debug0
           workspaces: |
             native
             apps/desktop
@@ -259,43 +295,20 @@ jobs:
 
       - name: Fetch Cargo dependencies for offline guards
         run: |
-          cargo fetch --manifest-path native/Cargo.toml --locked
-          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+          cargo fetch --manifest-path native/Cargo.toml --locked --offline || cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked --offline || cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-      - name: Install pinned Lune and luau-lsp (macOS)
-        run: |
-          set -euo pipefail
-          TOOLS_DIR="${RUNNER_TEMP}/luau-tools"
-          mkdir -p "$TOOLS_DIR"
-          ARCH="$(uname -m)"
-          if [ "$ARCH" = "arm64" ]; then
-            LUNE_ASSET="lune-${LUNE_VERSION}-macos-aarch64.zip"
-          else
-            LUNE_ASSET="lune-${LUNE_VERSION}-macos-x86_64.zip"
-          fi
-          curl -fsSL -o "${TOOLS_DIR}/lune.zip" \
-            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/${LUNE_ASSET}"
-          unzip -oq "${TOOLS_DIR}/lune.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/lune"
-          curl -fsSL -o "${TOOLS_DIR}/luau-lsp.zip" \
-            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-macos.zip"
-          unzip -oq "${TOOLS_DIR}/luau-lsp.zip" -d "$TOOLS_DIR"
-          chmod +x "${TOOLS_DIR}/luau-lsp"
-          echo "$TOOLS_DIR" >> "$GITHUB_PATH"
-          "${TOOLS_DIR}/lune" --version
-          "${TOOLS_DIR}/luau-lsp" --version
-
-      - name: Run offline CI verification (stages 1-8)
+      - name: Run offline CI verification (macOS native & desktop)
         run: |
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            bash scripts/verify.sh --ci --release-app
+            bash scripts/verify.sh --ci --skip-preflight-dups --release-app
           else
-            bash scripts/verify.sh --ci
+            bash scripts/verify.sh --ci --skip-preflight-dups
           fi
 
   coverage:
     name: Rust coverage gates (Linux)
-    needs: [changes, preflight]
+    needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -304,9 +317,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install llvm-tools-preview
+      - name: Cache pinned Rust toolchain (with llvm-tools-preview)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            !~/.rustup/toolchains/stable-*
+            !~/.rustup/toolchains/beta-*
+            !~/.rustup/toolchains/nightly-*
+          key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-llvm-tools-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Ensure llvm-tools-preview is installed
         run: |
-          rustup component add llvm-tools-preview
+          set -euo pipefail
+          if ! rustup component list --installed | grep -q '^llvm-tools'; then
+            rustup component add llvm-tools-preview
+          fi
           rustc --version
           cargo --version
 
@@ -353,16 +379,25 @@ jobs:
 
   desktop-e2e:
     name: Desktop headless E2E (macOS)
-    needs: [changes, preflight]
+    needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     env:
       NSH_CLI_VERSION: 'v0.11.1'
       NSH_GALLERY_DIR: /tmp/workstation-nsh-gallery
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache pinned Rust toolchain
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            !~/.rustup/toolchains/stable-*
+            !~/.rustup/toolchains/beta-*
+            !~/.rustup/toolchains/nightly-*
+          key: rustup-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Verify Rust toolchain
         run: |

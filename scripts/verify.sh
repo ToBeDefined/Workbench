@@ -8,6 +8,7 @@ cd "$REPO"
 
 CI_MODE=0
 SKIP_TERN=0
+SKIP_PREFLIGHT_DUPS=0
 UPDATE_SCHEMAS=0
 APP_PROFILE="${WORKSTATION_APP_PROFILE:-}"
 
@@ -16,12 +17,13 @@ usage() {
 Usage: bash scripts/verify.sh [OPTIONS]
 
 Options:
-  --ci              Run headless CI verification (stages 1-7 + Stage 8 Tern static manifest, headless Luau unit specs, and luau-lsp typecheck; skips only Tern.app GUI smoke when absent; uses debug .app bundle unless --release-app is passed)
-  --debug-app       Build Workstation.app in Stage 6 using the debug profile (fast self-test; default under --ci)
-  --release-app     Build Workstation.app in Stage 6 using the release profile (default outside --ci)
-  --skip-tern       Skip Stage 8 Tern Luau plugin verification completely
-  --update-schemas  Update contracts/workstation-server-schemas.json instead of checking for drift
-  -h, --help        Show this help message
+  --ci                   Run headless CI verification (stages 1-7 + Stage 8 Tern static manifest, headless Luau unit specs, and luau-lsp typecheck; skips only Tern.app GUI smoke when absent; uses debug .app bundle unless --release-app is passed)
+  --skip-preflight-dups  Skip checks already run by Linux preflight (architecture-guard, cargo fmt, native clippy, desktop deps/source purity, and Stage 8 Tern/Luau checks)
+  --debug-app            Build Workstation.app in Stage 6 using the debug profile (fast self-test; default under --ci)
+  --release-app          Build Workstation.app in Stage 6 using the release profile (default outside --ci)
+  --skip-tern            Skip Stage 8 Tern Luau plugin verification completely
+  --update-schemas       Update contracts/workstation-server-schemas.json instead of checking for drift
+  -h, --help             Show this help message
 EOF
 }
 
@@ -29,6 +31,9 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --ci)
       CI_MODE=1
+      ;;
+    --skip-preflight-dups)
+      SKIP_PREFLIGHT_DUPS=1
       ;;
     --debug-app)
       APP_PROFILE="debug"
@@ -89,34 +94,56 @@ if [ "$CI_MODE" -eq 1 ]; then
   CARGO_LOCKED_ARGS=(--locked)
 fi
 
-echo "==> [1/8] Architecture & layering guards (Cargo tree purity, UI-kit purity, design-token sync, View/Signal boundary, thin RPC arms)"
-bash "$REPO/scripts/architecture-guard.sh"
+if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
+  echo "==> [1/8] Skipping architecture & layering guards (--skip-preflight-dups; covered by Linux preflight)"
+else
+  echo "==> [1/8] Architecture & layering guards (Cargo tree purity, UI-kit purity, design-token sync, View/Signal boundary, thin RPC arms)"
+  bash "$REPO/scripts/architecture-guard.sh"
+fi
 
-echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
-cargo fmt --manifest-path native/Cargo.toml --all -- --check
-cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
-cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
-(
-  cd apps/desktop
-  cargo clippy --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
-)
+if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
+  echo "==> [2/8] macOS Desktop Clippy lint gate (skipping cargo fmt and native/ + desktop-core/ui-kit clippy via --skip-preflight-dups)"
+  (
+    cd apps/desktop
+    cargo clippy -p workstation-desktop --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+  )
+else
+  echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
+  cargo fmt --manifest-path native/Cargo.toml --all -- --check
+  cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+  cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+  (
+    cd apps/desktop
+    cargo clippy --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+  )
+fi
 
-echo "==> [3/8] cargo build workstation-server + workstation + workstation-stdio-bridge"
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bins ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+echo "==> [3/8] cargo build native workspace tests + workstation-server / workstation / workstation-stdio-bridge"
+cargo test --manifest-path native/Cargo.toml --workspace --no-run ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+for bin in workstation-server workstation workstation-stdio-bridge; do
+  if [ ! -x "$BINS/$bin" ]; then
+    echo "FAIL: expected native binary not built: $BINS/$bin" >&2
+    exit 1
+  fi
+done
 
 echo "==> [4/8] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
 cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$REPO/apps/desktop/Cargo.toml" ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
-bash "$REPO/scripts/desktop-purity-check.sh" source
+if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
+  echo "  Skipping desktop deps/source purity checks (--skip-preflight-dups; covered by Linux preflight)"
+else
+  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$REPO/apps/desktop/Cargo.toml" ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+  bash "$REPO/scripts/desktop-purity-check.sh" source
+fi
 (
   cd apps/desktop
-  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=1
+  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 )
 
 echo "==> [6/8] Build Workstation.app (profile: $APP_PROFILE, pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
-bash apps/desktop/scripts/build-app.sh "--$APP_PROFILE" "$REPO/dist/desktop"
+NSH_SKIP_DEPS_CHECK=1 bash apps/desktop/scripts/build-app.sh "--$APP_PROFILE" "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
 bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Workstation"
@@ -239,6 +266,8 @@ run_tern_unit_specs() {
 
 if [ "$SKIP_TERN" -eq 1 ]; then
   echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
+elif [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
+  echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-preflight-dups; covered by Linux preflight)"
 elif [ "$CI_MODE" -eq 1 ]; then
   echo "==> [8/8] Headless CI Tern Luau plugin verification (manifest, all Luau unit specs, luau-lsp typecheck)"
   PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"

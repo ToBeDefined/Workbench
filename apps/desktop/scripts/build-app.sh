@@ -108,7 +108,9 @@ BIN="$ROOT/target/$PROFILE/workstation-desktop"
 test -x "$BIN"
 
 bash "$REPO/scripts/desktop-purity-check.sh" binary "$BIN"
-bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$ROOT/Cargo.toml" --locked
+if [ "${NSH_SKIP_DEPS_CHECK:-0}" != "1" ]; then
+  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$ROOT/Cargo.toml" --locked
+fi
 
 rm -rf "$APP_DIR"
 if [ "$APP_DIR" != "$OUT/Workstation.app" ]; then rm -rf "$OUT/Workstation.app"; fi

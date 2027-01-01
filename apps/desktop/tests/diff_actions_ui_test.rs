@@ -18,6 +18,11 @@ struct DiffMockState {
     github_pr_error: Option<String>,
 }
 
+fn serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn mock_state() -> &'static Mutex<DiffMockState> {
     static STATE: OnceLock<Mutex<DiffMockState>> = OnceLock::new();
     STATE.get_or_init(|| {
@@ -287,6 +292,7 @@ fn advance(app: &mut Headless, ms: u64) {
 
 #[test]
 fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     reset_mock_state();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
@@ -475,6 +481,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
 
 #[test]
 fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     reset_mock_state();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
