@@ -110,6 +110,9 @@ pub struct WorkflowStudioState {
     pub instance_supported: Signal<bool>,
 
     pub nodes: Signal<Vec<m::StudioNodeSpec>>,
+    pub topology_epoch: Signal<u64>,
+    pub card_render_epoch: Signal<u64>,
+    pub validation_badges: Signal<(Vec<String>, Vec<String>)>,
     pub positions: Signal<HashMap<String, (f64, f64)>>,
     pub graph_name: Signal<String>,
     pub max_parallel: Signal<String>,
@@ -200,6 +203,12 @@ pub struct WorkflowStudioState {
     pub remove_node_id: Signal<String>,
     pub remove_node_preview: Signal<String>,
 
+    pub cancel_node_open: Signal<bool>,
+    pub cancel_node_id: Signal<String>,
+    pub cancel_node_title: Signal<String>,
+
+    pub inspector_advanced_open: Signal<bool>,
+
     pub discard_confirm_open: Signal<bool>,
     pub pending_action: Signal<String>,
 
@@ -253,6 +262,9 @@ impl WorkflowStudioState {
             instance_supported: signal(true),
 
             nodes: signal(Vec::new()),
+            topology_epoch: signal(0),
+            card_render_epoch: signal(0),
+            validation_badges: signal((Vec::new(), Vec::new())),
             positions: signal(HashMap::new()),
             graph_name: signal("未命名工作流".into()),
             max_parallel: signal("3".into()),
@@ -342,6 +354,12 @@ impl WorkflowStudioState {
             remove_node_open: signal(false),
             remove_node_id: signal(String::new()),
             remove_node_preview: signal(String::new()),
+
+            cancel_node_open: signal(false),
+            cancel_node_id: signal(String::new()),
+            cancel_node_title: signal(String::new()),
+
+            inspector_advanced_open: signal(false),
 
             discard_confirm_open: signal(false),
             pending_action: signal(String::new()),

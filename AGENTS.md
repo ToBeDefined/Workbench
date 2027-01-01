@@ -101,9 +101,9 @@ All standard `Makefile` targets (`build`, `lint`, `test`, `preflight`, `coverage
 
 - `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping code verification jobs.
 - `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs in parallel with `native-and-desktop`, `coverage`, and `desktop-e2e` after `changes` when `changes.outputs.code == 'true'`).
-- `native-and-desktop` (`macos-26`): full macOS verification via `scripts/verify.sh --ci --skip-preflight-dups` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-latest`): full macOS verification via `scripts/verify.sh --ci --skip-preflight-dups` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
 - `coverage` (`ubuntu-latest`): `cargo-llvm-cov` line-coverage gates across `native/` and `workstation-desktop-core` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
-- `desktop-e2e` (`macos-26`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `desktop-e2e` (`macos-latest`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
 - `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
 
 The `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` jobs map directly to the local commands below:
