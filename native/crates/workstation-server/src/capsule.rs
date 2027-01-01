@@ -46,7 +46,7 @@ pub async fn build_capsule_at_attempt(
     render_capsule(task, inputs, target_driver_kind, &diff_stat.stdout)
 }
 
-pub fn render_capsule(
+pub(crate) fn render_capsule(
     task: &TaskRecord,
     inputs: crate::store::CapsuleInputs,
     target_driver_kind: &str,
@@ -171,7 +171,7 @@ pub fn render_capsule(
     }
 }
 
-pub fn estimate_tokens(text: &str) -> i64 {
+pub(crate) fn estimate_tokens(text: &str) -> i64 {
     let mut ascii = 0i64;
     let mut non_ascii = 0i64;
     for c in text.chars() {

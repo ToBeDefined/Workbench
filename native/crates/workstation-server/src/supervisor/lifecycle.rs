@@ -27,7 +27,7 @@ pub struct ForkTaskOptions {
 }
 
 impl Supervisor {
-    pub async fn submit_prompt(
+    pub(crate) async fn submit_prompt(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         req: &PromptSubmitRequest,
@@ -198,7 +198,7 @@ impl Supervisor {
         rt.set_cancel(false);
     }
 
-    pub async fn interrupt_turn(
+    pub(crate) async fn interrupt_turn(
         &self,
         state: &Arc<AppState>,
         task_id: &str,
@@ -222,7 +222,11 @@ impl Supervisor {
         Ok(updated)
     }
 
-    pub async fn pause_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
+    pub(crate) async fn pause_task(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<TaskRecord> {
         let task = self.store_task(&state.store, task_id).await?;
         supervisor_policy::validate_pause_transition(&task.id, &task.status)
             .map_err(map_lifecycle_err)?;
@@ -239,7 +243,7 @@ impl Supervisor {
         Ok(updated)
     }
 
-    pub async fn resume_task(
+    pub(crate) async fn resume_task(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         task_id: &str,
@@ -260,7 +264,7 @@ impl Supervisor {
         Ok(updated)
     }
 
-    pub async fn retry_task(
+    pub(crate) async fn retry_task(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         task_id: &str,
@@ -312,7 +316,11 @@ impl Supervisor {
         Ok(updated)
     }
 
-    pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
+    pub(crate) async fn cancel_task(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<TaskRecord> {
         let rt = self.get_or_create_rt(task_id).await;
         rt.clear_pending_restart();
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
@@ -345,7 +353,7 @@ impl Supervisor {
             .ok_or_else(|| RpcError::not_found("task not found"))
     }
 
-    pub async fn rewind_task(
+    pub(crate) async fn rewind_task(
         &self,
         state: &Arc<AppState>,
         task_id: &str,
@@ -657,7 +665,7 @@ impl Supervisor {
         crate::gitops::cleanup_checkpoint_dir(&self.home, task_id);
     }
 
-    pub async fn archive_task(
+    pub(crate) async fn archive_task(
         &self,
         state: &Arc<AppState>,
         task_id: &str,
@@ -691,7 +699,11 @@ impl Supervisor {
         }))
     }
 
-    pub async fn delete_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<Value> {
+    pub(crate) async fn delete_task(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<Value> {
         let task = state
             .store
             .get_task(task_id)

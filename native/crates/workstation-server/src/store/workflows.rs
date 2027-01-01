@@ -148,7 +148,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn complete_workflow_node_ok(
+    pub(crate) async fn complete_workflow_node_ok(
         &self,
         parent_id: &str,
         node_id: &str,
@@ -208,7 +208,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_workflow_child_task(
+    pub(crate) async fn create_workflow_child_task(
         &self,
         req: &LaunchRequest,
         parent_id: &str,
@@ -328,7 +328,7 @@ impl Store {
             .unwrap_or(0.0)
     }
 
-    pub async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
+    pub(crate) async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
         let p = parent_id.to_string();
         self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare("SELECT id FROM tasks WHERE parent_task_id=?1 AND status IN ('paused','waiting_gate') LIMIT 100")?;
@@ -353,7 +353,12 @@ impl Store {
             .unwrap_or(1)
     }
 
-    pub async fn save_workflow_layout(&self, task_id: &str, layout: &Value) -> RpcResult<i64> {
+    #[cfg(test)]
+    pub(crate) async fn save_workflow_layout(
+        &self,
+        task_id: &str,
+        layout: &Value,
+    ) -> RpcResult<i64> {
         let tid = task_id.to_string();
         let js = truncate_chars(&layout.to_string(), 256 * 1024).to_string();
         self.db.run(move |conn| -> anyhow::Result<i64> {
