@@ -112,7 +112,7 @@ mkdir -p "$BIN_DIR" "$WORKSTATION_HOME_DIR/sessions" "$WORKSTATION_HOME_DIR/over
 chmod 700 "$WORKSTATION_HOME_DIR" "$BACKUP_DIR"
 
 echo "==> [1/5] Building release Rust binaries (workstation-server, workstation, workstation-stdio-bridge)"
-cargo build --release --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
+cargo build --release --locked --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
 install -m 755 "$REPO/native/target/release/workstation-server" "$BIN_DIR/workstation-server"
 install -m 755 "$REPO/native/target/release/workstation" "$BIN_DIR/workstation"
 install -m 755 "$REPO/native/target/release/workstation-stdio-bridge" "$BIN_DIR/workstation-stdio-bridge"
