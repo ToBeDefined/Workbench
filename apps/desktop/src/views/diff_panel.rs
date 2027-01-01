@@ -1113,13 +1113,13 @@ fn review_drawer(
     prefix: &str,
 ) -> View {
     let prefix_s = prefix.to_string();
-    let confirm_clear = signal(false);
     let st_close = st.clone();
     let st_count = st.clone();
     let st_add = st.clone();
     let st_list = st.clone();
     let st_rem = st.clone();
     let st_clear = st.clone();
+    let st_clear_cancel = st.clone();
     let st_clear_cond = st.clone();
     let st_clear_cond2 = st.clone();
     let st_clear_dis = st.clone();
@@ -1215,7 +1215,6 @@ fn review_drawer(
                     k::BtnKind::Secondary,
                     &format!("{prefix_s}btn-add-review-comment"),
                     move || {
-                        confirm_clear.set(false);
                         let p = selected_diff_file(files_sig, sel_sig)
                             .map(|f| f.path.clone())
                             .unwrap_or_default();
@@ -1229,7 +1228,7 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(when(
                             move || {
-                                !confirm_clear.get()
+                                !st_clear_cond.diff_review_confirm_clear.get()
                                     || st_clear_cond.diff_review_queue.get().is_empty()
                             },
                             move || {
@@ -1241,9 +1240,7 @@ fn review_drawer(
                                     k::BtnKind::Ghost,
                                     &format!("{p_clr}btn-clear-review"),
                                     move || {
-                                        if !st_ck.diff_review_queue.get().is_empty() {
-                                            confirm_clear.set(true);
-                                        }
+                                        st_ck.request_clear_diff_review_comments();
                                     },
                                 )
                                 .disabled(move || st_dis.diff_review_queue.get().is_empty())
@@ -1259,11 +1256,12 @@ fn review_drawer(
                         ))
                         .child(when(
                             move || {
-                                confirm_clear.get()
+                                st_clear_cond2.diff_review_confirm_clear.get()
                                     && !st_clear_cond2.diff_review_queue.get().is_empty()
                             },
                             move || {
                                 let st_c = st_clear.clone();
+                                let st_cancel = st_clear_cancel.clone();
                                 view()
                                     .flex_row()
                                     .items_center()
@@ -1274,7 +1272,6 @@ fn review_drawer(
                                         &format!("{p_clr_confirm}btn-clear-review-confirm"),
                                         move || {
                                             st_c.clear_diff_review_comments();
-                                            confirm_clear.set(false);
                                         },
                                     ))
                                     .child(k::btn_small(
@@ -1282,7 +1279,7 @@ fn review_drawer(
                                         k::BtnKind::Ghost,
                                         &format!("{p_clr_confirm}btn-clear-review-cancel"),
                                         move || {
-                                            confirm_clear.set(false);
+                                            st_cancel.cancel_clear_diff_review_comments();
                                         },
                                     ))
                                     .into_element()
@@ -1296,7 +1293,6 @@ fn review_drawer(
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
-                                    confirm_clear.set(false);
                                     let p = selected_diff_file(files_sig, sel_sig)
                                         .map(|f| f.path.clone())
                                         .unwrap_or_default();

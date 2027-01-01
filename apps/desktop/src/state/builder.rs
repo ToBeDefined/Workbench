@@ -197,6 +197,7 @@ impl Store {
             diff_discard_hunk_header: signal(String::new()),
             diff_discard_hunk_patch: signal(String::new()),
             diff_review_open: signal(false),
+            diff_review_confirm_clear: signal(false),
             diff_review_line_range: signal(String::new()),
             diff_review_input: signal(String::new()),
             diff_review_queue: signal(Vec::<DiffReviewComment>::new()),
