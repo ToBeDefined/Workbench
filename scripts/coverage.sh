@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run cargo-llvm-cov across native/ and workstation-desktop-core, emit combined LCOV
-# and per-crate Markdown summary, and enforce baseline-ratcheted line-coverage floors.
+# Run cargo-llvm-cov across native/, workstation-desktop-core, and workstation-ui-kit,
+# emit combined LCOV and per-crate Markdown summary, and enforce baseline-ratcheted
+# line-coverage floors across all Linux-compatible crates.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,7 +61,7 @@ fi
 
 mkdir -p "$OUT_DIR"
 
-echo "==> [1/3] Measuring line coverage for native/ workspace"
+echo "==> [1/4] Measuring line coverage for native/ workspace"
 "$CARGO_BIN" llvm-cov \
   --manifest-path "$REPO/native/Cargo.toml" \
   --workspace \
@@ -79,7 +80,7 @@ echo "==> [1/3] Measuring line coverage for native/ workspace"
   --summary-only \
   --output-path "$OUT_DIR/native-summary.json"
 
-echo "==> [2/3] Measuring line coverage for workstation-desktop-core"
+echo "==> [2/4] Measuring line coverage for workstation-desktop-core"
 "$CARGO_BIN" llvm-cov \
   --manifest-path "$REPO/apps/desktop/Cargo.toml" \
   -p workstation-desktop-core \
@@ -99,13 +100,34 @@ echo "==> [2/3] Measuring line coverage for workstation-desktop-core"
   --summary-only \
   --output-path "$OUT_DIR/desktop-core-summary.json"
 
-cat "$OUT_DIR/native.lcov" "$OUT_DIR/desktop-core.lcov" > "$OUT_DIR/lcov.info"
+echo "==> [3/4] Measuring line coverage for workstation-ui-kit"
+"$CARGO_BIN" llvm-cov \
+  --manifest-path "$REPO/apps/desktop/Cargo.toml" \
+  -p workstation-ui-kit \
+  --locked \
+  --no-report
 
-echo "==> [3/3] Generating per-crate summary and checking line-coverage floors"
+"$CARGO_BIN" llvm-cov report \
+  --manifest-path "$REPO/apps/desktop/Cargo.toml" \
+  -p workstation-ui-kit \
+  --lcov \
+  --output-path "$OUT_DIR/ui-kit.lcov"
+
+"$CARGO_BIN" llvm-cov report \
+  --manifest-path "$REPO/apps/desktop/Cargo.toml" \
+  -p workstation-ui-kit \
+  --json \
+  --summary-only \
+  --output-path "$OUT_DIR/ui-kit-summary.json"
+
+cat "$OUT_DIR/native.lcov" "$OUT_DIR/desktop-core.lcov" "$OUT_DIR/ui-kit.lcov" > "$OUT_DIR/lcov.info"
+
+echo "==> [4/4] Generating per-crate summary and checking line-coverage floors"
 REPORT_ARGS=(
   --repo-root "$REPO"
   --json "$OUT_DIR/native-summary.json"
   --json "$OUT_DIR/desktop-core-summary.json"
+  --json "$OUT_DIR/ui-kit-summary.json"
   --markdown-out "$OUT_DIR/summary.md"
 )
 if [ "$ENFORCE" -eq 1 ]; then
