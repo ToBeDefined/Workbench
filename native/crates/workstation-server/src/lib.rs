@@ -1,5 +1,5 @@
 pub mod acp_stdio;
-pub mod app_runtime;
+pub(crate) mod app_runtime;
 pub mod auth;
 pub mod bridge;
 pub mod capsule;
@@ -19,9 +19,9 @@ pub(crate) mod tail_buffer;
 pub mod types;
 pub mod verify;
 pub mod workflow;
-pub mod workflow_edit;
+pub(crate) mod workflow_edit;
 pub mod workflow_templates;
-pub mod workflow_validate;
+pub(crate) mod workflow_validate;
 pub mod workspace;
 
 use std::path::PathBuf;

@@ -1,72 +1,13 @@
-use base64::Engine;
-use ed25519_dalek::{Signer, SigningKey};
-use futures::{SinkExt, StreamExt};
-use serde_json::{Value, json};
-use std::time::Duration;
+mod common;
+
+use ed25519_dalek::SigningKey;
+use futures::SinkExt;
+use serde_json::json;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
 use workstation_server::types::now_ms;
-
-fn make_jwk(sk: &SigningKey) -> Value {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    json!({
-        "kty": "OKP",
-        "crv": "Ed25519",
-        "x": b64.encode(sk.verifying_key().to_bytes())
-    })
-}
-
-fn make_dpop(sk: &SigningKey, htm: &str, htu: &str, jti: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let hdr = json!({
-        "alg": "EdDSA",
-        "typ": "dpop+jwt",
-        "jwk": make_jwk(sk),
-    });
-    let pay = json!({
-        "htm": htm,
-        "htu": htu,
-        "iat": now_ms() / 1000,
-        "jti": jti,
-    });
-    let s1 = b64.encode(serde_json::to_vec(&hdr).unwrap());
-    let s2 = b64.encode(serde_json::to_vec(&pay).unwrap());
-    let sig = sk.sign(format!("{s1}.{s2}").as_bytes());
-    format!("{s1}.{s2}.{}", b64.encode(sig.to_bytes()))
-}
-
-fn compute_totp_hex(secret_hex: &str, counter: u64) -> String {
-    use hmac::{Hmac, Mac};
-    type HmacSha1 = Hmac<sha1::Sha1>;
-    let secret = hex::decode(secret_hex).unwrap();
-    let mut mac = HmacSha1::new_from_slice(&secret).unwrap();
-    mac.update(&counter.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
-    let o = (digest[19] & 0x0f) as usize;
-    let bin = ((u32::from(digest[o]) & 0x7f) << 24)
-        | (u32::from(digest[o + 1]) << 16)
-        | (u32::from(digest[o + 2]) << 8)
-        | u32::from(digest[o + 3]);
-    format!("{:06}", bin % 1_000_000)
-}
-
-async fn recv_ws(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Value {
-    let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
-        .await
-        .expect("ws recv timeout")
-        .expect("ws stream open")
-        .expect("ws frame ok");
-    match msg {
-        WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
-        other => panic!("unexpected ws message: {:?}", other),
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
@@ -89,7 +30,7 @@ async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     let sk = SigningKey::from_bytes(&[31u8; 32]);
-    let jwk = make_jwk(&sk);
+    let jwk = common::make_jwk(&sk);
 
     let bound_token = local
         .request(
@@ -178,7 +119,7 @@ async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
     // Keep failures below the 8-attempt IP lockout threshold (6 negative cases)
     for (idx, (label, tok, proof_htu, param_htu)) in negative_cases.iter().enumerate() {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop(&sk, "WS", proof_htu, &format!("jti_neg_case_{idx:02}"));
+        let proof = common::make_dpop(&sk, "WS", proof_htu, &format!("jti_neg_case_{idx:02}"));
         ws.send(WsMsg::Text(
             json!({
                 "id": label,
@@ -190,7 +131,7 @@ async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             resp["error"]["code"], "UNAUTHENTICATED",
             "{label} must be rejected with UNAUTHENTICATED, got: {resp}"
@@ -200,7 +141,7 @@ async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
     // Positive check: server ignores bogus params.htu when DPoP proof matches server-derived URI
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop(&sk, "WS", &actual_htu, "jti_pos_exact_uri");
+        let proof = common::make_dpop(&sk, "WS", &actual_htu, "jti_pos_exact_uri");
         ws.send(WsMsg::Text(
             json!({
                 "id": "pos-1",
@@ -216,7 +157,7 @@ async fn remote_dpop_rejects_foreign_htu_and_unbound_tokens() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             resp["result"]["ok"], true,
             "valid bound token + server-matching DPoP proof must succeed: {resp}"
@@ -255,7 +196,7 @@ async fn remote_dpop_public_base_url_enforced_for_reverse_proxy() {
                 "principalId": "proxy-user",
                 "scopes": ["task:read"],
                 "ttlMs": 600_000,
-                "jwk": make_jwk(&sk),
+                "jwk": common::make_jwk(&sk),
             }),
             5_000,
         )
@@ -269,7 +210,7 @@ async fn remote_dpop_public_base_url_enforced_for_reverse_proxy() {
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         let internal_htu = format!("http://{}/workstation", addr);
-        let proof = make_dpop(&sk, "WS", &internal_htu, "jti_proxy_internal");
+        let proof = common::make_dpop(&sk, "WS", &internal_htu, "jti_proxy_internal");
         ws.send(WsMsg::Text(
             json!({
                 "id": "p-bad",
@@ -281,7 +222,7 @@ async fn remote_dpop_public_base_url_enforced_for_reverse_proxy() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             resp["error"]["code"], "UNAUTHENTICATED",
             "internal loopback htu must be rejected when public_base_url is set: {resp}"
@@ -291,7 +232,7 @@ async fn remote_dpop_public_base_url_enforced_for_reverse_proxy() {
     // Proof signed for configured public base URL + request path succeeds
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop(
+        let proof = common::make_dpop(
             &sk,
             "WS",
             "https://workstation.example.com/workstation",
@@ -308,7 +249,7 @@ async fn remote_dpop_public_base_url_enforced_for_reverse_proxy() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             resp["result"]["ok"], true,
             "public_base_url htu must succeed: {resp}"
@@ -342,7 +283,7 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     let sk = SigningKey::from_bytes(&[37u8; 32]);
-    let jwk = make_jwk(&sk);
+    let jwk = common::make_jwk(&sk);
 
     let read_only_token = local
         .request(
@@ -378,12 +319,12 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         .unwrap()
         .to_string();
 
-    let valid_code = compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
+    let valid_code = common::compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
 
     // 1. task:read-only remote caller is rejected with scope_missing before TOTP is consumed
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop(&sk, "WS", &expected_htu, "jti_stepup_ro_1");
+        let proof = common::make_dpop(&sk, "WS", &expected_htu, "jti_stepup_ro_1");
         ws.send(WsMsg::Text(
             json!({
                 "id": "login-ro",
@@ -395,7 +336,10 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         ))
         .await
         .unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(
+            common::recv_ws_json_strict(&mut ws).await["result"]["ok"],
+            true
+        );
 
         ws.send(WsMsg::Text(
             json!({
@@ -408,7 +352,7 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             resp["error"]["code"], "POLICY_DENIED",
             "task:read-only auth.stepUp must be rejected: {resp}"
@@ -422,7 +366,7 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
     // 2. gate:resolve caller succeeds on first use, then replay of the same TOTP code is rejected
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop(&sk, "WS", &expected_htu, "jti_stepup_gate_1");
+        let proof = common::make_dpop(&sk, "WS", &expected_htu, "jti_stepup_gate_1");
         ws.send(WsMsg::Text(
             json!({
                 "id": "login-gate",
@@ -434,7 +378,10 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         ))
         .await
         .unwrap();
-        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+        assert_eq!(
+            common::recv_ws_json_strict(&mut ws).await["result"]["ok"],
+            true
+        );
 
         ws.send(WsMsg::Text(
             json!({
@@ -447,7 +394,7 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         ))
         .await
         .unwrap();
-        let step1 = recv_ws(&mut ws).await;
+        let step1 = common::recv_ws_json_strict(&mut ws).await;
         let scopes = step1["result"]["scopes"]
             .as_array()
             .expect("step1 must return scopes array");
@@ -469,7 +416,7 @@ async fn remote_step_up_requires_gate_resolve_scope_and_rejects_totp_replay() {
         ))
         .await
         .unwrap();
-        let step2 = recv_ws(&mut ws).await;
+        let step2 = common::recv_ws_json_strict(&mut ws).await;
         assert_eq!(
             step2["error"]["code"], "POLICY_DENIED",
             "replayed TOTP code must be rejected: {step2}"
@@ -503,7 +450,7 @@ async fn remote_step_up_locks_out_after_repeated_invalid_totp_attempts() {
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     let sk = SigningKey::from_bytes(&[41u8; 32]);
-    let jwk = make_jwk(&sk);
+    let jwk = common::make_jwk(&sk);
     let gate_token = local
         .request(
             "auth.createToken",
@@ -522,7 +469,7 @@ async fn remote_step_up_locks_out_after_repeated_invalid_totp_attempts() {
         .to_string();
 
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-    let proof = make_dpop(&sk, "WS", &expected_htu, "jti_stepup_lockout_1");
+    let proof = common::make_dpop(&sk, "WS", &expected_htu, "jti_stepup_lockout_1");
     ws.send(WsMsg::Text(
         json!({
             "id": "login",
@@ -534,7 +481,10 @@ async fn remote_step_up_locks_out_after_repeated_invalid_totp_attempts() {
     ))
     .await
     .unwrap();
-    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+    assert_eq!(
+        common::recv_ws_json_strict(&mut ws).await["result"]["ok"],
+        true
+    );
 
     let mut saw_rate_limited = false;
     for i in 0..12 {
@@ -549,7 +499,7 @@ async fn remote_step_up_locks_out_after_repeated_invalid_totp_attempts() {
         ))
         .await
         .unwrap();
-        let resp = recv_ws(&mut ws).await;
+        let resp = common::recv_ws_json_strict(&mut ws).await;
         if resp["error"]["code"] == "RATE_LIMITED" {
             assert_eq!(
                 resp["error"]["reasonCode"], "locked",

@@ -2168,8 +2168,6 @@ name = "workstation-application"
 version = "0.1.0"
 dependencies = [
  "hex",
- "schemars",
- "serde",
  "serde_json",
  "sha2",
  "workstation-cmd-guard",
@@ -2204,7 +2202,6 @@ dependencies = [
  "libc",
  "parking_lot",
  "rusqlite",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

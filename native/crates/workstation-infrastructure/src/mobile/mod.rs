@@ -12,13 +12,10 @@ mod ui;
 #[cfg(test)]
 mod tests;
 
-pub use devices::{
-    boot_mobile_device, list_android_targets, list_ios_simulators, list_mobile_devices,
-    shutdown_mobile_device,
-};
+pub use devices::{boot_mobile_device, list_mobile_devices, shutdown_mobile_device};
 pub use ports::{MobileContext, SystemCommandRunner, SystemMobileClock, SystemMobileEnv};
 pub use runner::{run_mobile_verify, run_mobile_verify_with_policy};
-pub use tools::{MobileToolBinsExt, adb_bin, baguette_bin, run_tool};
+pub use tools::{MobileToolBinsExt, run_tool};
 pub use workstation_application::mobile_policy::validate_mobile_spec;
 pub use workstation_application::ports::{
     MobileClock, MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence,

@@ -74,10 +74,6 @@ impl MobileToolBinsExt for MobileToolBins {
     }
 }
 
-pub fn baguette_bin() -> String {
-    baguette_bin_with(&SystemMobileEnv)
-}
-
 pub(super) fn baguette_bin_with(env: &dyn MobileEnv) -> String {
     if let Some(v) = env
         .var("WORKSTATION_BAGUETTE_BIN")
@@ -105,10 +101,6 @@ pub(super) fn xcrun_bin_with(env: &dyn MobileEnv) -> String {
     } else {
         find_on_path_with("xcrun", env).unwrap_or_else(|| "xcrun".into())
     }
-}
-
-pub fn adb_bin() -> String {
-    adb_bin_with(&SystemMobileEnv)
 }
 
 pub(super) fn adb_bin_with(env: &dyn MobileEnv) -> String {

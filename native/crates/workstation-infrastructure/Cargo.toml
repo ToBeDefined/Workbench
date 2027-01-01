@@ -20,7 +20,6 @@ parking_lot = "0.12"
 anyhow = "1"
 libc = "0.2"
 uuid = { version = "1", features = ["v4"] }
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
 [dev-dependencies]
