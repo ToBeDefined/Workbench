@@ -243,9 +243,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                         text(move || k::sh(msg_sig.get().banner_message()))
                                             .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(move || {
-                                                t::tone_color(tone_fg.get().tone())
-                                            })
+                                            .text_color(move || t::tone_color(tone_fg.get().tone()))
                                             .flex_1()
                                             .number_of_lines(2),
                                     )

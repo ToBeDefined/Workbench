@@ -950,7 +950,11 @@ fn review_drawer(
                                 move || {
                                     st_send_op.diff_review_sending.get()
                                         || (st_send_lbl.diff_review_queue.get().is_empty()
-                                            && st_send_lbl.diff_review_input.get().trim().is_empty())
+                                            && st_send_lbl
+                                                .diff_review_input
+                                                .get()
+                                                .trim()
+                                                .is_empty())
                                 },
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),

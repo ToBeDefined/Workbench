@@ -600,13 +600,7 @@ pub fn toggle_chip(
             }
         })
         .border(px(1.0))
-        .border_color(move || {
-            if sel_bd() {
-                t::accent()
-            } else {
-                t::border()
-            }
-        })
+        .border_color(move || if sel_bd() { t::accent() } else { t::border() })
         .transition_all()
         .duration(150.0)
         .hover(|s| s.opacity(0.88))

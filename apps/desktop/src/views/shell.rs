@@ -295,149 +295,149 @@ fn disconnected_banner(st: Store) -> AnyElement {
         .child(when(
             move || !st_cond.connected.get(),
             move || {
-            let st_ep = st_body.clone();
-            let st_err_cond = st_body.clone();
-            let st_err_txt = st_body.clone();
-            let st_cmd_txt = st_body.clone();
-            let st_copy = st_body.clone();
-            let st_retry = st_body.clone();
-            let st_settings = st_body.clone();
+                let st_ep = st_body.clone();
+                let st_err_cond = st_body.clone();
+                let st_err_txt = st_body.clone();
+                let st_cmd_txt = st_body.clone();
+                let st_copy = st_body.clone();
+                let st_retry = st_body.clone();
+                let st_settings = st_body.clone();
 
-            view()
-                .w_full()
-                .flex_none()
-                .px(px(14.0))
-                .py(px(9.0))
-                .bg(t::bad().opacity(0.11))
-                .border_b(px(1.0))
-                .border_color(t::bad().opacity(0.35))
-                .test_id("banner-disconnected")
-                .child(
-                    view()
-                        .w_full()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            view()
-                                                .size(px(8.0))
-                                                .rounded_full()
-                                                .bg(t::bad())
-                                                .flex_none(),
-                                        )
-                                        .child(
-                                            text("未连接到 workstation-server")
-                                                .text_size(px(12.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(t::bad())
-                                                .flex_none(),
-                                        )
-                                        .child(
-                                            text(move || {
-                                                k::sh(format!(
-                                                    "{} · {}",
-                                                    st_ep.conn_mode.get().to_uppercase(),
-                                                    st_ep.conn_endpoint.get()
-                                                ))
-                                            })
-                                            .text_size(px(11.5))
-                                            .font_family("SF Mono, Menlo, monospace")
-                                            .text_color(t::text_sec())
-                                            .number_of_lines(1),
-                                        ),
-                                )
-                                .child(
-                                    view()
-                                        .flex_none()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(k::btn_small(
-                                            "复制启动命令",
-                                            k::BtnKind::Secondary,
-                                            "btn-banner-copy-cmd",
-                                            move || {
-                                                let sock = st_copy.local_socket_path();
-                                                let cmd = format!(
-                                                    "workstation-server serve --socket {sock}"
-                                                );
-                                                spawn(async move {
-                                                    let _ = set_clipboard_text(cmd).await;
-                                                });
-                                                st_copy.set_notice(
+                view()
+                    .w_full()
+                    .flex_none()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .bg(t::bad().opacity(0.11))
+                    .border_b(px(1.0))
+                    .border_color(t::bad().opacity(0.35))
+                    .test_id("banner-disconnected")
+                    .child(
+                        view()
+                            .w_full()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.0))
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                view()
+                                                    .size(px(8.0))
+                                                    .rounded_full()
+                                                    .bg(t::bad())
+                                                    .flex_none(),
+                                            )
+                                            .child(
+                                                text("未连接到 workstation-server")
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(t::bad())
+                                                    .flex_none(),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    k::sh(format!(
+                                                        "{} · {}",
+                                                        st_ep.conn_mode.get().to_uppercase(),
+                                                        st_ep.conn_endpoint.get()
+                                                    ))
+                                                })
+                                                .text_size(px(11.5))
+                                                .font_family("SF Mono, Menlo, monospace")
+                                                .text_color(t::text_sec())
+                                                .number_of_lines(1),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_none()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(k::btn_small(
+                                                "复制启动命令",
+                                                k::BtnKind::Secondary,
+                                                "btn-banner-copy-cmd",
+                                                move || {
+                                                    let sock = st_copy.local_socket_path();
+                                                    let cmd = format!(
+                                                        "workstation-server serve --socket {sock}"
+                                                    );
+                                                    spawn(async move {
+                                                        let _ = set_clipboard_text(cmd).await;
+                                                    });
+                                                    st_copy.set_notice(
                                                     "已复制 workstation-server 启动命令到剪贴板",
                                                     "ok",
                                                 );
-                                            },
-                                        ))
-                                        .child(k::btn_small(
-                                            "重试连接",
-                                            k::BtnKind::Primary,
-                                            "btn-banner-retry",
-                                            move || {
-                                                st_retry.retry_connection();
-                                            },
-                                        ))
-                                        .child(k::btn_small(
-                                            "打开设置",
-                                            k::BtnKind::Ghost,
-                                            "btn-banner-open-settings",
-                                            move || {
-                                                st_settings.set_tab("settings");
-                                            },
-                                        )),
-                                ),
-                        )
-                        .child(
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(view().flex_1().child(when(
-                                    move || !st_err_cond.last_conn_error.get().is_empty(),
-                                    move || {
-                                        let st_et = st_err_txt.clone();
+                                                },
+                                            ))
+                                            .child(k::btn_small(
+                                                "重试连接",
+                                                k::BtnKind::Primary,
+                                                "btn-banner-retry",
+                                                move || {
+                                                    st_retry.retry_connection();
+                                                },
+                                            ))
+                                            .child(k::btn_small(
+                                                "打开设置",
+                                                k::BtnKind::Ghost,
+                                                "btn-banner-open-settings",
+                                                move || {
+                                                    st_settings.set_tab("settings");
+                                                },
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .w_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.0))
+                                    .child(view().flex_1().child(when(
+                                        move || !st_err_cond.last_conn_error.get().is_empty(),
+                                        move || {
+                                            let st_et = st_err_txt.clone();
+                                            text(move || {
+                                                k::sh(format!(
+                                                    "错误详情：{}",
+                                                    st_et.last_conn_error.get()
+                                                ))
+                                            })
+                                            .text_size(px(11.2))
+                                            .text_color(t::bad())
+                                            .test_id("banner-conn-error")
+                                            .into_element()
+                                        },
+                                    )))
+                                    .child(
                                         text(move || {
+                                            let sock = st_cmd_txt.local_socket_path();
                                             k::sh(format!(
-                                                "错误详情：{}",
-                                                st_et.last_conn_error.get()
+                                                "启动命令：workstation-server serve --socket {sock}"
                                             ))
                                         })
-                                        .text_size(px(11.2))
-                                        .text_color(t::bad())
-                                        .test_id("banner-conn-error")
-                                        .into_element()
-                                    },
-                                )))
-                                .child(
-                                    text(move || {
-                                        let sock = st_cmd_txt.local_socket_path();
-                                        k::sh(format!(
-                                            "启动命令：workstation-server serve --socket {sock}"
-                                        ))
-                                    })
-                                    .text_size(px(10.8))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_muted())
-                                    .flex_none(),
-                                ),
-                        ),
-                )
-                .into_element()
+                                        .text_size(px(10.8))
+                                        .font_family("SF Mono, Menlo, monospace")
+                                        .text_color(t::text_muted())
+                                        .flex_none(),
+                                    ),
+                            ),
+                    )
+                    .into_element()
             },
         ))
         .into_element()
@@ -560,61 +560,63 @@ fn toast_overlay(st: Store) -> AnyElement {
                     .max_w(px(560.0))
                     .test_id("toast-overlay")
                     .bind_motion(&m)
-                .child(
-                    card()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .px(px(14.0))
-                        .py(px(9.0))
-                        .bg(t::modal_bg())
-                        .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
-                        .shadow_lg()
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(move || t::tone_bg(&st_badge_bg.notice_tone.get()))
-                                .border(px(1.0))
-                                .border_color(move || {
-                                    t::tone_color(&st_badge_bd.notice_tone.get()).opacity(0.28)
-                                })
-                                .flex_none()
-                                .child(
-                                    text(move || {
-                                        k::sh(k::notice_tone_prefix(
-                                            &st_badge_txt.notice_tone.get(),
-                                        ))
+                    .child(
+                        card()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(14.0))
+                            .py(px(9.0))
+                            .bg(t::modal_bg())
+                            .border_color(move || {
+                                t::tone_color(&st_d.notice_tone.get()).opacity(0.45)
+                            })
+                            .shadow_lg()
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded_full()
+                                    .bg(move || t::tone_bg(&st_badge_bg.notice_tone.get()))
+                                    .border(px(1.0))
+                                    .border_color(move || {
+                                        t::tone_color(&st_badge_bd.notice_tone.get()).opacity(0.28)
                                     })
-                                    .text_size(px(10.8))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || {
-                                        t::tone_color(&st_badge_col.notice_tone.get())
-                                    })
-                                    .number_of_lines(1),
-                                ),
-                        )
-                        .child(
-                            text(move || k::sh(st_t.notice.get()))
-                                .text_size(px(12.0))
-                                .text_color(t::text())
-                                .max_w(px(400.0)),
-                        )
-                        .child(k::icon_button(
-                            Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
-                            "关闭",
-                            "关闭提示",
-                            k::BtnKind::Ghost,
-                            "btn-dismiss-toast",
-                            move || {
-                                st_c.dismiss_toast();
-                            },
-                        )),
-                )
-                .into_element()
+                                    .flex_none()
+                                    .child(
+                                        text(move || {
+                                            k::sh(k::notice_tone_prefix(
+                                                &st_badge_txt.notice_tone.get(),
+                                            ))
+                                        })
+                                        .text_size(px(10.8))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || {
+                                            t::tone_color(&st_badge_col.notice_tone.get())
+                                        })
+                                        .number_of_lines(1),
+                                    ),
+                            )
+                            .child(
+                                text(move || k::sh(st_t.notice.get()))
+                                    .text_size(px(12.0))
+                                    .text_color(t::text())
+                                    .max_w(px(400.0)),
+                            )
+                            .child(k::icon_button(
+                                Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                                "关闭",
+                                "关闭提示",
+                                k::BtnKind::Ghost,
+                                "btn-dismiss-toast",
+                                move || {
+                                    st_c.dismiss_toast();
+                                },
+                            )),
+                    )
+                    .into_element()
             },
         ))
         .into_element()

@@ -1,6 +1,6 @@
 use crate::primitives::text_label_dyn;
-use nsh_core::prelude::*;
 use nsh_core::LiveRegion;
+use nsh_core::prelude::*;
 use std::rc::Rc;
 
 /// Persistent polite status live-region container (`AccessibilityRole::Status` + `LiveRegion::Polite`).
