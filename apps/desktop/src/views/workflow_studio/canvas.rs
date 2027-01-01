@@ -832,11 +832,56 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .w_full()
             .min_w(px(0.0))
             .flex_col()
-            .pl(move || px(if vp_sig.get().zoom < 0.55 { 8.0 } else { 14.0 }))
-            .pr(move || px(if vp_sig.get().zoom < 0.55 { 6.0 } else { 10.0 }))
-            .pt(move || px(if vp_sig.get().zoom < 0.55 { 5.0 } else { 9.0 }))
-            .pb(move || px(if vp_sig.get().zoom < 0.55 { 4.0 } else { 8.0 }))
-            .gap(move || px(if vp_sig.get().zoom < 0.55 { 2.0 } else { 4.0 }))
+            .pl(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    8.0
+                } else if z < 0.8 {
+                    11.0
+                } else {
+                    14.0
+                })
+            })
+            .pr(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    6.0
+                } else if z < 0.8 {
+                    8.0
+                } else {
+                    10.0
+                })
+            })
+            .pt(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    4.0
+                } else if z < 0.8 {
+                    6.0
+                } else {
+                    9.0
+                })
+            })
+            .pb(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    3.0
+                } else if z < 0.8 {
+                    5.0
+                } else {
+                    8.0
+                })
+            })
+            .gap(move || {
+                let z = vp_sig.get().zoom;
+                px(if z < 0.55 {
+                    2.0
+                } else if z < 0.8 {
+                    3.0
+                } else {
+                    4.0
+                })
+            })
             .child(
                 view()
                     .w_full()
@@ -932,65 +977,83 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .whitespace_nowrap()
                     .max_w(move || {
                         let z = vp_sig.get().zoom;
-                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
+                        let pad = if z < 0.55 {
+                            14.0
+                        } else if z < 0.8 {
+                            20.0
+                        } else {
+                            26.0
+                        };
                         px(((m::NODE_W * z) as f32 - pad).max(40.0))
                     }),
             )
-            .child(
-                text(move || k::sh(item.get().subline.clone()))
-                    .text_size(px(10.8))
-                    .font_family(if item.get().kind == "command" {
-                        "SF Mono, Menlo, monospace"
-                    } else {
-                        "SF Pro Text, sans-serif"
-                    })
-                    .text_color(t::text_muted())
-                    .truncate()
-                    .whitespace_nowrap()
-                    .max_w(move || {
-                        let z = vp_sig.get().zoom;
-                        let pad = if z < 0.55 { 14.0 } else { 26.0 };
-                        px(((m::NODE_W * z) as f32 - pad).max(40.0))
-                    }),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        text(move || k::sh(item.get().meta_line.clone()))
-                            .text_size(px(10.0))
-                            .text_color(t::text_muted())
-                            .number_of_lines(1),
-                    )
-                    .child(
-                        text(move || {
-                            let c = item.get().depends_count;
-                            if c == 0 {
-                                k::sh("起点")
-                            } else {
-                                k::sh(format!("依赖 {}", c))
-                            }
-                        })
-                        .text_size(px(10.0))
-                        .text_color(t::text_muted())
-                        .number_of_lines(1),
-                    ),
-            ),
+            .child(when(
+                move || vp_sig.get().zoom >= 0.8,
+                move || {
+                    view()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            text(move || k::sh(item.get().subline.clone()))
+                                .text_size(px(10.8))
+                                .font_family(if item.get().kind == "command" {
+                                    "SF Mono, Menlo, monospace"
+                                } else {
+                                    "SF Pro Text, sans-serif"
+                                })
+                                .text_color(t::text_muted())
+                                .truncate()
+                                .whitespace_nowrap()
+                                .max_w(move || {
+                                    let z = vp_sig.get().zoom;
+                                    px(((m::NODE_W * z) as f32 - 26.0).max(40.0))
+                                }),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    text(move || k::sh(item.get().meta_line.clone()))
+                                        .text_size(px(10.0))
+                                        .text_color(t::text_muted())
+                                        .number_of_lines(1),
+                                )
+                                .child(
+                                    text(move || {
+                                        let c = item.get().depends_count;
+                                        if c == 0 {
+                                            k::sh("起点")
+                                        } else {
+                                            k::sh(format!("依赖 {}", c))
+                                        }
+                                    })
+                                    .text_size(px(10.0))
+                                    .text_color(t::text_muted())
+                                    .number_of_lines(1),
+                                ),
+                        )
+                        .into_element()
+                },
+            )),
     );
 
     // Ports positioned so their centers sit exactly on the card's left/right edge midpoints.
     let _ = kind_tone;
+    let port_size = k::MIN_POINTER_TARGET_PX;
+    let port_half = port_size * 0.5;
 
     let port_in = k::icon_btn("输入连接端口", &format!("studio-port-in-{}", id_in), {
         let stc = st.clone();
         move || stc.studio_port_in_press(&id_in)
     })
     .absolute()
-    .left(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .left(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(
@@ -1017,9 +1080,9 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         },
     )
     .absolute()
-    .right(px(-11.0))
-    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
-    .size(px(22.0))
+    .right(px(-port_half))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - port_half))
+    .size(px(port_size))
     .items_center()
     .justify_center()
     .child(
