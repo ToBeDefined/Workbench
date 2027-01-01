@@ -219,18 +219,18 @@ pub fn validated_text_field_on_change(
         height,
         on_change,
     )
-            .border_color(move || if inv_bd() { t::bad() } else { t::border() })
-            .accessibility_state(move || AccessibilityState {
-                invalid: inv_state(),
-                ..Default::default()
-            })
-            .optional_accessibility_description(move || {
-                if inv_desc() {
-                    Some(err_desc.clone())
-                } else {
-                    None
-                }
-            });
+    .border_color(move || if inv_bd() { t::bad() } else { t::border() })
+    .accessibility_state(move || AccessibilityState {
+        invalid: inv_state(),
+        ..Default::default()
+    })
+    .optional_accessibility_description(move || {
+        if inv_desc() {
+            Some(err_desc.clone())
+        } else {
+            None
+        }
+    });
 
     view()
         .w_full()
