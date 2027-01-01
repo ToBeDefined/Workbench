@@ -84,6 +84,8 @@ impl Store {
             stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
+            shot_req_seq: AtomicU64::new(0),
+            shot_path_cache: Mutex::new(std::collections::HashMap::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
             timeline_raw_events: Mutex::new(TimelineRawStore::new()),
             timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
@@ -97,6 +99,7 @@ impl Store {
             studio_coalesce: Mutex::new((String::new(), 0)),
             studio_autosave_due_ms: AtomicU64::new(0),
             studio_layout_due_ms: AtomicU64::new(0),
+            studio_local_val_due_ms: AtomicU64::new(0),
             studio_last_poll_ms: AtomicU64::new(0),
             studio_last_val_edit_ms: AtomicU64::new(0),
             studio_last_val_req_ms: AtomicU64::new(0),
@@ -106,6 +109,7 @@ impl Store {
             studio_req_seq: AtomicU64::new(0),
             studio_tpl_seq: AtomicU64::new(0),
             studio_rt_seq: AtomicU64::new(0),
+            studio_history_seq: AtomicU64::new(0),
             mr_last_poll_ms: AtomicU64::new(0),
         });
         let store = Self {
