@@ -66,7 +66,8 @@ test("01 seven theme presets (light skins + dark skins) switch live in NSH", asy
 test("02 selected theme persists into a fresh app instance and resets cleanly", async () => {
   const app = await open("..", { width: 1480, height: 940, colorScheme: "dark" });
   await app.waitFor("id:btn-new-task", { timeout: 20_000 });
-  await app.press("text:连接与设置");
+  await app.waitFor("id:nav-util-settings", { timeout: 10_000 });
+  await app.press("id:nav-util-settings");
   await app.waitFor("text:当前主题：星云紫晶", { timeout: 10_000 });
   await app.wait(500);
   await app.screenshot(`${SHOTS}/theme-05-persisted-violet-relaunch.png`);

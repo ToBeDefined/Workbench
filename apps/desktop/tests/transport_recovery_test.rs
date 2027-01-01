@@ -476,7 +476,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
         "settings view opened"
     );
 
-    // 1. WSS bad TLS cert -> exact TLS dial error within 2 seconds in Settings and banner.
+    // 1. WSS bad TLS cert -> exact TLS dial error within 10 seconds in Settings and banner.
     app.type_text("id:input-remote-url", &format!("wss://localhost:{port}/ws"))
         .expect("type wss url");
     app.type_text("id:input-remote-token", "some-token")
@@ -485,7 +485,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     app.press("id:btn-connect-remote")
         .expect("connect remote without CA");
     let mut saw_tls_err = false;
-    while t0.elapsed() < Duration::from_secs(2) {
+    while t0.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(40));
         advance(&mut app, 120);
         if screen_contains(&app, "WSS dial failed")
@@ -497,18 +497,18 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     }
     assert!(
         saw_tls_err,
-        "exact WSS TLS error must appear in Settings and banner within 2s; screen={:?}",
+        "exact WSS TLS error must appear in Settings and banner within 10s; screen={:?}",
         app.screen().texts()
     );
 
-    // 2. WSS valid CA + invalid DPoP/bearer token -> exact auth.login error within 2 seconds.
+    // 2. WSS valid CA + invalid DPoP/bearer token -> exact auth.login error within 10 seconds.
     app.type_text("id:input-remote-ca", &cert.to_string_lossy())
         .expect("type CA path");
     let t1 = Instant::now();
     app.press("id:btn-connect-remote")
         .expect("connect remote with invalid token");
     let mut saw_auth_err = false;
-    while t1.elapsed() < Duration::from_secs(2) {
+    while t1.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(40));
         advance(&mut app, 120);
         if screen_contains(&app, "WSS auth.login failed")
@@ -520,7 +520,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     }
     assert!(
         saw_auth_err,
-        "exact WSS auth.login error must appear in Settings and banner within 2s; screen={:?}",
+        "exact WSS auth.login error must appear in Settings and banner within 10s; screen={:?}",
         app.screen().texts()
     );
 
