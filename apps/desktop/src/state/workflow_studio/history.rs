@@ -125,7 +125,51 @@ impl Store {
         s.graph_dirty.set(dirty);
     }
 
+    pub(crate) fn bump_studio_topology_and_cards(&self) {
+        self.wf_studio
+            .topology_epoch
+            .update(|e| *e = e.wrapping_add(1));
+        self.wf_studio
+            .card_render_epoch
+            .update(|e| *e = e.wrapping_add(1));
+    }
+
+    pub(crate) fn bump_studio_cards_only(&self) {
+        self.wf_studio
+            .card_render_epoch
+            .update(|e| *e = e.wrapping_add(1));
+    }
+
+    pub(crate) fn set_studio_validation(&self, v: WorkflowValidation) {
+        let mut err_ids: Vec<String> = v.errors.iter().filter_map(|e| e.node_id.clone()).collect();
+        err_ids.sort();
+        err_ids.dedup();
+        let mut warn_ids: Vec<String> = v
+            .warnings
+            .iter()
+            .filter_map(|w| w.node_id.clone())
+            .collect();
+        warn_ids.sort();
+        warn_ids.dedup();
+        let next_badges = (err_ids, warn_ids);
+        if self.wf_studio.validation_badges.get_untracked() != next_badges {
+            self.wf_studio.validation_badges.set(next_badges);
+        }
+        if self.wf_studio.validation.get_untracked() != v {
+            self.wf_studio.validation.set(v);
+        }
+    }
+
+    pub fn flush_studio_local_validation_if_pending(&self) {
+        if self.infra.studio_local_val_due_ms.swap(0, Ordering::SeqCst) > 0 {
+            self.studio_recompute_local_validation();
+        }
+    }
+
     pub fn studio_recompute_local_validation(&self) {
+        self.infra
+            .studio_local_val_due_ms
+            .store(0, Ordering::SeqCst);
         let s = &self.wf_studio;
         let mp = s.max_parallel.get().trim().parse::<usize>().unwrap_or(3);
         let mode_str = if s.mode.get() == "instance" {
@@ -153,18 +197,27 @@ impl Store {
             parent_has_mobile,
             mode_str,
         );
-        s.validation.set(v);
+        self.set_studio_validation(v);
     }
 
-    pub(super) fn after_studio_doc_change(&self, mark_draft_dirty: bool) {
+    pub(super) fn after_studio_field_edit(
+        &self,
+        mark_draft_dirty: bool,
+        affects_canvas_card: bool,
+    ) {
+        if affects_canvas_card {
+            self.bump_studio_cards_only();
+        }
         self.studio_on_local_doc_edited(mark_draft_dirty);
-        self.recompute_studio_dirty();
-        self.studio_recompute_local_validation();
+        let now = now_ms();
+        self.infra
+            .studio_local_val_due_ms
+            .store(now + 250, Ordering::SeqCst);
         self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
         self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
         self.infra
             .studio_last_val_edit_ms
-            .store(now_ms(), Ordering::SeqCst);
+            .store(now, Ordering::SeqCst);
         if mark_draft_dirty {
             let s = &self.wf_studio;
             if s.mode.get() == "template"
@@ -173,7 +226,31 @@ impl Store {
             {
                 self.infra
                     .studio_autosave_due_ms
-                    .store(now_ms() + 1200, Ordering::SeqCst);
+                    .store(now + 1200, Ordering::SeqCst);
+                s.autosave_status.set("正在编辑…将自动保存草稿".into());
+            }
+        }
+    }
+
+    pub(super) fn after_studio_doc_change(&self, mark_draft_dirty: bool) {
+        self.bump_studio_topology_and_cards();
+        self.studio_on_local_doc_edited(mark_draft_dirty);
+        self.studio_recompute_local_validation();
+        let now = now_ms();
+        self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
+        self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
+        self.infra
+            .studio_last_val_edit_ms
+            .store(now, Ordering::SeqCst);
+        if mark_draft_dirty {
+            let s = &self.wf_studio;
+            if s.mode.get() == "template"
+                && !s.current_tpl_builtin.get()
+                && !s.current_tpl_id.get().is_empty()
+            {
+                self.infra
+                    .studio_autosave_due_ms
+                    .store(now + 1200, Ordering::SeqCst);
                 s.autosave_status.set("正在编辑…将自动保存草稿".into());
             }
         }
@@ -199,6 +276,7 @@ impl Store {
         let pos = m::positions_from_layout(&nodes, layout);
         let (px, py, z) = m::pan_zoom_from_layout(layout);
         s.nodes.set(nodes.clone());
+        self.bump_studio_topology_and_cards();
         s.positions.set(pos);
         s.viewport.set(StudioViewport {
             pan_x: px,

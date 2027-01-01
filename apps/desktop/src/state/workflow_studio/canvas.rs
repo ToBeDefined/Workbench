@@ -204,6 +204,7 @@ impl Store {
             self.studio_connect_nodes_action(&from, id);
             return;
         }
+        self.flush_studio_local_validation_if_pending();
         s.selected_node.set(id.to_string());
         s.selected_edge.set(None);
         s.right_tab.set("props".into());
@@ -211,6 +212,7 @@ impl Store {
     }
 
     pub fn studio_select_node_silent(&self, id: &str) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         s.selected_node.set(id.to_string());
         s.selected_edge.set(None);
@@ -238,6 +240,7 @@ impl Store {
     pub fn studio_port_in_press(&self, id: &str) {
         let s = &self.wf_studio;
         if s.connect_from.get().is_empty() {
+            self.flush_studio_local_validation_if_pending();
             s.selected_node.set(id.to_string());
             s.selected_edge.set(None);
             self.sync_selected_form();
