@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
-use workstation_tree_hash::git_cmd::{GitCommandProfile, HardenedGitCommand};
+use workstation_git_cmd::{GitCommandProfile, HardenedGitCommand};
 
 /// Local trust opt-ins for write Git operations (`repo.commit` and `repo.push`).
 /// Both default to `false` (strict hardening).

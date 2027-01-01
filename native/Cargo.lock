@@ -2093,6 +2093,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "workstation-git-cmd"
+version = "0.1.0"
+
+[[package]]
 name = "workstation-infrastructure"
 version = "0.1.0"
 dependencies = [
@@ -2164,6 +2168,7 @@ dependencies = [
  "workstation-application",
  "workstation-cmd-guard",
  "workstation-domain",
+ "workstation-git-cmd",
  "workstation-infrastructure",
  "workstation-log-digest",
  "workstation-protocol",
@@ -2180,6 +2185,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "workstation-git-cmd",
 ]
 
 [[package]]
