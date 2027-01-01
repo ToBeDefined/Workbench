@@ -1,25 +1,11 @@
 use super::diagnostics::{check_view, history_view};
-use super::{field_label, format_min_sec, section_title, studio_input};
+use super::{field_label, format_min_sec, section_title};
 use crate::state::Store;
 use crate::theme as t;
+use crate::ui_copy;
 use crate::ui_kit as k;
+use nsh_core::AccessibilityState;
 use nsh_core::prelude::*;
-
-fn labeled_input(
-    label: &str,
-    value: Signal<String>,
-    placeholder: &str,
-    test_id: &str,
-    multiline: bool,
-    h: f32,
-    cb: impl Fn(&str) + 'static,
-) -> View {
-    view()
-        .flex_col()
-        .gap(px(5.0))
-        .child(field_label(label))
-        .child(studio_input(value, placeholder, test_id, multiline, h, cb))
-}
 
 pub(super) fn right_inspector(st: Store, window_id: &str) -> View {
     let tabs = k::select_pills(
@@ -177,12 +163,21 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         .p(px(12.0))
         .w_full()
         .child(section_title(if st.wf_studio.mode.get() == "template" { "模板全局设置" } else { "实例编排设置" }))
-        .child(labeled_input("工作流名称（spec.name）", s.graph_name, "工作流名称", "studio-ins-graph-name", false, 33.0, {
-            let c = st.clone(); move |v| c.studio_set_graph_name(v)
-        }))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_GRAPH_NAME,
+            s.graph_name,
+            "工作流名称",
+            "studio-ins-graph-name",
+            false,
+            33.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_graph_name(v)
+            },
+        ))
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("最大并发节点数（maxParallel）"))
+                .child(field_label(ui_copy::STUDIO_FIELD_MAX_PARALLEL))
                 .child(k::select_pills(
                     &[("1", "1 路"), ("2", "2 路"), ("3", "3 路"), ("4", "4 路"), ("6", "6 路"), ("8", "8 路")],
                     s.max_parallel,
@@ -476,35 +471,8 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     },
                 )),
         )
-        .child(
-            view()
-                .flex_row()
-                .gap(px(6.0))
-                .items_center()
-                .child(view().flex_1().child(labeled_input(
-                    "节点 ID（改名会同步所有引用）",
-                    s.sel_id_draft,
-                    "节点 ID",
-                    "studio-ins-id",
-                    false,
-                    32.0,
-                    {
-                        let c = st.clone();
-                        move |val| c.studio_set_sel_id_draft_input(val)
-                    },
-                )))
-                .child(k::btn_small(
-                    "改名",
-                    k::BtnKind::Secondary,
-                    "studio-rename-node-btn",
-                    {
-                        let c = st.clone();
-                        move || c.studio_commit_selected_rename()
-                    },
-                )),
-        )
-        .child(labeled_input(
-            "节点标题",
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_NODE_TITLE,
             s.sel_title,
             "输入清晰可读的节点名称",
             "studio-ins-title",
@@ -519,7 +487,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("节点类型 kind"))
+                .child(field_label(ui_copy::STUDIO_FIELD_NODE_KIND))
                 .child(k::select_pills(
                     &[
                         ("agent", "智能体"),
@@ -588,8 +556,8 @@ fn node_props_view(st: Store, window_id: &str) -> View {
         .child(deps_fields(st.clone()))
         .child(
             card_section()
-                .child(labeled_input(
-                    "工作目录 cwd（留空=父集成目录，支持相对路径）",
+                .child(k::labeled_text_field_on_change(
+                    ui_copy::STUDIO_FIELD_NODE_CWD,
                     s.sel_cwd,
                     "例如 apps/ios 或 /abs/path",
                     "studio-ins-cwd",
@@ -604,8 +572,8 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     view()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(labeled_input(
-                            "超时时间 timeoutSec（秒，10..=14400；留空默认）",
+                        .child(k::labeled_text_field_on_change(
+                            ui_copy::STUDIO_FIELD_NODE_TIMEOUT,
                             s.sel_timeout,
                             "900",
                             "studio-ins-timeout",
@@ -631,8 +599,8 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                             },
                         )),
                 )
-                .child(labeled_input(
-                    "额外受保护文件 protectedPaths（每行一个相对路径）",
+                .child(k::labeled_text_field_on_change(
+                    ui_copy::STUDIO_FIELD_PROTECTED_PATHS,
                     s.sel_protected,
                     "verify.sh\nscripts/ci.py",
                     "studio-ins-protected",
@@ -657,9 +625,11 @@ fn node_props_view(st: Store, window_id: &str) -> View {
             },
             {
                 let cb = st.clone();
-                move || runtime_node_card(cb.clone()).into_element()
+                let w = win_np.clone();
+                move || runtime_node_card(cb.clone(), &w).into_element()
             },
         ))
+        .child(advanced_node_id_card(st.clone()))
         .child(
             view()
                 .flex_row()
@@ -709,7 +679,7 @@ fn node_position_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(view().flex_1().child(labeled_input(
+                .child(view().flex_1().child(k::labeled_text_field_on_change(
                     "X 坐标",
                     s.sel_pos_x,
                     "48",
@@ -721,7 +691,7 @@ fn node_position_card(st: Store) -> View {
                         move |v| c.studio_set_sel_pos_x_input(v)
                     },
                 )))
-                .child(view().flex_1().child(labeled_input(
+                .child(view().flex_1().child(k::labeled_text_field_on_change(
                     "Y 坐标",
                     s.sel_pos_y,
                     "48",
@@ -809,6 +779,78 @@ fn node_position_card(st: Store) -> View {
         )
 }
 
+fn advanced_node_id_card(st: Store) -> View {
+    let s = st.wf_studio.clone();
+    let adv_open = s.inspector_advanced_open;
+    card_section()
+        .child(
+            k::interactive_row("studio-advanced-toggle", {
+                let c = st.clone();
+                move || c.studio_toggle_inspector_advanced()
+            })
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(field_label("高级设置（内部节点标识）"))
+            .child(
+                text(move || {
+                    k::sh(if adv_open.get() {
+                        "收起 ▴"
+                    } else {
+                        "展开 ▾"
+                    })
+                })
+                .text_size(px(10.5))
+                .text_color(t::text_muted()),
+            ),
+        )
+        .child(when(move || adv_open.get(), {
+            let st_inner = st.clone();
+            let id_sig = s.sel_id_draft;
+            move || {
+                view()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap(px(6.0))
+                            .items_end()
+                            .child(view().flex_1().min_w(px(0.0)).child(
+                                k::labeled_text_field_on_change(
+                                    ui_copy::STUDIO_FIELD_NODE_ID,
+                                    id_sig,
+                                    "例如 impl_step",
+                                    "studio-ins-id",
+                                    false,
+                                    32.0,
+                                    {
+                                        let c = st_inner.clone();
+                                        move |val| c.studio_set_sel_id_draft_input(val)
+                                    },
+                                ),
+                            ))
+                            .child(k::btn_small(
+                                "改名",
+                                k::BtnKind::Secondary,
+                                "studio-rename-node-btn",
+                                {
+                                    let c = st_inner.clone();
+                                    move || c.studio_commit_selected_rename()
+                                },
+                            )),
+                    )
+                    .child(k::text_label(
+                        ui_copy::STUDIO_FIELD_NODE_ID_HINT,
+                        10.2,
+                        t::text_muted(),
+                    ))
+                    .into_element()
+            }
+        }))
+}
+
 fn agent_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
@@ -821,7 +863,7 @@ fn agent_fields(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(field_label("节点目标 goal（支持 {{goal}} 引用总目标）"))
+                        .child(field_label(ui_copy::STUDIO_FIELD_NODE_GOAL))
                         .child(k::btn_small(
                             "插入 {{goal}}",
                             k::BtnKind::Ghost,
@@ -832,7 +874,8 @@ fn agent_fields(st: Store) -> View {
                             },
                         )),
                 )
-                .child(studio_input(
+                .child(k::text_field_on_change(
+                    ui_copy::STUDIO_FIELD_NODE_GOAL,
                     s.sel_goal,
                     "描述本节点要交付什么、边界与验收标准",
                     "studio-ins-goal",
@@ -844,8 +887,8 @@ fn agent_fields(st: Store) -> View {
                     },
                 )),
         )
-        .child(labeled_input(
-            "编排备注 notes（注入子任务 prompt）",
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_NODE_NOTES,
             s.sel_notes,
             "补充约束、重点文件或验收要点",
             "studio-ins-notes",
@@ -856,8 +899,8 @@ fn agent_fields(st: Store) -> View {
                 move |v| c.studio_set_sel_notes(v)
             },
         ))
-        .child(labeled_input(
-            "独立验收命令 verifyCommands（每行一条，留空继承父级）",
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_VERIFY_COMMANDS,
             s.sel_verify,
             "cargo test\n./verify.sh",
             "studio-ins-verify",
@@ -872,7 +915,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("驱动 Harness（driverKind）"))
+                .child(field_label(ui_copy::STUDIO_FIELD_DRIVER))
                 .child(k::select_pills_dynamic(
                     {
                         let c = st.clone();
@@ -885,9 +928,10 @@ fn agent_fields(st: Store) -> View {
                     },
                     "studio-drv-",
                 ))
-                .child(studio_input(
+                .child(k::text_field_on_change(
+                    ui_copy::STUDIO_FIELD_DRIVER_CUSTOM,
                     s.sel_driver_kind,
-                    "自定义如 acp:gemini 或 omp-rpc（留空继承父级）",
+                    ui_copy::STUDIO_FIELD_DRIVER_PLACEHOLDER,
                     "studio-ins-driver",
                     false,
                     31.0,
@@ -901,7 +945,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("自治档位（autonomyProfile）"))
+                .child(field_label(ui_copy::STUDIO_FIELD_AUTONOMY))
                 .child(k::select_pills(
                     &[
                         ("", "继承"),
@@ -922,13 +966,35 @@ fn agent_fields(st: Store) -> View {
 fn command_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
-        .child(labeled_input("执行命令 command（留空走下方继承顺序）", s.sel_command, "例如 cargo test --workspace 或 ./verify.sh", "studio-ins-command", true, 72.0, {
-            let c = st.clone(); move |v| c.studio_set_sel_command(v)
-        }))
-        .child(labeled_input("备选验收命令 verifyCommands（每行一条）", s.sel_verify, "command 为空时使用这里的多条命令", "studio-ins-verify", true, 56.0, {
-            let c = st.clone(); move |v| c.studio_set_sel_verify(v)
-        }))
-        .child(k::text_label("命令查找顺序：节点 command → 节点 verifyCommands → 父任务验收命令 → 目录自动探测（四者皆空时实例预检报错拒绝裸跑）。", 10.3, t::text_muted()))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_COMMAND,
+            s.sel_command,
+            "例如 cargo test --workspace 或 ./verify.sh",
+            "studio-ins-command",
+            true,
+            72.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_sel_command(v)
+            },
+        ))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_FALLBACK_VERIFY,
+            s.sel_verify,
+            ui_copy::STUDIO_FIELD_FALLBACK_VERIFY_PLACEHOLDER,
+            "studio-ins-verify",
+            true,
+            56.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_sel_verify(v)
+            },
+        ))
+        .child(k::text_label(
+            ui_copy::STUDIO_FIELD_COMMAND_ORDER_HINT,
+            10.3,
+            t::text_muted(),
+        ))
 }
 
 fn mobile_fields(st: Store) -> View {
@@ -936,7 +1002,7 @@ fn mobile_fields(st: Store) -> View {
     card_section()
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label("目标平台 platform"))
+                .child(field_label(ui_copy::STUDIO_FIELD_MOBILE_PLATFORM))
                 .child(k::select_pills(
                     &[("ios", "iOS"), ("android", "Android")],
                     s.sel_mobile_platform,
@@ -953,79 +1019,175 @@ fn mobile_fields(st: Store) -> View {
             {
                 let cb = st.clone();
                 let sig = s.sel_mobile_scheme;
-                move || labeled_input("Xcode Scheme", sig, crate::ui_copy::WORKFLOW_SCHEME_PLACEHOLDER, "studio-ins-mscheme", false, 32.0, {
-                    let c = cb.clone(); move |v| c.studio_set_sel_mobile_scheme(v)
-                }).into_element()
+                move || k::labeled_text_field_on_change(
+                    "Xcode Scheme",
+                    sig,
+                    ui_copy::WORKFLOW_SCHEME_PLACEHOLDER,
+                    "studio-ins-mscheme",
+                    false,
+                    32.0,
+                    {
+                        let c = cb.clone();
+                        move |v| c.studio_set_sel_mobile_scheme(v)
+                    },
+                ).into_element()
             },
         ))
         .child(
             view().flex_col().gap(px(5.0))
                 .child(text({
                     let sig = s.sel_mobile_platform;
-                    move || if sig.get() == "android" { k::sh("Package Name（应用包名）") } else { k::sh("Bundle ID") }
+                    move || {
+                        if sig.get() == "android" {
+                            k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_ANDROID)
+                        } else {
+                            k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_IOS)
+                        }
+                    }
                 }).text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(t::text_sec()))
-                .child(studio_input(s.sel_mobile_id, "bundleId / packageName", "studio-ins-mid", false, 32.0, {
-                    let c = st.clone(); move |v| c.studio_set_sel_mobile_id(v)
-                })),
+                .child(k::text_field_on_change(
+                    {
+                        let sig = s.sel_mobile_platform;
+                        move || {
+                            if sig.get() == "android" {
+                                k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_ANDROID)
+                            } else {
+                                k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_IOS)
+                            }
+                        }
+                    },
+                    s.sel_mobile_id,
+                    ui_copy::STUDIO_FIELD_MOBILE_ID_PLACEHOLDER,
+                    "studio-ins-mid",
+                    false,
+                    32.0,
+                    {
+                        let c = st.clone();
+                        move |v| c.studio_set_sel_mobile_id(v)
+                    },
+                )),
         )
-        .child(labeled_input("构建命令 buildCommand（留空自动探测工程）", s.sel_mobile_build, "例如 xcodebuild -scheme ... / ./gradlew assembleDebug", "studio-ins-mbuild", true, 50.0, {
-            let c = st.clone(); move |v| c.studio_set_sel_mobile_build(v)
-        }))
-        .child(labeled_input("UI 断言与操作步骤 steps（每行一条）", s.sel_mobile_steps, "tap_text: 登录\nassert_text: 登录成功\nscreenshot: done", "studio-ins-msteps", true, 108.0, {
-            let c = st.clone(); move |v| c.studio_set_sel_mobile_steps(v)
-        }))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_MOBILE_BUILD,
+            s.sel_mobile_build,
+            "例如 xcodebuild -scheme ... / ./gradlew assembleDebug",
+            "studio-ins-mbuild",
+            true,
+            50.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_sel_mobile_build(v)
+            },
+        ))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_MOBILE_STEPS,
+            s.sel_mobile_steps,
+            "tap_text: 登录\nassert_text: 登录成功\nscreenshot: done",
+            "studio-ins-msteps",
+            true,
+            108.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_sel_mobile_steps(v)
+            },
+        ))
         .child(k::text_label("支持语法：tap_text: / type_text: / assert_text: / assert_not_text: / screenshot: / wait: ms，或直接写一行 JSON（如 {\"action\":\"swipe\",...}）。", 10.2, t::text_muted()))
 }
 
 fn gate_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
-        .child(labeled_input("审批说明 goal（门禁详情与放行标准）", s.sel_goal, "请确认……后放行", "studio-ins-goal", true, 88.0, {
-            let c = st.clone(); move |v| c.studio_set_sel_goal(v)
-        }))
-        .child(k::text_label("执行到本节点时向父任务发起 workflow_approval 门禁：• 批准通过 → 本节点完成并放行下游；• 知情跳过 → 记审计日志并放行下游；• 驳回 → 整个工作流标记失败（failed）并终止。审批等待期间不阻塞无依赖的并行分支。", 10.8, t::text_sec()))
+        .child(k::labeled_text_field_on_change(
+            ui_copy::STUDIO_FIELD_GATE_GOAL,
+            s.sel_goal,
+            "请确认……后放行",
+            "studio-ins-goal",
+            true,
+            88.0,
+            {
+                let c = st.clone();
+                move |v| c.studio_set_sel_goal(v)
+            },
+        ))
+        .child(k::text_label(
+            ui_copy::STUDIO_FIELD_GATE_HINT,
+            10.8,
+            t::text_sec(),
+        ))
 }
 
 fn policy_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
         .child(
-            view().flex_col().gap(px(5.0))
-                .child(field_label("失败后自动重试次数（autoRetry，免人工干预自愈）"))
+            view()
+                .flex_col()
+                .gap(px(5.0))
+                .child(field_label(ui_copy::STUDIO_FIELD_AUTO_RETRY))
                 .child(k::select_pills(
                     &[("0", "0 次"), ("1", "1 次"), ("2", "2 次"), ("3", "3 次")],
                     s.sel_auto_retry,
                     {
-                        let c = st.clone(); move |v| c.studio_set_sel_auto_retry(&v)
+                        let c = st.clone();
+                        move |v| c.studio_set_sel_auto_retry(&v)
                     },
                     "studio-ar-",
                 )),
         )
         .child(
-            view().flex_col().gap(px(5.0))
-                .child(field_label("自动重试耗尽后的失败策略（onFailure）"))
+            view()
+                .flex_col()
+                .gap(px(5.0))
+                .child(field_label(ui_copy::STUDIO_FIELD_ON_FAILURE))
                 .child(k::select_pills(
                     &[("gate", "人工门禁"), ("skip", "跳过"), ("fail", "终止")],
                     s.sel_on_failure,
                     {
-                        let c = st.clone(); move |v| c.studio_set_sel_on_failure(&v)
+                        let c = st.clone();
+                        move |v| c.studio_set_sel_on_failure(&v)
                     },
                     "studio-of-",
                 ))
-                .child(k::text_label("门禁=等人裁决（可重试/跳过/标失败/取消）；跳过=不阻塞下游；终止=直接标记工作流 failed。", 10.2, t::text_muted())),
+                .child(k::text_label(
+                    ui_copy::STUDIO_FIELD_ON_FAILURE_HINT,
+                    10.2,
+                    t::text_muted(),
+                )),
         )
         .child(
-            view().flex_row().gap(px(6.0))
-                .child(k::toggle_btn("可选 optional", {
-                    let sig = s.sel_optional; move || sig.get()
-                }, "studio-opt-toggle", {
-                    let c = st.clone(); move || { let n = !c.wf_studio.sel_optional.get(); c.studio_set_sel_optional(n); }
-                }))
-                .child(k::toggle_btn("锁定锚点", {
-                    let sig = s.sel_locked; move || sig.get()
-                }, "studio-locked-toggle", {
-                    let c = st.clone(); move || { let n = !c.wf_studio.sel_locked.get(); c.studio_set_sel_locked(n); }
-                })),
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .child(k::toggle_btn(
+                    ui_copy::STUDIO_TOGGLE_OPTIONAL,
+                    {
+                        let sig = s.sel_optional;
+                        move || sig.get()
+                    },
+                    "studio-opt-toggle",
+                    {
+                        let c = st.clone();
+                        move || {
+                            let n = !c.wf_studio.sel_optional.get();
+                            c.studio_set_sel_optional(n);
+                        }
+                    },
+                ))
+                .child(k::toggle_btn(
+                    "锁定锚点",
+                    {
+                        let sig = s.sel_locked;
+                        move || sig.get()
+                    },
+                    "studio-locked-toggle",
+                    {
+                        let c = st.clone();
+                        move || {
+                            let n = !c.wf_studio.sel_locked.get();
+                            c.studio_set_sel_locked(n);
+                        }
+                    },
+                )),
         )
 }
 
@@ -1142,7 +1304,8 @@ fn deps_fields(st: Store) -> View {
         .child(view().flex_row().flex_wrap().gap(px(5.0)).child(chips_each))
 }
 
-fn runtime_node_card(st: Store) -> View {
+fn runtime_node_card(st: Store, window_id: &str) -> View {
+    let win_rt = window_id.to_string();
     let s = st.wf_studio.clone();
     let info_text = {
         let s = s.clone();
@@ -1179,6 +1342,46 @@ fn runtime_node_card(st: Store) -> View {
         }
     };
 
+    let has_child_task = {
+        let s = s.clone();
+        move || {
+            let id = s.selected_node.get();
+            s.runtime_map
+                .get()
+                .get(&id)
+                .map(|r| !r.child_task_id.is_empty())
+                .unwrap_or(false)
+        }
+    };
+    let can_retry_now = {
+        let s = s.clone();
+        move || {
+            if s.busy.get() {
+                return false;
+            }
+            let id = s.selected_node.get();
+            s.runtime_map
+                .get()
+                .get(&id)
+                .map(|r| r.status != "running")
+                .unwrap_or(false)
+        }
+    };
+    let can_cancel_now = {
+        let s = s.clone();
+        move || {
+            if s.busy.get() {
+                return false;
+            }
+            let id = s.selected_node.get();
+            s.runtime_map
+                .get()
+                .get(&id)
+                .map(|r| matches!(r.status.as_str(), "running" | "queued"))
+                .unwrap_or(false)
+        }
+    };
+
     card_section()
         .child(field_label("实例运行态（实时轮询）"))
         .child(
@@ -1198,49 +1401,81 @@ fn runtime_node_card(st: Store) -> View {
             view()
                 .flex_row()
                 .gap(px(6.0))
-                .child(k::btn_small(
-                    "打开子任务",
-                    k::BtnKind::Secondary,
-                    "studio-open-child-btn",
-                    {
-                        let c = st.clone();
-                        move || {
-                            let id = c.wf_studio.selected_node.get();
-                            if let Some(r) = c.wf_studio.runtime_map.get().get(&id)
-                                && !r.child_task_id.is_empty()
-                            {
-                                c.select_task(&r.child_task_id);
+                .child(
+                    k::btn_small(
+                        "打开子任务",
+                        k::BtnKind::Secondary,
+                        "studio-open-child-btn",
+                        {
+                            let c = st.clone();
+                            move || {
+                                let id = c.wf_studio.selected_node.get();
+                                if let Some(r) = c.wf_studio.runtime_map.get().get(&id)
+                                    && !r.child_task_id.is_empty()
+                                {
+                                    c.select_task(&r.child_task_id);
+                                }
                             }
-                        }
-                    },
-                ))
-                .child(k::btn_small(
-                    "立即重跑",
-                    k::BtnKind::Primary,
-                    "studio-retry-live-node",
-                    {
-                        let c = st.clone();
-                        move || {
-                            let id = c.wf_studio.selected_node.get();
-                            if !id.is_empty() {
-                                c.studio_retry_live_node(&id, false);
+                        },
+                    )
+                    .disabled(move || !has_child_task())
+                    .opacity(move || if has_child_task() { 1.0_f32 } else { 0.45_f32 })
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: !has_child_task(),
+                        ..Default::default()
+                    }),
+                )
+                .child(
+                    k::btn_small(
+                        "立即重跑",
+                        k::BtnKind::Primary,
+                        "studio-retry-live-node",
+                        {
+                            let c = st.clone();
+                            move || {
+                                if !can_retry_now() {
+                                    return;
+                                }
+                                let id = c.wf_studio.selected_node.get();
+                                if !id.is_empty() {
+                                    c.studio_retry_live_node(&id, false);
+                                }
                             }
-                        }
-                    },
-                ))
-                .child(k::btn_small(
-                    "取消运行",
-                    k::BtnKind::Ghost,
-                    "studio-cancel-live-node",
-                    {
-                        let c = st.clone();
-                        move || {
-                            let id = c.wf_studio.selected_node.get();
-                            if !id.is_empty() {
-                                c.studio_cancel_live_node(&id);
+                        },
+                    )
+                    .disabled(move || !can_retry_now())
+                    .opacity(move || if can_retry_now() { 1.0_f32 } else { 0.45_f32 })
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: !can_retry_now(),
+                        ..Default::default()
+                    }),
+                )
+                .child(
+                    k::btn_small(
+                        "取消运行",
+                        k::BtnKind::Ghost,
+                        "studio-cancel-live-node",
+                        {
+                            let c = st.clone();
+                            let w = win_rt;
+                            move || {
+                                if !can_cancel_now() {
+                                    return;
+                                }
+                                let id = c.wf_studio.selected_node.get();
+                                if !id.is_empty() {
+                                    c.studio_set_window_hint(&w);
+                                    c.studio_request_cancel_live_node(&id);
+                                }
                             }
-                        }
-                    },
-                )),
+                        },
+                    )
+                    .disabled(move || !can_cancel_now())
+                    .opacity(move || if can_cancel_now() { 1.0_f32 } else { 0.45_f32 })
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: !can_cancel_now(),
+                        ..Default::default()
+                    }),
+                ),
         )
 }

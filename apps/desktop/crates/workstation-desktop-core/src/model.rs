@@ -58,17 +58,19 @@ pub enum ModalKind {
     Launch,
     ApplyConfirm,
     RemoveNode,
+    CancelLiveNode,
     Discard,
     MergeConflict,
 }
 
 impl ModalKind {
-    pub const ALL: [ModalKind; 7] = [
+    pub const ALL: [ModalKind; 8] = [
         ModalKind::SaveAs,
         ModalKind::Publish,
         ModalKind::Launch,
         ModalKind::ApplyConfirm,
         ModalKind::RemoveNode,
+        ModalKind::CancelLiveNode,
         ModalKind::Discard,
         ModalKind::MergeConflict,
     ];
@@ -80,6 +82,7 @@ impl ModalKind {
             Self::Launch => "launch",
             Self::ApplyConfirm => "apply_confirm",
             Self::RemoveNode => "remove_node",
+            Self::CancelLiveNode => "cancel_live_node",
             Self::Discard => "discard",
             Self::MergeConflict => "merge_conflict",
         }
