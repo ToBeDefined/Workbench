@@ -437,16 +437,13 @@ impl Store {
         self.selected_id.set(task_id.to_string());
         self.active_tab.set("task".to_string());
         self.detail_tab.set("session".to_string());
-        self.cancel_confirm_task_id.set(String::new());
         self.stream_text.set(String::new());
         self.capsule_md.set(String::new());
         self.capsule_meta.set(String::new());
-        self.capsule_state.set(LoadState::Idle);
         self.diff_sel.set(0);
         self.diff_files.set(Arc::new(Vec::new()));
         self.diff_patch.set(Arc::new(String::new()));
         self.diff_summary.set(String::new());
-        self.diff_state.set(LoadState::Idle);
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.diff_discard_target.set(String::new());
         self.diff_discard_untracked.set(false);
@@ -572,7 +569,6 @@ impl Store {
     }
 
     pub fn cancel_task(&self, task_id: &str) {
-        self.cancel_confirm_task_id.set(String::new());
         if task_id.is_empty() {
             return;
         }
@@ -811,7 +807,6 @@ impl Store {
             driver
         };
         self.capsule_loading.set(true);
-        self.capsule_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
             "context.preview",
             json!({"taskId": tid, "targetDriverKind": driver}),
@@ -836,14 +831,8 @@ impl Store {
                             workstation_desktop_core::format_capsule_preview(md, est, omit);
                         st.capsule_md.set(preview.markdown);
                         st.capsule_meta.set(preview.meta_text);
-                        st.capsule_state.set(if preview.is_empty {
-                            LoadState::Empty
-                        } else {
-                            LoadState::Ready(())
-                        });
                     }
                     Err(e) => {
-                        st.capsule_state.set(LoadState::Error(e.to_string()));
                         st.set_notice(format!("胶囊预览失败: {e}"), "bad");
                     }
                 }
