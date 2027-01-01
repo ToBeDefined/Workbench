@@ -1,4 +1,4 @@
-use super::{Store, TASK_COLS, emit_event_tx, task_from_row};
+use super::{Store, TASK_COLS, emit_event_tx, meta_set_conn, task_from_row};
 use crate::types::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -12,6 +12,31 @@ pub(super) fn normalize_optional_launch_setting(raw: Option<&str>) -> Option<Str
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct LaunchWorkflowNodeSeed {
+    pub node_id: String,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchTaskBundle {
+    pub req: LaunchRequest,
+    pub mode: String,
+    pub origin: String,
+    pub mobile_spec_json: Option<String>,
+    pub workflow_spec_json: Option<String>,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub layout_json: Option<String>,
+    pub workflow_nodes: Vec<LaunchWorkflowNodeSeed>,
+    pub initial_graph_version_spec_json: Option<String>,
+    pub initial_graph_version_actor: Option<String>,
+    pub initial_graph_version_reason: Option<String>,
+    pub touch_template_id: Option<String>,
+    pub work_units: Vec<(String, String, String)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveFilter {
     ActiveOnly,
@@ -20,7 +45,7 @@ pub enum ArchiveFilter {
 }
 
 impl ArchiveFilter {
-    pub fn from_rpc_params(params: &Value) -> Self {
+    pub(crate) fn from_rpc_params(params: &Value) -> Self {
         if params
             .get("archivedOnly")
             .or_else(|| params.get("archived"))
@@ -292,6 +317,197 @@ impl Store {
         }).await
     }
 
+    pub async fn create_launched_task_bundle(
+        &self,
+        bundle: LaunchTaskBundle,
+    ) -> RpcResult<(TaskRecord, bool)> {
+        self.tx(move |conn, hub| -> anyhow::Result<(TaskRecord, bool)> {
+            let tx = conn.transaction()?;
+            if let Some(k) = &bundle.req.idempotency_key {
+                let existing: Option<TaskRecord> = tx
+                    .query_row(
+                        &format!("SELECT {} FROM tasks WHERE idempotency_key = ?", TASK_COLS),
+                        params![k],
+                        task_from_row,
+                    )
+                    .optional()?;
+                if let Some(t) = existing {
+                    tx.commit()?;
+                    return Ok((t, true));
+                }
+            }
+
+            let goal = truncate_chars(bundle.req.goal.trim(), 32 * 1024);
+            if goal.is_empty() {
+                return Err(anyhow::anyhow!("INVALID_INPUT:goal must not be empty"));
+            }
+            let id = new_id("task");
+            let now = now_ms();
+            let title = bundle
+                .req
+                .title
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| truncate_chars(&goal, 60));
+            let cwd = bundle.req.cwd.clone().unwrap_or_else(|| ".".into());
+            let iso = bundle
+                .req
+                .isolation_mode
+                .clone()
+                .unwrap_or_else(|| "auto".into());
+            let autonomy = bundle
+                .req
+                .autonomy_profile
+                .clone()
+                .unwrap_or_else(|| "A2".into());
+            let driver = bundle
+                .req
+                .driver_kind
+                .clone()
+                .unwrap_or_else(|| "omp-rpc".into());
+            let max_attempts = bundle.req.max_attempts.unwrap_or(4).clamp(1, 20);
+            let vj = serde_json::to_string(&bundle.req.verify_commands).unwrap_or_default();
+            let pj = serde_json::to_string(&bundle.req.protected_paths).unwrap_or_default();
+            let model = normalize_optional_launch_setting(bundle.req.model.as_deref());
+            let reasoning_effort =
+                normalize_optional_launch_setting(bundle.req.reasoning_effort.as_deref());
+
+            tx.execute(
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![
+                    id,
+                    title,
+                    goal,
+                    "ready",
+                    bundle.mode,
+                    driver,
+                    cwd,
+                    cwd,
+                    iso,
+                    iso,
+                    autonomy,
+                    vj,
+                    pj,
+                    bundle.req.budget_usd,
+                    0.0f64,
+                    0,
+                    max_attempts,
+                    bundle.req.parent_task_id,
+                    now,
+                    now,
+                    bundle.req.idempotency_key,
+                    1i64,
+                    model,
+                    reasoning_effort,
+                ],
+            )?;
+            let t: TaskRecord = tx.query_row(
+                &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                params![id],
+                task_from_row,
+            )?;
+
+            let mobile_spec_json = bundle
+                .mobile_spec_json
+                .as_deref()
+                .map(|s| truncate_chars(s, 128 * 1024));
+            let workflow_spec_json = bundle
+                .workflow_spec_json
+                .as_deref()
+                .map(|s| truncate_chars(s, 256 * 1024));
+            let source_template_id = bundle
+                .source_template_id
+                .as_deref()
+                .map(|s| truncate_chars(s, 80));
+            let layout_json = bundle
+                .layout_json
+                .as_deref()
+                .map(|s| truncate_chars(s, 256 * 1024));
+            if mobile_spec_json.is_some()
+                || workflow_spec_json.is_some()
+                || source_template_id.is_some()
+                || bundle.source_template_version.is_some()
+                || layout_json.is_some()
+            {
+                tx.execute(
+                    "INSERT INTO task_specs(task_id, mobile_spec_json, workflow_spec_json, source_template_id, source_template_version, layout_json, updated_at) VALUES(?1,?2,?3,?4,?5,COALESCE(?6,'{}'),?7) \
+                     ON CONFLICT(task_id) DO UPDATE SET mobile_spec_json=COALESCE(excluded.mobile_spec_json, task_specs.mobile_spec_json), workflow_spec_json=COALESCE(excluded.workflow_spec_json, task_specs.workflow_spec_json), source_template_id=COALESCE(excluded.source_template_id, task_specs.source_template_id), source_template_version=COALESCE(excluded.source_template_version, task_specs.source_template_version), layout_json=CASE WHEN ?6 IS NOT NULL THEN excluded.layout_json ELSE task_specs.layout_json END, updated_at=excluded.updated_at",
+                    params![
+                        &t.id,
+                        mobile_spec_json,
+                        workflow_spec_json,
+                        source_template_id,
+                        bundle.source_template_version,
+                        layout_json,
+                        now,
+                    ],
+                )?;
+            }
+
+            if !bundle.workflow_nodes.is_empty() {
+                let mut stmt = tx.prepare_cached(
+                    "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,'pending',NULL,0,'',?5) \
+                     ON CONFLICT(parent_task_id, node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status=excluded.status, child_task_id=COALESCE(excluded.child_task_id, child_task_id), attempt=excluded.attempt, summary=excluded.summary, updated_at=excluded.updated_at",
+                )?;
+                for node in &bundle.workflow_nodes {
+                    let node_title = truncate_chars(&node.title, 300);
+                    stmt.execute(params![&t.id, &node.node_id, node_title, &node.kind, now])?;
+                }
+            }
+
+            if let Some(spec_json) = &bundle.initial_graph_version_spec_json {
+                let actor = truncate_chars(
+                    bundle
+                        .initial_graph_version_actor
+                        .as_deref()
+                        .unwrap_or("launch"),
+                    120,
+                );
+                let reason = truncate_chars(
+                    bundle.initial_graph_version_reason.as_deref().unwrap_or(""),
+                    300,
+                );
+                tx.execute(
+                    "INSERT INTO workflow_graph_versions(task_id, graph_version, previous_version, spec_json, ops_json, actor, reason, idempotency_key, created_at) VALUES(?1,1,1,?2,'[]',?3,?4,NULL,?5) \
+                     ON CONFLICT(task_id, graph_version) DO NOTHING",
+                    params![&t.id, spec_json, actor, reason, now],
+                )?;
+            }
+
+            if let Some(tid) = &bundle.touch_template_id {
+                tx.execute(
+                    "UPDATE workflow_templates SET use_count=use_count+1, last_used_at=?1 WHERE id=?2",
+                    params![now, tid],
+                )?;
+            }
+
+            meta_set_conn(&tx, &format!("task_origin:{}", t.id), &bundle.origin)?;
+
+            if !bundle.work_units.is_empty() {
+                let mut stmt = tx.prepare_cached(
+                    "INSERT INTO work_units(id,task_id,title,status,updated_at) VALUES (?,?,?,?,?) \
+                     ON CONFLICT(id) DO UPDATE SET title=excluded.title, status=excluded.status, updated_at=excluded.updated_at",
+                )?;
+                for (wid, wu_title, st) in &bundle.work_units {
+                    let wu_title_t = truncate_chars(wu_title, 512);
+                    stmt.execute(params![wid, &t.id, wu_title_t, st, now])?;
+                }
+            }
+
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&t.id),
+                None,
+                "task_created",
+                serde_json::to_value(&t).unwrap_or(Value::Null),
+            )?;
+            tx.commit()?;
+            hub.publish_event(ev_tx);
+            Ok((t, false))
+        })
+        .await
+    }
+
     pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {
         let id = id.to_string();
         self.db
@@ -302,7 +518,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_task_by_thread(&self, thread_id: &str) -> RpcResult<Option<TaskRecord>> {
+    pub(crate) async fn get_task_by_thread(
+        &self,
+        thread_id: &str,
+    ) -> RpcResult<Option<TaskRecord>> {
         let tid = thread_id.to_string();
         self.db.read(move |conn| -> anyhow::Result<Option<TaskRecord>> {
             Ok(conn.query_row(&format!("SELECT {} FROM tasks WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1", TASK_COLS), params![tid], task_from_row).optional()?)
@@ -326,7 +545,7 @@ impl Store {
         .await
     }
 
-    pub async fn list_tasks_with_archive(
+    pub(crate) async fn list_tasks_with_archive(
         &self,
         status: Option<String>,
         archive_filter: ArchiveFilter,
@@ -350,7 +569,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn update_task_status(
+    pub(crate) async fn update_task_status(
         &self,
         id: &str,
         status: &str,
@@ -390,7 +609,7 @@ impl Store {
         .await
     }
 
-    pub async fn record_mobile_adhoc_done(
+    pub(crate) async fn record_mobile_adhoc_done(
         &self,
         task_id: &str,
         passed: bool,
@@ -404,7 +623,7 @@ impl Store {
         .await
     }
 
-    pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
+    pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
         let id = id.to_string();
         let res = self.db.run(move |conn| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
@@ -501,7 +720,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
+    pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
         self.db
@@ -567,7 +786,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn upsert_work_units_batch(
+    pub(crate) async fn upsert_work_units_batch(
         &self,
         task_id: &str,
         units: Vec<(String, String, String)>,
@@ -625,7 +844,11 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn set_task_archived(&self, task_id: &str, archived: bool) -> RpcResult<TaskRecord> {
+    pub(crate) async fn set_task_archived(
+        &self,
+        task_id: &str,
+        archived: bool,
+    ) -> RpcResult<TaskRecord> {
         let tid = task_id.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
@@ -655,7 +878,11 @@ impl Store {
         .await
     }
 
-    pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
+    pub(crate) async fn archive_or_delete_task(
+        &self,
+        task_id: &str,
+        delete: bool,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<()> {
             let tx = conn.transaction()?;
@@ -682,7 +909,7 @@ impl Store {
         }).await
     }
 
-    pub async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
+    pub(crate) async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
@@ -713,7 +940,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn save_capsule(
+    pub(crate) async fn save_capsule(
         &self,
         task_id: &str,
         from_driver: &str,
@@ -736,7 +963,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn set_task_driver_kind(&self, task_id: &str, driver_kind: &str) -> RpcResult<()> {
+    pub(crate) async fn set_task_driver_kind(
+        &self,
+        task_id: &str,
+        driver_kind: &str,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let dk = driver_kind.to_string();
         self.db

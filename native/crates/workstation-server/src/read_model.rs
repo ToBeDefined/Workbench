@@ -27,7 +27,7 @@ impl DeviceCache {
         }
     }
 
-    pub async fn get_or_refresh<F, Fut>(&self, probe: F) -> Vec<DeviceLease>
+    pub(crate) async fn get_or_refresh<F, Fut>(&self, probe: F) -> Vec<DeviceLease>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Vec<DeviceLease>>,
@@ -35,7 +35,11 @@ impl DeviceCache {
         self.get_or_refresh_with(Instant::now, probe).await
     }
 
-    pub async fn get_or_refresh_with<C, F, Fut>(&self, clock: C, probe: F) -> Vec<DeviceLease>
+    pub(crate) async fn get_or_refresh_with<C, F, Fut>(
+        &self,
+        clock: C,
+        probe: F,
+    ) -> Vec<DeviceLease>
     where
         C: Fn() -> Instant,
         F: FnOnce() -> Fut,
@@ -65,7 +69,7 @@ impl DeviceCache {
     }
 }
 
-pub fn phase_text_cn(status: &str) -> &'static str {
+pub(crate) fn phase_text_cn(status: &str) -> &'static str {
     match status {
         "ready" => "就绪",
         "running" => "实现中",
@@ -94,7 +98,7 @@ pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -
     .await
 }
 
-pub async fn build_overview_with_filter(
+pub(crate) async fn build_overview_with_filter(
     state: &AppState,
     limit: i64,
     archive_filter: crate::store::ArchiveFilter,
@@ -111,7 +115,7 @@ pub async fn build_overview_with_filter(
     build_overview_from_snapshot(&snap, include_gates, now_ms())
 }
 
-pub fn build_overview_from_snapshot(
+pub(crate) fn build_overview_from_snapshot(
     snap: &OverviewSnapshot,
     include_gates: bool,
     ts: i64,
@@ -218,7 +222,7 @@ pub async fn build_mission(
     ))
 }
 
-pub fn build_mission_from_snapshot(
+pub(crate) fn build_mission_from_snapshot(
     snap: MissionSnapshot,
     in_flight: bool,
     is_git_repo: bool,
@@ -382,7 +386,7 @@ pub async fn build_workflow_graph(state: &AppState, task_id: &str) -> RpcResult<
         .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)))
 }
 
-pub async fn build_resources(state: &AppState) -> Value {
+pub(crate) async fn build_resources(state: &AppState) -> Value {
     let pool = state.store.list_pool_slots().await;
     let devices = state
         .hub

@@ -31,10 +31,6 @@ impl From<&crate::ServerConfig> for MobileToolBins {
 }
 
 impl MobileToolBins {
-    pub fn baguette_bin(&self) -> String {
-        self.baguette_bin_with(&SystemMobileEnv)
-    }
-
     pub fn xcrun_bin(&self) -> String {
         self.xcrun_bin_with(&SystemMobileEnv)
     }
@@ -64,20 +60,12 @@ impl MobileToolBins {
         adb_bin_with(env)
     }
 
-    pub fn emulator_bin(&self) -> String {
-        self.emulator_bin_with(&SystemMobileEnv)
-    }
-
     pub(super) fn emulator_bin_with(&self, env: &dyn MobileEnv) -> String {
         if let Some(v) = self.emulator.as_deref().filter(|s| !s.trim().is_empty()) {
             return v.to_string();
         }
         emulator_bin_with(env)
     }
-}
-
-pub fn baguette_bin() -> String {
-    baguette_bin_with(&SystemMobileEnv)
 }
 
 pub(super) fn baguette_bin_with(env: &dyn MobileEnv) -> String {
@@ -107,10 +95,6 @@ pub(super) fn xcrun_bin_with(env: &dyn MobileEnv) -> String {
     } else {
         find_on_path_with("xcrun", env).unwrap_or_else(|| "xcrun".into())
     }
-}
-
-pub fn adb_bin() -> String {
-    adb_bin_with(&SystemMobileEnv)
 }
 
 pub(super) fn adb_bin_with(env: &dyn MobileEnv) -> String {

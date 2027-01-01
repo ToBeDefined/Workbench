@@ -209,7 +209,7 @@ impl AgentDriverRegistry {
         }
     }
 
-    pub fn with_builtins() -> Self {
+    pub(crate) fn with_builtins() -> Self {
         let omp: Arc<dyn AgentDriver> = Arc::new(OmpRpcDriver);
         let acp: Arc<dyn AgentDriver> = Arc::new(AcpDriver);
         Self {
@@ -218,19 +218,9 @@ impl AgentDriverRegistry {
         }
     }
 
-    pub fn default_registry() -> &'static Self {
+    pub(crate) fn default_registry() -> &'static Self {
         static REGISTRY: OnceLock<AgentDriverRegistry> = OnceLock::new();
         REGISTRY.get_or_init(Self::with_builtins)
-    }
-
-    pub fn register(&mut self, driver: Arc<dyn AgentDriver>) {
-        if !self
-            .drivers
-            .iter()
-            .any(|d| d.canonical_kind() == driver.canonical_kind())
-        {
-            self.drivers.push(driver);
-        }
     }
 
     pub fn resolve(&self, requested_kind: &str) -> Arc<dyn AgentDriver> {
@@ -241,11 +231,12 @@ impl AgentDriverRegistry {
             .unwrap_or_else(|| self.fallback.clone())
     }
 
-    pub fn registered_kinds(&self) -> Vec<&'static str> {
+    #[cfg(test)]
+    pub(crate) fn registered_kinds(&self) -> Vec<&'static str> {
         self.drivers.iter().map(|d| d.canonical_kind()).collect()
     }
 
-    pub fn describe_drivers(
+    pub(crate) fn describe_drivers(
         &self,
         default_omp_bin: Option<&str>,
     ) -> Vec<workstation_protocol::DriverDescriptor> {

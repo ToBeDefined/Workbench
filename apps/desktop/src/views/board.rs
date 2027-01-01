@@ -208,7 +208,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(
                     text(move || {
                         let it = item.get();
-                        k::sh(crate::display::format_gate_summary(
+                        k::sh(crate::ui_copy::format_gate_summary(
                             &it.summary,
                             &it.risk_class,
                         ))

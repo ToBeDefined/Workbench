@@ -19,7 +19,7 @@ pub use workstation_domain::{WorkflowNodeSpec, WorkflowSpec, default_graph_versi
 
 pub use workstation_domain::{builtin_workflow, builtin_workflow_with_verify};
 
-pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
+pub(crate) fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
     serde_json::from_value(v).unwrap_or_else(|_| WorkflowNodeSpec {
         id: "n".into(),
         title: "节点".into(),
@@ -52,8 +52,8 @@ use workstation_application::workflow_policy::{
     is_child_hold_status, is_node_ready_to_schedule, should_mark_workflow_done, union_strings,
 };
 pub use workstation_application::workflow_policy::{
-    interpolate_text, merge_workflow_nodes, merge_workflow_nodes_dtos,
-    merge_workflow_nodes_with_children, node_kind_label,
+    interpolate_text, merge_workflow_nodes_dtos, merge_workflow_nodes_with_children,
+    node_kind_label,
 };
 
 pub use workstation_domain::downstream_closure;
