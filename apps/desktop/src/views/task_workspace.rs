@@ -93,6 +93,9 @@ fn workspace_header(st: Store) -> View {
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
     let st_lifecycle = st.clone();
+    let st_ctx_cond = st.clone();
+    let st_ctx_txt = st.clone();
+    let st_ctx_col = st.clone();
 
     view()
         .w_full()
@@ -190,21 +193,43 @@ fn workspace_header(st: Store) -> View {
                                 .child(
                                     text(move || {
                                         let l = st_meta.ledger.get();
-                                        let tsk = &l.task;
-                                        k::sh(workstation_desktop_core::format_task_header_meta(
-                                            l.budget.attempt.max(tsk.attempt),
-                                            l.budget.max_attempts.max(tsk.max_attempts),
-                                            l.budget.spent_usd.max(tsk.spent_usd),
-                                            l.budget.budget_usd.or(tsk.budget_usd),
-                                            &tsk.isolation_mode,
-                                            l.steer_queue.queued_count,
-                                        ))
+                                        k::sh(format_workspace_header_meta(&l))
                                     })
                                     .text_size(px(11.0))
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec())
                                     .number_of_lines(1),
-                                ),
+                                )
+                                .child(when(
+                                    move || {
+                                        workspace_context_meter(&st_ctx_cond.ledger.get()).is_some()
+                                    },
+                                    move || {
+                                        let st_t = st_ctx_txt.clone();
+                                        let st_c = st_ctx_col.clone();
+                                        text(move || {
+                                            k::sh(
+                                                workspace_context_meter(&st_t.ledger.get())
+                                                    .map(|m| m.label)
+                                                    .unwrap_or_default(),
+                                            )
+                                        })
+                                        .text_size(px(11.0))
+                                        .font_family("SF Mono, Menlo, monospace")
+                                        .text_color(move || {
+                                            if workspace_context_meter(&st_c.ledger.get())
+                                                .map(|m| m.is_warning)
+                                                .unwrap_or(false)
+                                            {
+                                                t::warn()
+                                            } else {
+                                                t::text_sec()
+                                            }
+                                        })
+                                        .number_of_lines(1)
+                                        .into_element()
+                                    },
+                                )),
                         ),
                 )
                 .child(
@@ -288,6 +313,157 @@ fn workspace_header(st: Store) -> View {
         )
 }
 
+fn lifecycle_action_btn(
+    st: Store,
+    action_key: &'static str,
+    label: &'static str,
+    busy_label: &'static str,
+    kind: k::BtnKind,
+    test_id: &'static str,
+    on_press: impl Fn(Store, String) + 'static,
+) -> nsh_base::ButtonElement {
+    let (base_bg, hover_bg, fg, border, weight) = match kind {
+        k::BtnKind::Primary => (
+            t::accent(),
+            t::accent_hover(),
+            t::accent_ink(),
+            t::primary_border(),
+            FontWeight::SEMIBOLD,
+        ),
+        k::BtnKind::Secondary => (
+            t::btn_sec(),
+            t::btn_sec_hover(),
+            t::text(),
+            t::border(),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ghost => (
+            t::hover_tint(0.0),
+            t::hover_tint(0.065),
+            t::text_sec(),
+            t::hover_tint(0.0),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Danger => (
+            t::bad().opacity(0.10),
+            t::bad().opacity(0.19),
+            t::tone_color("bad"),
+            t::bad().opacity(0.25),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ok => (
+            t::ok().opacity(0.12),
+            t::ok().opacity(0.21),
+            t::tone_color("ok"),
+            t::ok().opacity(0.28),
+            FontWeight::MEDIUM,
+        ),
+    };
+    let st_dis = st.clone();
+    let st_op = st.clone();
+    let st_a11y = st.clone();
+    let st_hov = st.clone();
+    let st_act = st.clone();
+    let st_press = st.clone();
+    let st_dot = st.clone();
+    let st_txt = st;
+
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border)
+        .cursor_pointer()
+        .disabled(move || {
+            let tid = st_dis.selected_id.get();
+            st_dis.is_task_lifecycle_busy(&tid)
+        })
+        .opacity(move || {
+            let tid = st_op.selected_id.get();
+            if st_op.is_task_lifecycle_busy(&tid) {
+                0.45_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .accessibility_state(move || {
+            let tid = st_a11y.selected_id.get();
+            let active = st_a11y.task_lifecycle_busy_action(&tid);
+            nsh_core::AccessibilityState {
+                busy: active == Some(action_key),
+                disabled: active.is_some(),
+                ..Default::default()
+            }
+        })
+        .transition_all()
+        .duration(160.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| {
+            let tid = st_hov.selected_id.get();
+            if st_hov.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.bg(hover_bg)
+            }
+        })
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(move |s| {
+            let tid = st_act.selected_id.get();
+            if st_act.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.scale(0.97).opacity(0.92)
+            }
+        })
+        .on_press(move || {
+            let tid = st_press.selected_id.get();
+            if !st_press.is_task_lifecycle_busy(&tid) {
+                on_press(st_press.clone(), tid);
+            }
+        })
+        .child(when(
+            move || {
+                let tid = st_dot.selected_id.get();
+                st_dot.task_lifecycle_busy_action(&tid) == Some(action_key)
+            },
+            move || {
+                view()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(fg)
+                    .animate_pulse()
+                    .flex_none()
+                    .into_element()
+            },
+        ))
+        .child(
+            text(move || {
+                let tid = st_txt.selected_id.get();
+                if st_txt.task_lifecycle_busy_action(&tid) == Some(action_key) {
+                    k::sh(busy_label)
+                } else {
+                    k::sh(label)
+                }
+            })
+            .text_size(px(11.5))
+            .font_weight(weight)
+            .text_color(fg)
+            .number_of_lines(1),
+        )
+        .test_id(test_id)
+}
+
 fn lifecycle_action_controls(st: Store) -> View {
     let st_c_act = st.clone();
     let st_b_act = st.clone();
@@ -323,23 +499,23 @@ fn lifecycle_action_controls(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(7.0))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_int,
+                        "interrupt",
                         "停止本轮",
+                        "正在停止…",
                         k::BtnKind::Secondary,
                         "btn-interrupt-turn",
-                        move || {
-                            let tid = st_int.selected_id.get();
-                            st_int.interrupt_turn(&tid);
-                        },
+                        move |s, tid| s.interrupt_turn(&tid),
                     ))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_pau,
+                        "pause",
                         "暂停",
+                        "正在暂停…",
                         k::BtnKind::Secondary,
                         "btn-pause-task",
-                        move || {
-                            let tid = st_pau.selected_id.get();
-                            st_pau.pause_or_resume_task(&tid, true);
-                        },
+                        move |s, tid| s.pause_or_resume_task(&tid, true),
                     ))
                     .into_element()
             },
@@ -353,15 +529,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_resume
             },
             move || {
-                let st_res = st_b_pau.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_pau.clone(),
+                    "resume",
                     "继续运行",
+                    "正在恢复…",
                     k::BtnKind::Primary,
                     "btn-resume-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.pause_or_resume_task(&tid, false);
-                    },
+                    move |s, tid| s.pause_or_resume_task(&tid, false),
                 )
                 .into_element()
             },
@@ -375,11 +550,15 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_retry
             },
             move || {
-                let st_ret = st_b_ret.clone();
-                k::btn_small("重试", k::BtnKind::Primary, "btn-retry-task", move || {
-                    let tid = st_ret.selected_id.get();
-                    st_ret.retry_task(&tid);
-                })
+                lifecycle_action_btn(
+                    st_b_ret.clone(),
+                    "retry",
+                    "重试",
+                    "正在重试…",
+                    k::BtnKind::Primary,
+                    "btn-retry-task",
+                    move |s, tid| s.retry_task(&tid),
+                )
                 .into_element()
             },
         ))
@@ -392,15 +571,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_verify
             },
             move || {
-                let st_ver = st_b_ver.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_ver.clone(),
+                    "verify",
                     "立即验证",
+                    "正在验证…",
                     k::BtnKind::Secondary,
                     "btn-verify-task",
-                    move || {
-                        let tid = st_ver.selected_id.get();
-                        st_ver.run_verify(&tid);
-                    },
+                    move |s, tid| s.run_verify(&tid),
                 )
                 .into_element()
             },
@@ -414,15 +592,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_archive
             },
             move || {
-                let st_arc = st_b_arc.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_arc.clone(),
+                    "archive",
                     "归档",
+                    "正在归档…",
                     k::BtnKind::Secondary,
                     "btn-archive-task",
-                    move || {
-                        let tid = st_arc.selected_id.get();
-                        st_arc.set_task_archived(&tid, true);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, true),
                 )
                 .into_element()
             },
@@ -436,15 +613,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_restore
             },
             move || {
-                let st_res = st_b_res.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_res.clone(),
+                    "restore",
                     "恢复",
+                    "正在恢复…",
                     k::BtnKind::Secondary,
                     "btn-restore-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.set_task_archived(&tid, false);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, false),
                 )
                 .into_element()
             },
@@ -2071,7 +2247,7 @@ fn steer_composer(st: Store) -> View {
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
                             st.steer_mode,
-                            move |v| st_m.steer_mode.set(v),
+                            move |v| st_m.set_steer_mode(v),
                             "steer-mode-",
                         )),
                 )
@@ -2089,6 +2265,119 @@ fn steer_composer(st: Store) -> View {
                     .text_color(t::text_muted()),
                 ),
         )
+        .child({
+            let st_slash_cond = st.clone();
+            let st_slash_list = st.clone();
+            let st_slash_insert = st.clone();
+            let st_slash_run = st.clone();
+            when(
+                move || {
+                    let input = st_slash_cond.steer_text.get();
+                    if !workstation_desktop_core::is_slash_command_input(&input) {
+                        return false;
+                    }
+                    let cmds = st_slash_cond.task_commands.get();
+                    !workstation_desktop_core::filter_slash_commands(&cmds, &input).is_empty()
+                },
+                move || {
+                    let sl = st_slash_list.clone();
+                    let si = st_slash_insert.clone();
+                    let sr = st_slash_run.clone();
+                    k::well()
+                        .w_full()
+                        .p(px(8.0))
+                        .flex_col()
+                        .gap(px(4.0))
+                        .test_id("slash-command-picker")
+                        .child(k::text_label(
+                            "Slash 命令（点击填充或直接执行）",
+                            10.6,
+                            t::text_muted(),
+                        ))
+                        .child(each(
+                            move || {
+                                let input = sl.steer_text.get();
+                                let cmds = sl.task_commands.get();
+                                workstation_desktop_core::filter_slash_commands(&cmds, &input)
+                                    .into_iter()
+                                    .take(8)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                            },
+                            |c: &workstation_desktop_core::SlashCommandMeta| c.command.clone(),
+                            move |item: ReadSignal<workstation_desktop_core::SlashCommandMeta>,
+                                  _|
+                                  -> AnyElement {
+                                let cmd = item.get();
+                                let cmd_ins = cmd.clone();
+                                let cmd_run = cmd.clone();
+                                let s_ins = si.clone();
+                                let s_run = sr.clone();
+                                let badge = if cmd.source == "workspace" {
+                                    "工作区"
+                                } else {
+                                    "内置"
+                                };
+                                let row_tid = format!("slash-cmd-{}", cmd.name);
+                                let run_tid = format!("btn-run-slash-{}", cmd.name);
+                                let ins_tid = format!("btn-insert-slash-{}", cmd.name);
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(6.0))
+                                    .bg(t::border().opacity(0.16))
+                                    .test_id(&row_tid)
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .child(
+                                                text(cmd.command.clone())
+                                                    .text_size(px(12.0))
+                                                    .font_family("SF Mono, Menlo, monospace")
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(t::accent()),
+                                            )
+                                            .child(k::text_label(badge, 10.2, t::text_muted()))
+                                            .child(
+                                                text(cmd.description.clone())
+                                                    .text_size(px(11.3))
+                                                    .text_color(t::text_sec())
+                                                    .flex_1(),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(k::btn_small(
+                                                "填充",
+                                                k::BtnKind::Ghost,
+                                                &ins_tid,
+                                                move || s_ins.select_slash_command(&cmd_ins, false),
+                                            ))
+                                            .child(k::btn_small(
+                                                "执行",
+                                                k::BtnKind::Secondary,
+                                                &run_tid,
+                                                move || s_run.select_slash_command(&cmd_run, true),
+                                            )),
+                                    )
+                                    .into_element()
+                            },
+                        ))
+                        .into_element()
+                },
+            )
+        })
         .child(
             view()
                 .flex_row()
@@ -2111,4 +2400,70 @@ fn steer_composer(st: Store) -> View {
                     },
                 )),
         )
+}
+
+pub(crate) fn format_workspace_header_meta(l: &crate::types::Mission) -> String {
+    let tsk = &l.task;
+    let spent = l.budget.spent_usd.max(tsk.spent_usd);
+    let cost_known = l.budget.cost_known || spent > 0.0;
+    workstation_desktop_core::format_task_header_usage_meta(
+        l.budget.attempt.max(tsk.attempt),
+        l.budget.max_attempts.max(tsk.max_attempts),
+        spent,
+        l.budget.budget_usd.or(tsk.budget_usd),
+        cost_known,
+        l.budget.total_tokens,
+        &tsk.isolation_mode,
+        l.steer_queue.queued_count,
+    )
+}
+
+pub(crate) fn workspace_context_meter(
+    l: &crate::types::Mission,
+) -> Option<workstation_desktop_core::ContextMeterDisplay> {
+    workstation_desktop_core::format_context_meter(l.budget.context_used, l.budget.context_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{Budget, Mission};
+
+    #[test]
+    fn workspace_header_meta_and_context_meter_format_known_and_unknown_cost() {
+        let mut mission = Mission::default();
+        mission.task.isolation_mode = "worktree".into();
+        mission.budget = Budget {
+            budget_usd: Some(5.0),
+            spent_usd: 0.245,
+            attempt: 2,
+            max_attempts: 4,
+            total_tokens: 18_400,
+            cost_known: true,
+            context_used: Some(168_000),
+            context_size: Some(200_000),
+        };
+        mission.steer_queue.queued_count = 1;
+
+        assert_eq!(
+            format_workspace_header_meta(&mission),
+            "尝试 2/4 · $0.245 / $5.00 · 18.4k tok · 隔离 worktree · 队列 1"
+        );
+        let meter = workspace_context_meter(&mission).expect("context meter present");
+        assert_eq!(meter.label, "上下文 168.0k / 200.0k (84%)");
+        assert_eq!(meter.percent, 84);
+        assert!(meter.is_warning);
+
+        mission.budget.spent_usd = 0.0;
+        mission.budget.cost_known = false;
+        mission.budget.budget_usd = None;
+        mission.budget.context_used = Some(40_000);
+        assert_eq!(
+            format_workspace_header_meta(&mission),
+            "尝试 2/4 · N/A · 18.4k tok · 隔离 worktree · 队列 1"
+        );
+        let meter_ok = workspace_context_meter(&mission).expect("context meter present");
+        assert_eq!(meter_ok.percent, 20);
+        assert!(!meter_ok.is_warning);
+    }
 }

@@ -111,6 +111,7 @@ pub(crate) async fn build_overview_with_filter(
         .unwrap_or_else(|_| OverviewSnapshot {
             tasks: Vec::new(),
             open_gates: Vec::new(),
+            cost_known_tasks: std::collections::HashSet::new(),
         });
     build_overview_from_snapshot(&snap, include_gates, now_ms())
 }
@@ -176,9 +177,16 @@ pub(crate) fn build_overview_from_snapshot(
         json!({
             "id": t.id, "taskId": t.id, "title": t.title, "objective": truncate_chars(&t.objective, 400),
             "status": t.status, "mode": t.mode, "driverKind": t.driver_kind,
-            "autonomyProfile": t.autonomy_profile, "spentUsd": t.spent_usd, "attempt": t.attempt,
+            "autonomyProfile": t.autonomy_profile, "spentUsd": t.spent_usd,
+            "costKnown": t.spent_usd > 0.0 || snap.cost_known_tasks.contains(&t.id),
+            "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
             "archivedAt": t.archived_at,
+            "prProvider": t.pr_provider,
+            "prUrl": t.pr_url,
+            "prNumber": t.pr_number,
+            "prHeadSha": t.pr_head_sha,
+            "ciStatus": t.ci_status,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
             "threadId": t.thread_id, "phaseText": phase_text_cn(&t.status)
         })
@@ -280,6 +288,10 @@ pub(crate) fn build_mission_from_snapshot(
     let queued_count = snap.queued_steer_count;
     let checkpoints = snap.checkpoints;
 
+    let run_tokens_sum: i64 = runs.iter().map(|r| r.tokens.max(0)).sum();
+    let total_tokens = snap.total_tokens.max(run_tokens_sum);
+    let cost_known = snap.cost_known || task.spent_usd > 0.0;
+
     json!({
         "task": task,
         "mode": task.mode,
@@ -296,7 +308,16 @@ pub(crate) fn build_mission_from_snapshot(
         "runs": runs_json,
         "recentRuns": runs_json,
         "activeRunId": task.active_run_id,
-        "budget": { "budgetUsd": task.budget_usd, "spentUsd": task.spent_usd, "attempt": task.attempt, "maxAttempts": task.max_attempts },
+        "budget": {
+            "budgetUsd": task.budget_usd,
+            "spentUsd": task.spent_usd,
+            "attempt": task.attempt,
+            "maxAttempts": task.max_attempts,
+            "totalTokens": total_tokens,
+            "costKnown": cost_known,
+            "contextUsed": snap.context_used,
+            "contextSize": snap.context_size,
+        },
         "bindings": task.thread_id.as_ref().map(|th| json!([{ "threadId": th, "driverKind": task.driver_kind }])).unwrap_or_else(|| json!([])),
         "steerQueue": { "queuedCount": queued_count, "turnInFlight": in_flight },
         "workflowNodes": snap.workflow_nodes,
@@ -391,7 +412,7 @@ pub(crate) async fn build_resources(state: &AppState) -> Value {
         .hub
         .device_cache
         .get_or_refresh(|| async {
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
             crate::workspace::discover_devices_with_tools(
                 &state.store,
                 &tools,
@@ -439,6 +460,11 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 
@@ -550,6 +576,7 @@ mod tests {
                 sample_gate("g1", Some("t-gated"), "permission", "critical"),
                 sample_gate("g2", None, "workflow_approval", "low"),
             ],
+            cost_known_tasks: std::collections::HashSet::new(),
         };
 
         let ov = build_overview_from_snapshot(&snap, true, 9999);
@@ -631,6 +658,10 @@ mod tests {
             child_open_gates: vec![],
             workflow_nodes: vec![],
             mobile_runs: vec![],
+            total_tokens: 50,
+            cost_known: true,
+            context_used: Some(1200),
+            context_size: Some(200_000),
         };
 
         let m = build_mission_from_snapshot(snap, true, true, true, 12345);
@@ -643,5 +674,9 @@ mod tests {
         assert_eq!(m["plan"][1]["id"], "wu-2");
         assert_eq!(m["runs"][0]["verification"]["treeHash"], "tree-abc");
         assert_eq!(m["bindings"][0]["threadId"], "th-t-m1");
+        assert_eq!(m["budget"]["totalTokens"], 50);
+        assert_eq!(m["budget"]["costKnown"], true);
+        assert_eq!(m["budget"]["contextUsed"], 1200);
+        assert_eq!(m["budget"]["contextSize"], 200_000);
     }
 }

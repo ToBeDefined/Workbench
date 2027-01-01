@@ -145,6 +145,8 @@ pub struct TaskSummary {
     #[serde(default)]
     pub spent_usd: f64,
     #[serde(default)]
+    pub cost_known: bool,
+    #[serde(default)]
     pub attempt: i64,
     #[serde(default)]
     pub max_attempts: i64,
@@ -162,6 +164,16 @@ pub struct TaskSummary {
     pub thread_id: Option<String>,
     #[serde(default, deserialize_with = "nd")]
     pub phase_text: String,
+    #[serde(default)]
+    pub pr_provider: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_head_sha: Option<String>,
+    #[serde(default)]
+    pub ci_status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -231,6 +243,16 @@ pub struct TaskRecord {
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub pr_provider: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_head_sha: Option<String>,
+    #[serde(default)]
+    pub ci_status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -337,6 +359,14 @@ pub struct Budget {
     pub attempt: i64,
     #[serde(default)]
     pub max_attempts: i64,
+    #[serde(default)]
+    pub total_tokens: i64,
+    #[serde(default)]
+    pub cost_known: bool,
+    #[serde(default)]
+    pub context_used: Option<i64>,
+    #[serde(default)]
+    pub context_size: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

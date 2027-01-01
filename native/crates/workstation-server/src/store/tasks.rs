@@ -77,7 +77,7 @@ pub(super) fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            let graph_version = r.get::<_, Option<i64>>(32)?.unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -690,6 +690,7 @@ impl Store {
         failure_sig: &str,
         verify_status: Option<&str>,
         cost_usd: f64,
+        tokens: i64,
     ) -> RpcResult<()> {
         let rid = run_id.to_string();
         let st = status.to_string();
@@ -698,10 +699,24 @@ impl Store {
         let fs = failure_sig.to_string();
         let vs = verify_status.map(|s| s.to_string());
         self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=? WHERE id=?",
-                params![st, now_ms(), exit_code, sm, th, fs, vs, cost_usd, rid])?;
+            conn.execute("UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=?, tokens=? WHERE id=?",
+                params![st, now_ms(), exit_code, sm, th, fs, vs, cost_usd, tokens.max(0), rid])?;
             Ok(())
         }).await.map_err(RpcError::internal)
+    }
+
+    pub(crate) async fn task_total_tokens(&self, task_id: &str) -> i64 {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<i64> {
+                Ok(conn.query_row(
+                    "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
+                    params![tid],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap_or(0)
     }
 
     pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
@@ -826,6 +841,104 @@ impl Store {
             })
             .await
             .map_err(RpcError::internal)
+    }
+
+    pub async fn set_task_pr_link(
+        &self,
+        task_id: &str,
+        provider: &str,
+        url: &str,
+        number: Option<i64>,
+        head_sha: Option<&str>,
+        ci_status: Option<&str>,
+    ) -> RpcResult<Option<TaskRecord>> {
+        let tid = task_id.to_string();
+        let prov = provider.trim().to_string();
+        let pr_url = url.trim().to_string();
+        let sha = head_sha
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let ci = ci_status
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.tx(move |conn, hub| -> anyhow::Result<Option<TaskRecord>> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let changed = tx.execute(
+                "UPDATE tasks SET pr_provider=?1, pr_url=?2, pr_number=?3, pr_head_sha=COALESCE(?4, pr_head_sha), ci_status=COALESCE(?5, ci_status), updated_at=?6 WHERE id=?7",
+                params![prov, pr_url, number, sha, ci, now, tid],
+            )?;
+            if changed == 0 {
+                tx.commit()?;
+                return Ok(None);
+            }
+            let t: TaskRecord = tx.query_row(
+                &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                params![tid],
+                task_from_row,
+            )?;
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&tid),
+                None,
+                "task_pr_linked",
+                json!({
+                    "taskId": tid,
+                    "prProvider": t.pr_provider,
+                    "prUrl": t.pr_url,
+                    "prNumber": t.pr_number,
+                    "prHeadSha": t.pr_head_sha,
+                    "ciStatus": t.ci_status,
+                }),
+            )?;
+            tx.commit()?;
+            hub.publish_event(ev_tx);
+            Ok(Some(t))
+        })
+        .await
+    }
+
+    pub async fn set_task_ci_status(
+        &self,
+        task_id: &str,
+        ci_status: &str,
+        head_sha: Option<&str>,
+    ) -> RpcResult<bool> {
+        let tid = task_id.to_string();
+        let ci = ci_status.trim().to_string();
+        let sha = head_sha
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.tx(move |conn, hub| -> anyhow::Result<bool> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let changed = tx.execute(
+                "UPDATE tasks SET ci_status=?1, pr_head_sha=COALESCE(?2, pr_head_sha), updated_at=?3 WHERE id=?4",
+                params![ci, sha, now, tid],
+            )?;
+            if changed == 0 {
+                tx.commit()?;
+                return Ok(false);
+            }
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&tid),
+                None,
+                "task_ci_updated",
+                json!({
+                    "taskId": tid,
+                    "ciStatus": ci,
+                    "prHeadSha": sha,
+                }),
+            )?;
+            tx.commit()?;
+            hub.publish_event(ev_tx);
+            Ok(true)
+        })
+        .await
     }
 
     pub(crate) async fn set_task_archived(
@@ -1093,6 +1206,7 @@ mod tests {
                 "",
                 Some("passed"),
                 0.42,
+                1250,
             )
             .await
             .unwrap();
@@ -1101,6 +1215,7 @@ mod tests {
         assert_eq!(runs[0].status, "done");
         assert_eq!(runs[0].exit_code, Some(0));
         assert_eq!(runs[0].verify_status.as_deref(), Some("passed"));
+        assert_eq!(runs[0].tokens, 1250);
 
         let ver = VerificationRecord {
             id: "ver-1".into(),
@@ -1164,5 +1279,36 @@ mod tests {
             .await
             .unwrap();
         assert!(cap_id.starts_with("cap_"));
+
+        let linked = store
+            .set_task_pr_link(
+                &task.id,
+                "github",
+                "https://github.com/ToBeDefined/Workstation/pull/142",
+                Some(142),
+                Some("deadbeef"),
+                Some("pending"),
+            )
+            .await
+            .unwrap()
+            .expect("task should exist");
+        assert_eq!(linked.pr_provider.as_deref(), Some("github"));
+        assert_eq!(
+            linked.pr_url.as_deref(),
+            Some("https://github.com/ToBeDefined/Workstation/pull/142")
+        );
+        assert_eq!(linked.pr_number, Some(142));
+        assert_eq!(linked.pr_head_sha.as_deref(), Some("deadbeef"));
+        assert_eq!(linked.ci_status.as_deref(), Some("pending"));
+
+        assert!(
+            store
+                .set_task_ci_status(&task.id, "fail", None)
+                .await
+                .unwrap()
+        );
+        let reloaded = store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(reloaded.ci_status.as_deref(), Some("fail"));
+        assert_eq!(reloaded.pr_head_sha.as_deref(), Some("deadbeef"));
     }
 }

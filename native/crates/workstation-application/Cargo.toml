@@ -12,4 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 workstation-domain = { path = "../workstation-domain" }
 workstation-protocol = { path = "../workstation-protocol" }
+workstation-cmd-guard = { path = "../cmd-guard" }
 serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
