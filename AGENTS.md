@@ -28,7 +28,7 @@ The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile 
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` and `ruff` (automatically used by `scripts/lint-scripts.sh` via `make lint-scripts`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`, with a `stderr` warning if absent locally; required in CI `preflight` via `--strict`, and `shellcheck` is also used by `actionlint`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` and `ruff` (automatically used by `scripts/lint-scripts.sh` via `make lint-scripts`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`, with a `stderr` warning if absent locally; required in CI `preflight` via `--strict`, and `shellcheck` is also used by `actionlint`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `cargo-audit` (for `make audit`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -66,6 +66,7 @@ make verify         # Run full 8-stage offline verification suite (scripts/verif
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
 make coverage       # Run cargo-llvm-cov across native/ + workstation-desktop-core with CI line floors
+make audit          # Audit native/Cargo.lock and apps/desktop/Cargo.lock against RustSec advisories and yanked crates (requires cargo-audit; network access needed)
 ```
 
 Additional verification flags on `scripts/verify.sh`:
@@ -121,11 +122,18 @@ make preflight
 #    and Stage 8 Tern manifest/script static checks plus Luau unit suites, smoke, and optional
 #    typecheck whenever a tern binary is available)
 bash scripts/verify.sh --ci
+
+# 4. Dependency security audit (matches .github/workflows/security-audit.yml and the
+#    audit gate in .github/workflows/release.yml; requires network access to fetch the
+#    RustSec Advisory Database and respects optional time-bounded ignores in .cargo/audit.toml)
+make audit
 ```
+
+`.github/workflows/security-audit.yml` (`security-audit`) runs `cargo audit --deny yanked` on both `native/Cargo.lock` and `apps/desktop/Cargo.lock` on `ubuntu-latest` for every pull request, push to `main`, daily schedule, and manual dispatch. `.github/workflows/release.yml` runs the same Linux `audit` gate before `publish` can release tagged binaries. `scripts/verify.sh` remains strictly offline and does not invoke `cargo-audit`.
 
 ## Local Release Verification Parity (`.github/workflows/release.yml`)
 
-`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. To run the matching verification and release binary smoke checks locally:
+`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `audit` to pass on `ubuntu-latest` and `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. To run the matching verification and release binary smoke checks locally:
 
 ```bash
 # 1. Full offline verification with a release Workstation.app bundle (matches release `verify` job)

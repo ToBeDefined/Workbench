@@ -1,0 +1,36 @@
+name: security-audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Run daily at 06:00 UTC to detect newly published RustSec advisories on main
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    name: Security audit Rust dependencies (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit native/Cargo.lock
+        run: cargo audit --file native/Cargo.lock --deny yanked
+
+      - name: Audit apps/desktop/Cargo.lock
+        run: cargo audit --file apps/desktop/Cargo.lock --deny yanked

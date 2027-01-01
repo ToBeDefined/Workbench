@@ -1,0 +1,11 @@
+# Configuration for cargo-audit (https://rustsec.org/)
+# Automatically loaded when running `cargo audit` from the repository root
+# (both locally via `make audit` and in CI / release workflows).
+
+[advisories]
+# Add time-bounded RUSTSEC advisory IDs here only when no upstream fix exists.
+# Document the reason, tracking issue, and review/expiration date above each entry.
+# Example:
+#   # Tracking: <issue URL> — review by YYYY-MM-DD (no fixed upstream release yet)
+#   "RUSTSEC-YYYY-NNNN",
+ignore = []

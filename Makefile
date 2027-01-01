@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint-scripts lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
+.PHONY: build test fmt fmt-check lint-scripts lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage audit demo install-hooks
 
 CARGO ?= cargo
 
@@ -71,6 +71,14 @@ e2e:
 
 coverage:
 	CARGO="$(CARGO)" bash scripts/coverage.sh
+
+audit:
+	@if ! $(CARGO) audit --version >/dev/null 2>&1; then \
+		echo "cargo-audit not installed. Install via: cargo install --locked cargo-audit" >&2; \
+		exit 1; \
+	fi
+	$(CARGO) audit --file native/Cargo.lock --deny yanked
+	$(CARGO) audit --file apps/desktop/Cargo.lock --deny yanked
 
 update-schemas:
 	bash scripts/verify.sh --update-schemas
