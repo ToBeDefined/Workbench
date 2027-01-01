@@ -36,6 +36,7 @@
   --ws-bad: #F26D6D;
   --ws-bad-soft: #FF9494;
   --ws-info: #7DD3FC;
+  --ws-focus-ring: #818CF8;
   --ws-tone-ok-fg: #4FE0AB;
   --ws-tone-ok-bg: rgba(52, 211, 153, 0.12);
   --ws-tone-ok-border: rgba(52, 211, 153, 0.28);
@@ -92,7 +93,6 @@
 
   /* Interaction & accessibility */
   --ws-min-pointer-target: 24px;
-  --ws-focus-ring: #818CF8;
   --ws-focus-ring-width: 2px;
   --ws-focus-ring-input-width: 2.5px;
 }
@@ -113,35 +113,36 @@
     --ws-surface-btn-hover: #DEE7F3;
     --ws-surface-modal: #FFFFFF;
     --ws-surface-gate: #FFF7E4;
-    --ws-border: #D4DFEE;
-    --ws-border-modal: #CFDCEC;
+    --ws-border: #6F8096;
+    --ws-border-modal: #687A92;
     --ws-text: #162235;
     --ws-text-sec: #43536A;
-    --ws-text-muted: #5E6E85;
+    --ws-text-muted: #4F5E73;
     --ws-code-fg: #334155;
-    --ws-accent: #1C74D4;
-    --ws-accent-hover: #1663B8;
-    --ws-accent-soft: #125EC2;
+    --ws-accent: #155EB2;
+    --ws-accent-hover: #104F99;
+    --ws-accent-soft: #104F99;
     --ws-accent-ink: #FFFFFF;
     --ws-driver: #8A5B12;
-    --ws-ok: #12805C;
-    --ws-ok-soft: #0D6E4E;
-    --ws-warn: #9C5B00;
-    --ws-bad: #D9383A;
-    --ws-bad-soft: #C42528;
-    --ws-info: #0E7490;
-    --ws-tone-ok-fg: #0D6E4E;
-    --ws-tone-ok-bg: rgba(18, 128, 92, 0.12);
-    --ws-tone-ok-border: rgba(18, 128, 92, 0.28);
-    --ws-tone-warn-fg: #9C5B00;
-    --ws-tone-warn-bg: rgba(156, 91, 0, 0.12);
-    --ws-tone-warn-border: rgba(156, 91, 0, 0.28);
-    --ws-tone-bad-fg: #C42528;
-    --ws-tone-bad-bg: rgba(217, 56, 58, 0.12);
-    --ws-tone-bad-border: rgba(217, 56, 58, 0.25);
-    --ws-tone-info-fg: #0E7490;
-    --ws-tone-info-bg: rgba(14, 116, 144, 0.12);
-    --ws-tone-info-border: rgba(14, 116, 144, 0.28);
+    --ws-ok: #0E6B4C;
+    --ws-ok-soft: #09573C;
+    --ws-warn: #7D4900;
+    --ws-bad: #B8282B;
+    --ws-bad-soft: #A31D20;
+    --ws-info: #0B5D75;
+    --ws-focus-ring: #4338CA;
+    --ws-tone-ok-fg: #09573C;
+    --ws-tone-ok-bg: rgba(14, 107, 76, 0.12);
+    --ws-tone-ok-border: rgba(14, 107, 76, 0.28);
+    --ws-tone-warn-fg: #7D4900;
+    --ws-tone-warn-bg: rgba(125, 73, 0, 0.12);
+    --ws-tone-warn-border: rgba(125, 73, 0, 0.28);
+    --ws-tone-bad-fg: #A31D20;
+    --ws-tone-bad-bg: rgba(184, 40, 43, 0.12);
+    --ws-tone-bad-border: rgba(184, 40, 43, 0.25);
+    --ws-tone-info-fg: #0B5D75;
+    --ws-tone-info-bg: rgba(11, 93, 117, 0.12);
+    --ws-tone-info-border: rgba(11, 93, 117, 0.28);
   }
 }
 
@@ -161,35 +162,36 @@
   --ws-surface-btn-hover: #DEE7F3;
   --ws-surface-modal: #FFFFFF;
   --ws-surface-gate: #FFF7E4;
-  --ws-border: #D4DFEE;
-  --ws-border-modal: #CFDCEC;
+  --ws-border: #6F8096;
+  --ws-border-modal: #687A92;
   --ws-text: #162235;
   --ws-text-sec: #43536A;
-  --ws-text-muted: #5E6E85;
+  --ws-text-muted: #4F5E73;
   --ws-code-fg: #334155;
-  --ws-accent: #1C74D4;
-  --ws-accent-hover: #1663B8;
-  --ws-accent-soft: #125EC2;
+  --ws-accent: #155EB2;
+  --ws-accent-hover: #104F99;
+  --ws-accent-soft: #104F99;
   --ws-accent-ink: #FFFFFF;
   --ws-driver: #8A5B12;
-  --ws-ok: #12805C;
-  --ws-ok-soft: #0D6E4E;
-  --ws-warn: #9C5B00;
-  --ws-bad: #D9383A;
-  --ws-bad-soft: #C42528;
-  --ws-info: #0E7490;
-  --ws-tone-ok-fg: #0D6E4E;
-  --ws-tone-ok-bg: rgba(18, 128, 92, 0.12);
-  --ws-tone-ok-border: rgba(18, 128, 92, 0.28);
-  --ws-tone-warn-fg: #9C5B00;
-  --ws-tone-warn-bg: rgba(156, 91, 0, 0.12);
-  --ws-tone-warn-border: rgba(156, 91, 0, 0.28);
-  --ws-tone-bad-fg: #C42528;
-  --ws-tone-bad-bg: rgba(217, 56, 58, 0.12);
-  --ws-tone-bad-border: rgba(217, 56, 58, 0.25);
-  --ws-tone-info-fg: #0E7490;
-  --ws-tone-info-bg: rgba(14, 116, 144, 0.12);
-  --ws-tone-info-border: rgba(14, 116, 144, 0.28);
+  --ws-ok: #0E6B4C;
+  --ws-ok-soft: #09573C;
+  --ws-warn: #7D4900;
+  --ws-bad: #B8282B;
+  --ws-bad-soft: #A31D20;
+  --ws-info: #0B5D75;
+  --ws-focus-ring: #4338CA;
+  --ws-tone-ok-fg: #09573C;
+  --ws-tone-ok-bg: rgba(14, 107, 76, 0.12);
+  --ws-tone-ok-border: rgba(14, 107, 76, 0.28);
+  --ws-tone-warn-fg: #7D4900;
+  --ws-tone-warn-bg: rgba(125, 73, 0, 0.12);
+  --ws-tone-warn-border: rgba(125, 73, 0, 0.28);
+  --ws-tone-bad-fg: #A31D20;
+  --ws-tone-bad-bg: rgba(184, 40, 43, 0.12);
+  --ws-tone-bad-border: rgba(184, 40, 43, 0.25);
+  --ws-tone-info-fg: #0B5D75;
+  --ws-tone-info-bg: rgba(11, 93, 117, 0.12);
+  --ws-tone-info-border: rgba(11, 93, 117, 0.28);
 }
 
 :root[data-theme="dark"],
@@ -225,6 +227,7 @@
   --ws-bad: #F26D6D;
   --ws-bad-soft: #FF9494;
   --ws-info: #7DD3FC;
+  --ws-focus-ring: #818CF8;
   --ws-tone-ok-fg: #4FE0AB;
   --ws-tone-ok-bg: rgba(52, 211, 153, 0.12);
   --ws-tone-ok-border: rgba(52, 211, 153, 0.28);

@@ -78,6 +78,38 @@ pub fn authorize_gate_resolution(
     Ok(())
 }
 
+pub fn validate_gate_resolution_input(
+    gate_kind: &str,
+    choice: &str,
+    note: Option<&str>,
+    is_secret: Option<bool>,
+    prefill: Option<&str>,
+) -> Result<(), PolicyViolation> {
+    if gate_kind == "input_request" && matches!(choice, "submit" | "allow_once" | "confirm") {
+        let trimmed_note = note.map(str::trim).unwrap_or("");
+        let has_non_secret_prefill =
+            is_secret != Some(true) && prefill.is_some_and(|p| !p.trim().is_empty());
+        if trimmed_note.is_empty() && !has_non_secret_prefill {
+            let msg = if is_secret == Some(true) {
+                "敏感输入不能为空，请在任务工作区填写后再提交"
+            } else {
+                "输入内容不能为空，请在任务工作区填写后再提交"
+            };
+            return Err(PolicyViolation::with_reason("empty_gate_input", msg));
+        }
+    }
+    if gate_kind == "verify_required" && choice == "provide_and_retry" {
+        let cmds = crate::supervisor_policy::parse_verify_commands_from_note(note.unwrap_or(""));
+        if cmds.is_empty() {
+            return Err(PolicyViolation::with_reason(
+                "empty_verify_commands",
+                "补充验收命令不能为空，请至少填写一条可执行命令后再重验",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +146,95 @@ mod tests {
             authorize_gate_resolution(false, true, "permission", "critical", "approve").is_ok()
         );
         assert!(authorize_gate_resolution(false, false, "permission", "medium", "approve").is_ok());
+    }
+
+    #[test]
+    fn gate_resolution_input_validation_rejects_empty_input_bearing_submits() {
+        // Secret input_request rejects empty/whitespace note even if prefill is somehow present.
+        let secret_err = validate_gate_resolution_input(
+            "input_request",
+            "submit",
+            Some("   "),
+            Some(true),
+            Some("ignored-secret-prefill"),
+        )
+        .unwrap_err();
+        assert_eq!(secret_err.reason, Some("empty_gate_input"));
+        assert!(
+            validate_gate_resolution_input(
+                "input_request",
+                "submit",
+                Some("tok-123"),
+                Some(true),
+                None,
+            )
+            .is_ok()
+        );
+
+        // Non-secret input_request rejects empty note without prefill, allows non-empty prefill.
+        for submit_choice in ["submit", "allow_once", "confirm"] {
+            let err = validate_gate_resolution_input(
+                "input_request",
+                submit_choice,
+                None,
+                Some(false),
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(err.reason, Some("empty_gate_input"));
+        }
+        assert!(
+            validate_gate_resolution_input(
+                "input_request",
+                "submit",
+                None,
+                Some(false),
+                Some("default-value"),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_gate_resolution_input("input_request", "cancel", None, Some(true), None)
+                .is_ok()
+        );
+
+        // verify_required provide_and_retry requires at least one non-empty command.
+        let empty_cmd = validate_gate_resolution_input(
+            "verify_required",
+            "provide_and_retry",
+            Some("  ;\n ; "),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(empty_cmd.reason, Some("empty_verify_commands"));
+        assert!(
+            validate_gate_resolution_input(
+                "verify_required",
+                "provide_and_retry",
+                Some("cargo test"),
+                None,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_gate_resolution_input("verify_required", "abort", None, None, None).is_ok()
+        );
+        assert!(
+            validate_gate_resolution_input(
+                "verify_required",
+                "accept_unverified",
+                None,
+                None,
+                None,
+            )
+            .is_ok()
+        );
+
+        // Standard permission gates do not require a note.
+        assert!(
+            validate_gate_resolution_input("permission", "allow_once", None, None, None).is_ok()
+        );
     }
 }

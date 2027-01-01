@@ -65,6 +65,7 @@ PALETTE_COLOR_FIELDS = (
     "bad",
     "bad_soft",
     "cyan",
+    "focus_ring",
     "gate_bg",
     "code_fg",
 )
@@ -138,8 +139,6 @@ def validate_tokens(data: dict[str, Any]) -> None:
         if section not in data:
             raise ValueError(f"tokens.json missing top-level section {section!r}")
 
-    parse_hex_u32(data["interaction"]["focusRingColor"])
-
 
 def render_rust(data: dict[str, Any]) -> str:
     palettes: list[dict[str, Any]] = data["palettes"]
@@ -194,7 +193,6 @@ def render_rust(data: dict[str, Any]) -> str:
     lines.append("];")
     lines.append("")
 
-    lines.append(f"pub const FOCUS_RING: u32 = {parse_hex_u32(interaction['focusRingColor'])};")
     lines.append(
         f"pub const FOCUS_RING_WIDTH_PX: f32 = {rust_f32(interaction['focusRingWidthPx'])};"
     )
@@ -284,6 +282,7 @@ def _palette_css_vars(
         ("bad", colors["bad"]),
         ("bad-soft", colors["bad_soft"]),
         ("info", colors["cyan"]),
+        ("focus-ring", colors["focus_ring"]),
     ]
     for name, val in color_map:
         out.append(f"  --ws-{name}: {val};")
@@ -350,7 +349,6 @@ def render_css(data: dict[str, Any]) -> str:
     lines.append(
         f"  --ws-min-pointer-target: {css_px(interaction['minPointerTargetPx'])};"
     )
-    lines.append(f"  --ws-focus-ring: {interaction['focusRingColor']};")
     lines.append(f"  --ws-focus-ring-width: {css_px(interaction['focusRingWidthPx'])};")
     lines.append(
         "  --ws-focus-ring-input-width: "

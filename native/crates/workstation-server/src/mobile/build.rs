@@ -13,7 +13,14 @@ pub(super) async fn read_ios_bundle_id(app: &Path, ctx: &MobileContext) -> Optio
     {
         return None;
     }
-    let info_str = info.to_str()?;
+    let canon_app = std::fs::canonicalize(app).ok()?;
+    let canon_info = std::fs::canonicalize(&info).ok()?;
+    if !canon_info.starts_with(&canon_app)
+        || crate::drivers::has_sensitive_dir_component(&canon_info)
+    {
+        return None;
+    }
+    let info_str = canon_info.to_str()?;
     let (code, out, _, timed_out) = run_tool_with(
         ctx.runner.as_ref(),
         "/usr/bin/plutil",
@@ -173,6 +180,71 @@ pub(crate) fn resolve_confined_ios_container_path(
             field,
             trimmed,
             canon_root.display()
+        ));
+    }
+    Ok(canon_candidate)
+}
+
+pub(crate) fn resolve_confined_mobile_artifact_path(
+    cwd: &Path,
+    art_dir: &Path,
+    raw: &str,
+    field: &str,
+) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("mobile spec {} path is empty", field));
+    }
+    let canon_cwd = std::fs::canonicalize(cwd).map_err(|e| {
+        format!(
+            "workspace root '{}' cannot be canonicalized: {}",
+            cwd.display(),
+            e
+        )
+    })?;
+    let canon_art_dir = std::fs::canonicalize(art_dir).ok();
+    let raw_path = Path::new(trimmed);
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        if raw_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
+            return Err(format!(
+                "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+                field,
+                trimmed,
+                canon_cwd.display()
+            ));
+        }
+        canon_cwd.join(raw_path)
+    };
+    let canon_candidate = std::fs::canonicalize(&candidate).map_err(|_| {
+        format!(
+            "mobile spec {} path '{}' does not exist or escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_cwd.display()
+        )
+    })?;
+    let in_cwd = canon_candidate.starts_with(&canon_cwd);
+    let in_art_dir = canon_art_dir
+        .as_ref()
+        .is_some_and(|art| canon_candidate.starts_with(art));
+    if (!in_cwd && !in_art_dir)
+        || crate::drivers::has_sensitive_dir_component(raw_path)
+        || crate::drivers::has_sensitive_dir_component(&canon_candidate)
+    {
+        return Err(format!(
+            "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_cwd.display()
         ));
     }
     Ok(canon_candidate)
@@ -462,5 +534,92 @@ mod tests {
             resolve_confined_ios_container_path(&root, "ios/Escape.xcworkspace", "workspace")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn confined_mobile_artifact_allows_cwd_and_art_dir_and_blocks_escapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("workspace");
+        let art_dir = tmp.path().join("artifacts/task-1");
+        let outside = tmp.path().join("outside");
+
+        let inside_app = cwd.join("build/Demo.app");
+        let inside_apk = cwd.join("app/build/outputs/apk/debug/app-debug.apk");
+        let art_app = art_dir.join("derived-data/Build/Products/Debug-iphonesimulator/Demo.app");
+        let outside_apk = outside.join("evil.apk");
+        let git_apk = cwd.join(".git/evil.apk");
+        let ssh_app = cwd.join("build/.ssh/Secret.app");
+
+        std::fs::create_dir_all(&inside_app).unwrap();
+        std::fs::create_dir_all(inside_apk.parent().unwrap()).unwrap();
+        std::fs::write(&inside_apk, b"apk").unwrap();
+        std::fs::create_dir_all(&art_app).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(&outside_apk, b"evil").unwrap();
+        std::fs::create_dir_all(git_apk.parent().unwrap()).unwrap();
+        std::fs::write(&git_apk, b"git").unwrap();
+        std::fs::create_dir_all(&ssh_app).unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_apk, cwd.join("build/escape.apk")).unwrap();
+            std::os::unix::fs::symlink(&git_apk, cwd.join("build/git-link.apk")).unwrap();
+        }
+
+        // Valid relative paths inside cwd
+        let resolved_app =
+            resolve_confined_mobile_artifact_path(&cwd, &art_dir, "build/Demo.app", "appPath")
+                .unwrap();
+        assert_eq!(resolved_app, std::fs::canonicalize(&inside_app).unwrap());
+
+        let resolved_apk = resolve_confined_mobile_artifact_path(
+            &cwd,
+            &art_dir,
+            "app/build/outputs/apk/debug/app-debug.apk",
+            "apkPath",
+        )
+        .unwrap();
+        assert_eq!(resolved_apk, std::fs::canonicalize(&inside_apk).unwrap());
+
+        // Valid server-built artifact inside art_dir
+        let resolved_art = resolve_confined_mobile_artifact_path(
+            &cwd,
+            &art_dir,
+            art_app.to_str().unwrap(),
+            "appPath",
+        )
+        .unwrap();
+        assert_eq!(resolved_art, std::fs::canonicalize(&art_app).unwrap());
+
+        // Parent traversal rejected
+        let err =
+            resolve_confined_mobile_artifact_path(&cwd, &art_dir, "../outside/evil.apk", "apkPath")
+                .unwrap_err();
+        assert!(err.contains("workspace_root_forbidden"));
+
+        // Absolute path outside cwd and art_dir rejected
+        let err = resolve_confined_mobile_artifact_path(
+            &cwd,
+            &art_dir,
+            outside_apk.to_str().unwrap(),
+            "apkPath",
+        )
+        .unwrap_err();
+        assert!(err.contains("workspace_root_forbidden"));
+
+        // Sensitive directory components rejected
+        for bad in [".git/evil.apk", "build/.ssh/Secret.app"] {
+            let err =
+                resolve_confined_mobile_artifact_path(&cwd, &art_dir, bad, "apkPath").unwrap_err();
+            assert!(err.contains("workspace_root_forbidden"), "path={}", bad);
+        }
+
+        // Symlink escapes and symlinks into sensitive dirs rejected
+        #[cfg(unix)]
+        for link in ["build/escape.apk", "build/git-link.apk"] {
+            let err =
+                resolve_confined_mobile_artifact_path(&cwd, &art_dir, link, "apkPath").unwrap_err();
+            assert!(err.contains("workspace_root_forbidden"), "link={}", link);
+        }
     }
 }

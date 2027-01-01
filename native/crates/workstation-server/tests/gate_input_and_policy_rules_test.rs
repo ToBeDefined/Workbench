@@ -1275,3 +1275,209 @@ async fn inline_script_and_flag_first_commands_never_create_wildcard_workspace_r
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn empty_gate_resolve_rejected_for_input_request_and_verify_required_without_closing_gate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    init_git_repo(&repo);
+    let fake_omp = write_fake_omp(tmp.path());
+
+    let sock = std::env::temp_dir().join(format!("ws-empty-gate-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: home.clone(),
+        socket_path: sock.clone(),
+        omp_bin: Some(fake_omp.to_string_lossy().to_string()),
+        allowed_workspace_roots: vec![repo.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+
+    // 1. Secret input_request rejects empty/whitespace note and leaves the gate open.
+    std::fs::write(
+        repo.join(".fake-plan.json"),
+        serde_json::to_string(&json!({
+            "uiRequest": {
+                "method": "input",
+                "title": "Enter Secret Token",
+                "isSecret": true,
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let c1 = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "title": "empty secret test",
+                "goal": "collect secret",
+                "cwd": repo.to_string_lossy(),
+                "mode": "autonomy",
+                "maxAttempts": 1,
+                "verifyCommands": ["true"],
+                "isolationMode": "in-place",
+                "driverKind": "omp-rpc",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let tid1 = c1["taskId"].as_str().unwrap().to_string();
+    let g1 = wait_for_open_gate(&rpc, &tid1).await;
+    let err_empty = rpc
+        .request(
+            "gate.resolve",
+            json!({
+                "gateId": g1["id"],
+                "choice": "submit",
+                "note": "   ",
+                "actionDigest": g1["actionDigest"],
+                "expectedRevision": g1["revision"],
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        err_empty.is_err(),
+        "empty secret input_request submit must be rejected: {err_empty:?}"
+    );
+    let still_open = rpc
+        .request("workstation.mission", json!({"taskId": tid1}), 5_000)
+        .await
+        .unwrap();
+    assert_eq!(still_open["openGates"].as_array().unwrap().len(), 1);
+    assert_eq!(still_open["openGates"][0]["id"], g1["id"]);
+
+    // Subsequent valid secret submission succeeds.
+    rpc.request(
+        "gate.resolve",
+        json!({
+            "gateId": g1["id"],
+            "choice": "submit",
+            "note": "real-token-xyz",
+            "actionDigest": g1["actionDigest"],
+            "expectedRevision": g1["revision"],
+        }),
+        5_000,
+    )
+    .await
+    .unwrap();
+    wait_for_task_done(&rpc, &tid1).await;
+    let ui_resp1: Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.join(".ui-response.json")).unwrap())
+            .unwrap();
+    assert_eq!(ui_resp1["value"], "real-token-xyz");
+
+    // 2. Non-secret input_request with prefill allows empty note and delivers prefill.
+    std::fs::write(
+        repo.join(".fake-plan.json"),
+        serde_json::to_string(&json!({
+            "uiRequest": {
+                "method": "input",
+                "title": "Confirm Release Tag",
+                "prefill": "v3.1.4",
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let c2 = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "title": "prefill input test",
+                "goal": "confirm tag",
+                "cwd": repo.to_string_lossy(),
+                "mode": "autonomy",
+                "maxAttempts": 1,
+                "verifyCommands": ["true"],
+                "isolationMode": "in-place",
+                "driverKind": "omp-rpc",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let tid2 = c2["taskId"].as_str().unwrap().to_string();
+    let g2 = wait_for_open_gate(&rpc, &tid2).await;
+    rpc.request(
+        "gate.resolve",
+        json!({
+            "gateId": g2["id"],
+            "choice": "submit",
+            "actionDigest": g2["actionDigest"],
+            "expectedRevision": g2["revision"],
+        }),
+        5_000,
+    )
+    .await
+    .unwrap();
+    wait_for_task_done(&rpc, &tid2).await;
+    let ui_resp2: Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.join(".ui-response.json")).unwrap())
+            .unwrap();
+    assert_eq!(ui_resp2["value"], "v3.1.4");
+
+    // 3. verify_required gate rejects empty provide_and_retry and does not spawn a replacement gate.
+    let (vg, _) = handle
+        .state
+        .store
+        .create_gate(
+            Some(tid2.clone()),
+            "verify_required",
+            "缺少独立验收命令",
+            "请提供验收命令",
+            "high",
+            &json!({ "kind": "verify_required" }),
+            vec![
+                workstation_server::types::GateChoice {
+                    id: "provide_and_retry".into(),
+                    label: "补充命令后重验".into(),
+                },
+                workstation_server::types::GateChoice {
+                    id: "abort".into(),
+                    label: "终止任务".into(),
+                },
+            ],
+            Some("provide_and_retry".into()),
+            json!({}),
+            None,
+        )
+        .await
+        .unwrap();
+    let vg_err = rpc
+        .request(
+            "gate.resolve",
+            json!({
+                "gateId": vg.id,
+                "choice": "provide_and_retry",
+                "note": "  ; \n ",
+                "actionDigest": vg.action_digest,
+                "expectedRevision": vg.revision,
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        vg_err.is_err(),
+        "empty verify_required provide_and_retry must be rejected: {vg_err:?}"
+    );
+    let open_after = handle
+        .state
+        .store
+        .list_gates(Some("open".into()), Some(tid2.clone()), 50)
+        .await
+        .unwrap();
+    assert_eq!(open_after.len(), 1);
+    assert_eq!(open_after[0].id, vg.id);
+    assert_ne!(open_after[0].title, "补充验收命令不能为空");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

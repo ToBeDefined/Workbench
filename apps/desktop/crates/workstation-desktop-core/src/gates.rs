@@ -70,6 +70,13 @@ pub enum GateResolveError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GateResolveInputMeta {
+    pub kind: String,
+    pub is_secret: Option<bool>,
+    pub prefill: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GateState {
     pub busy_gate: String,
     pub pending_gate: Option<GatePendingAction>,
@@ -77,6 +84,8 @@ pub struct GateState {
     pub step_up_busy: bool,
     pub step_up_code: String,
     pub step_up_error: String,
+    pub gate_input_error_id: String,
+    pub gate_input_error: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +97,7 @@ pub enum GateIntent {
         revision: i64,
         note: String,
         has_transport: bool,
+        input_meta: Option<GateResolveInputMeta>,
     },
     SubmitStepUp {
         has_transport: bool,
@@ -146,6 +156,51 @@ pub fn is_step_up_required_error(code: &str, message: &str) -> bool {
     msg.contains("step_up") || msg.contains("step-up") || msg.contains("elevated")
 }
 
+pub fn is_input_bearing_gate_kind(kind: &str) -> bool {
+    matches!(kind, "input_request" | "verify_required")
+}
+
+pub fn is_input_submit_choice(kind: &str, choice: &str) -> bool {
+    match kind {
+        "input_request" => matches!(choice, "submit" | "allow_once" | "confirm"),
+        "verify_required" => choice == "provide_and_retry",
+        _ => false,
+    }
+}
+
+pub fn has_non_empty_verify_command(note: &str) -> bool {
+    note.lines()
+        .flat_map(|line| line.split(';'))
+        .any(|cmd| !cmd.trim().is_empty())
+}
+
+pub fn validate_gate_resolve_input(
+    kind: &str,
+    choice: &str,
+    note: &str,
+    is_secret: Option<bool>,
+    prefill: Option<&str>,
+) -> Result<(), &'static str> {
+    if kind == "input_request" && is_input_submit_choice(kind, choice) {
+        let has_non_secret_prefill =
+            is_secret != Some(true) && prefill.is_some_and(|p| !p.trim().is_empty());
+        if note.trim().is_empty() && !has_non_secret_prefill {
+            return Err(if is_secret == Some(true) {
+                "敏感输入不能为空，请填写后再提交"
+            } else {
+                "输入内容不能为空，请填写后再提交"
+            });
+        }
+    }
+    if kind == "verify_required"
+        && choice == "provide_and_retry"
+        && !has_non_empty_verify_command(note)
+    {
+        return Err("请至少填写一条非空验收命令后再重验");
+    }
+    Ok(())
+}
+
 pub fn build_resolve_payload(
     gate_id: &str,
     choice: &str,
@@ -171,7 +226,29 @@ pub fn reduce_gate(state: &mut GateState, event: GateEvent) -> Vec<GateEffect> {
             revision,
             note,
             has_transport,
+            input_meta,
         }) => {
+            if let Some(meta) = &input_meta {
+                if let Err(msg) = validate_gate_resolve_input(
+                    &meta.kind,
+                    &choice,
+                    &note,
+                    meta.is_secret,
+                    meta.prefill.as_deref(),
+                ) {
+                    state.busy_gate.clear();
+                    state.gate_input_error_id = gate_id;
+                    state.gate_input_error = msg.to_string();
+                    return vec![GateEffect::SetNotice {
+                        message: msg.to_string(),
+                        tone: GateNoticeTone::Warn,
+                    }];
+                }
+            }
+            if state.gate_input_error_id == gate_id {
+                state.gate_input_error_id.clear();
+                state.gate_input_error.clear();
+            }
             if !has_transport {
                 state.busy_gate.clear();
                 return Vec::new();
@@ -191,14 +268,20 @@ pub fn reduce_gate(state: &mut GateState, event: GateEvent) -> Vec<GateEffect> {
         } => {
             state.busy_gate.clear();
             match result {
-                Ok(()) => vec![
-                    GateEffect::ClearGateNote { gate_id },
-                    GateEffect::SetNotice {
-                        message: success_notice,
-                        tone: GateNoticeTone::Ok,
-                    },
-                    GateEffect::RefreshAfterResolve,
-                ],
+                Ok(()) => {
+                    if state.gate_input_error_id == gate_id {
+                        state.gate_input_error_id.clear();
+                        state.gate_input_error.clear();
+                    }
+                    vec![
+                        GateEffect::ClearGateNote { gate_id },
+                        GateEffect::SetNotice {
+                            message: success_notice,
+                            tone: GateNoticeTone::Ok,
+                        },
+                        GateEffect::RefreshAfterResolve,
+                    ]
+                }
                 Err(GateResolveError::Rpc {
                     code,
                     message,
@@ -324,6 +407,7 @@ mod tests {
                 revision: 2,
                 note: "ok".into(),
                 has_transport: true,
+                input_meta: None,
             }),
         );
         assert_eq!(st.busy_gate, "g1");
@@ -492,6 +576,7 @@ mod tests {
                 revision: 1,
                 note: String::new(),
                 has_transport: false,
+                input_meta: None,
             }),
         );
         assert!(fx.is_empty());
@@ -599,5 +684,101 @@ mod tests {
         let fx_dismiss = reduce_gate(&mut st, GateEvent::Intent(GateIntent::DismissStepUp));
         assert!(fx_dismiss.is_empty());
         assert!(!st.step_up_open);
+    }
+
+    #[test]
+    fn input_bearing_gate_resolve_blocks_empty_note_and_sets_inline_error() {
+        let mut st = GateState::default();
+        let fx = reduce_gate(
+            &mut st,
+            GateEvent::Intent(GateIntent::Resolve {
+                gate_id: "g_sec".into(),
+                choice: "submit".into(),
+                digest: "d1".into(),
+                revision: 1,
+                note: "   ".into(),
+                has_transport: true,
+                input_meta: Some(GateResolveInputMeta {
+                    kind: "input_request".into(),
+                    is_secret: Some(true),
+                    prefill: None,
+                }),
+            }),
+        );
+        assert!(st.busy_gate.is_empty());
+        assert_eq!(st.gate_input_error_id, "g_sec");
+        assert!(!st.gate_input_error.is_empty());
+        assert_eq!(
+            fx,
+            vec![GateEffect::SetNotice {
+                message: "敏感输入不能为空，请填写后再提交".into(),
+                tone: GateNoticeTone::Warn,
+            }]
+        );
+
+        // Non-empty note clears inline error and emits CallResolveRpc.
+        let fx_ok = reduce_gate(
+            &mut st,
+            GateEvent::Intent(GateIntent::Resolve {
+                gate_id: "g_sec".into(),
+                choice: "submit".into(),
+                digest: "d1".into(),
+                revision: 1,
+                note: "real-secret".into(),
+                has_transport: true,
+                input_meta: Some(GateResolveInputMeta {
+                    kind: "input_request".into(),
+                    is_secret: Some(true),
+                    prefill: None,
+                }),
+            }),
+        );
+        assert_eq!(st.busy_gate, "g_sec");
+        assert!(st.gate_input_error_id.is_empty());
+        assert!(st.gate_input_error.is_empty());
+        assert!(matches!(
+            fx_ok.as_slice(),
+            [GateEffect::CallResolveRpc { .. }]
+        ));
+    }
+
+    #[test]
+    fn input_bearing_gate_prefill_and_verify_required_validation_rules() {
+        // Non-secret input_request with non-empty prefill allows blank note.
+        assert!(validate_gate_resolve_input(
+            "input_request",
+            "submit",
+            "",
+            Some(false),
+            Some("v1.0.0"),
+        )
+        .is_ok());
+
+        // Non-secret input_request without prefill blocks blank note on submit choices, allows cancel.
+        assert!(
+            validate_gate_resolve_input("input_request", "submit", " ", Some(false), None).is_err()
+        );
+        assert!(
+            validate_gate_resolve_input("input_request", "cancel", "", Some(true), None).is_ok()
+        );
+
+        // verify_required provide_and_retry requires at least one non-empty command line.
+        assert!(validate_gate_resolve_input(
+            "verify_required",
+            "provide_and_retry",
+            " ; \n  ",
+            None,
+            None,
+        )
+        .is_err());
+        assert!(validate_gate_resolve_input(
+            "verify_required",
+            "provide_and_retry",
+            "cargo test",
+            None,
+            None,
+        )
+        .is_ok());
+        assert!(validate_gate_resolve_input("verify_required", "abort", "", None, None).is_ok());
     }
 }

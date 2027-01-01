@@ -31,9 +31,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .gap(px(9.0))
                 .child(
                     k::icon_button(
-                        Some(
-                            k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0).into_element(),
-                        ),
+                        Some(k::themed_svg_icon("sidebar", 15.0).into_element()),
                         "侧栏",
                         "切换任务侧栏",
                         k::BtnKind::Ghost,
@@ -220,7 +218,7 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     .transition_all()
     .duration(150.0)
     .hover(|s| s.bg(t::btn_sec()).border_color(t::accent().opacity(0.4)))
-    .child(k::svg_icon(&k::icon_paths("search", "#8C8579"), 13.0))
+    .child(k::themed_svg_icon("search", 13.0))
     .child(
         text("搜索或派发任务…")
             .text_size(px(11.5))
