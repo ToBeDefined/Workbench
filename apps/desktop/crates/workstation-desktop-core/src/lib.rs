@@ -2,6 +2,7 @@ pub mod capabilities;
 pub mod diff_review;
 pub mod gates;
 pub mod geometry;
+pub mod mcp_commands;
 pub mod model;
 pub mod reducer;
 pub mod settings;
@@ -31,6 +32,11 @@ pub use geometry::{
     bezier_controls, cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan,
     point_to_polyline_dist, snap_grid, zoom_at, GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H,
     NODE_W, ROW_GAP_Y,
+};
+pub use mcp_commands::{
+    filter_slash_commands, format_kv_lines, is_slash_command_input, parse_args_line,
+    parse_kv_lines, resolve_slash_command_text, slash_command_query, validate_mcp_server_draft,
+    McpServerDraft, SlashCommandMeta, ValidatedMcpUpsert,
 };
 pub use model::{
     ApplyAckOk, BannerKind, BannerState, DocSnapshot, DraftAckOk, Effect, InFlightSave, ModalKind,

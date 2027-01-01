@@ -336,6 +336,9 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
     // 6. Check MR tab shows localized Chinese MR state pills
     app.press("GitLab MR").expect("open MR tab");
     advance(&mut app, 150);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
     app.type_text("id:input-mr-project", "123")
         .expect("enter project id");
     app.press("id:btn-load-mrs").expect("load MRs");

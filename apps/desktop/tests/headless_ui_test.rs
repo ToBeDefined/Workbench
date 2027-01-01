@@ -1783,6 +1783,9 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     // 4. MR and Code views render inline labels with preserved test_ids.
     app.press("id:nav-util-mr").expect("switch to MR tab");
     advance(&mut app, 200);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
     assert!(app.shows("项目"), "MR project inline label visible");
     assert!(app.shows("搜索项目"), "MR search inline label visible");
     app.type_text("id:input-mr-project", "group/repo")
@@ -2382,6 +2385,9 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
 
     app.press("id:nav-util-mr").expect("switch to MR tab");
     advance(&mut app, 250);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
 
     // 1. Clicking state filter with empty project ID updates filter without triggering RPC or warning.
     calls.lock().unwrap().clear();

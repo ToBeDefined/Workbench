@@ -173,7 +173,7 @@ impl Store {
 
         let mut final_state = if quarantine { "quarantined" } else { "idle" };
         if !quarantine && let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
-            match crate::policy::validate_pool_reset_command(&cmd, &root_path) {
+            match workstation_application::policy::validate_pool_reset_command(&cmd, &root_path) {
                 Ok(policy_profile) => {
                     let r = crate::verify::run_shell_capture_with_policy(
                         &cmd,
