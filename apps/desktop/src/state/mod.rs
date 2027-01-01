@@ -396,6 +396,30 @@ pub struct Store {
     pub policy_rule_command: Signal<String>,
     policy_rule_status: Signal<String>,
     policy_rule_busy: Signal<bool>,
+    mcp_servers: Signal<Vec<McpServerEntry>>,
+    mcp_edit_id: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_name: Signal<String>,
+    mcp_transport: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_command: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_args: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_env: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_url: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_headers: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub mcp_workspace: Signal<String>,
+    mcp_enabled: Signal<bool>,
+    mcp_status: Signal<String>,
+    mcp_busy: Signal<bool>,
+    task_instructions: Signal<TaskInstructionsResp>,
+    task_instructions_loading: Signal<bool>,
+    task_instructions_error: Signal<String>,
+    task_commands: Signal<Vec<workstation_desktop_core::SlashCommandMeta>>,
     step_up_open: Signal<bool>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub step_up_code: Signal<String>,
@@ -590,6 +614,16 @@ readonly_signal_getters! {
     policy_rule_scope: String,
     policy_rule_status: String,
     policy_rule_busy: bool,
+    mcp_servers: Vec<McpServerEntry>,
+    mcp_edit_id: String,
+    mcp_transport: String,
+    mcp_enabled: bool,
+    mcp_status: String,
+    mcp_busy: bool,
+    task_instructions: TaskInstructionsResp,
+    task_instructions_loading: bool,
+    task_instructions_error: String,
+    task_commands: Vec<workstation_desktop_core::SlashCommandMeta>,
     step_up_open: bool,
     step_up_error: String,
     step_up_busy: bool,

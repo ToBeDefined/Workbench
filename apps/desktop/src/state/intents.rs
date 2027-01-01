@@ -272,9 +272,12 @@ impl Store {
             }
             DesktopIntent::SetCtxSubtab(subtab) => {
                 let is_dag = subtab == "dag";
+                let is_rules = subtab == "rules";
                 self.ctx_subtab.set(subtab);
                 if is_dag {
                     self.refresh_workflow_graph();
+                } else if is_rules {
+                    self.load_task_instructions();
                 }
             }
             DesktopIntent::SetCapsuleDriver(driver) => {
