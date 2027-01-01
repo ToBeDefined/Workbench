@@ -3,7 +3,6 @@ use crate::AppState;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 impl Supervisor {
     pub async fn cancel_running_workflow_nodes(&self, task_id: &str, node_ids: &[String]) {
@@ -81,23 +80,22 @@ impl Supervisor {
         let rt = self.get_or_create_rt(&task_id).await;
         rt.wf_notify.notify_waiters();
         if should_spawn {
-            let loop_alive = rt.flags.loop_running.load(Ordering::SeqCst);
-            if !loop_alive {
-                let t = state
+            let t = state
+                .store
+                .get_task(&task_id)
+                .await?
+                .map(|t| t.status)
+                .unwrap_or_default();
+            if !matches!(t.as_str(), "running" | "verifying" | "repairing") {
+                state
                     .store
-                    .get_task(&task_id)
-                    .await?
-                    .map(|t| t.status)
-                    .unwrap_or_default();
-                if !matches!(t.as_str(), "running" | "verifying" | "repairing") {
-                    state
-                        .store
-                        .patch_task(&task_id, json!({ "status": "ready" }))
-                        .await
-                        .ok();
-                }
-                self.spawn_loop(state.clone(), &task_id, None).await.ok();
+                    .patch_task(&task_id, json!({ "status": "ready" }))
+                    .await
+                    .ok();
             }
+            self.ensure_loop_running(state.clone(), &task_id, None)
+                .await
+                .ok();
         }
         let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
         let child_map = state.store.child_runtime_map(&task_id).await;
@@ -213,14 +211,15 @@ impl Supervisor {
             },
         );
 
-        if start && !rt.flags.loop_running.load(Ordering::SeqCst) {
-            let has_pending = state
-                .store
-                .list_workflow_nodes(&task_id)
-                .await
-                .iter()
-                .any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
-            if should_start_loop || has_pending {
+        if start {
+            let has_pending = should_start_loop
+                || state
+                    .store
+                    .list_workflow_nodes(&task_id)
+                    .await
+                    .iter()
+                    .any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
+            if has_pending {
                 if !matches!(
                     task_now.status.as_str(),
                     "running" | "verifying" | "repairing"
@@ -231,7 +230,9 @@ impl Supervisor {
                         .await
                         .ok();
                 }
-                self.spawn_loop(state.clone(), &task_id, None).await.ok();
+                self.ensure_loop_running(state.clone(), &task_id, None)
+                    .await
+                    .ok();
             }
         }
 

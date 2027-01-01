@@ -897,6 +897,7 @@ pub async fn run_workflow_loop(
         let notified = rt.wf_notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
+        rt.clear_pending_restart();
 
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             || rt.cancel_signal.load(Ordering::SeqCst)
@@ -1870,6 +1871,13 @@ pub async fn run_workflow_loop(
         }
         let derived_status = workstation_domain::derive_workflow_status(&facts);
         if all_nodes_terminal && derived_status == workstation_domain::TaskStatus::Done {
+            // Re-check graph version and pending reactivation before persisting terminal `done`
+            // so a concurrent workflow.mutate/apply landing during completion evaluation is
+            // executed immediately rather than overwritten with `done`.
+            let latest_gv = state.store.get_workflow_graph_version(task_id).await;
+            if latest_gv != cached_graph_version || rt.has_pending_restart() {
+                continue 'wf_loop;
+            }
             sync_plan(&state.store, task_id, spec, rows_now).await;
             let done_cnt = rows_now
                 .iter()
