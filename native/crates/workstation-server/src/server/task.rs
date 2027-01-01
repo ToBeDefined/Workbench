@@ -34,6 +34,8 @@ const METHODS: &[&str] = &[
     "gate.resolve",
     "context.preview",
     "context.events",
+    "context.instructions",
+    "context.commands",
     "events.history",
     "thread.switchDriver",
 ];
@@ -252,6 +254,16 @@ impl RpcCapabilityModule for TaskCapability {
                 "context.events" | "events.history" => {
                     need_scope(auth, "task:read")?;
                     handle_events_history(state, auth, &params).await
+                }
+
+                "context.instructions" => {
+                    need_scope(auth, "task:read")?;
+                    handle_context_instructions(state, &params).await
+                }
+
+                "context.commands" => {
+                    need_scope(auth, "task:read")?;
+                    handle_context_commands(state, &params).await
                 }
 
                 "thread.switchDriver" => {
@@ -483,6 +495,57 @@ async fn handle_events_history(
         })
         .collect();
     Ok(json!({ "events": arr, "hasMore": has_more }))
+}
+
+async fn handle_context_instructions(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let task = resolve_task_for_context(state, params).await?;
+    let cwd = task.effective_cwd.clone();
+    let files = tokio::task::spawn_blocking(move || crate::mcp::discover_instructions(&cwd))
+        .await
+        .map_err(internal_err)?;
+    let registry = state.store.list_mcp_servers_raw().await;
+    let overrides = state.store.get_task_mcp_servers(&task.id).await;
+    let allow_custom = state.supervisor.is_local_trusted(&task.id);
+
+    let mut mcp_servers: Vec<crate::mcp::McpServerSummary> = registry
+        .iter()
+        .filter(|r| r.enabled && r.matches_workspace(&task.effective_cwd))
+        .map(|r| r.summary("registry"))
+        .collect();
+    for (idx, entry) in overrides.iter().enumerate() {
+        if !allow_custom && crate::mcp::is_stdio_acp_entry(entry) {
+            continue;
+        }
+        let summary = crate::mcp::summarize_acp_entry(entry, idx, "session");
+        if let Some(existing) = mcp_servers.iter_mut().find(|s| s.name == summary.name) {
+            *existing = summary;
+        } else {
+            mcp_servers.push(summary);
+        }
+    }
+
+    Ok(json!({
+        "taskId": task.id,
+        "effectiveCwd": task.effective_cwd,
+        "files": files,
+        "mcpServers": mcp_servers,
+    }))
+}
+
+async fn handle_context_commands(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let task = resolve_task_for_context(state, params).await?;
+    let cwd = task.effective_cwd.clone();
+    let driver_kind = task.driver_kind.clone();
+    let commands =
+        tokio::task::spawn_blocking(move || crate::mcp::discover_commands(&cwd, &driver_kind))
+            .await
+            .map_err(internal_err)?;
+    Ok(json!({
+        "taskId": task.id,
+        "effectiveCwd": task.effective_cwd,
+        "driverKind": task.driver_kind,
+        "commands": commands,
+    }))
 }
 
 async fn fetch_filtered_events_page(

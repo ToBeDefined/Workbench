@@ -32,6 +32,18 @@ impl Store {
         );
     }
 
+    pub fn select_slash_command(
+        &self,
+        cmd: &workstation_desktop_core::SlashCommandMeta,
+        submit_now: bool,
+    ) {
+        let resolved = workstation_desktop_core::resolve_slash_command_text(cmd);
+        self.steer_text.set(resolved);
+        if submit_now {
+            self.submit_steer();
+        }
+    }
+
     pub fn switch_harness(&self, target: &str) {
         let tid = self.selected_id.get();
         if tid.is_empty() {
