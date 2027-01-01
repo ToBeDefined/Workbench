@@ -300,7 +300,7 @@ impl Store {
             let tx = conn.transaction()?;
             let mut items = Vec::new();
             {
-                let mut stmt = tx.prepare("SELECT id,text FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC LIMIT ?")?;
+                let mut stmt = tx.prepare("SELECT id,text FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?")?;
                 let rows = stmt.query_map(params![tid, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
                 for r in rows { items.push(r?); }
             }
@@ -378,7 +378,7 @@ impl Store {
             let placeholders: Vec<String> = (1..=ks.len()).map(|i| format!("?{}", i + 1)).collect();
             let sql = format!(
                 "SELECT id, task_id, kind, status, title, summary, risk_class, action_digest, choices_json, recommended, revision, choice, created_at, resolved_at, context_json \
-                 FROM gates WHERE task_id=?1 AND status='resolved' AND consumed_at IS NULL AND kind IN ({}) ORDER BY resolved_at ASC, created_at ASC LIMIT 100",
+                 FROM gates WHERE task_id=?1 AND status='resolved' AND consumed_at IS NULL AND kind IN ({}) ORDER BY resolved_at ASC, created_at ASC, rowid ASC LIMIT 100",
                 placeholders.join(",")
             );
             let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(ks.len() + 1);
