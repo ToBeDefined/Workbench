@@ -17,6 +17,7 @@ use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -45,7 +46,9 @@ pub use gitlab::{DraftMrResult, DraftStepStatus};
 pub use intents::{DesktopIntent, DiffTarget};
 pub(crate) use rpc::rpc_spawn;
 pub use rpc::{now_ms, pty_spawn};
-pub use terminal::{TerminalService, TerminalStatus};
+pub use terminal::{
+    TerminalCwdState, TerminalService, TerminalStatus, resolve_terminal_cwd_from_parts,
+};
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
 pub use workstation_desktop_core::{
     EventDedup, FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS,
@@ -122,7 +125,9 @@ pub struct StoreInfra {
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
+    pub last_all_shot_req: Mutex<String>,
     pub shot_req_seq: AtomicU64,
+    pub all_shot_req_seq: AtomicU64,
     pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<TimelineRawStore>,
@@ -206,6 +211,7 @@ pub struct Store {
     rewind_modal_open: Signal<bool>,
     rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     rewind_busy: Signal<bool>,
+    lifecycle_busy: Signal<BTreeMap<String, &'static str>>,
 
     wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     wf_graph_version: Signal<i64>,
@@ -258,13 +264,19 @@ pub struct Store {
     pool_subtab: Signal<String>,
 
     mobile_devices: Signal<Vec<MobileDevice>>,
+    mobile_devices_state: Signal<LoadState<()>>,
+    mobile_device_busy: Signal<BTreeMap<String, &'static str>>,
     mobile_platform_filter: Signal<String>,
     mobile_runs: Signal<Vec<MobileRun>>,
     mobile_all_runs: Signal<Vec<MobileRun>>,
+    mobile_all_runs_state: Signal<LoadState<()>>,
     mobile_sel_run: Signal<usize>,
     mobile_sel_shot: Signal<usize>,
     mobile_sel_from_all: Signal<bool>,
     mobile_shot_uri: Signal<String>,
+    mobile_all_sel_run: Signal<usize>,
+    mobile_all_sel_shot: Signal<usize>,
+    mobile_all_shot_uri: Signal<String>,
     shot_zoom_open: Signal<bool>,
     mobile_busy: Signal<bool>,
     mobile_runs_state: Signal<LoadState<()>>,
@@ -497,6 +509,7 @@ readonly_signal_getters! {
     rewind_modal_open: bool,
     rewind_target_checkpoint: Option<Checkpoint>,
     rewind_busy: bool,
+    lifecycle_busy: BTreeMap<String, &'static str>,
 
     wf_graph_nodes: Vec<WorkflowNode>,
     wf_graph_version: i64,
@@ -534,13 +547,19 @@ readonly_signal_getters! {
     pool_subtab: String,
 
     mobile_devices: Vec<MobileDevice>,
+    mobile_devices_state: LoadState<()>,
+    mobile_device_busy: BTreeMap<String, &'static str>,
     mobile_platform_filter: String,
     mobile_runs: Vec<MobileRun>,
     mobile_all_runs: Vec<MobileRun>,
+    mobile_all_runs_state: LoadState<()>,
     mobile_sel_run: usize,
     mobile_sel_shot: usize,
     mobile_sel_from_all: bool,
     mobile_shot_uri: String,
+    mobile_all_sel_run: usize,
+    mobile_all_sel_shot: usize,
+    mobile_all_shot_uri: String,
     shot_zoom_open: bool,
     mobile_busy: bool,
     mobile_runs_state: LoadState<()>,

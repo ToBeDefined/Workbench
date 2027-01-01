@@ -1,11 +1,80 @@
-use super::{Store, pty_spawn};
+use super::{LoadState, Store, pty_spawn};
 use crate::pty::{PtyEvent, PtyExitStatus, PtySession, clamp_pty_size};
+use crate::types::{Mission, Overview};
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
 const DEFAULT_PTY_SIZE: (u16, u16) = (100, 30);
 const MAX_OUTPUT_BURST_CHUNKS: usize = 400;
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalCwdState {
+    Ready(String),
+    Loading,
+    Error(String),
+}
+
+fn non_empty_trimmed(s: &str) -> Option<String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn resolve_terminal_cwd_from_parts(
+    cwd_override: Option<&str>,
+    selected_id: &str,
+    ledger: &Mission,
+    ledger_state: &LoadState<()>,
+    overview: &Overview,
+    force_home: bool,
+    home_dir: &str,
+) -> TerminalCwdState {
+    if let Some(o) = cwd_override.and_then(non_empty_trimmed) {
+        return TerminalCwdState::Ready(o);
+    }
+
+    let sel = selected_id.trim();
+    if sel.is_empty() {
+        return TerminalCwdState::Ready(home_dir.to_string());
+    }
+
+    let ledger_matches = ledger.task.id == sel;
+    if ledger_matches {
+        if let Some(eff) = non_empty_trimmed(&ledger.task.effective_cwd) {
+            return TerminalCwdState::Ready(eff);
+        }
+        if let Some(cwd) = non_empty_trimmed(&ledger.task.cwd) {
+            return TerminalCwdState::Ready(cwd);
+        }
+    }
+
+    if let Some(summary) = overview
+        .missions
+        .iter()
+        .find(|m| m.id == sel || m.task_id == sel)
+    {
+        if let Some(eff) = non_empty_trimmed(&summary.effective_cwd) {
+            return TerminalCwdState::Ready(eff);
+        }
+        if let Some(cwd) = non_empty_trimmed(&summary.cwd) {
+            return TerminalCwdState::Ready(cwd);
+        }
+    }
+
+    if force_home || ledger_matches {
+        return TerminalCwdState::Ready(home_dir.to_string());
+    }
+
+    match ledger_state {
+        LoadState::Error(err) => TerminalCwdState::Error(err.clone()),
+        LoadState::Loading | LoadState::Idle => TerminalCwdState::Loading,
+        LoadState::Ready(_) | LoadState::Empty => TerminalCwdState::Ready(home_dir.to_string()),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalStatus {
@@ -56,6 +125,7 @@ pub struct TerminalService {
     local_session: Signal<u64>,
     viewport_size: Signal<(u16, u16)>,
     status: Signal<TerminalStatus>,
+    force_home_task: Signal<String>,
 }
 
 impl Default for TerminalService {
@@ -71,6 +141,7 @@ impl TerminalService {
             local_session: signal(0_u64),
             viewport_size: signal(DEFAULT_PTY_SIZE),
             status: signal(TerminalStatus::Running),
+            force_home_task: signal(String::new()),
         }
     }
 
@@ -80,6 +151,16 @@ impl TerminalService {
 
     pub fn local_session(&self) -> ReadSignal<u64> {
         self.local_session.read_only()
+    }
+
+    pub fn force_home_for(&self, task_id: &str) {
+        self.force_home_task.set(task_id.to_string());
+    }
+
+    pub fn resolve_cwd_state(&self, st: &Store, cwd_override: Option<&str>) -> TerminalCwdState {
+        let sel = st.selected_id().get();
+        let fh = !sel.is_empty() && self.force_home_task.get() == sel;
+        st.resolve_terminal_cwd_state(cwd_override, fh)
     }
 
     pub fn send_interrupt(&self) {
@@ -118,18 +199,12 @@ impl TerminalService {
         }
     }
 
-    /// Spawns a PTY session in the resolved working directory, wires unmount cleanup,
+    /// Spawns a PTY session in the given working directory, wires unmount cleanup,
     /// and drives an async output/exit consumer that forwards bytes to `on_output`.
     /// `on_output` returns `true` if bytes were delivered to the mounted terminal widget.
-    pub fn attach_session(
-        &self,
-        st: &Store,
-        cwd_override: Option<&str>,
-        on_output: impl Fn(&[u8]) -> bool + 'static,
-    ) {
-        let cwd = st.resolve_terminal_cwd(cwd_override);
+    pub fn attach_session_in_cwd(&self, cwd: &str, on_output: impl Fn(&[u8]) -> bool + 'static) {
         let (init_cols, init_rows) = self.viewport_size.get_untracked();
-        let pty_opt = match pty_spawn(&cwd, init_cols, init_rows) {
+        let pty_opt = match pty_spawn(cwd, init_cols, init_rows) {
             Ok(p) => {
                 self.session.with(|s| *s = Some(p.clone()));
                 self.status.set(TerminalStatus::Running);
@@ -209,16 +284,33 @@ impl TerminalService {
 }
 
 impl Store {
+    pub fn resolve_terminal_cwd_state(
+        &self,
+        cwd_override: Option<&str>,
+        force_home: bool,
+    ) -> TerminalCwdState {
+        let selected_id = self.selected_id.get();
+        let ledger = self.ledger.get();
+        let ledger_state = self.ledger_state.get();
+        let overview = self.overview.get();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+        resolve_terminal_cwd_from_parts(
+            cwd_override,
+            &selected_id,
+            &ledger,
+            &ledger_state,
+            &overview,
+            force_home,
+            &home,
+        )
+    }
+
     pub fn resolve_terminal_cwd(&self, cwd_override: Option<&str>) -> String {
-        if let Some(o) = cwd_override
-            && !o.trim().is_empty()
-        {
-            return o.trim().to_string();
+        match self.resolve_terminal_cwd_state(cwd_override, false) {
+            TerminalCwdState::Ready(cwd) => cwd,
+            TerminalCwdState::Loading | TerminalCwdState::Error(_) => {
+                std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
+            }
         }
-        let eff = self.ledger.get().task.effective_cwd.clone();
-        if !eff.trim().is_empty() {
-            return eff;
-        }
-        std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
     }
 }

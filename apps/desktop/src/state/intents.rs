@@ -69,7 +69,7 @@ pub enum DesktopIntent {
     ToggleWfNodeResetRerun,
 
     // Mobile screenshot zoom modal
-    OpenShotZoom,
+    OpenShotZoom { from_all: bool },
     CloseShotZoom,
 
     // Settings & security modal controls
@@ -148,7 +148,7 @@ impl Store {
             | DesktopIntent::CloseWfNodeModal
             | DesktopIntent::SetWfNodeKind(_)
             | DesktopIntent::ToggleWfNodeResetRerun
-            | DesktopIntent::OpenShotZoom
+            | DesktopIntent::OpenShotZoom { .. }
             | DesktopIntent::CloseShotZoom => self.apply_modal_intent(intent),
 
             // Settings & security
@@ -367,8 +367,14 @@ impl Store {
                 let cur = self.wf_node_reset_rerun.get();
                 self.wf_node_reset_rerun.set(!cur);
             }
-            DesktopIntent::OpenShotZoom => {
-                if !self.mobile_shot_uri.get().is_empty() {
+            DesktopIntent::OpenShotZoom { from_all } => {
+                let uri = if from_all {
+                    self.mobile_all_shot_uri.get()
+                } else {
+                    self.mobile_shot_uri.get()
+                };
+                if !uri.is_empty() {
+                    self.mobile_sel_from_all.set(from_all);
                     self.shot_zoom_open.set(true);
                 }
             }
