@@ -36,7 +36,7 @@ pub use workstation_domain::{WorkflowNodeSpec, WorkflowSpec, default_graph_versi
 
 pub use workstation_domain::{builtin_workflow, builtin_workflow_with_verify};
 
-pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
+pub(crate) fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
     serde_json::from_value(v).unwrap_or_else(|_| WorkflowNodeSpec {
         id: "n".into(),
         title: "节点".into(),
@@ -64,8 +64,8 @@ pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
 pub use workstation_domain::{topo_layers, validate_dag};
 
 pub use workstation_application::workflow_policy::{
-    interpolate_text, merge_workflow_nodes, merge_workflow_nodes_dtos,
-    merge_workflow_nodes_with_children, node_kind_label,
+    interpolate_text, merge_workflow_nodes_dtos, merge_workflow_nodes_with_children,
+    node_kind_label,
 };
 
 pub use workstation_domain::downstream_closure;

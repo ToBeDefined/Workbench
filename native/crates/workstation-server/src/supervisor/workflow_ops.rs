@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Supervisor {
-    pub async fn cancel_running_workflow_nodes(&self, task_id: &str, node_ids: &[String]) {
+    pub(crate) async fn cancel_running_workflow_nodes(&self, task_id: &str, node_ids: &[String]) {
         if node_ids.is_empty() {
             return;
         }
@@ -21,32 +21,7 @@ impl Supervisor {
         rt.wf_notify.notify_waiters();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn apply_workflow_mutation(
-        self: &Arc<Self>,
-        state: &Arc<AppState>,
-        task_id: &str,
-        expected_graph_version: Option<i64>,
-        idempotency_key: Option<String>,
-        actor: &str,
-        reason: &str,
-        ops: Vec<crate::workflow_edit::GraphOp>,
-    ) -> RpcResult<Value> {
-        self.mutate_workflow_request(
-            state,
-            workstation_protocol::WorkflowMutateRequest {
-                task_id: task_id.to_string(),
-                ops,
-                expected_graph_version,
-                idempotency_key,
-                actor: Some(actor.to_string()),
-                reason: Some(reason.to_string()),
-            },
-        )
-        .await
-    }
-
-    pub async fn mutate_workflow_request(
+    pub(crate) async fn mutate_workflow_request(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         req: workstation_protocol::WorkflowMutateRequest,
@@ -115,7 +90,7 @@ impl Supervisor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn apply_workflow_spec(
+    pub(crate) async fn apply_workflow_spec(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         task_id: &str,
@@ -149,7 +124,7 @@ impl Supervisor {
         .await
     }
 
-    pub async fn apply_workflow_request(
+    pub(crate) async fn apply_workflow_request(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         cmd: workstation_protocol::ApplyGraphRequest,

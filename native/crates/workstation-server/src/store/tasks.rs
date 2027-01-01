@@ -12,7 +12,7 @@ pub enum ArchiveFilter {
 }
 
 impl ArchiveFilter {
-    pub fn from_rpc_params(params: &Value) -> Self {
+    pub(crate) fn from_rpc_params(params: &Value) -> Self {
         if params
             .get("archivedOnly")
             .or_else(|| params.get("archived"))
@@ -292,7 +292,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_task_by_thread(&self, thread_id: &str) -> RpcResult<Option<TaskRecord>> {
+    pub(crate) async fn get_task_by_thread(
+        &self,
+        thread_id: &str,
+    ) -> RpcResult<Option<TaskRecord>> {
         let tid = thread_id.to_string();
         self.db.read(move |conn| -> anyhow::Result<Option<TaskRecord>> {
             Ok(conn.query_row(&format!("SELECT {} FROM tasks WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1", TASK_COLS), params![tid], task_from_row).optional()?)
@@ -316,7 +319,7 @@ impl Store {
         .await
     }
 
-    pub async fn list_tasks_with_archive(
+    pub(crate) async fn list_tasks_with_archive(
         &self,
         status: Option<String>,
         archive_filter: ArchiveFilter,
@@ -340,7 +343,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn transition_task_status(
+    pub(crate) async fn transition_task_status(
         &self,
         id: &str,
         to: TaskStatus,
@@ -394,7 +397,7 @@ impl Store {
         Ok(res)
     }
 
-    pub async fn transition_task_status_with_patch(
+    pub(crate) async fn transition_task_status_with_patch(
         &self,
         id: &str,
         to: TaskStatus,
@@ -575,7 +578,7 @@ impl Store {
         .await
     }
 
-    pub async fn record_mobile_adhoc_done(
+    pub(crate) async fn record_mobile_adhoc_done(
         &self,
         task_id: &str,
         passed: bool,
@@ -589,7 +592,7 @@ impl Store {
         .await
     }
 
-    pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
+    pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
         if patch.get("status").is_some() {
             return Err(RpcError::from(DomainError::field_invalid(
                 "status",
@@ -690,7 +693,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
+    pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
         self.db
@@ -756,7 +759,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn upsert_work_units_batch(
+    pub(crate) async fn upsert_work_units_batch(
         &self,
         task_id: &str,
         units: Vec<(String, String, String)>,
@@ -814,7 +817,11 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn set_task_archived(&self, task_id: &str, archived: bool) -> RpcResult<TaskRecord> {
+    pub(crate) async fn set_task_archived(
+        &self,
+        task_id: &str,
+        archived: bool,
+    ) -> RpcResult<TaskRecord> {
         let tid = task_id.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
@@ -844,7 +851,11 @@ impl Store {
         .await
     }
 
-    pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
+    pub(crate) async fn archive_or_delete_task(
+        &self,
+        task_id: &str,
+        delete: bool,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<()> {
             let tx = conn.transaction()?;
@@ -871,7 +882,7 @@ impl Store {
         }).await
     }
 
-    pub async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
+    pub(crate) async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
@@ -891,7 +902,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
+    pub(crate) async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Vec<WorkUnitRecord>> {
@@ -902,7 +913,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn save_capsule(
+    pub(crate) async fn save_capsule(
         &self,
         task_id: &str,
         from_driver: &str,
@@ -925,7 +936,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn set_task_driver_kind(&self, task_id: &str, driver_kind: &str) -> RpcResult<()> {
+    pub(crate) async fn set_task_driver_kind(
+        &self,
+        task_id: &str,
+        driver_kind: &str,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let dk = driver_kind.to_string();
         self.db

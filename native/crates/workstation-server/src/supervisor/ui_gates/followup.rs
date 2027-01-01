@@ -10,7 +10,7 @@ use workstation_application::supervisor_policy;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
-    pub async fn handle_gate_resolved_followup(
+    pub(crate) async fn handle_gate_resolved_followup(
         self: &Arc<Self>,
         state: &Arc<AppState>,
         gate: &GateRecord,

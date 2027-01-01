@@ -6,7 +6,6 @@ mod policy_rules;
 mod tasks;
 mod workflows;
 
-pub use policy_rules::canonical_workspace_root;
 pub use tasks::ArchiveFilter;
 
 use crate::db::Db;
@@ -173,7 +172,7 @@ impl Store {
         }
     }
 
-    pub fn set_status_hook(&self, hook: StatusChangeHook) {
+    pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
         *self.status_hook.lock() = Some(hook);
     }
 
@@ -201,7 +200,7 @@ impl Store {
             .await
     }
 
-    pub async fn get_overview_snapshot_with_filter(
+    pub(crate) async fn get_overview_snapshot_with_filter(
         &self,
         limit: i64,
         archive_filter: ArchiveFilter,
@@ -219,7 +218,10 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_mission_snapshot(&self, task_id: &str) -> RpcResult<Option<MissionSnapshot>> {
+    pub(crate) async fn get_mission_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Option<MissionSnapshot>> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Option<MissionSnapshot>> {
@@ -309,7 +311,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_workflow_nodes_snapshot(
+    pub(crate) async fn get_workflow_nodes_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<WorkflowNodesSnapshot> {
@@ -331,7 +333,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
+    pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<CapsuleInputs> {
@@ -478,7 +480,7 @@ impl Store {
         Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
     }
 
-    pub async fn meta_get(&self, key: &str) -> Option<String> {
+    pub(crate) async fn meta_get(&self, key: &str) -> Option<String> {
         let k = key.to_string();
         self.db
             .read(move |conn| Ok(workstation_infrastructure::meta::meta_get_conn(conn, &k)?))
@@ -498,7 +500,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
+    pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
         self.db
             .read(|conn| {
                 Ok(workstation_infrastructure::meta::list_local_trusted_task_ids_conn(conn)?)
