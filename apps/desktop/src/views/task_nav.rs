@@ -109,16 +109,15 @@ pub fn task_sidebar(st: Store) -> View {
 }
 
 fn mission_matches_sidebar_filter(m: &TaskSummary, q: &str, f: &str) -> bool {
-    let ok_q = q.is_empty()
-        || m.title.to_lowercase().contains(q)
-        || m.objective.to_lowercase().contains(q)
-        || m.cwd.to_lowercase().contains(q);
-    let ok_f = if f == "archived" {
-        m.archived_at.is_some()
-    } else {
-        m.archived_at.is_none() && crate::types::task_matches_filter(&m.status, f)
-    };
-    ok_q && ok_f
+    workstation_desktop_core::mission_matches_sidebar_filter(
+        &m.title,
+        &m.objective,
+        &m.cwd,
+        &m.status,
+        m.archived_at.is_some(),
+        q,
+        f,
+    )
 }
 
 pub(crate) fn has_matching_mission(st: &Store) -> bool {
@@ -225,15 +224,13 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
                     text(move || {
                         let m = item.get();
                         let lbl = status_label_zh(&m.status);
-                        let p = if !m.phase_text.is_empty()
-                            && m.phase_text != lbl
-                            && m.phase_text.chars().count() > 4
-                        {
-                            m.phase_text.clone()
-                        } else {
-                            m.objective.clone()
-                        };
-                        k::sh(crate::timeline::truncate_chars(&p, 48))
+                        k::sh(workstation_desktop_core::mission_subtitle(
+                            &m.phase_text,
+                            &m.objective,
+                            &lbl,
+                            4,
+                            48,
+                        ))
                     })
                     .text_size(px(11.2))
                     .text_color(t::text_muted())
@@ -307,17 +304,7 @@ fn row_right_meta(item: ReadSignal<TaskSummary>) -> AnyElement {
 }
 
 pub fn time_ago_cn(ts_ms: i64) -> String {
-    let now = now_ms() as i64;
-    let diff = ((now - ts_ms).max(0)) / 1000;
-    if diff < 60 {
-        "刚刚".to_string()
-    } else if diff < 3600 {
-        format!("{} 分钟前", diff / 60)
-    } else if diff < 86400 {
-        format!("{} 小时前", diff / 3600)
-    } else {
-        format!("{} 天前", diff / 86400)
-    }
+    workstation_desktop_core::format_time_ago_cn(now_ms() as i64, ts_ms)
 }
 
 fn utility_section(st: Store) -> View {

@@ -418,16 +418,11 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
     let goal = n.goal.clone().unwrap_or_default();
     let has_cmd = !cmd.trim().is_empty();
     let has_goal = !has_cmd && !goal.trim().is_empty();
-    let can_edit = st.wf_graph_supported.get();
-    let editable_status = matches!(
-        status.as_str(),
-        "pending" | "failed" | "done" | "skipped" | "cancelled"
+    let actions = workstation_desktop_core::derive_dag_node_actions(
+        &status,
+        st.wf_graph_supported.get(),
+        has_child,
     );
-    let retryable_status = matches!(
-        status.as_str(),
-        "done" | "failed" | "skipped" | "waiting_gate" | "cancelled"
-    );
-    let removable_status = status != "running" && status != "removed";
 
     let mut dep_block = view().flex_col().gap(px(4.0));
     if deps.is_empty() {
@@ -474,7 +469,7 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
             )
             .into_element(),
         );
-        if status == "running" {
+        if actions.can_steer_child {
             let st_s = st.clone();
             let tid_s = child_tid.clone();
             btns.push(
@@ -494,7 +489,7 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
             );
         }
     }
-    if can_edit && editable_status {
+    if actions.can_edit {
         let st_e = st.clone();
         let nid = node_id.clone();
         btns.push(
@@ -507,7 +502,7 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
             .into_element(),
         );
     }
-    if can_edit && retryable_status {
+    if actions.can_retry {
         let st_r = st.clone();
         let nid = node_id.clone();
         btns.push(
@@ -520,7 +515,7 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
             .into_element(),
         );
     }
-    if can_edit && removable_status {
+    if actions.can_remove {
         let st_rm = st.clone();
         let nid = node_id.clone();
         btns.push(
@@ -637,19 +632,18 @@ fn verifications_view(st: Store) -> View {
                     |v: &crate::types::Verification| v.id.clone(),
                     move |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
                         let v = item.get();
-                        let passed = v.status == "passed" || v.verification.status == "passed";
-                        let summary = if v.verification.summary.is_empty() {
-                            v.status.clone()
-                        } else {
-                            v.verification.summary.clone()
-                        };
-                        let cmds = v.commands.join(" && ");
-                        let has_cmds = !cmds.is_empty();
-                        let title = format!(
-                            "第 {} 次验收 · {}",
+                        let vm = workstation_desktop_core::derive_verification_card_vm(
                             v.attempt,
-                            if passed { "通过" } else { "未通过" }
+                            &v.status,
+                            &v.verification.status,
+                            &v.verification.summary,
+                            &v.commands,
                         );
+                        let passed = vm.passed;
+                        let summary = vm.summary;
+                        let cmds = vm.commands_joined;
+                        let has_cmds = !cmds.is_empty();
+                        let title = vm.title;
                         let time = crate::timeline::format_time_hms(v.created_at);
                         let is_git = st_card.ledger.get().is_git_repo;
                         let matched_cp = st_card.checkpoint_for_verification(&v);

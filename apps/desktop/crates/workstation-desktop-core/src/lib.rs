@@ -5,6 +5,7 @@ pub mod geometry;
 pub mod model;
 pub mod reducer;
 pub mod settings;
+pub mod store_helpers;
 pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
@@ -37,16 +38,31 @@ pub use settings::{
     build_mint_remote_token_payload, reduce_mint_remote_token_result, remote_token_scopes,
     MintTokenOutcome, REMOTE_TOKEN_TTL_MS,
 };
+pub use store_helpers::{
+    collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,
+    format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
+    resolve_overview_error, should_flush_dirty_window, should_skip_fallback_ledger_poll,
+    toast_ttl_ms, truncate_chars, CapsulePreviewVm, EventDedup, OverviewErrorResolution,
+    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, FALLBACK_POLL_INTERVAL_MS,
+    HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
+};
 pub use studio_bridge::{
     clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,
     to_domain_node, StudioNodeSpec,
 };
 pub use task_state::{
-    is_terminal_task_status, select_auto_task, select_first_pending_gate_task, should_clear_stream,
-    task_matches_filter, TaskCandidate,
+    derive_dag_node_actions, derive_gate_input_spec, derive_task_lifecycle_actions,
+    derive_tool_status_badge, derive_verification_card_vm, format_steer_queue_status,
+    format_task_header_meta, format_time_ago_cn, is_active_lifecycle, is_retryable_lifecycle,
+    is_terminal_lifecycle, is_terminal_task_status, mission_matches_sidebar_filter,
+    mission_subtitle, select_auto_task, select_first_pending_gate_task, short_digest,
+    should_auto_scroll_timeline, should_clear_stream, task_matches_filter, task_mode_label_zh,
+    timeline_event_glyph, DagNodeActionsVm, GateInputFieldSpec, TaskCandidate,
+    TaskLifecycleActions, ToolStatusBadge, VerificationCardVm,
 };
 pub use vm::{
-    diff_summary_and_lines, summary_lines_from_diff_value, to_view_model, BannerVm, StudioViewModel,
+    build_merge_rows, diff_summary_and_lines, summary_lines_from_diff_value, to_view_model,
+    BannerVm, StudioMergeRowVm, StudioViewModel,
 };
 pub use workflow_apply::{
     analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
