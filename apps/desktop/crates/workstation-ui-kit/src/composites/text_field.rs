@@ -4,8 +4,8 @@ use nsh_core::AccessibilityState;
 use nsh_core::prelude::*;
 use std::rc::Rc;
 
-fn text_field_inner_with_handler(
-    label: &str,
+fn text_field_inner_on_change(
+    label: impl IntoReactive<SharedString>,
     value: Signal<String>,
     placeholder: &str,
     test_id: &str,
@@ -14,7 +14,7 @@ fn text_field_inner_with_handler(
     on_change: impl Fn(&str) + 'static,
 ) -> Input {
     nsh_base::input()
-        .label(label.to_string())
+        .label(label)
         .value(value)
         .placeholder(placeholder.to_string())
         .on_change(on_change)
@@ -51,8 +51,8 @@ fn text_field_inner(
     multiline: bool,
     height: f32,
 ) -> Input {
-    text_field_inner_with_handler(
-        label,
+    text_field_inner_on_change(
+        label.to_string(),
         value,
         placeholder,
         test_id,
@@ -60,6 +60,57 @@ fn text_field_inner(
         height,
         move |s: &str| value.set(s.to_string()),
     )
+}
+
+/// Callback-driven text field for pure-MVI views that dispatch intents
+/// instead of mutating a `Signal<String>` directly. Requires an explicit
+/// programmatic label (static or reactive) for assistive technologies.
+pub fn text_field_on_change(
+    label: impl IntoReactive<SharedString>,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+    on_change: impl Fn(&str) + 'static,
+) -> Input {
+    text_field_inner_on_change(
+        label,
+        value,
+        placeholder,
+        test_id,
+        multiline,
+        height,
+        on_change,
+    )
+}
+
+/// Callback-driven labeled text field for pure-MVI views. Renders a persistent
+/// visible `field_label` above the input and associates the same text as its
+/// programmatic accessible label.
+pub fn labeled_text_field_on_change(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+    on_change: impl Fn(&str) + 'static,
+) -> View {
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(5.0))
+        .child(field_label(label.to_string()))
+        .child(text_field_inner_on_change(
+            label.to_string(),
+            value,
+            placeholder,
+            test_id,
+            multiline,
+            height,
+            on_change,
+        ))
 }
 
 pub fn labeled_text_field(
@@ -159,8 +210,15 @@ pub fn validated_text_field_on_change(
     let err_desc = err_s.clone();
     let err_visible = format!("⚠ {}", err_s);
 
-    let input =
-        text_field_inner_with_handler(label, value, placeholder, test_id, false, height, on_change)
+    let input = text_field_inner_on_change(
+        label.to_string(),
+        value,
+        placeholder,
+        test_id,
+        false,
+        height,
+        on_change,
+    )
             .border_color(move || if inv_bd() { t::bad() } else { t::border() })
             .accessibility_state(move || AccessibilityState {
                 invalid: inv_state(),

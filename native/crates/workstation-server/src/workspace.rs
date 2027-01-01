@@ -3,6 +3,133 @@ use crate::store::Store;
 use crate::types::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const REGISTERED_ROOTS_CACHE_TTL: Duration = Duration::from_secs(5);
+
+struct CachedRegisteredRoots {
+    generation: u64,
+    refreshed_at: Instant,
+    roots: Arc<Vec<PathBuf>>,
+}
+
+pub struct WorkspaceRootsCache {
+    canon_home: PathBuf,
+    canon_user_home: Option<PathBuf>,
+    static_allowed_roots: Vec<PathBuf>,
+    registered: parking_lot::RwLock<Option<CachedRegisteredRoots>>,
+    refresh_lock: tokio::sync::Mutex<()>,
+    ttl: Duration,
+}
+
+impl WorkspaceRootsCache {
+    pub fn new(config: &crate::ServerConfig) -> Self {
+        let canon_user_home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .and_then(|h| std::fs::canonicalize(PathBuf::from(h)).ok());
+        Self::build(config, canon_user_home, REGISTERED_ROOTS_CACHE_TTL)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_user_home_and_ttl(
+        config: &crate::ServerConfig,
+        canon_user_home: Option<PathBuf>,
+        ttl: Duration,
+    ) -> Self {
+        Self::build(config, canon_user_home, ttl)
+    }
+
+    fn build(
+        config: &crate::ServerConfig,
+        canon_user_home: Option<PathBuf>,
+        ttl: Duration,
+    ) -> Self {
+        let canon_home =
+            std::fs::canonicalize(&config.home).unwrap_or_else(|_| config.home.clone());
+        let mut static_allowed_roots = Vec::new();
+        for cfg_root in &config.allowed_workspace_roots {
+            if let Ok(canon_root) = std::fs::canonicalize(cfg_root)
+                && !is_disallowed_workspace_root(
+                    &canon_root,
+                    &canon_home,
+                    canon_user_home.as_deref(),
+                )
+            {
+                static_allowed_roots.push(canon_root);
+            }
+        }
+        Self {
+            canon_home,
+            canon_user_home,
+            static_allowed_roots,
+            registered: parking_lot::RwLock::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            ttl,
+        }
+    }
+
+    pub fn canon_home(&self) -> &Path {
+        &self.canon_home
+    }
+
+    pub fn matches_static_root(&self, canon_cwd: &Path) -> bool {
+        self.static_allowed_roots
+            .iter()
+            .any(|root| canon_cwd.starts_with(root))
+    }
+
+    pub async fn registered_roots(&self, store: &Store) -> Arc<Vec<PathBuf>> {
+        let current_gen = store.pool_roots_generation();
+        let now = Instant::now();
+        {
+            let guard = self.registered.read();
+            if let Some(snap) = guard.as_ref()
+                && snap.generation == current_gen
+                && now.duration_since(snap.refreshed_at) < self.ttl
+            {
+                return snap.roots.clone();
+            }
+        }
+
+        let _refresh_guard = self.refresh_lock.lock().await;
+        let current_gen = store.pool_roots_generation();
+        let now = Instant::now();
+        {
+            let guard = self.registered.read();
+            if let Some(snap) = guard.as_ref()
+                && snap.generation == current_gen
+                && now.duration_since(snap.refreshed_at) < self.ttl
+            {
+                return snap.roots.clone();
+            }
+        }
+
+        // Observe generation before querying SQLite so concurrent import_pool_slots commits
+        // bump the generation past observed_gen and force the next caller to refresh.
+        let observed_gen = store.pool_roots_generation();
+        let raw_roots = store.list_registered_workspace_roots().await;
+        let mut roots = Vec::with_capacity(raw_roots.len());
+        for raw in raw_roots {
+            if let Ok(canon_root) = tokio::fs::canonicalize(&raw).await
+                && !is_disallowed_workspace_root(
+                    &canon_root,
+                    &self.canon_home,
+                    self.canon_user_home.as_deref(),
+                )
+            {
+                roots.push(canon_root);
+            }
+        }
+        let roots = Arc::new(roots);
+        *self.registered.write() = Some(CachedRegisteredRoots {
+            generation: observed_gen,
+            refreshed_at: Instant::now(),
+            roots: roots.clone(),
+        });
+        roots
+    }
+}
 
 #[derive(Clone)]
 pub struct PreparedWorkspace {
@@ -59,10 +186,7 @@ pub(crate) async fn resolve_allowed_workspace_root(
         }
     };
 
-    let canon_home = tokio::fs::canonicalize(&state.config.home)
-        .await
-        .unwrap_or_else(|_| state.config.home.clone());
-    if canon_cwd.starts_with(&canon_home) {
+    if canon_cwd.starts_with(state.workspace_roots_cache.canon_home()) {
         return Err(
             RpcError::forbidden("access to server home directory is forbidden")
                 .with_reason("server_home_forbidden"),
@@ -79,28 +203,18 @@ pub(crate) async fn resolve_allowed_workspace_root(
         return Ok(canon_cwd);
     }
 
-    let canon_user_home = match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        Some(h) => tokio::fs::canonicalize(PathBuf::from(h)).await.ok(),
-        None => None,
-    };
-
-    let mut allowed_roots: Vec<PathBuf> = Vec::new();
-    for raw in state.store.list_registered_workspace_roots().await {
-        if let Ok(canon_root) = tokio::fs::canonicalize(&raw).await
-            && !is_disallowed_workspace_root(&canon_root, &canon_home, canon_user_home.as_deref())
-        {
-            allowed_roots.push(canon_root);
-        }
-    }
-    for cfg_root in &state.config.allowed_workspace_roots {
-        if let Ok(canon_root) = tokio::fs::canonicalize(cfg_root).await
-            && !is_disallowed_workspace_root(&canon_root, &canon_home, canon_user_home.as_deref())
-        {
-            allowed_roots.push(canon_root);
-        }
+    if state.workspace_roots_cache.matches_static_root(&canon_cwd) {
+        return Ok(canon_cwd);
     }
 
-    if allowed_roots.iter().any(|root| canon_cwd.starts_with(root)) {
+    let registered_roots = state
+        .workspace_roots_cache
+        .registered_roots(&state.store)
+        .await;
+    if registered_roots
+        .iter()
+        .any(|root| canon_cwd.starts_with(root))
+    {
         Ok(canon_cwd)
     } else {
         Err(
@@ -605,5 +719,330 @@ JSON
             &canon_server_home,
             Some(&canon_user_home)
         ));
+    }
+
+    async fn make_remote_test_state(
+        home: PathBuf,
+        allowed_roots: Vec<PathBuf>,
+        canon_user_home: Option<PathBuf>,
+        ttl: Duration,
+    ) -> Arc<crate::AppState> {
+        std::fs::create_dir_all(&home).unwrap();
+        let db = Db::open(&home.join("ws_cache.db")).await.unwrap();
+        let hub = Arc::new(Hub::new());
+        let store = Store::new(db, hub.clone());
+        let auth = crate::auth::AuthManager::load_or_init(store.clone(), &home);
+        let supervisor = Arc::new(crate::supervisor::Supervisor::new(home.clone(), None));
+        let config = crate::ServerConfig {
+            home: home.clone(),
+            socket_path: home.join("workstation.sock"),
+            allowed_workspace_roots: allowed_roots,
+            ..Default::default()
+        };
+        let workspace_roots_cache =
+            WorkspaceRootsCache::with_user_home_and_ttl(&config, canon_user_home, ttl);
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        Arc::new(crate::AppState {
+            config,
+            store,
+            hub,
+            supervisor,
+            gitlab: crate::gitlab::GitlabClient::from_env(),
+            auth,
+            workspace_roots_cache,
+            started_at: now_ms(),
+            shutdown_tx,
+        })
+    }
+
+    fn remote_auth() -> crate::server::ConnAuth {
+        crate::server::ConnAuth {
+            scopes: vec!["task:read".into(), "task:submit".into()],
+            full: false,
+            principal: "remote-client".into(),
+            peer: "ws:127.0.0.1".into(),
+        }
+    }
+
+    fn local_auth() -> crate::server::ConnAuth {
+        crate::server::ConnAuth {
+            scopes: vec!["*".into()],
+            full: true,
+            principal: "local-uds".into(),
+            peer: "uds".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_allowed_workspace_root_preserves_confinement_error_codes_and_reasons() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_home = dir.path().join("server_home");
+        let user_home = dir.path().join("user_home");
+        let allowed = user_home.join("workspaces/app");
+        let outside = user_home.join("other/app");
+        let sensitive = allowed.join(".git");
+        std::fs::create_dir_all(&server_home).unwrap();
+        std::fs::create_dir_all(&sensitive).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let canon_user_home = std::fs::canonicalize(&user_home).unwrap();
+        let state = make_remote_test_state(
+            server_home.clone(),
+            vec![allowed.clone(), user_home.clone()],
+            Some(canon_user_home),
+            Duration::from_secs(5),
+        )
+        .await;
+        let r_auth = remote_auth();
+        let l_auth = local_auth();
+
+        // Empty path
+        let err = resolve_allowed_workspace_root(&state, &r_auth, "   ")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        // Missing path: remote gets FORBIDDEN + workspace_root_forbidden, local gets NOT_FOUND
+        let missing = allowed.join("missing");
+        let err_r = resolve_allowed_workspace_root(&state, &r_auth, missing.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err_r.code, "POLICY_DENIED");
+        assert_eq!(
+            err_r.reason_code.as_deref(),
+            Some("workspace_root_forbidden")
+        );
+        let err_l = resolve_allowed_workspace_root(&state, &l_auth, missing.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err_l.code, "NOT_FOUND");
+
+        // Server home forbidden
+        let err = resolve_allowed_workspace_root(&state, &r_auth, server_home.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("server_home_forbidden"));
+
+        // Sensitive directory (.git) forbidden
+        let err = resolve_allowed_workspace_root(&state, &r_auth, sensitive.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("sensitive_path_forbidden"));
+
+        // $HOME ancestor in allowed_workspace_roots is filtered out, so `outside` under $HOME is rejected
+        let err = resolve_allowed_workspace_root(&state, &r_auth, outside.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
+
+        // Static allowed root succeeds with 0 SQLite reads
+        state.store.db.reset_read_count();
+        let resolved = resolve_allowed_workspace_root(&state, &r_auth, allowed.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(&allowed).unwrap());
+        assert_eq!(state.store.db.read_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_home = dir.path().join("server_home");
+        let user_home = dir.path().join("user_home");
+        let slot1 = user_home.join("pool/slot1");
+        let slot2 = user_home.join("pool/slot2");
+        std::fs::create_dir_all(&slot1).unwrap();
+        std::fs::create_dir_all(&slot2).unwrap();
+
+        let state = make_remote_test_state(
+            server_home,
+            Vec::new(),
+            Some(std::fs::canonicalize(&user_home).unwrap()),
+            Duration::from_secs(60),
+        )
+        .await;
+        let r_auth = remote_auth();
+
+        // Warm cache with empty pool_slots
+        assert!(
+            resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
+                .await
+                .is_err()
+        );
+        state.store.db.reset_read_count();
+
+        // Repeated unauthorized probes must NOT trigger SQLite queries
+        for _ in 0..5 {
+            assert!(
+                resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(state.store.db.read_count(), 0);
+
+        // Import slot1 -> generation bumps -> next remote check refreshes immediately
+        state
+            .store
+            .import_pool_slots(
+                vec![slot1.to_string_lossy().into_owned()],
+                vec!["s1".into()],
+                None,
+            )
+            .await
+            .unwrap();
+        let ok1 = resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ok1, std::fs::canonicalize(&slot1).unwrap());
+        assert_eq!(state.store.db.read_count(), 1);
+
+        // Steady-state calls execute 0 SQLite queries
+        state.store.db.reset_read_count();
+        for _ in 0..10 {
+            resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
+                .await
+                .unwrap();
+        }
+        assert_eq!(state.store.db.read_count(), 0);
+
+        // Import slot2 -> immediately accepted
+        state
+            .store
+            .import_pool_slots(
+                vec![slot2.to_string_lossy().into_owned()],
+                vec!["s2".into()],
+                None,
+            )
+            .await
+            .unwrap();
+        let ok2 = resolve_allowed_workspace_root(&state, &r_auth, slot2.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ok2, std::fs::canonicalize(&slot2).unwrap());
+    }
+
+    #[tokio::test]
+    async fn deleted_root_rejected_after_ttl_and_symlink_escape_rejected_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_home = dir.path().join("server_home");
+        let user_home = dir.path().join("user_home");
+        let slot = user_home.join("pool/slot_ttl");
+        let outside = user_home.join("outside_secret");
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let state = make_remote_test_state(
+            server_home,
+            Vec::new(),
+            Some(std::fs::canonicalize(&user_home).unwrap()),
+            Duration::from_millis(60),
+        )
+        .await;
+        let r_auth = remote_auth();
+
+        state
+            .store
+            .import_pool_slots(
+                vec![slot.to_string_lossy().into_owned()],
+                vec!["s".into()],
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(
+            resolve_allowed_workspace_root(&state, &r_auth, slot.to_str().unwrap())
+                .await
+                .is_ok()
+        );
+
+        // Symlink inside allowed root pointing outside is rejected immediately (live canonicalize on requested_cwd)
+        #[cfg(unix)]
+        {
+            let escape_link = slot.join("escape");
+            std::os::unix::fs::symlink(&outside, &escape_link).unwrap();
+            let err =
+                resolve_allowed_workspace_root(&state, &r_auth, escape_link.to_str().unwrap())
+                    .await
+                    .unwrap_err();
+            assert_eq!(err.code, "POLICY_DENIED");
+            assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
+        }
+
+        // Delete the registered root directory and wait past TTL
+        std::fs::remove_dir_all(&slot).unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let err = resolve_allowed_workspace_root(&state, &r_auth, slot.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
+    }
+
+    #[tokio::test]
+    async fn cached_confinement_executes_zero_sqlite_queries_and_scales_o1_across_100_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_home = dir.path().join("server_home");
+        let user_home = dir.path().join("user_home");
+        std::fs::create_dir_all(&server_home).unwrap();
+        std::fs::create_dir_all(&user_home).unwrap();
+        let canon_user_home = std::fs::canonicalize(&user_home).unwrap();
+        let r_auth = remote_auth();
+
+        let mut timings_us = Vec::new();
+        for &slot_count in &[1usize, 25, 100] {
+            let sub_home = server_home.join(format!("h_{slot_count}"));
+            let state = make_remote_test_state(
+                sub_home,
+                Vec::new(),
+                Some(canon_user_home.clone()),
+                Duration::from_secs(30),
+            )
+            .await;
+
+            let mut paths = Vec::with_capacity(slot_count);
+            let mut labels = Vec::with_capacity(slot_count);
+            for i in 0..slot_count {
+                let p = user_home.join(format!("slots_{slot_count}/s_{i}"));
+                std::fs::create_dir_all(&p).unwrap();
+                paths.push(p.to_string_lossy().into_owned());
+                labels.push(format!("slot-{i}"));
+            }
+            state
+                .store
+                .import_pool_slots(paths.clone(), labels, None)
+                .await
+                .unwrap();
+            let target = paths.last().unwrap().clone();
+
+            // Warm cache once
+            resolve_allowed_workspace_root(&state, &r_auth, &target)
+                .await
+                .unwrap();
+            state.store.db.reset_read_count();
+
+            let t0 = Instant::now();
+            const ITERS: usize = 50;
+            for _ in 0..ITERS {
+                resolve_allowed_workspace_root(&state, &r_auth, &target)
+                    .await
+                    .unwrap();
+            }
+            let elapsed_us = t0.elapsed().as_micros() / (ITERS as u128);
+            assert_eq!(
+                state.store.db.read_count(),
+                0,
+                "steady-state remote checks must execute 0 SQLite queries for R={slot_count}"
+            );
+            timings_us.push((slot_count, elapsed_us));
+        }
+        // Per-call steady-state latency at R=100 should remain fast (well under 5ms)
+        assert!(
+            timings_us.last().unwrap().1 < 5_000,
+            "expected constant O(1) steady-state latency at R=100, got {timings_us:?}"
+        );
     }
 }
