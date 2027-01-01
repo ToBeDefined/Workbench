@@ -20,7 +20,6 @@ pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {
     svg(ImageSrc::from(uri)).w(px(size)).h(px(size)).flex_none()
 }
 
-static BRAND_MARK_URI: OnceLock<String> = OnceLock::new();
 static BRAND_TILE_URI: OnceLock<String> = OnceLock::new();
 
 fn cached_svg_uri(slot: &'static OnceLock<String>, svg_markup: &str) -> &'static str {
@@ -32,16 +31,6 @@ fn cached_svg_uri(slot: &'static OnceLock<String>, svg_markup: &str) -> &'static
         )
     })
     .as_str()
-}
-
-pub fn brand_mark(size: f32) -> Svg {
-    svg(ImageSrc::from(cached_svg_uri(
-        &BRAND_MARK_URI,
-        include_str!("../../assets/logo-mark.svg"),
-    )))
-    .w(px(size))
-    .h(px(size))
-    .flex_none()
 }
 
 pub fn brand_tile(size: f32) -> Svg {

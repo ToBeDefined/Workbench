@@ -57,10 +57,6 @@ pub fn hsla_op(hex: u32, opacity: f32) -> Hsla {
     rgb(hex).to_hsla().opacity(opacity)
 }
 
-pub fn ac_op(hex: u32, opacity: f32) -> AdaptiveColor {
-    ac(hex).opacity(opacity)
-}
-
 pub fn bg() -> AdaptiveColor {
     ac(current().bg)
 }
@@ -187,12 +183,6 @@ pub fn selected_row_border() -> AdaptiveColor {
 pub fn hover_row_bg() -> AdaptiveColor {
     hover_tint(0.04)
 }
-pub fn warn_banner_bg() -> AdaptiveColor {
-    warn().opacity(0.10)
-}
-pub fn warn_banner_border() -> AdaptiveColor {
-    warn().opacity(0.32)
-}
 
 pub fn tone_color(tone: &str) -> AdaptiveColor {
     let p = current();
@@ -216,18 +206,6 @@ pub fn tone_bg(tone: &str) -> AdaptiveColor {
         "cyan" | "info" => ac(p.cyan).opacity(0.12),
         _ => hover_tint(0.06),
     }
-}
-
-pub fn magpie_bezier() -> Easing {
-    Easing::Bezier(0.23, 1.0, 0.32, 1.0)
-}
-
-pub fn spring_snappy() -> Spring {
-    Spring::from_stiffness(340.0).damping_ratio(0.86)
-}
-
-pub fn spring_bouncy() -> Spring {
-    Spring::from_stiffness(420.0).damping_ratio(0.72)
 }
 
 fn hx(v: u32) -> String {
