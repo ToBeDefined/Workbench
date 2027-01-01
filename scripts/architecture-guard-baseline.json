@@ -1,6 +1,6 @@
 {
   "guard3_view_signal_mutations": {
-    "diff_panel.rs": 6,
+    "diff_panel.rs": 1,
     "task_workspace.rs": 5
   },
   "guard4_oversized_rpc_arms": {

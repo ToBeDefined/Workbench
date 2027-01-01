@@ -242,6 +242,7 @@ pub struct Store {
     diff_discard_target: Signal<String>,
     diff_discard_untracked: Signal<bool>,
     diff_review_open: Signal<bool>,
+    diff_review_confirm_clear: Signal<bool>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub diff_review_line_range: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
@@ -491,6 +492,7 @@ readonly_signal_getters! {
     diff_discard_target: String,
     diff_discard_untracked: bool,
     diff_review_open: bool,
+    diff_review_confirm_clear: bool,
     diff_review_queue: Vec<DiffReviewComment>,
     diff_review_sending: bool,
 

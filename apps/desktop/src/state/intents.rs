@@ -259,6 +259,7 @@ impl Store {
             },
             DesktopIntent::CloseDiffReview => {
                 self.diff_review_open.set(false);
+                self.diff_review_confirm_clear.set(false);
             }
             _ => {}
         }
