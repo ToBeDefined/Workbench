@@ -502,14 +502,18 @@ async fn handle_policy_add_rule(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        crate::policy::parse_command_prefix_rule(cmd_prefix).map_err(RpcError::invalid)?
+        crate::policy::parse_command_prefix_rule_detailed(cmd_prefix)
+            .map_err(|e| RpcError::invalid(e.message).with_reason(e.reason_code))?
     } else {
         let prog = params
             .get("program")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| RpcError::invalid("commandPrefix or program is required"))?;
+            .ok_or_else(|| {
+                RpcError::invalid("commandPrefix or program is required")
+                    .with_reason("policy_prefix_empty")
+            })?;
         let tokens: Vec<String> = params
             .get("prefixTokens")
             .and_then(Value::as_array)
@@ -519,7 +523,8 @@ async fn handle_policy_add_rule(
                     .collect()
             })
             .unwrap_or_default();
-        crate::policy::validate_policy_rule_spec(prog, &tokens).map_err(RpcError::invalid)?
+        crate::policy::validate_policy_rule_spec_detailed(prog, &tokens)
+            .map_err(|e| RpcError::invalid(e.message).with_reason(e.reason_code))?
     };
     let created_by = if auth.principal.is_empty() {
         "user"

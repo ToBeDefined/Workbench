@@ -299,57 +299,37 @@ pub fn classify_ui_dialog_is_permission(
 pub fn build_omp_permission_choices(
     method: &str,
     risk_class: &str,
-    can_allow_workspace: bool,
+    allow_workspace_prefixes: &[String],
 ) -> Vec<GateChoice> {
+    let can_allow_workspace = !allow_workspace_prefixes.is_empty();
     if matches!(risk_class, "high" | "critical") {
         return vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "仅批准本次".to_string(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".to_string(),
-            },
+            GateChoice::new("allow_once", "仅批准本次"),
+            GateChoice::new("reject_once", "拒绝"),
         ];
     }
     if method == "confirm" {
-        let mut choices = vec![GateChoice {
-            id: "allow_once".into(),
-            label: "确认".to_string(),
-        }];
+        let mut choices = vec![GateChoice::new("allow_once", "确认")];
         if can_allow_workspace {
-            choices.push(GateChoice {
-                id: "allow_workspace".into(),
-                label: "当前工作区始终允许".to_string(),
-            });
+            choices.push(
+                GateChoice::new("allow_workspace", "当前工作区始终允许")
+                    .with_rule_prefixes(allow_workspace_prefixes.to_vec()),
+            );
         }
-        choices.push(GateChoice {
-            id: "reject_once".into(),
-            label: "取消".to_string(),
-        });
+        choices.push(GateChoice::new("reject_once", "取消"));
         return choices;
     }
     let mut choices = vec![
-        GateChoice {
-            id: "allow_once".into(),
-            label: "批准一次".to_string(),
-        },
-        GateChoice {
-            id: "allow_session".into(),
-            label: "本任务内允许同类低风险操作".to_string(),
-        },
+        GateChoice::new("allow_once", "批准一次"),
+        GateChoice::new("allow_session", "本任务内允许同类低风险操作"),
     ];
     if can_allow_workspace {
-        choices.push(GateChoice {
-            id: "allow_workspace".into(),
-            label: "当前工作区始终允许".to_string(),
-        });
+        choices.push(
+            GateChoice::new("allow_workspace", "当前工作区始终允许")
+                .with_rule_prefixes(allow_workspace_prefixes.to_vec()),
+        );
     }
-    choices.push(GateChoice {
-        id: "reject_once".into(),
-        label: "拒绝".to_string(),
-    });
+    choices.push(GateChoice::new("reject_once", "拒绝"));
     choices
 }
 
@@ -409,10 +389,12 @@ pub fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
                 GateChoice {
                     id: "allow_once".into(),
                     label: "批准".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "reject_once".into(),
                     label: "拒绝".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             json!({
@@ -459,7 +441,11 @@ pub fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
             id.clone(),
             json!({ "optionId": oid, "kind": kind, "isAllow": is_allow }),
         );
-        out.push(GateChoice { id, label });
+        out.push(GateChoice {
+            id,
+            label,
+            rule_prefixes: Vec::new(),
+        });
     }
     (out, Value::Object(map))
 }

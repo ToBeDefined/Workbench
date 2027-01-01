@@ -146,6 +146,7 @@ pub struct Store {
     pub infra: Arc<StoreInfra>,
 
     pub connected: Signal<bool>,
+    pub conn_state: Signal<workstation_desktop_core::ConnectionState>,
     pub conn_mode: Signal<String>,
     pub conn_endpoint: Signal<String>,
     pub active_scopes: Signal<String>,
@@ -354,7 +355,10 @@ pub struct Store {
     pub policy_rule_workspace: Signal<String>,
     pub policy_rule_command: Signal<String>,
     pub policy_rule_status: Signal<String>,
+    pub policy_rule_status_tone: Signal<String>,
     pub policy_rule_busy: Signal<bool>,
+    pub settings_section: Signal<String>,
+    pub settings_advanced_protocol_open: Signal<bool>,
     pub step_up_open: Signal<bool>,
     pub step_up_code: Signal<String>,
     pub step_up_error: Signal<String>,
@@ -369,6 +373,22 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {
+        self.conn_state.set(state);
+        self.connected
+            .set(state == workstation_desktop_core::ConnectionState::Connected);
+    }
+
+    pub fn effective_connection_state(&self) -> workstation_desktop_core::ConnectionState {
+        if self.connected.get() {
+            workstation_desktop_core::ConnectionState::Connected
+        } else if self.conn_state.get() == workstation_desktop_core::ConnectionState::Connecting {
+            workstation_desktop_core::ConnectionState::Connecting
+        } else {
+            workstation_desktop_core::ConnectionState::Disconnected
+        }
+    }
+
     pub fn effective_tab(&self) -> String {
         workstation_desktop_core::resolve_effective_tab(
             &self.active_tab.get(),

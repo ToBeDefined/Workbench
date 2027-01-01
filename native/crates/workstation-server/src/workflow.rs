@@ -1439,8 +1439,8 @@ pub async fn run_workflow_loop(
                     &format!("当前子任务累计花费 ${:.4}，父工作流预算上限 ${:.4}。已暂停调度新的待执行节点（执行中节点不受影响）。可选择追加预算或终止工作流。", child_spent, b),
                     "medium", &json!({ "kind": "workflow_budget", "spentUsd": child_spent, "budgetUsd": b }),
                     vec![
-                        GateChoice { id: "continue_more".into(), label: "追加一倍预算继续".into() },
-                        GateChoice { id: "abort".into(), label: "终止整个工作流".into() },
+                        GateChoice { id: "continue_more".into(), label: "追加一倍预算继续".into(), rule_prefixes: Vec::new() },
+                        GateChoice { id: "abort".into(), label: "终止整个工作流".into(), rule_prefixes: Vec::new() },
                     ], Some("continue_more".into()),
                     json!({ "workflowBudget": true, "budgetBase": b }),
                     Some(format!("wf-budget:{}:{:x}", task_id, b.to_bits())),
@@ -1534,9 +1534,9 @@ pub async fn run_workflow_loop(
                         &summary_txt, "medium",
                         &json!({ "kind": "workflow_approval", "nodeId": n.id }),
                         vec![
-                            GateChoice { id: "approve".into(), label: "批准通过，继续下游".into() },
-                            GateChoice { id: "skip_node".into(), label: "知情跳过此审批并继续".into() },
-                            GateChoice { id: "reject".into(), label: "驳回并终止工作流（标记失败）".into() },
+                            GateChoice { id: "approve".into(), label: "批准通过，继续下游".into(), rule_prefixes: Vec::new() },
+                            GateChoice { id: "skip_node".into(), label: "知情跳过此审批并继续".into(), rule_prefixes: Vec::new() },
+                            GateChoice { id: "reject".into(), label: "驳回并终止工作流（标记失败）".into(), rule_prefixes: Vec::new() },
                         ], Some("approve".into()),
                         json!({ "nodeId": n.id, "nodeAttempt": new_attempt, "workflowApproval": true }),
                         Some(format!("wfap:{}:{}:a{}", task_id, n.id, new_attempt)),

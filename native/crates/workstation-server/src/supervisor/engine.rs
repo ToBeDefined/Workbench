@@ -245,10 +245,12 @@ impl Supervisor {
                                         GateChoice {
                                             id: "retry_pool".into(),
                                             label: "重试分配槽位".into(),
+                                            rule_prefixes: Vec::new(),
                                         },
                                         GateChoice {
                                             id: "abort".into(),
                                             label: "终止任务".into(),
+                                            rule_prefixes: Vec::new(),
                                         },
                                     ],
                                     Some("retry_pool".into()),
@@ -462,10 +464,12 @@ impl Supervisor {
                                 GateChoice {
                                     id: "continue_more".into(),
                                     label: "追加轮次继续自修复".into(),
+                                    rule_prefixes: Vec::new(),
                                 },
                                 GateChoice {
                                     id: "abort".into(),
                                     label: "终止任务".into(),
+                                    rule_prefixes: Vec::new(),
                                 },
                             ],
                             Some("abort".into()),
@@ -591,10 +595,12 @@ impl Supervisor {
                                     GateChoice {
                                         id: "retry_launch".into(),
                                         label: "重试启动".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                     GateChoice {
                                         id: "abort".into(),
                                         label: "终止任务".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                 ],
                                 Some("retry_launch".into()),
@@ -1068,10 +1074,12 @@ impl Supervisor {
                                     GateChoice {
                                         id: "retry_pool".into(),
                                         label: "重试验证".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                     GateChoice {
                                         id: "abort".into(),
                                         label: "终止任务".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                 ],
                                 Some("retry_pool".into()),
@@ -1185,9 +1193,9 @@ impl Supervisor {
                         &format!("未检测到可运行的验收命令（仓库无 Cargo/Package.swift/go.mod/package.json/verify.sh，且未手动指定 verifyCommands）。Agent 自报完成不可直接采信。\n可在备注中按行填写验收命令后选择「补充命令后重验」，或审阅代码后显式选择「接受未验证交付」。\nAgent 说明：{}", truncate_chars(&pump_res.last_text, 600)),
                         "high", &json!({ "kind": "verify_required", "attempt": attempt }),
                         vec![
-                            GateChoice { id: "provide_and_retry".into(), label: "补充命令后重验（备注填写命令）".into() },
-                            GateChoice { id: "accept_unverified".into(), label: "接受未验证交付（明确知情确认）".into() },
-                            GateChoice { id: "abort".into(), label: "终止任务".into() },
+                            GateChoice { id: "provide_and_retry".into(), label: "补充命令后重验（备注填写命令）".into(), rule_prefixes: Vec::new() },
+                            GateChoice { id: "accept_unverified".into(), label: "接受未验证交付（明确知情确认）".into(), rule_prefixes: Vec::new() },
+                            GateChoice { id: "abort".into(), label: "终止任务".into(), rule_prefixes: Vec::new() },
                         ], Some("provide_and_retry".into()), json!({ "attempt": attempt }), Some(format!("verify-required:{}:a{}", task_id, attempt))).await.ok();
                     state.hub.publish_push(
                         "overview",
@@ -1307,8 +1315,8 @@ impl Supervisor {
                     state.store.create_gate(Some(task_id.clone()), "stagnation", "自动修复陷入语义停滞", &format!("连续多轮出现相同失败特征（{}），已暂停自动重试以免空耗 token。\n最近证伪原因：{}", repeat_fail, truncate_chars(&ver.summary, 600)), "high",
                         &json!({ "kind": "stagnation", "failureSig": fail_sig, "attempts": attempt, "deadEnds": dead_list }),
                         vec![
-                            GateChoice { id: "retry_new_direction".into(), label: "换方向继续自修复".into() },
-                            GateChoice { id: "abort".into(), label: "终止任务".into() },
+                            GateChoice { id: "retry_new_direction".into(), label: "换方向继续自修复".into(), rule_prefixes: Vec::new() },
+                            GateChoice { id: "abort".into(), label: "终止任务".into(), rule_prefixes: Vec::new() },
                         ], Some("retry_new_direction".into()), json!({}), None).await.ok();
                     state.hub.publish_push(
                         "overview",

@@ -153,10 +153,12 @@ pub fn normalize_gate_choices(
             GateChoice {
                 id: "allow_once".into(),
                 label: "批准一次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "reject_once".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ];
     }
@@ -249,6 +251,7 @@ mod tests {
         GateChoice {
             id: id.to_string(),
             label: label.to_string(),
+            rule_prefixes: Vec::new(),
         }
     }
 

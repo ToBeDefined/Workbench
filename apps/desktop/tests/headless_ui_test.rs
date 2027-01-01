@@ -1707,17 +1707,15 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     advance(&mut app, 200);
     assert!(!app.shows("可访问性测试通知"), "toast dismissed");
 
-    // 3. Settings view renders visible labels for local socket, remote WSS, and GitLab inputs.
+    // 3. Settings view renders visible plain-Chinese labels across Connection and GitLab sections.
     app.press("id:nav-util-settings")
         .expect("switch to settings tab");
     advance(&mut app, 200);
     for expected_label in [
-        "本地 Socket 路径",
-        "远程 WSS 地址",
-        "远程访问 Token",
-        "自定义根 CA 证书路径（可选）",
-        "GitLab 地址",
-        "GitLab Personal Access Token",
+        "本地服务路径",
+        "远程服务地址",
+        "远程访问令牌",
+        "自定义根证书路径（可选）",
     ] {
         assert!(
             app.shows(expected_label),
@@ -1726,11 +1724,20 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     }
     app.type_text("id:input-remote-url", "wss://example.internal/ws")
         .expect("type remote url");
+    app.press("id:settings-nav-gitlab")
+        .expect("switch to GitLab section");
+    advance(&mut app, 150);
+    for expected_label in ["GitLab 服务地址", "GitLab 个人访问令牌"] {
+        assert!(
+            app.shows(expected_label),
+            "settings label `{expected_label}` must be visible"
+        );
+    }
     app.type_text("id:input-gl-token", "glpat-secret-value")
         .expect("type gitlab token");
     advance(&mut app, 100);
     assert!(
-        app.shows("GitLab Personal Access Token"),
+        app.shows("GitLab 个人访问令牌"),
         "masked GitLab token label remains visible while typing"
     );
 
@@ -2152,7 +2159,7 @@ fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
         "mid-session overview disconnect must preserve cached missions"
     );
     assert!(
-        app.shows("未连接到 workstation-server"),
+        app.shows("本地服务未连接"),
         "mid-session overview disconnect must surface reconnect banner"
     );
     assert!(

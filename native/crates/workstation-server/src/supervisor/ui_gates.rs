@@ -130,7 +130,7 @@ impl Supervisor {
                 "允许修改受保护文件？"
             };
             let (g, _) = match state.store.create_gate(Some(task_id.to_string()), "permission", title_txt, &summary_txt, "high", &json!({ "kind": "file_write", "path": p_abs_str, "bytes": content.len(), "contentDigest": crate::types::action_digest(&json!(content)) }), vec![
-                GateChoice { id: "allow_once".into(), label: "批准一次".into() }, GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+                GateChoice { id: "allow_once".into(), label: "批准一次".into(), rule_prefixes: Vec::new() }, GateChoice { id: "reject_once".into(), label: "拒绝".into(), rule_prefixes: Vec::new() },
             ], Some("reject_once".into()), json!({ "path": p_abs_str, "content": content }), None).await {
                 Ok(v) => v, Err(e) => { responder.reply_acp_error(raw_id.clone(), -32603, &format!("cannot create approval gate: {}", e.message)); return; }
             };
@@ -253,10 +253,18 @@ impl Supervisor {
             }
 
             let (mut g_choices, mut choice_map) = build_choices_from_acp(&options);
-            if decide.risk_class != "high"
+            let allow_workspace_prefixes: Vec<String> = if decide.risk_class != "high"
                 && decide.risk_class != "critical"
                 && !command.is_empty()
-                && !policy::extract_rule_specs_from_command(command).is_empty()
+            {
+                policy::extract_rule_specs_from_command(command)
+                    .into_iter()
+                    .map(|(prog, toks)| policy::format_rule_prefix(&prog, &toks))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !allow_workspace_prefixes.is_empty()
                 && let Some(allow_opt_id) = pick_acp_option(&options, true)
                 && !g_choices.iter().any(|c| c.id == "allow_workspace")
             {
@@ -266,10 +274,8 @@ impl Supervisor {
                     .unwrap_or(g_choices.len());
                 g_choices.insert(
                     insert_pos,
-                    GateChoice {
-                        id: "allow_workspace".into(),
-                        label: "当前工作区始终允许".into(),
-                    },
+                    GateChoice::new("allow_workspace", "当前工作区始终允许")
+                        .with_rule_prefixes(allow_workspace_prefixes),
                 );
                 if let Some(map) = choice_map.as_object_mut() {
                     map.insert(
@@ -599,13 +605,19 @@ impl Supervisor {
             }
 
             let is_high_or_critical = matches!(dec.risk_class.as_str(), "high" | "critical");
-            let can_allow_workspace = !is_high_or_critical
-                && !best_cmd.trim().is_empty()
-                && !policy::extract_rule_specs_from_command(&best_cmd).is_empty();
+            let allow_workspace_prefixes: Vec<String> =
+                if !is_high_or_critical && !best_cmd.trim().is_empty() {
+                    policy::extract_rule_specs_from_command(&best_cmd)
+                        .into_iter()
+                        .map(|(prog, toks)| policy::format_rule_prefix(&prog, &toks))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
             let g_choices = supervisor_policy::build_omp_permission_choices(
                 method,
                 &dec.risk_class,
-                can_allow_workspace,
+                &allow_workspace_prefixes,
             );
             let mut gctx = params.clone();
             if let Some(m) = gctx.as_object_mut() {
@@ -735,10 +747,12 @@ impl Supervisor {
                 GateChoice {
                     id: "submit".into(),
                     label: "提交输入".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "cancel".into(),
                     label: "取消".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ];
             if let Ok((g, _)) = state
@@ -837,6 +851,7 @@ impl Supervisor {
                 .map(|o| GateChoice {
                     id: o.clone(),
                     label: o.clone(),
+                    rule_prefixes: Vec::new(),
                 })
                 .collect();
             if let Ok((g, _)) = state
@@ -1041,9 +1056,9 @@ impl Supervisor {
                             "上一次选择了「补充命令后重验」，但备注中没有可执行的命令。请在备注/输入框中按行写入验收命令（例如：cargo test 或 ./verify.sh）后再次提交。",
                             "high", &json!({ "kind": "verify_required", "retryOf": gate.id }),
                             vec![
-                                GateChoice { id: "provide_and_retry".into(), label: "补充命令后重验（备注填写命令）".into() },
-                                GateChoice { id: "accept_unverified".into(), label: "接受未验证交付（明确知情确认）".into() },
-                                GateChoice { id: "abort".into(), label: "终止任务".into() },
+                                GateChoice { id: "provide_and_retry".into(), label: "补充命令后重验（备注填写命令）".into(), rule_prefixes: Vec::new() },
+                                GateChoice { id: "accept_unverified".into(), label: "接受未验证交付（明确知情确认）".into(), rule_prefixes: Vec::new() },
+                                GateChoice { id: "abort".into(), label: "终止任务".into(), rule_prefixes: Vec::new() },
                             ], Some("provide_and_retry".into()), json!({}), None).await.ok();
                         return;
                     }
@@ -1278,6 +1293,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow_once".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow_once".into()),
                 json!({}),
@@ -1394,6 +1410,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow_once".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({ "uiRequestId": "req-cancel-99" }),

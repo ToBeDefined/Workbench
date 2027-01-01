@@ -166,7 +166,9 @@ fn new_task_composer(st: Store) -> AnyElement {
                             ))
                             .child(option_row("Harness 驱动", {
                                 let st_drv_opts = st_drv.clone();
-                                k::select_pills_dynamic(
+                                let st_drv_p = st_drv.clone();
+                                super::shell::driver_picker(
+                                    st_drv_p,
                                     move || st_drv_opts.driver_options(false),
                                     st_adv_body.launch_driver,
                                     move |v| st_drv.launch_driver.set(v),
@@ -181,7 +183,17 @@ fn new_task_composer(st: Store) -> AnyElement {
                                 false,
                                 34.0,
                             ))
-                            .child(mobile_launch_section(st_ml))
+                            .child(when(
+                                {
+                                    let st_ml_c = st_ml.clone();
+                                    move || {
+                                        st_ml_c.supports_feature(
+                                            workstation_desktop_core::DesktopFeature::MobileLaunch,
+                                        )
+                                    }
+                                },
+                                move || mobile_launch_section(st_ml.clone()).into_element(),
+                            ))
                             .into_element()
                     },
                 ));

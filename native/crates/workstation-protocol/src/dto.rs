@@ -311,6 +311,23 @@ pub struct WorkflowValidation {
 pub struct GateChoice {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_prefixes: Vec<String>,
+}
+
+impl GateChoice {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            rule_prefixes: Vec::new(),
+        }
+    }
+
+    pub fn with_rule_prefixes(mut self, rule_prefixes: Vec<String>) -> Self {
+        self.rule_prefixes = rule_prefixes;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -471,7 +471,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     }
 
     assert!(
-        screen_contains(&app, "未连接到 workstation-server"),
+        screen_contains(&app, "本地服务未连接"),
         "disconnected banner must remain visible after 4600ms toast expires; screen: {:?}",
         app.screen().texts()
     );
@@ -494,10 +494,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     app.press("id:btn-banner-open-settings")
         .expect("open settings from banner");
     advance(&mut app, 200);
-    assert!(
-        screen_contains(&app, "Server 连接与作用域"),
-        "settings view opened"
-    );
+    assert!(screen_contains(&app, "服务连接"), "settings view opened");
 
     // 1. WSS bad TLS cert -> exact TLS dial error within 10 seconds in Settings and banner.
     // Use 127.0.0.1 directly (matching `--wss-bind 127.0.0.1:{port}` and SAN `IP:127.0.0.1`)
@@ -559,7 +556,8 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(40));
         advance(&mut app, 120);
-        if !screen_contains(&app, "未连接到 workstation-server") {
+        if !screen_contains(&app, "本地服务未连接") && !screen_contains(&app, "远程服务连接已断开")
+        {
             connected = true;
             break;
         }

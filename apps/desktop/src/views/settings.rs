@@ -5,21 +5,132 @@ use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
 pub fn settings_view(st: Store) -> View {
-    view().flex_1().h_full().child(
-        scroll().w_full().h_full().child(
+    let sections: [(&str, &str); 5] = [
+        ("appearance", "外观与快捷键"),
+        ("connection", "服务连接"),
+        ("allowlist", "命令白名单"),
+        ("gitlab", "GitLab 集成"),
+        ("diagnostics", "高级与诊断"),
+    ];
+
+    let mut nav_items: Vec<AnyElement> = Vec::new();
+    for (id, label) in sections {
+        let st_bg = st.clone();
+        let st_tx = st.clone();
+        let st_sel = st.clone();
+        let st_press = st.clone();
+        let id_bg = id.to_string();
+        let id_tx = id.to_string();
+        let id_sel = id.to_string();
+        let id_press = id.to_string();
+        nav_items.push(
+            k::interactive_row(&format!("settings-nav-{id}"), move || {
+                st_press.settings_section.set(id_press.clone());
+                if id_press == "allowlist" {
+                    st_press.load_policy_rules();
+                } else if id_press == "gitlab" {
+                    st_press.load_gitlab_settings();
+                }
+            })
+            .w_full()
+            .px(px(11.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .selected(move || st_sel.settings_section.get() == id_sel)
+            .bg(move || {
+                if st_bg.settings_section.get() == id_bg {
+                    t::accent_tint(0.12)
+                } else {
+                    t::hover_tint(0.0)
+                }
+            })
+            .hover(|s| s.bg(t::hover_tint(0.05)))
+            .child(
+                text(label)
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if st_tx.settings_section.get() == id_tx {
+                            t::accent_soft()
+                        } else {
+                            t::text_sec()
+                        }
+                    }),
+            )
+            .into_element(),
+        );
+    }
+
+    let left_rail = card()
+        .test_id("settings-nav-rail")
+        .w(px(204.0))
+        .min_w(px(204.0))
+        .p(px(10.0))
+        .flex_col()
+        .gap(px(4.0))
+        .child(
             view()
-                .flex_col()
-                .gap(px(12.0))
-                .pb(px(20.0))
-                .child(k::heading("连接与设置", 16.0))
-                .child(appearance_card(st.clone()))
-                .child(connection_card(st.clone()))
-                .child(allowlist_rules_card(st.clone()))
-                .child(dpop_card(st.clone()))
-                .child(gitlab_card(st.clone()))
-                .child(developer_diagnostics_card(st.clone())),
-        ),
-    )
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(8.0))
+                .child(k::heading("连接与设置", 15.0)),
+        )
+        .children(nav_items);
+
+    let st_app_c = st.clone();
+    let st_app = st.clone();
+    let st_conn_c = st.clone();
+    let st_conn = st.clone();
+    let st_allow_c = st.clone();
+    let st_allow = st.clone();
+    let st_gl_c = st.clone();
+    let st_gl = st.clone();
+    let st_diag_c = st.clone();
+    let st_diag = st;
+
+    let right_pane = scroll().flex_1().h_full().child(
+        view()
+            .flex_col()
+            .gap(px(12.0))
+            .pb(px(20.0))
+            .child(when(
+                move || st_app_c.settings_section.get() == "appearance",
+                move || appearance_card(st_app.clone()).into_element(),
+            ))
+            .child(when(
+                move || st_conn_c.settings_section.get() == "connection",
+                move || {
+                    view()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(connection_card(st_conn.clone()))
+                        .child(dpop_card(st_conn.clone()))
+                        .into_element()
+                },
+            ))
+            .child(when(
+                move || st_allow_c.settings_section.get() == "allowlist",
+                move || allowlist_rules_card(st_allow.clone()).into_element(),
+            ))
+            .child(when(
+                move || st_gl_c.settings_section.get() == "gitlab",
+                move || gitlab_card(st_gl.clone()).into_element(),
+            ))
+            .child(when(
+                move || st_diag_c.settings_section.get() == "diagnostics",
+                move || developer_diagnostics_card(st_diag.clone()).into_element(),
+            )),
+    );
+
+    view()
+        .flex_1()
+        .h_full()
+        .w_full()
+        .flex_row()
+        .items_start()
+        .gap(px(14.0))
+        .child(left_rail)
+        .child(right_pane)
 }
 
 fn connection_card(st: Store) -> View {
@@ -46,15 +157,23 @@ fn connection_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("Server 连接与作用域", 14.0))
+                .child(k::heading("服务连接与权限", 14.0))
                 .child({
                     let st_cb_lbl = st_cb.clone();
                     k::status_badge_dynamic(
-                        move || if st_cb.connected.get() { "ok" } else { "bad" },
-                        move || {
-                            if st_cb_lbl.connected.get() {
+                        move || match st_cb.effective_connection_state() {
+                            workstation_desktop_core::ConnectionState::Connected => "ok",
+                            workstation_desktop_core::ConnectionState::Connecting => "warn",
+                            workstation_desktop_core::ConnectionState::Disconnected => "bad",
+                        },
+                        move || match st_cb_lbl.effective_connection_state() {
+                            workstation_desktop_core::ConnectionState::Connected => {
                                 "已连接".to_string()
-                            } else {
+                            }
+                            workstation_desktop_core::ConnectionState::Connecting => {
+                                "连接中…".to_string()
+                            }
+                            workstation_desktop_core::ConnectionState::Disconnected => {
                                 "未连接".to_string()
                             }
                         },
@@ -70,12 +189,12 @@ fn connection_card(st: Store) -> View {
                     st_cur.conn_endpoint.get()
                 ))
             } else if mode == "wss" {
-                k::sh("远程安全连接 (WSS)")
+                k::sh("远程安全连接")
             } else {
                 k::sh("本地服务连接")
             }
         }))
-        .child(k::kv_row("有效权限 Scopes", move || {
+        .child(k::kv_row("有效权限", move || {
             k::sh(st_sc.active_scopes.get())
         }))
         .child(when(
@@ -104,7 +223,7 @@ fn connection_card(st: Store) -> View {
         ))
         .child(divider())
         .child(k::text_label(
-            "本地 Unix Domain Socket（全权、零网络暴露）",
+            "本地服务连接（仅本机可用，零网络暴露）",
             12.0,
             t::text_sec(),
         ))
@@ -115,7 +234,7 @@ fn connection_card(st: Store) -> View {
                 .gap(px(8.0))
                 .child(
                     k::labeled_text_field(
-                        "本地 Socket 路径",
+                        "本地服务路径",
                         st.local_socket_input,
                         "~/.workstation/workstation.sock",
                         "input-local-socket",
@@ -125,7 +244,7 @@ fn connection_card(st: Store) -> View {
                     .flex_1(),
                 )
                 .child(k::btn(
-                    "切换到本地 UDS",
+                    "切换到本地服务",
                     k::BtnKind::Primary,
                     "btn-connect-local",
                     move || {
@@ -136,12 +255,12 @@ fn connection_card(st: Store) -> View {
         )
         .child(divider())
         .child(k::text_label(
-            "远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）",
+            "远程安全连接（加密通道 + 设备绑定访问令牌）",
             12.0,
             t::text_sec(),
         ))
         .child(k::labeled_text_field(
-            "远程 WSS 地址",
+            "远程服务地址",
             st.remote_url,
             "wss://your-host.example.com/ws（仅填域名自动补 /ws）",
             "input-remote-url",
@@ -149,9 +268,9 @@ fn connection_card(st: Store) -> View {
             34.0,
         ))
         .child(k::labeled_text_field_with(
-            "远程访问 Token",
+            "远程访问令牌",
             st.remote_token,
-            "输入 Token 或点击下方一键签发",
+            "输入访问令牌或点击下方一键签发",
             "input-remote-token",
             false,
             34.0,
@@ -164,9 +283,9 @@ fn connection_card(st: Store) -> View {
                 .gap(px(8.0))
                 .child(
                     k::labeled_text_field(
-                        "自定义根 CA 证书路径（可选）",
+                        "自定义根证书路径（可选）",
                         st.remote_ca_path,
-                        "/path/to/ca.pem（留空使用系统/webpki 根证书）",
+                        "/path/to/ca.pem（留空使用系统根证书）",
                         "input-remote-ca",
                         false,
                         34.0,
@@ -176,9 +295,9 @@ fn connection_card(st: Store) -> View {
                 .child(k::toggle_btn(
                     move || {
                         if st_insec_lbl.remote_insecure.get() {
-                            "已开启跳过 TLS 校验（危险）".to_string()
+                            "已开启跳过证书校验（危险）".to_string()
                         } else {
-                            "跳过 TLS 校验（仅自签开发）".to_string()
+                            "跳过证书校验（仅自签开发）".to_string()
                         }
                     },
                     move || st_insec_bg.remote_insecure.get(),
@@ -193,7 +312,7 @@ fn connection_card(st: Store) -> View {
             move || st_insec_warn.remote_insecure.get(),
             || {
                 k::text_label(
-                    "警告：跳过 TLS 证书校验仅用于临时自签联调，生产远程请配置 CA 证书路径。",
+                    "警告：跳过证书校验仅用于临时自签联调，生产远程请配置根证书路径。",
                     11.0,
                     t::warn(),
                 )
@@ -206,7 +325,7 @@ fn connection_card(st: Store) -> View {
                 .items_center()
                 .gap(px(8.0))
                 .child(k::btn(
-                    "连接远程服务器 (DPoP)",
+                    "连接远程服务",
                     k::BtnKind::Primary,
                     "btn-connect-remote",
                     move || {
@@ -248,11 +367,7 @@ fn doctor_section(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::text_label(
-                    "连接诊断 (Run Doctor · doctor + system.health + system.capabilities)",
-                    12.0,
-                    t::text_sec(),
-                ))
+                .child(k::text_label("连接与服务诊断", 12.0, t::text_sec()))
                 .child(
                     view()
                         .flex_row()
@@ -274,7 +389,7 @@ fn doctor_section(st: Store) -> View {
                             },
                         ))
                         .child(k::btn_small_loading(
-                            "Run Doctor",
+                            "运行诊断",
                             "诊断中…",
                             st.doctor_busy,
                             k::BtnKind::Secondary,
@@ -398,40 +513,21 @@ fn dpop_card(st: Store) -> View {
     let st_mstat = st.clone();
     let st_tok_cond = st.clone();
     let st_tok_body = st.clone();
+    let st_adv_lbl = st.clone();
+    let st_adv_bg = st.clone();
+    let st_adv_tog = st.clone();
+    let st_adv_cond = st.clone();
 
     card()
         .p(px(16.0))
         .flex_col()
         .gap(px(10.0))
-        .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
+        .child(k::heading("远程访问令牌签发", 14.0))
         .child(k::text_label(
-            crate::ui_copy::DPOP_DESCRIPTION,
+            "为远程连接签发与本机设备绑定的访问令牌，仅需在本机连接下操作。",
             11.3,
             t::text_muted(),
         ))
-        .child(k::kv_row("公钥指纹 JKT", move || {
-            k::sh(st_jkt.dpop_jkt.get())
-        }))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
-                .child(k::btn_small(
-                    "复制公钥 JWK",
-                    k::BtnKind::Ghost,
-                    "btn-copy-jwk",
-                    move || {
-                        let jwk = st_copy_jwk.dpop_jwk.get();
-                        spawn(async move {
-                            let _ = set_clipboard_text(jwk).await;
-                        });
-                        st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
-                    },
-                )),
-        )
-        .child(divider())
         .child(
             view()
                 .flex_row()
@@ -447,7 +543,7 @@ fn dpop_card(st: Store) -> View {
                     "mint-preset-",
                 ))
                 .child(k::btn_loading(
-                    "一键签发 7 天远程 Token",
+                    "一键签发 7 天远程令牌",
                     "签发中…",
                     st.mint_busy,
                     k::BtnKind::Primary,
@@ -472,12 +568,12 @@ fn dpop_card(st: Store) -> View {
                     .items_center()
                     .gap(px(8.0))
                     .child(k::mono_label(
-                        "Token 已生成并填入上方输入框（点击复制）",
+                        "访问令牌已生成并填入上方输入框（点击复制）",
                         11.0,
                         t::ok(),
                     ))
                     .child(k::btn_small(
-                        "复制 Token",
+                        "复制令牌",
                         k::BtnKind::Secondary,
                         "btn-copy-minted-token",
                         move || {
@@ -485,8 +581,77 @@ fn dpop_card(st: Store) -> View {
                             spawn(async move {
                                 let _ = set_clipboard_text(tok).await;
                             });
-                            st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
+                            st_c.set_notice("远程访问令牌已复制（请妥善保存）", "ok");
                         },
+                    ))
+                    .into_element()
+            },
+        ))
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(k::text_label("高级协议与设备密钥详情", 12.0, t::text_sec()))
+                .child(k::toggle_btn(
+                    move || {
+                        if st_adv_lbl.settings_advanced_protocol_open.get() {
+                            "收起协议详情 ▴".to_string()
+                        } else {
+                            "展开协议详情 ▾".to_string()
+                        }
+                    },
+                    move || st_adv_bg.settings_advanced_protocol_open.get(),
+                    "btn-toggle-protocol-details",
+                    move || {
+                        let cur = st_adv_tog.settings_advanced_protocol_open.get();
+                        st_adv_tog.settings_advanced_protocol_open.set(!cur);
+                    },
+                )),
+        )
+        .child(when(
+            move || st_adv_cond.settings_advanced_protocol_open.get(),
+            move || {
+                let st_jkt_inner = st_jkt.clone();
+                let st_copy_inner = st_copy_jwk.clone();
+                k::well()
+                    .test_id("settings-protocol-details")
+                    .w_full()
+                    .p(px(10.0))
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(k::text_label(
+                        crate::ui_copy::DPOP_DESCRIPTION,
+                        11.2,
+                        t::text_muted(),
+                    ))
+                    .child(k::kv_row("公钥指纹 JKT", move || {
+                        k::sh(st_jkt_inner.dpop_jkt.get())
+                    }))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
+                            .child(k::btn_small(
+                                "复制公钥 JWK",
+                                k::BtnKind::Ghost,
+                                "btn-copy-jwk",
+                                move || {
+                                    let jwk = st_copy_inner.dpop_jwk.get();
+                                    spawn(async move {
+                                        let _ = set_clipboard_text(jwk).await;
+                                    });
+                                    st_copy_inner.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
+                                },
+                            )),
+                    )
+                    .child(k::mono_label(
+                        "底层协议：Unix Domain Socket (UDS) · WSS + TLS + DPoP · RPC: doctor / system.health / system.capabilities",
+                        10.6,
+                        t::text_muted(),
                     ))
                     .into_element()
             },
@@ -501,14 +666,14 @@ fn gitlab_card(st: Store) -> View {
         .p(px(16.0))
         .flex_col()
         .gap(px(10.0))
-        .child(k::heading("GitLab 凭证与 Diff 集成", 14.0))
+        .child(k::heading("GitLab 集成配置", 14.0))
         .child(k::text_label(
             crate::ui_copy::GITLAB_DESCRIPTION,
             11.2,
             t::text_muted(),
         ))
         .child(k::labeled_text_field(
-            "GitLab 地址",
+            "GitLab 服务地址",
             st.gl_base_url,
             "https://gitlab.example.com",
             "input-gl-base",
@@ -516,7 +681,7 @@ fn gitlab_card(st: Store) -> View {
             34.0,
         ))
         .child(k::labeled_text_field_with(
-            "GitLab Personal Access Token",
+            "GitLab 个人访问令牌",
             st.gl_token,
             "glpat-…（输入后点保存，不回显）",
             "input-gl-token",
@@ -831,17 +996,38 @@ fn allowlist_rules_card(st: Store) -> View {
                     )
                     .flex_1(),
                 )
-                .child(k::btn(
+                .child(k::btn_loading(
                     "添加规则",
+                    "添加中…",
+                    st.policy_rule_busy,
                     k::BtnKind::Primary,
                     "btn-add-policy-rule",
                     move || st_add.add_policy_rule(),
                 )),
         )
-        .child(k::text_label_dyn(
-            move || k::sh(st_stat.policy_rule_status.get()),
-            11.3,
-            t::text_sec(),
+        .child(when(
+            {
+                let st_c = st_stat.clone();
+                move || !st_c.policy_rule_status.get().trim().is_empty()
+            },
+            {
+                let st_t = st_stat.clone();
+                let st_col = st_stat.clone();
+                move || {
+                    let st_t_inner = st_t.clone();
+                    let st_col_inner = st_col.clone();
+                    text(move || k::sh(st_t_inner.policy_rule_status.get()))
+                        .test_id("policy-rule-status")
+                        .text_size(px(11.3))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || match st_col_inner.policy_rule_status_tone.get().as_str() {
+                            "bad" => t::bad(),
+                            "ok" => t::ok(),
+                            _ => t::text_sec(),
+                        })
+                        .into_element()
+                }
+            },
         ))
         .child(divider())
         .child(when(
@@ -869,8 +1055,63 @@ fn allowlist_rules_card(st: Store) -> View {
                         };
                         let cmd_prefix = r.command_prefix_display();
                         let ws_label = r.workspace_root.clone();
+                        let risk_label = crate::ui_copy::risk_class_label(&r.max_risk_class);
+                        let is_legacy_broad = r.prefix_tokens.is_empty();
                         let del_tid = format!("btn-delete-policy-rule-{}", r.id);
                         let row_tid = format!("policy-rule-row-{}", r.id);
+                        let legacy_tid = format!("policy-rule-legacy-note-{}", r.id);
+                        let busy_sig = st_d.policy_rule_busy;
+
+                        let mut detail_col = view()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        view()
+                                            .px(px(6.0))
+                                            .py(px(1.5))
+                                            .rounded(px(4.0))
+                                            .bg(t::accent().opacity(0.14))
+                                            .child(
+                                                text(scope_badge)
+                                                    .text_size(px(10.5))
+                                                    .text_color(t::accent()),
+                                            ),
+                                    )
+                                    .child(
+                                        text(cmd_prefix)
+                                            .text_size(px(12.2))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .text_color(t::text()),
+                                    ),
+                            )
+                            .child(if ws_label.is_empty() {
+                                k::text_label(
+                                    format!("最高放行风险：{risk_label}"),
+                                    10.8,
+                                    t::text_muted(),
+                                )
+                            } else {
+                                k::text_label(
+                                    format!("{ws_label} · 最高放行风险：{risk_label}"),
+                                    10.8,
+                                    t::text_muted(),
+                                )
+                            });
+                        if is_legacy_broad {
+                            detail_col = detail_col.child(
+                                text("旧版宽泛规则（匹配该程序全部子命令），建议删除后重建为精确前缀")
+                                    .test_id(&legacy_tid)
+                                    .text_size(px(10.6))
+                                    .text_color(t::warn()),
+                            );
+                        }
 
                         view()
                             .flex_row()
@@ -884,55 +1125,11 @@ fn allowlist_rules_card(st: Store) -> View {
                             .border(px(1.0))
                             .border_color(t::border())
                             .test_id(&row_tid)
-                            .child(
-                                view()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(
-                                                view()
-                                                    .px(px(6.0))
-                                                    .py(px(1.5))
-                                                    .rounded(px(4.0))
-                                                    .bg(t::accent().opacity(0.14))
-                                                    .child(
-                                                        text(scope_badge)
-                                                            .text_size(px(10.5))
-                                                            .text_color(t::accent()),
-                                                    ),
-                                            )
-                                            .child(
-                                                text(cmd_prefix)
-                                                    .text_size(px(12.2))
-                                                    .font_family("SF Mono, Menlo, monospace")
-                                                    .text_color(t::text()),
-                                            ),
-                                    )
-                                    .child(if ws_label.is_empty() {
-                                        k::text_label(
-                                            format!("最高放行风险: {}", r.max_risk_class),
-                                            10.8,
-                                            t::text_muted(),
-                                        )
-                                    } else {
-                                        k::text_label(
-                                            format!(
-                                                "{} · 最高放行风险: {}",
-                                                ws_label, r.max_risk_class
-                                            ),
-                                            10.8,
-                                            t::text_muted(),
-                                        )
-                                    }),
-                            )
-                            .child(k::btn_small(
+                            .child(detail_col)
+                            .child(k::btn_small_loading(
                                 "删除",
+                                "删除中…",
+                                busy_sig,
                                 k::BtnKind::Danger,
                                 &del_tid,
                                 move || st_d.delete_policy_rule(&rid),

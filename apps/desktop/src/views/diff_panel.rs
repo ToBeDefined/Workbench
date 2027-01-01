@@ -191,13 +191,25 @@ pub fn diff_panel(
             .into_element(),
         );
 
+        let st_deliver_cond = st.clone();
         let st_deliver = st.clone();
+        let p_deliver = prefix.clone();
         right_tools.push(
-            k::btn_small(
-                "提交 & Draft PR/MR",
-                k::BtnKind::Primary,
-                &format!("{prefix}btn-open-deliver-modal"),
-                move || st_deliver.open_draft_pr_modal_from_local(),
+            when(
+                move || {
+                    st_deliver_cond
+                        .supports_feature(workstation_desktop_core::DesktopFeature::GitopsDeliver)
+                },
+                move || {
+                    let st_d = st_deliver.clone();
+                    k::btn_small(
+                        "提交 & Draft PR/MR",
+                        k::BtnKind::Primary,
+                        &format!("{p_deliver}btn-open-deliver-modal"),
+                        move || st_d.open_draft_pr_modal_from_local(),
+                    )
+                    .into_element()
+                },
             )
             .into_element(),
         );
