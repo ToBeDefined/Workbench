@@ -1069,7 +1069,6 @@ fn review_drawer(
     prefix: &str,
 ) -> View {
     let prefix_s = prefix.to_string();
-    let confirm_clear = st.diff_review_confirm_clear;
     let st_close = st.clone();
     let st_count = st.clone();
     let st_add = st.clone();
@@ -1184,7 +1183,7 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(when(
                             move || {
-                                !confirm_clear.get()
+                                !st_clear_cond.diff_review_confirm_clear.get()
                                     || st_clear_cond.diff_review_queue.get().is_empty()
                             },
                             move || {
@@ -1210,7 +1209,7 @@ fn review_drawer(
                         ))
                         .child(when(
                             move || {
-                                confirm_clear.get()
+                                st_clear_cond2.diff_review_confirm_clear.get()
                                     && !st_clear_cond2.diff_review_queue.get().is_empty()
                             },
                             move || {
