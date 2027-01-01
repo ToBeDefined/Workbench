@@ -190,6 +190,11 @@ pub(crate) fn build_overview_from_snapshot(
             "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
             "archivedAt": t.archived_at,
+            "prProvider": t.pr_provider,
+            "prUrl": t.pr_url,
+            "prNumber": t.pr_number,
+            "prHeadSha": t.pr_head_sha,
+            "ciStatus": t.ci_status,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
             "threadId": t.thread_id, "planMode": t.plan_mode, "planPhase": t.plan_phase,
             "phaseText": phase_text_for_task(&t.status, t.plan_phase.as_deref())
@@ -466,6 +471,11 @@ mod tests {
             archived_at,
             plan_mode: false,
             plan_phase: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 

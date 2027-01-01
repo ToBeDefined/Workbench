@@ -208,6 +208,11 @@ mod tests {
             archived_at: None,
             plan_mode: false,
             plan_phase: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 
