@@ -10,7 +10,7 @@ pub struct PolicyDecision {
     pub action_digest: String,
 }
 
-pub fn autonomy_rank(profile: &str) -> u8 {
+pub(crate) fn autonomy_rank(profile: &str) -> u8 {
     match profile {
         "A1" => 1,
         "A2" => 2,
@@ -20,7 +20,7 @@ pub fn autonomy_rank(profile: &str) -> u8 {
     }
 }
 
-pub fn evaluate_shell_with_analysis(
+pub(crate) fn evaluate_shell_with_analysis(
     command: &str,
     cwd: &str,
     autonomy_profile: &str,
@@ -35,7 +35,7 @@ pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> Polic
     evaluate_shell_with_analysis(command, cwd, autonomy_profile).0
 }
 
-pub fn risk_rank(risk: &str) -> u8 {
+pub(crate) fn risk_rank(risk: &str) -> u8 {
     match risk {
         "low" => 1,
         "medium" => 2,
@@ -95,13 +95,13 @@ fn shell_quote_token(token: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PolicyRuleValidationError {
-    pub reason_code: &'static str,
-    pub message: String,
+pub(crate) struct PolicyRuleValidationError {
+    pub(crate) reason_code: &'static str,
+    pub(crate) message: String,
 }
 
 impl PolicyRuleValidationError {
-    pub fn new(reason_code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(reason_code: &'static str, message: impl Into<String>) -> Self {
         Self {
             reason_code,
             message: message.into(),
@@ -118,7 +118,7 @@ impl std::fmt::Display for PolicyRuleValidationError {
 /// Validate and normalize `(program, prefix_tokens)` for persistent policy allowlist rules.
 /// Rejects empty/whitespace programs, empty-prefix wildcard rules for script interpreters or
 /// shell wrappers, and any prefix that triggers unsafe allowlist signals in `cmd-guard`.
-pub fn validate_policy_rule_spec_detailed(
+pub(crate) fn validate_policy_rule_spec_detailed(
     program: &str,
     prefix_tokens: &[String],
 ) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
@@ -178,14 +178,14 @@ pub fn validate_policy_rule_spec_detailed(
     Ok((prog_norm, tokens_clean))
 }
 
-pub fn validate_policy_rule_spec(
+pub(crate) fn validate_policy_rule_spec(
     program: &str,
     prefix_tokens: &[String],
 ) -> Result<(String, Vec<String>), String> {
     validate_policy_rule_spec_detailed(program, prefix_tokens).map_err(|e| e.message)
 }
 
-pub fn invocation_matches_rule(
+pub(crate) fn invocation_matches_rule(
     inv: &ShellInvocation,
     rule: &PolicyRuleRecord,
     cmd_risk: &str,
@@ -224,7 +224,7 @@ pub fn invocation_matches_rule(
         .all(|(expected, actual)| expected == actual)
 }
 
-pub fn matches_persistent_allowlist(
+pub(crate) fn matches_persistent_allowlist(
     analysis: &ShellAnalysis,
     decision: &PolicyDecision,
     rules: &[PolicyRuleRecord],
@@ -244,7 +244,7 @@ pub fn matches_persistent_allowlist(
     })
 }
 
-pub fn evaluate_shell_with_rules(
+pub(crate) fn evaluate_shell_with_rules(
     command: &str,
     cwd: &str,
     autonomy_profile: &str,
@@ -261,7 +261,7 @@ pub fn evaluate_shell_with_rules(
 
 /// Extract `(program, prefix_tokens)` rule specs from a command when the user approves it
 /// with `allow_workspace`. Requires clean parsing and refuses unsafe shell constructs.
-pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String>)> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -303,7 +303,7 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
 /// Parse a user-entered command prefix string (e.g. `cargo test` or `pnpm lint`) into
 /// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands,
 /// bare program names without a subcommand, and flag-only prefixes.
-pub fn parse_command_prefix_rule_detailed(
+pub(crate) fn parse_command_prefix_rule_detailed(
     command_prefix: &str,
 ) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
     let trimmed = command_prefix.trim();
@@ -361,11 +361,12 @@ pub fn parse_command_prefix_rule_detailed(
     validate_policy_rule_spec_detailed(&prog, &tokens)
 }
 
-pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+#[cfg(test)]
+fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
     parse_command_prefix_rule_detailed(command_prefix).map_err(|e| e.message)
 }
 
-pub fn format_rule_prefix(program: &str, prefix_tokens: &[String]) -> String {
+pub(crate) fn format_rule_prefix(program: &str, prefix_tokens: &[String]) -> String {
     if prefix_tokens.is_empty() {
         program.to_string()
     } else {
@@ -398,7 +399,7 @@ fn is_safe_readonly_git_signal(sig: &str) -> bool {
     )
 }
 
-pub fn classify_analysis(
+pub(crate) fn classify_analysis(
     _command: &str,
     _cwd: &str,
     autonomy_profile: &str,
@@ -578,46 +579,6 @@ pub fn classify_analysis(
     }
 }
 
-pub fn gate_choices_for(risk_class: &str) -> Vec<crate::types::GateChoice> {
-    use crate::types::GateChoice;
-    match risk_class {
-        "critical" | "high" => vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "仅批准本次".into(),
-                rule_prefixes: Vec::new(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".into(),
-                rule_prefixes: Vec::new(),
-            },
-        ],
-        _ => vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "批准一次".into(),
-                rule_prefixes: Vec::new(),
-            },
-            GateChoice {
-                id: "allow_session".into(),
-                label: "本任务内允许同类操作".into(),
-                rule_prefixes: Vec::new(),
-            },
-            GateChoice {
-                id: "allow_workspace".into(),
-                label: "当前工作区始终允许".into(),
-                rule_prefixes: Vec::new(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".into(),
-                rule_prefixes: Vec::new(),
-            },
-        ],
-    }
-}
-
 fn is_safe_pool_reset_rm(argv: &[String]) -> bool {
     if argv.len() < 2 || workstation_cmd_guard::is_rm_recursive_force(argv) {
         return false;
@@ -655,7 +616,7 @@ fn is_safe_pool_reset_rm(argv: &[String]) -> bool {
 /// Validates a pool slot `resetCmd` before storing or executing it.
 /// Returns the shell policy profile (`"A2"` or `"A3"`) to pass to
 /// `verify::run_shell_capture_with_policy`, or an error reason if rejected.
-pub fn validate_pool_reset_command(cmd: &str, cwd: &str) -> Result<&'static str, String> {
+pub(crate) fn validate_pool_reset_command(cmd: &str, cwd: &str) -> Result<&'static str, String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return Err("resetCmd must not be empty".into());

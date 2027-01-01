@@ -12,6 +12,4 @@ path = "src/lib.rs"
 [dependencies]
 workstation-domain = { path = "../workstation-domain" }
 workstation-protocol = { path = "../workstation-protocol" }
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-schemars = "0.8"

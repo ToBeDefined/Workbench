@@ -32,7 +32,7 @@ fn build_spec(name: &str, max_parallel: usize, nodes: Vec<Value>) -> WorkflowSpe
     }
 }
 
-pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
+pub(crate) fn builtin_template_seeds() -> Vec<TemplateSeed> {
     vec![
         TemplateSeed {
             id: "wft-builtin-delivery",
@@ -463,7 +463,7 @@ fn escape_like(s: &str) -> String {
 }
 
 impl Store {
-    pub async fn seed_builtin_templates(&self) -> RpcResult<usize> {
+    pub(crate) async fn seed_builtin_templates(&self) -> RpcResult<usize> {
         let seeds = builtin_template_seeds();
         self.tx(move |conn, _hub| -> anyhow::Result<usize> {
             let tx = conn.transaction()?;
@@ -495,7 +495,7 @@ impl Store {
         }).await
     }
 
-    pub async fn list_templates(
+    pub(crate) async fn list_templates(
         &self,
         category: Option<String>,
         query: Option<String>,
@@ -560,7 +560,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
+    pub(crate) async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
         let id_c = id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<Option<Value>> {
@@ -572,7 +572,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
+    pub(crate) async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
         self.tx(move |conn, _hub| -> anyhow::Result<Value> {
             let tx = conn.transaction()?;
             let name_raw = input.name.clone().or_else(|| input.spec.as_ref().and_then(|s| s.name.clone())).unwrap_or_default();
@@ -637,7 +637,7 @@ impl Store {
         }).await
     }
 
-    pub async fn save_template_draft(&self, input: TemplateInput) -> RpcResult<Value> {
+    pub(crate) async fn save_template_draft(&self, input: TemplateInput) -> RpcResult<Value> {
         let id = input
             .resolved_id()
             .ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
@@ -685,7 +685,7 @@ impl Store {
         }).await
     }
 
-    pub async fn publish_template(&self, input: TemplateInput) -> RpcResult<Value> {
+    pub(crate) async fn publish_template(&self, input: TemplateInput) -> RpcResult<Value> {
         let id = input
             .resolved_id()
             .ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
@@ -757,7 +757,7 @@ impl Store {
         }).await
     }
 
-    pub async fn rollback_template(
+    pub(crate) async fn rollback_template(
         &self,
         template_id: &str,
         version: i64,
@@ -797,7 +797,7 @@ impl Store {
         .await
     }
 
-    pub async fn list_template_versions(
+    pub(crate) async fn list_template_versions(
         &self,
         template_id: &str,
         limit: i64,
@@ -820,7 +820,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn get_template_version(
+    pub(crate) async fn get_template_version(
         &self,
         template_id: &str,
         version: i64,
@@ -840,7 +840,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
+    pub(crate) async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
         let id_c = id.to_string();
         self.db
             .run(move |conn| -> anyhow::Result<Value> {
@@ -868,7 +868,7 @@ impl Store {
             .map_err(crate::store::map_anyhow_err)
     }
 
-    pub async fn duplicate_template(
+    pub(crate) async fn duplicate_template(
         &self,
         id: &str,
         name: Option<String>,
@@ -933,7 +933,7 @@ impl Store {
         .await
     }
 
-    pub async fn resolve_workflow_template_spec(
+    pub(crate) async fn resolve_workflow_template_spec(
         &self,
         template_id: &str,
         version: Option<i64>,
@@ -965,7 +965,7 @@ impl Store {
         }).await.map_err(crate::store::map_anyhow_err)
     }
 
-    pub async fn touch_template_used(&self, template_id: &str) {
+    pub(crate) async fn touch_template_used(&self, template_id: &str) {
         let tid = template_id.to_string();
         let _ = self.db.run(move |conn| -> anyhow::Result<()> {
             conn.execute("UPDATE workflow_templates SET use_count=use_count+1, last_used_at=?1 WHERE id=?2", params![now_ms(), tid])?;
@@ -1019,7 +1019,7 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn get_workflow_graph_version_entry(
+    pub(crate) async fn get_workflow_graph_version_entry(
         &self,
         task_id: &str,
         graph_version: i64,

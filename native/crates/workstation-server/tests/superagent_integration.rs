@@ -1,4 +1,6 @@
-use ed25519_dalek::{Signer, SigningKey};
+mod common;
+
+use ed25519_dalek::SigningKey;
 use futures::SinkExt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -796,24 +798,6 @@ async fn cross_harness_capsule_preview_and_switch() {
     env.stop().await;
 }
 
-fn make_dpop_jwt(sk: &SigningKey, jwk: &Value, method: &str, htu: &str, jti: &str) -> String {
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let hdr =
-        serde_json::to_string(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_string(&json!({
-        "htm": method, "htu": htu, "iat": now_ms() / 1000, "jti": jti
-    }))
-    .unwrap();
-    let signing = format!(
-        "{}.{}",
-        b64.encode(hdr.as_bytes()),
-        b64.encode(pay.as_bytes())
-    );
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     use base64::Engine;
@@ -874,11 +858,11 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     // 2. Valid DPoP login -> allowed read scope, denied launch control scope
     let expected_htu = format!("http://{}/", addr);
     let jti1 = "jti_unique_001";
-    let proof1 = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, jti1);
+    let proof1 = common::make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, jti1);
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({ "id": "a1", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": expected_htu } }).to_string().into())).await.unwrap();
-        let login_resp = recv_text(&mut ws).await;
+        let login_resp = common::recv_text(&mut ws).await;
         assert!(
             login_resp.contains("\"ok\":true"),
             "DPoP login must succeed: {}",
@@ -892,7 +876,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         ))
         .await
         .unwrap();
-        let r1 = recv_text(&mut ws).await;
+        let r1 = common::recv_text(&mut ws).await;
         assert!(
             r1.contains("\"result\""),
             "read scope should allow overview: {}",
@@ -907,7 +891,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         ))
         .await
         .unwrap();
-        let w1 = recv_text(&mut ws).await;
+        let w1 = common::recv_text(&mut ws).await;
         assert!(
             w1.contains("POLICY_DENIED"),
             "task:read token must not launch tasks: {}",
@@ -919,7 +903,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({ "id": "a2", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": expected_htu } }).to_string().into())).await.unwrap();
-        let r = recv_text(&mut ws).await;
+        let r = common::recv_text(&mut ws).await;
         assert!(
             r.contains("UNAUTHENTICATED"),
             "replayed jti must be rejected: {}",
@@ -955,13 +939,14 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         let _ = sk2;
         // Use original token/jwk session
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof_new = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_unique_login_002");
+        let proof_new =
+            common::make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_unique_login_002");
         ws.send(WsMsg::Text(json!({ "id": "a3", "method": "auth.login", "params": { "token": token, "dpop": proof_new, "htu": expected_htu } }).to_string().into())).await.unwrap();
-        let _ = recv_text(&mut ws).await;
+        let _ = common::recv_text(&mut ws).await;
 
         // Token has gate:resolve scope but risk=high requires elevated step-up scope
         ws.send(WsMsg::Text(json!({ "id": "g1", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
-        let g1 = recv_text(&mut ws).await;
+        let g1 = common::recv_text(&mut ws).await;
         assert!(
             g1.contains("step_up_required"),
             "high risk remote resolve must require step-up: {}",
@@ -969,7 +954,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         );
 
         // Compute real RFC 6238 TOTP from configured hex secret
-        let totp_code = compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
+        let totp_code = common::compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
         ws.send(WsMsg::Text(
             json!({ "id": "s1", "method": "auth.stepUp", "params": { "totpCode": totp_code, "jwk": jwk } })
                 .to_string()
@@ -977,7 +962,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         ))
         .await
         .unwrap();
-        let s1 = recv_text(&mut ws).await;
+        let s1 = common::recv_text(&mut ws).await;
         assert!(
             s1.contains("\"token\":"),
             "step-up with valid TOTP returns elevated token: {}",
@@ -991,7 +976,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
 
         // Actually USE the elevated token to login and resolve the high-risk gate end-to-end
         let (mut ws2, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof_up = make_dpop_jwt(
+        let proof_up = common::make_dpop_jwt(
             &sk,
             &jwk,
             "WS",
@@ -999,14 +984,14 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             "jti_unique_stepup_login_003",
         );
         ws2.send(WsMsg::Text(json!({ "id": "al", "method": "auth.login", "params": { "token": elevated_token, "dpop": proof_up, "htu": expected_htu } }).to_string().into())).await.unwrap();
-        let lr = recv_text(&mut ws2).await;
+        let lr = common::recv_text(&mut ws2).await;
         assert!(
             lr.contains("\"ok\":true"),
             "elevated token must login: {}",
             lr
         );
         ws2.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
-        let gr = recv_text(&mut ws2).await;
+        let gr = common::recv_text(&mut ws2).await;
         assert!(
             gr.contains("\"status\":\"resolved\""),
             "elevated token must actually resolve high-risk gate: {}",
@@ -1015,40 +1000,6 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     }
 
     env.stop().await;
-}
-
-fn compute_totp_hex(secret_hex: &str, counter: u64) -> String {
-    use hmac::{Hmac, Mac};
-    type HmacSha1 = Hmac<sha1::Sha1>;
-    let secret = hex::decode(secret_hex).unwrap();
-    let mut mac = HmacSha1::new_from_slice(&secret).unwrap();
-    mac.update(&counter.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
-    let o = (digest[19] & 0x0f) as usize;
-    let bin = ((u32::from(digest[o]) & 0x7f) << 24)
-        | (u32::from(digest[o + 1]) << 16)
-        | (u32::from(digest[o + 2]) << 8)
-        | u32::from(digest[o + 3]);
-    format!("{:06}", bin % 1_000_000)
-}
-
-async fn recv_text(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> String {
-    use futures::StreamExt;
-    for _ in 0..20 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(m))) = res {
-            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
-                return t.to_string();
-            }
-        } else {
-            return String::new();
-        }
-    }
-    String::new()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

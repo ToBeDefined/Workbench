@@ -2167,8 +2167,6 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workstation-application"
 version = "0.1.0"
 dependencies = [
- "schemars",
- "serde",
  "serde_json",
  "workstation-domain",
  "workstation-protocol",
@@ -2200,7 +2198,6 @@ dependencies = [
  "anyhow",
  "parking_lot",
  "rusqlite",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
