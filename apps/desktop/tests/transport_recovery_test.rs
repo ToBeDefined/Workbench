@@ -251,20 +251,36 @@ fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
         socks: vec![sock.clone()],
     };
 
+    let err_path = tmp.join("server.err");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(stderr_text) = std::fs::read_to_string(&err_path)
+            && stderr_text.contains("WORKSTATION_SERVER_READY")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let probe = UdsClient::new(
         sock.to_string_lossy().to_string(),
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
         Arc::new(|| {}),
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
     while !probe.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(
         probe.is_connected(),
         "workstation-server UDS not ready: {}",
-        std::fs::read_to_string(tmp.join("server.err")).unwrap_or_default()
+        std::fs::read_to_string(&err_path).unwrap_or_default()
+    );
+    assert!(
+        std::fs::read_to_string(&err_path)
+            .unwrap_or_default()
+            .contains("WORKSTATION_SERVER_READY"),
+        "workstation-server WSS not ready: {}",
+        std::fs::read_to_string(&err_path).unwrap_or_default()
     );
     probe.close();
 
@@ -477,7 +493,9 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     );
 
     // 1. WSS bad TLS cert -> exact TLS dial error within 10 seconds in Settings and banner.
-    app.type_text("id:input-remote-url", &format!("wss://localhost:{port}/ws"))
+    // Use 127.0.0.1 directly (matching `--wss-bind 127.0.0.1:{port}` and SAN `IP:127.0.0.1`)
+    // to avoid macOS `localhost` resolving IPv6 `::1` first and incurring fallback delay.
+    app.type_text("id:input-remote-url", &format!("wss://127.0.0.1:{port}/ws"))
         .expect("type wss url");
     app.type_text("id:input-remote-token", "some-token")
         .expect("type remote token");
@@ -678,4 +696,133 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
         }
     }
     let _ = std::fs::remove_dir_all(&tmp_home);
+}
+
+struct DisconnectedOverviewTransport {
+    delay: Duration,
+}
+
+impl RpcTransport for DisconnectedOverviewTransport {
+    fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
+        Err(RpcError::new(
+            "BRIDGE_UNAVAILABLE",
+            format!("{method}: WSS 尚未连接或正在重连"),
+        ))
+    }
+    fn is_connected(&self) -> bool {
+        false
+    }
+    fn kind_label(&self) -> String {
+        "远程 WSS".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "wss://127.0.0.1:9999/ws".to_string()
+    }
+    fn close(&self) {}
+}
+
+type RecoveryStoreAction = Box<dyn FnOnce(&Store) + Send + 'static>;
+
+fn recovery_action_slot() -> &'static std::sync::Mutex<Option<RecoveryStoreAction>> {
+    static SLOT: OnceLock<std::sync::Mutex<Option<RecoveryStoreAction>>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[component]
+fn OverviewErrorRaceRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let tr = Arc::new(DisconnectedOverviewTransport {
+        delay: Duration::from_millis(80),
+    });
+    let st = Store::with_transport(tr);
+    let st_act = st.clone();
+    view().w_full().h_full().child(
+        nsh_base::button()
+            .test_id("btn-rec-action")
+            .on_press(move || {
+                if let Some(act) = recovery_action_slot().lock().unwrap().take() {
+                    act(&st_act);
+                }
+            })
+            .child(text("run")),
+    )
+}
+
+fn run_on_rec(app: &mut Headless, f: impl FnOnce(&Store) + Send + 'static) {
+    *recovery_action_slot().lock().unwrap() = Some(Box::new(f));
+    app.press("id:btn-rec-action").expect("press rec action");
+    app.settle();
+}
+
+#[test]
+fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
+    let mut config = EngineConfig::new(Root::of::<OverviewErrorRaceRoot>());
+    config.viewport = Size::new(px(800.0), px(600.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start OverviewErrorRaceRoot");
+    app.first_render().expect("first render");
+
+    let specific_err =
+        "WSS dial failed: IO error: invalid peer certificate: UnknownIssuer".to_string();
+
+    // 1. Deliver ConnectionEvent::Failed for the current generation, then trigger refresh_overview
+    //    which fails with generic BRIDGE_UNAVAILABLE ("workstation.overview: WSS 尚未连接或正在重连").
+    let specific_clone = specific_err.clone();
+    run_on_rec(&mut app, move |st| {
+        let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
+        st.conn_mode.set("wss".to_string());
+        st.infra
+            .tagged_push_tx
+            .send((
+                current_gen,
+                "workstation_nsh_lifecycle".to_string(),
+                json!({"kind": "failed", "error": specific_clone}),
+            ))
+            .unwrap();
+        st.tick_pushes();
+        assert_eq!(st.last_conn_error.get(), specific_clone);
+        st.refresh_overview();
+    });
+
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(30));
+        advance(&mut app, 60);
+    }
+
+    let expected = specific_err.clone();
+    run_on_rec(&mut app, move |st| {
+        assert_eq!(
+            st.last_conn_error.get(),
+            expected,
+            "generic workstation.overview disconnect error must not overwrite ConnectionEvent::Failed"
+        );
+    });
+
+    // 2. Start refresh_overview on current generation, then advance transport_gen and mark connected
+    //    before the RPC completes; the stale-generation RPC failure must be ignored.
+    run_on_rec(&mut app, |st| {
+        st.refresh_overview();
+        st.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
+        st.connected.set(true);
+        st.last_conn_error.set(String::new());
+    });
+
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(30));
+        advance(&mut app, 60);
+    }
+
+    run_on_rec(&mut app, |st| {
+        assert!(
+            st.connected.get(),
+            "stale-generation overview RPC failure must not flip connected to false"
+        );
+        assert!(
+            st.last_conn_error.get().is_empty(),
+            "stale-generation overview RPC failure must not write last_conn_error"
+        );
+    });
 }

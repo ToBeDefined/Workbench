@@ -147,6 +147,13 @@ impl RpcError {
             || m.contains("step-up")
             || self.code == "FORBIDDEN" && m.contains("elevated")
     }
+
+    pub fn is_generic_disconnect(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "BRIDGE_UNAVAILABLE" | "CLOSED" | "DISCONNECTED" | "BRIDGE_EXIT"
+        )
+    }
 }
 
 impl std::fmt::Display for RpcError {

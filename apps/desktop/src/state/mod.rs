@@ -1523,7 +1523,6 @@ impl Store {
                 self.conn_endpoint.set(raw_url);
                 self.persist_connection_config("wss");
                 self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
-                self.mark_dirty(true);
             }
             Err(e) => {
                 let msg = format!("创建远程连接失败: {e}");
