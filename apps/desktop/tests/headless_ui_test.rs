@@ -1737,6 +1737,9 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     // 4. MR and Code views render inline labels with preserved test_ids.
     app.press("id:nav-util-mr").expect("switch to MR tab");
     advance(&mut app, 200);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
     assert!(app.shows("项目"), "MR project inline label visible");
     assert!(app.shows("搜索项目"), "MR search inline label visible");
     app.type_text("id:input-mr-project", "group/repo")
@@ -2341,6 +2344,9 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
 
     app.press("id:nav-util-mr").expect("switch to MR tab");
     advance(&mut app, 250);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
 
     // 1. Clicking state filter with empty project ID updates filter without triggering RPC or warning.
     calls.lock().unwrap().clear();
@@ -2449,6 +2455,10 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
     );
 
     // 7. Pool Devices tab (from_all = true) displays global run screenshot chips and updates preview reactively.
+    // Clear calls before switching to Pool because load_recent_mobile_runs eagerly reconciles
+    // and caches the first screenshot in shot_path_cache, so re-clicking the already-selected run
+    // hits memory cache with zero redundant RPCs.
+    calls.lock().unwrap().clear();
     app.press("id:nav-util-pool").expect("switch to Pool tab");
     advance(&mut app, 200);
     app.press("id:pool-sub-devices")
@@ -2458,7 +2468,6 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
         "Pool Devices should show global run; texts={:?}",
         app.screen().texts()
     );
-    calls.lock().unwrap().clear();
     app.press("text:全局池设备验证通过")
         .expect("select global mobile run");
     assert!(
