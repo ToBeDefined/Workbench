@@ -30,17 +30,23 @@ function M.create(ctx)
 		return true
 	end
 
-	local function sendBridgeSubscribe(channel)
+	local snapshotInFlight = false
+	local snapshotWaiters: { { state: any, cb: ((boolean, any) -> ())? } } = {}
+
+	local function sendBridgeSubscribe(channel, includeSnapshot)
 		local spec = store.channelParams[channel] or {}
 		local innerParams = helpers.shallowCopy(spec.params or {})
 		store.channelSubscribed[channel] = true
-		slice.bridgeRequest("bridge.subscribe", {
+		local payload: { [string]: any } = {
 			channel = channel,
 			method = spec.method or "events.subscribe",
 			params = innerParams,
-			snapshotMethod = spec.snapshotMethod or "task.list",
-			snapshotParams = spec.snapshotParams or { limit = 50 },
-		}, function(_r, err)
+		}
+		if includeSnapshot ~= false then
+			payload.snapshotMethod = spec.snapshotMethod or "task.list"
+			payload.snapshotParams = spec.snapshotParams or { limit = 50 }
+		end
+		slice.bridgeRequest("bridge.subscribe", payload, function(_r, err)
 			if err then
 				store.channelSubscribed[channel] = nil
 			end
@@ -110,72 +116,117 @@ function M.create(ctx)
 		end
 	end
 
+	local function collectSnapshotTargets(waiters)
+		local targets = {}
+		local seen = {}
+		for _, targetInst in store.instances do
+			if not targetInst.closed and type(targetInst.state) == "table" and not seen[targetInst.state] then
+				seen[targetInst.state] = true
+				table.insert(targets, { state = targetInst.state, inst = targetInst })
+			end
+		end
+		for _, w in ipairs(waiters) do
+			if type(w.state) == "table" and not seen[w.state] then
+				local wInst = store.byState[w.state]
+				if not (wInst and wInst.closed) then
+					seen[w.state] = true
+					table.insert(targets, { state = w.state, inst = wInst })
+				end
+			end
+		end
+		return targets
+	end
+
 	function slice.requestSnapshot(state, cb)
 		local inst = store.byState[state]
 		if (inst and inst.closed) or store.closed then
 			return
 		end
+		table.insert(snapshotWaiters, { state = state, cb = cb })
+		if snapshotInFlight then
+			return
+		end
+		snapshotInFlight = true
 		slice.bridgeRequest(ctx.snapshotMethod or "task.list", ctx.snapshotParams or { limit = 50 }, function(result, err)
-			if (inst and inst.closed) or store.closed then
+			snapshotInFlight = false
+			local waiters = snapshotWaiters
+			snapshotWaiters = {}
+			if store.closed then
 				return
 			end
+			local targets = collectSnapshotTargets(waiters)
 			if err or result == nil then
-				if err and err.message then
-					state.lastError = tostring(err.message)
-				end
-				if store.bridgeConnected == false or helpers.isDisconnectError(err) then
+				local disconnected = store.bridgeConnected == false or helpers.isDisconnectError(err)
+				if disconnected then
 					store.bridgeConnected = false
-					state.offline = true
-					state.bridgeConnected = false
-					state.loading = false
 				end
-				if inst then
-					ctx.scheduleRender(inst)
+				for _, target in ipairs(targets) do
+					local st = target.state
+					if err and err.message then
+						st.lastError = tostring(err.message)
+					end
+					if disconnected then
+						st.offline = true
+						st.bridgeConnected = false
+						st.loading = false
+					end
+					if target.inst and not target.inst.closed then
+						ctx.scheduleRender(target.inst)
+					end
 				end
-				if cb then
-					pcall(cb, false, err)
+				for _, w in ipairs(waiters) do
+					local wInst = store.byState[w.state]
+					if w.cb and not (wInst and wInst.closed) then
+						pcall(w.cb, false, err)
+					end
 				end
 				return
 			end
 
 			local snapPayload = type(result.snapshot) == "table" and result.snapshot or result
-			if type(ctx.applyEventFn) == "function" then
-				local cur = helpers.shallowCopy(state)
-				local nextVm = ctx.applyEventFn(cur, {
-					type = "server_snapshot",
-					snapshot = {
-						version = tonumber(snapPayload.version or snapPayload.seq) or (tonumber(cur.snapshotVersion) or 0) + 1,
-						tasks = snapPayload.tasks or state.tasks,
-						gates = snapPayload.gates or state.gates,
-						bridgeConnected = true,
-						offline = false,
-					},
-				})
-				if type(nextVm) == "table" then
-					helpers.copyModelFields(state, nextVm)
-				end
-			elseif type(snapPayload.tasks) == "table" then
-				state.tasks = helpers.asArray(snapPayload.tasks)
-			end
-			if type(snapPayload.gates) == "table" then
-				state.gates = helpers.asArray(snapPayload.gates)
-			end
-			if type(snapPayload.plan) == "table" then
-				state.plan = snapPayload.plan
-			end
-			if type(snapPayload.cost) == "table" then
-				state.cost = snapPayload.cost
-			end
 			store.bridgeConnected = true
-			state.offline = false
-			state.bridgeConnected = true
-			state.lastError = nil
-			state.loading = false
-			if inst then
-				ctx.scheduleRender(inst)
+			for _, target in ipairs(targets) do
+				local st = target.state
+				if type(ctx.applyEventFn) == "function" then
+					local cur = helpers.shallowCopy(st)
+					local nextVm = ctx.applyEventFn(cur, {
+						type = "server_snapshot",
+						snapshot = {
+							version = tonumber(snapPayload.version or snapPayload.seq) or (tonumber(cur.snapshotVersion) or 0) + 1,
+							tasks = snapPayload.tasks or st.tasks,
+							gates = snapPayload.gates or st.gates,
+							bridgeConnected = true,
+							offline = false,
+						},
+					})
+					if type(nextVm) == "table" then
+						helpers.copyModelFields(st, nextVm)
+					end
+				elseif type(snapPayload.tasks) == "table" then
+					st.tasks = helpers.asArray(snapPayload.tasks)
+				end
+				if type(snapPayload.gates) == "table" then
+					st.gates = helpers.asArray(snapPayload.gates)
+				end
+				if type(snapPayload.plan) == "table" then
+					st.plan = snapPayload.plan
+				end
+				if type(snapPayload.cost) == "table" then
+					st.cost = snapPayload.cost
+				end
+				st.offline = false
+				st.bridgeConnected = true
+				st.lastError = nil
+				st.loading = false
+				if target.inst and not target.inst.closed then
+					ctx.scheduleRender(target.inst)
+				end
 			end
-			if cb then
-				pcall(cb, true, result)
+			for _, w in ipairs(waiters) do
+				local wInst = store.byState[w.state]
+				if w.cb and not (wInst and wInst.closed) then
+					pcall(w.cb, true, result)
+				end
 			end
 		end)
 	end
@@ -214,14 +265,19 @@ function M.create(ctx)
 				end
 				store.channelParams[channel] = helpers.shallowCopy(spec)
 				store.channelParams[channel].params = innerParams
-				sendBridgeSubscribe(channel)
+				sendBridgeSubscribe(channel, false)
 			end
+			local firstOpenInst = nil
 			for _, inst in store.instances do
 				if not inst.closed then
-					slice.requestSnapshot(inst.state, nil)
-					if ctx.onReconnectRefresh then
-						ctx.onReconnectRefresh(inst.state, inst)
-					end
+					firstOpenInst = inst
+					break
+				end
+			end
+			if firstOpenInst ~= nil then
+				slice.requestSnapshot(firstOpenInst.state, nil)
+				if ctx.onReconnectRefresh then
+					ctx.onReconnectRefresh(firstOpenInst.state, firstOpenInst)
 				end
 			end
 		end

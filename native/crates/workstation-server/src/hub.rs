@@ -35,7 +35,7 @@ impl Hub {
         }
     }
 
-    pub fn register(
+    pub(crate) fn register(
         &self,
         tx: mpsc::Sender<Value>,
         scopes: Vec<String>,
@@ -58,11 +58,11 @@ impl Hub {
         id
     }
 
-    pub fn unregister(&self, id: u64) {
+    pub(crate) fn unregister(&self, id: u64) {
         self.clients.lock().remove(&id);
     }
 
-    pub fn client_count(&self) -> usize {
+    pub(crate) fn client_count(&self) -> usize {
         self.clients.lock().len()
     }
 
@@ -81,7 +81,7 @@ impl Default for Hub {
     }
 }
 
-pub fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
+pub(crate) fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
     if full {
         return true;
     }
