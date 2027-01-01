@@ -1,7 +1,6 @@
 use crate::primitives::{BtnKind, brand_tile, btn_small, heading, text_label};
 use crate::tokens as t;
 use nsh_core::prelude::*;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelState {
@@ -133,60 +132,6 @@ pub fn error_state(
                     on_retry,
                 )),
         )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn state_panel(
-    state_fn: impl Fn() -> PanelState + 'static,
-    loading_label: &str,
-    loading_test_id: &str,
-    empty_view: impl Fn() -> AnyElement + 'static,
-    retry_test_id: &str,
-    on_retry: impl Fn() + 'static,
-    ready_view: impl Fn() -> AnyElement + 'static,
-) -> AnyElement {
-    let state_fn = Arc::new(state_fn);
-    let empty_view = Arc::new(empty_view);
-    let on_retry = Arc::new(on_retry);
-    let ready_view = Arc::new(ready_view);
-    let loading_lbl = loading_label.to_string();
-    let loading_tid = loading_test_id.to_string();
-    let retry_tid = retry_test_id.to_string();
-
-    let s_load = state_fn.clone();
-    let s_err_cond = state_fn.clone();
-    let s_err_msg = state_fn.clone();
-    let s_empty = state_fn.clone();
-    let s_ready = state_fn;
-
-    view()
-        .flex_1()
-        .h_full()
-        .w_full()
-        .child(when(
-            move || matches!(s_load(), PanelState::Loading),
-            move || loading_state(&loading_lbl, &loading_tid).into_element(),
-        ))
-        .child(when(
-            move || matches!(s_err_cond(), PanelState::Error(_)),
-            move || {
-                let msg = match s_err_msg() {
-                    PanelState::Error(e) => e,
-                    _ => String::new(),
-                };
-                let cb = on_retry.clone();
-                error_state("加载失败", msg, "重试", &retry_tid, move || cb()).into_element()
-            },
-        ))
-        .child(when(
-            move || matches!(s_empty(), PanelState::Empty | PanelState::Idle),
-            move || empty_view(),
-        ))
-        .child(when(
-            move || matches!(s_ready(), PanelState::Ready),
-            move || ready_view(),
-        ))
-        .into_element()
 }
 
 #[cfg(test)]

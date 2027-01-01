@@ -710,15 +710,18 @@ async fn handle_workstation_launch(
         req.driver_kind = Some("omp-rpc".into());
     }
 
-    // Auto-detect verify commands if empty for autonomy mode
+    // Auto-detect verify commands if empty for non-session modes, caching the result
+    // so workflow preflight validation does not probe the workspace a second time.
+    let mut cached_detected_verify: Option<Vec<String>> = None;
     if req.verify_commands.is_empty()
         && mode != "session"
         && let Some(cwd) = &req.cwd
     {
         let detected = crate::verify::detect_verify_commands_async(Path::new(cwd)).await;
         if !detected.is_empty() {
-            req.verify_commands = detected;
+            req.verify_commands = detected.clone();
         }
+        cached_detected_verify = Some(detected);
     }
     // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
     let cwd_for_prot = req.cwd.as_deref().unwrap_or(".");
@@ -739,6 +742,7 @@ async fn handle_workstation_launch(
 
     let mut src_tpl_id: Option<String> = None;
     let mut src_tpl_ver: Option<i64> = None;
+    let mut parsed_workflow_spec: Option<crate::workflow::WorkflowSpec> = None;
     if mode == "workflow" {
         let mut ws: crate::workflow::WorkflowSpec = if let Some(v) = &req.workflow_spec {
             src_tpl_id = req
@@ -777,8 +781,107 @@ async fn handle_workstation_launch(
             return Err(RpcError::invalid(e));
         }
         req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
+        parsed_workflow_spec = Some(ws);
     }
-    let (task, reused) = state.store.create_task(&req, &mode).await?;
+
+    let mobile_spec_json = req
+        .mobile
+        .as_ref()
+        .map(|ms| serde_json::to_string(ms).unwrap_or_default());
+    let workflow_spec_json = req.workflow_spec.as_ref().map(|ws| ws.to_string());
+    let (
+        layout_json,
+        workflow_nodes,
+        initial_graph_version_spec_json,
+        initial_graph_version_actor,
+        initial_graph_version_reason,
+    ) = if mode == "workflow"
+        && let Some(wspec) = parsed_workflow_spec.as_ref()
+    {
+        let init_layout =
+            crate::workflow_templates::complete_layout(req.workflow_layout.as_ref(), wspec);
+        let nodes = wspec
+            .nodes
+            .iter()
+            .map(|n| crate::store::LaunchWorkflowNodeSeed {
+                node_id: n.id.clone(),
+                title: n.title.clone(),
+                kind: n.kind.clone(),
+            })
+            .collect();
+        let gv_spec_json = serde_json::to_string(wspec).map_err(RpcError::internal)?;
+        let gv_reason = if src_tpl_id.is_some() {
+            "从模板/蓝图实例化初始图"
+        } else {
+            "初始工作流拓扑"
+        };
+        (
+            Some(init_layout.to_string()),
+            nodes,
+            Some(gv_spec_json),
+            Some("launch".to_string()),
+            Some(gv_reason.to_string()),
+        )
+    } else {
+        (None, Vec::new(), None, None, None)
+    };
+
+    let work_units = if mode != "session" {
+        req.acceptance_contract
+            .as_ref()
+            .and_then(|c| c.get("criteria"))
+            .and_then(Value::as_array)
+            .map(|crit| {
+                crit.iter()
+                    .take(10)
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let title = c
+                            .get("description")
+                            .or_else(|| c.get("title"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("验收标准")
+                            .to_string();
+                        (format!("wu_crit_{}", i), title, "pending".to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let origin = if auth.full { "local" } else { "remote" }.to_string();
+    let bundle = crate::store::LaunchTaskBundle {
+        req: req.clone(),
+        mode: mode.clone(),
+        origin,
+        mobile_spec_json,
+        workflow_spec_json,
+        source_template_id: if mode == "workflow" {
+            src_tpl_id.clone()
+        } else {
+            None
+        },
+        source_template_version: if mode == "workflow" {
+            src_tpl_ver
+        } else {
+            None
+        },
+        layout_json,
+        workflow_nodes,
+        initial_graph_version_spec_json,
+        initial_graph_version_actor,
+        initial_graph_version_reason,
+        touch_template_id: if mode == "workflow" {
+            src_tpl_id.clone()
+        } else {
+            None
+        },
+        work_units,
+    };
+
+    let (task, reused) = state.store.create_launched_task_bundle(bundle).await?;
     if reused {
         let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
         let mut started = false;
@@ -795,98 +898,37 @@ async fn handle_workstation_launch(
             "verifyCommands": task.verify_commands, "graphVersion": real_gv,
         }));
     }
-    if let Some(ms) = &req.mobile {
-        let js = serde_json::to_string(ms).unwrap_or_default();
-        state.store.set_task_mobile_spec(&task.id, &js).await?;
-    }
     if !req.mcp_servers.is_empty() {
         state
             .store
             .set_task_mcp_servers(&task.id, &req.mcp_servers)
             .await?;
     }
-    if let Some(ws) = &req.workflow_spec {
-        state
-            .store
-            .set_task_workflow_spec(&task.id, &ws.to_string())
-            .await?;
-    }
     let mut launch_preflight = Value::Null;
-    if mode == "workflow" {
-        if let Some(ws_val) = &req.workflow_spec
-            && let Ok(wspec) =
-                serde_json::from_value::<crate::workflow::WorkflowSpec>(ws_val.clone())
-        {
-            let init_layout = match &req.workflow_layout {
-                Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
-                None => crate::workflow_templates::complete_layout(None, &wspec),
-            };
-            state
-                .store
-                .set_task_workflow_origin_and_layout(
-                    &task.id,
-                    src_tpl_id.as_deref(),
-                    src_tpl_ver,
-                    Some(&init_layout),
-                )
-                .await?;
-            for n in &wspec.nodes {
-                state
-                    .store
-                    .upsert_workflow_node(
-                        &task.id,
-                        &n.id,
-                        &n.title,
-                        &n.kind,
-                        "pending",
-                        None,
-                        "",
-                        Some(0),
-                    )
-                    .await
-                    .ok();
-            }
-            state
-                .store
-                .record_initial_workflow_graph_version(
-                    &task.id,
-                    &wspec,
-                    "launch",
-                    if src_tpl_id.is_some() {
-                        "从模板/蓝图实例化初始图"
-                    } else {
-                        "初始工作流拓扑"
-                    },
-                )
-                .await?;
-            let detected = match req.cwd.as_deref() {
+    if mode == "workflow"
+        && let Some(wspec) = parsed_workflow_spec.as_ref()
+    {
+        let detected = match cached_detected_verify {
+            Some(d) => d,
+            None => match req.cwd.as_deref() {
                 Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
                 None => Vec::new(),
-            };
-            launch_preflight =
-                serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
-                    &wspec,
-                    &crate::workflow_validate::ValidateContext {
-                        mode: "instance".into(),
-                        base_cwd: req.cwd.clone(),
-                        verify_commands: req.verify_commands.clone(),
-                        detected_commands: detected,
-                        has_parent_mobile: req.mobile.is_some()
-                            || wspec.nodes.iter().any(|n| n.mobile.is_some()),
-                    },
-                ))
-                .unwrap_or(Value::Null);
-        }
-        if let Some(tid) = &src_tpl_id {
-            state.store.touch_template_used(tid).await;
-        }
+            },
+        };
+        launch_preflight = serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
+            wspec,
+            &crate::workflow_validate::ValidateContext {
+                mode: "instance".into(),
+                base_cwd: req.cwd.clone(),
+                verify_commands: req.verify_commands.clone(),
+                detected_commands: detected,
+                has_parent_mobile: req.mobile.is_some()
+                    || wspec.nodes.iter().any(|n| n.mobile.is_some()),
+            },
+        ))
+        .unwrap_or(Value::Null);
     }
-    let origin = if auth.full { "local" } else { "remote" };
-    state
-        .store
-        .meta_set(&format!("task_origin:{}", task.id), origin)
-        .await
-        .ok();
+
     if auth.full {
         state.supervisor.authorize_local_task(&task.id);
         if let Some(cmd) = &req.driver_command {
@@ -901,28 +943,6 @@ async fn handle_workstation_launch(
                 .lock()
                 .unwrap()
                 .insert(key, cmd.clone());
-        }
-    }
-    if mode != "session" {
-        // Seed plan work units from acceptance criteria criteria items
-        if let Some(crit) = req
-            .acceptance_contract
-            .as_ref()
-            .and_then(|c| c.get("criteria"))
-            .and_then(Value::as_array)
-        {
-            for (i, c) in crit.iter().take(10).enumerate() {
-                let title = c
-                    .get("description")
-                    .or_else(|| c.get("title"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("验收标准");
-                state
-                    .store
-                    .upsert_work_unit(&task.id, &format!("wu_crit_{}", i), title, "pending")
-                    .await
-                    .ok();
-            }
         }
     }
     let mut started = false;
