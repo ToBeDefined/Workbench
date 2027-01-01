@@ -129,6 +129,31 @@ local function assertOrderedHeadings(fake, scope, requireH1)
 	end
 end
 
+local function assertNoPersonalPaths(fake, scope)
+	for _, n in ipairs(activeNodes(fake)) do
+		local txt = tostring(n.text or "")
+		if string.find(txt, "/Users/", 1, true) ~= nil or string.find(txt, "FutuClient", 1, true) ~= nil then
+			error("COPY_HYGIENE [" .. scope .. "] node " .. n.key .. " text contains personal path or private repo: " .. txt, 2)
+		end
+		for attrName, attrVal in pairs(n.attrs) do
+			local v = tostring(attrVal or "")
+			if string.find(v, "/Users/", 1, true) ~= nil or string.find(v, "FutuClient", 1, true) ~= nil then
+				error("COPY_HYGIENE [" .. scope .. "] node " .. n.key .. " attr[" .. attrName .. "] contains personal path or private repo: " .. v, 2)
+			end
+		end
+	end
+end
+
+local function assertLabeledGroup(fake, labelKey, groupKey, scope)
+	local lbl = fake.nodes[labelKey]
+	local grp = fake.nodes[groupKey]
+	truthy(lbl ~= nil and not lbl.removed, scope .. " label exists: " .. labelKey)
+	truthy(grp ~= nil and not grp.removed, scope .. " group exists: " .. groupKey)
+	eq(lbl.attrs["id"], labelKey, scope .. " " .. labelKey .. " id matches key")
+	eq(grp.attrs["role"], "group", scope .. " " .. groupKey .. " has role=group")
+	eq(grp.attrs["aria-labelledby"], labelKey, scope .. " " .. groupKey .. " aria-labelledby=" .. labelKey)
+end
+
 local function makeRichModel(overrides)
 	local m = {
 		mountKind = "block",
@@ -238,6 +263,7 @@ for _, tab in ipairs(ALL_TABS) do
 	assertNoNestedInteractiveInButtons(fake, "shell:" .. tab)
 	assertAllFormControlsLabeled(fake, "shell:" .. tab)
 	assertOrderedHeadings(fake, "shell:" .. tab, true)
+	assertNoPersonalPaths(fake, "shell:" .. tab)
 
 	-- Shell brand h1 and nav landmark + aria-current="page"
 	eq(fake.nodes["workstation-brand-title"].tag, "h1", "shell:" .. tab .. " workstation-brand-title is h1")
@@ -288,6 +314,11 @@ for _, tab in ipairs(ALL_TABS) do
 		eq(fake.nodes["launch-auto:A2"].attrs["aria-pressed"], "true", "launch-auto:A2 aria-pressed=true")
 		eq(fake.nodes["launch-auto:A4"].attrs["aria-pressed"], "false", "launch-auto:A4 aria-pressed=false")
 		eq(fake.nodes["ln-error"].attrs["role"], "alert", "ln-error has role=alert")
+		assertLabeledGroup(fake, "ln-c-mode-label", "ln-c-mode-row", "launch:mode")
+		assertLabeledGroup(fake, "ln-c-iso-label", "ln-c-iso-row", "launch:iso")
+		assertLabeledGroup(fake, "ln-c-auto-label", "ln-c-auto-row", "launch:auto")
+		assertLabeledGroup(fake, "ln-c-driver-label", "ln-c-driver-row", "launch:driver")
+		truthy(string.find(fake.nodes["launch-cwd"].attrs["placeholder"] or "", "/path/to/repo", 1, true) ~= nil, "launch-cwd uses generic /path/to/repo placeholder")
 		eq(fake.nodes["launch-submit"].attrs["disabled"], nil, "idle launch-submit omits disabled")
 		eq(fake.nodes["launch-submit"].attrs["aria-disabled"], nil, "idle launch-submit omits aria-disabled")
 
@@ -301,13 +332,62 @@ for _, tab in ipairs(ALL_TABS) do
 		eq(fake.nodes["launch-submit"].attrs["aria-disabled"], nil, "re-enabled launch-submit unsets aria-disabled")
 	elseif tab == "detail" then
 		eq(fake.nodes["dt-offline"].attrs["role"], "status", "dt-offline has role=status")
+		eq(fake.nodes["dt-offline"].attrs["aria-live"], "polite", "dt-offline has aria-live=polite")
 		eq(fake.nodes["dt-steer-notice"].attrs["role"], "status", "dt-steer-notice has role=status")
+		eq(fake.nodes["dt-steer-notice"].attrs["aria-live"], "polite", "dt-steer-notice has aria-live=polite")
 		eq(fake.nodes["steer-mode:auto"].attrs["aria-pressed"], "true", "steer-mode:auto aria-pressed=true")
 		eq(fake.nodes["steer-mode:steer"].attrs["aria-pressed"], "false", "steer-mode:steer aria-pressed=false")
 		eq(fake.nodes["steer-mode:interrupt"].attrs["aria-pressed"], "false", "steer-mode:interrupt aria-pressed=false")
 		truthy(fake.nodes["steer-text"].attrs["aria-label"] ~= nil and fake.nodes["steer-text"].attrs["aria-label"] ~= "", "steer-text has aria-label")
+
+		-- Stage spine: running task (t1 -> stage 6 "write")
+		eq(fake.nodes["dt-stage-write"].attrs["aria-current"], "step", "running task sets aria-current=step on active stage")
+		eq(fake.nodes["dt-stage-intake"].attrs["aria-current"], nil, "running task omits aria-current on completed stage")
+		eq(fake.nodes["dt-stage-verify"].attrs["aria-current"], nil, "running task omits aria-current on pending stage")
+		eq(fake.nodes["dt-stage-intake-glyph"].attrs["aria-hidden"], "true", "done stage glyph is aria-hidden")
+		eq(fake.nodes["dt-stage-intake-glyph"].text, "✓", "done stage glyph is ✓")
+		eq(fake.nodes["dt-stage-intake-status"].classes, "workstation-sr-only", "done stage status uses workstation-sr-only")
+		eq(fake.nodes["dt-stage-intake-status"].text, "已完成", "done stage sr-only text")
+		eq(fake.nodes["dt-stage-write-glyph"].attrs["aria-hidden"], "true", "active stage glyph is aria-hidden")
+		eq(fake.nodes["dt-stage-write-glyph"].text, "•", "active stage glyph is •")
+		eq(fake.nodes["dt-stage-write-status"].text, "进行中", "active stage sr-only text")
+		eq(fake.nodes["dt-stage-verify-status"].text, "未开始", "pending stage sr-only text")
+
+		-- Stage spine: waiting_gate task (t2)
+		shellUi.update(fake.ui, makeRichModel({ activeTab = "detail", selectedTaskId = "t2" }))
+		eq(fake.nodes["dt-stage-write"].attrs["aria-current"], "step", "waiting_gate sets aria-current=step on active stage")
+		eq(fake.nodes["dt-stage-write-glyph"].text, "!", "waiting_gate stage glyph is !")
+		eq(fake.nodes["dt-stage-write-status"].text, "等待确认", "waiting_gate stage sr-only text")
+
+		-- Stage spine: failed task
+		shellUi.update(fake.ui, makeRichModel({
+			activeTab = "detail",
+			selectedTaskId = "t-fail",
+			selectedTask = { id = "t-fail", title = "Failed build", status = "failed" },
+		}))
+		eq(fake.nodes["dt-stage-write"].attrs["aria-current"], "step", "failed sets aria-current=step on failed stage")
+		truthy(string.find(fake.nodes["dt-stage-write"].classes, "is-bad", 1, true) ~= nil, "failed stage has is-bad class")
+		eq(fake.nodes["dt-stage-write-glyph"].text, "×", "failed stage glyph is ×")
+		eq(fake.nodes["dt-stage-write-status"].text, "失败", "failed stage sr-only text")
+
+		-- Stage spine: done task (t3) clears stale aria-current on all stages
+		shellUi.update(fake.ui, makeRichModel({ activeTab = "detail", selectedTaskId = "t3" }))
+		eq(fake.nodes["dt-stage-write"].attrs["aria-current"], nil, "done task clears stale aria-current on write stage")
+		eq(fake.nodes["dt-stage-deliver"].attrs["aria-current"], nil, "done task omits aria-current on deliver stage")
+		eq(fake.nodes["dt-stage-deliver-glyph"].text, "✓", "done task deliver glyph is ✓")
+		eq(fake.nodes["dt-stage-deliver-status"].text, "已完成", "done task deliver sr-only text")
 	elseif tab == "gates" then
 		eq(fake.nodes["gt-offline"].attrs["role"], "status", "gt-offline has role=status")
+		eq(fake.nodes["gt-offline"].attrs["aria-live"], "polite", "gt-offline has aria-live=polite")
+		shellUi.update(fake.ui, makeRichModel({
+			activeTab = "gates",
+			offline = false,
+			pendingGateIds = { g1 = "approve" },
+		}))
+		local pendingBanner = fake.nodes["gate-pending-g1"]
+		truthy(pendingBanner ~= nil and not pendingBanner.removed, "gate-pending-g1 rendered")
+		eq(pendingBanner.attrs["role"], "status", "gate-pending-g1 has role=status")
+		eq(pendingBanner.attrs["aria-live"], "polite", "gate-pending-g1 has aria-live=polite")
 	elseif tab == "attention" then
 		eq(fake.nodes["att-offline"].attrs["role"], "status", "att-offline has role=status")
 	elseif tab == "mr" then
@@ -365,14 +445,17 @@ do
 	assertNoNestedInteractiveInButtons(fakeOmni, "omni")
 	assertAllFormControlsLabeled(fakeOmni, "omni")
 	assertOrderedHeadings(fakeOmni, "omni", true)
+	assertNoPersonalPaths(fakeOmni, "omni")
 
-	-- Dialog semantics
+	-- Dialog semantics & plain-language header copy
 	local root = fakeOmni.nodes["workstation-omni-root"]
 	eq(root.attrs["role"], "dialog", "workstation-omni-root role=dialog")
 	eq(root.attrs["aria-modal"], "true", "workstation-omni-root aria-modal=true")
 	eq(root.attrs["aria-labelledby"], "omni-title", "workstation-omni-root aria-labelledby=omni-title")
 	eq(fakeOmni.nodes["omni-title"].tag, "h1", "omni-title is h1")
 	eq(fakeOmni.nodes["omni-title"].attrs["id"], "omni-title", "omni-title id=omni-title")
+	eq(string.find(fakeOmni.nodes["omni-title"].text or "", "Super-agent", 1, true), nil, "omni-title omits Super-agent jargon")
+	eq(string.find(fakeOmni.nodes["omni-conn"].text or "", "Core", 1, true), nil, "omni-conn omits Core jargon")
 
 	-- Chip remove aria-labels
 	local rm1 = fakeOmni.nodes["omni-chip-remove:1"]
@@ -388,7 +471,15 @@ do
 	totalFormControlsSeen["omni-goal"] = true
 	totalFormControlsSeen["omni-goal-cwd"] = true
 
-	-- Toggle pills vs cancel button
+	-- Toggle pills, labeled groups, hints, vs cancel button
+	assertLabeledGroup(fakeOmni, "omni-mode-label", "omni-modes", "omni:mode")
+	assertLabeledGroup(fakeOmni, "omni-iso-label", "omni-iso-row", "omni:iso")
+	assertLabeledGroup(fakeOmni, "omni-auto-label", "omni-auto-row", "omni:auto")
+	eq(fakeOmni.nodes["omni-iso:worktree"].parent, "omni-iso-row", "omni-iso pills live in omni-iso-row")
+	eq(fakeOmni.nodes["omni-auto:A2"].parent, "omni-auto-row", "omni-auto pills live in separate omni-auto-row")
+	eq(fakeOmni.nodes["omni-mode-hint"].text, shared.contract.modeHint("autonomy"), "omni-mode-hint matches shared contract")
+	eq(fakeOmni.nodes["omni-iso-hint"].text, shared.contract.isoDesc("worktree"), "omni-iso-hint matches shared contract")
+	eq(fakeOmni.nodes["omni-auto-hint"].text, shared.contract.autoDesc("A2"), "omni-auto-hint matches shared contract")
 	eq(fakeOmni.nodes["omni-mode:autonomy"].attrs["aria-pressed"], "true", "omni-mode:autonomy aria-pressed=true")
 	eq(fakeOmni.nodes["omni-mode:workflow"].attrs["aria-pressed"], "false", "omni-mode:workflow aria-pressed=false")
 	eq(fakeOmni.nodes["omni-iso:worktree"].attrs["aria-pressed"], "true", "omni-iso:worktree aria-pressed=true")
@@ -448,6 +539,37 @@ do
 	omniUi.event(fakeOmniEv.ui, { key = "omni-submit", ev = "click", value = "" })
 	eq(fakeOmniEv.sent[1].key, "omni-submit", "omni-submit click preserved")
 	eq(fakeOmniEv.sent[1].name, "click", "omni-submit click event name preserved")
+end
+
+-- 6. Detail empty-state gating: when no task is selected, render dt-empty-box only (no pipeline or body cards).
+do
+	local fakeEmpty = shared.createFakeUi()
+	local emptyModel = makeRichModel({
+		activeTab = "detail",
+		selectedTab = "detail",
+		selectedTask = nil,
+		selectedTaskId = nil,
+		tasks = {},
+	})
+	emptyModel.selectedTask = nil
+	emptyModel.selectedTaskId = nil
+	shellUi.mount(fakeEmpty.ui, emptyModel)
+
+	truthy(fakeEmpty.nodes["dt-empty-box"] ~= nil and not fakeEmpty.nodes["dt-empty-box"].removed, "detail empty state renders dt-empty-box")
+	truthy(fakeEmpty.nodes["dt-empty-go"] ~= nil and not fakeEmpty.nodes["dt-empty-go"].removed, "detail empty state renders dt-empty-go button")
+	local forbidden = {
+		"dt-pipeline-card",
+		"dt-body-grid",
+		"dt-goal-card",
+		"dt-session-card",
+		"dt-plan-card",
+		"dt-facts-card",
+		"dt-tip-card",
+	}
+	for _, key in ipairs(forbidden) do
+		local node = fakeEmpty.nodes[key]
+		truthy(node == nil or node.removed, "detail empty state omits " .. key)
+	end
 end
 
 return { ok = true }

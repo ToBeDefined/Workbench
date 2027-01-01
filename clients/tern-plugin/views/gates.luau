@@ -19,6 +19,7 @@ end
 
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
+	local sh = type(deps) == "table" and deps.shared or nil
 	local gates = m.gates or {}
 
 	ui.el("gt-root", "", "section")
@@ -40,13 +41,13 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("gt-title", tostring(#gates) .. " 项")
 
 	if m.offline == true or m.bridgeConnected == false then
-		local sh = type(deps) == "table" and deps.shared or nil
 		if sh and sh.liveBanner then
 			sh.liveBanner(ui, "gt-offline", "gt-root", "Core 当前离线：恢复连接后再提交审批决定。", "status", "workstation-alert workstation-alert-warn")
 		else
 			ui.el("gt-offline", "gt-root", "p")
 			ui.classes("gt-offline", "workstation-alert workstation-alert-warn")
 			ui.attr("gt-offline", "role", "status")
+			ui.attr("gt-offline", "aria-live", "polite")
 			ui.text("gt-offline", "Core 当前离线：恢复连接后再提交审批决定。")
 		end
 	end
@@ -122,9 +123,16 @@ function M.render(ui: any, model: any, deps: any)
 
 			if pending then
 				local choice = tostring(g.optimisticChoice or (type(m.pendingGateIds) == "table" and m.pendingGateIds[id]) or "")
-				ui.el("gate-pending-" .. id, rowKey, "p")
-				ui.classes("gate-pending-" .. id, "workstation-alert workstation-alert-info")
-				ui.text("gate-pending-" .. id, "已提交「" .. choice .. "」，等待 Core 确认…")
+				local pendingText = "已提交「" .. choice .. "」，等待 Core 确认…"
+				if sh and sh.liveBanner then
+					sh.liveBanner(ui, "gate-pending-" .. id, rowKey, pendingText, "status", "workstation-alert workstation-alert-info")
+				else
+					ui.el("gate-pending-" .. id, rowKey, "p")
+					ui.classes("gate-pending-" .. id, "workstation-alert workstation-alert-info")
+					ui.attr("gate-pending-" .. id, "role", "status")
+					ui.attr("gate-pending-" .. id, "aria-live", "polite")
+					ui.text("gate-pending-" .. id, pendingText)
+				end
 			end
 
 			if not resolved then
