@@ -416,7 +416,7 @@ pub(crate) async fn build_resources(state: &AppState) -> Value {
         .hub
         .device_cache
         .get_or_refresh(|| async {
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
             crate::workspace::discover_devices_with_tools(
                 &state.store,
                 &tools,

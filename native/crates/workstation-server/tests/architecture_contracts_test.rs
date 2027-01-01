@@ -46,6 +46,7 @@ async fn setup_workflow_store() -> (
         mobile: None,
         workflow_spec: None,
         template_id: None,
+        mcp_servers: vec![],
         template_version: None,
         workflow_layout: None,
         plan_mode: false,

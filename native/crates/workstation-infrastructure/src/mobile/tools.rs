@@ -1,6 +1,12 @@
-use super::ports::{MobileEnv, SystemCommandRunner, SystemMobileEnv, run_tool_with};
-use crate::types::truncate_chars;
+use super::ports::{SystemCommandRunner, SystemMobileEnv, run_tool_with};
 use std::path::{Path, PathBuf};
+pub(super) use workstation_application::mobile_policy::{
+    format_adb_input_text, shell_quote, validate_android_activity, validate_android_avd,
+    validate_android_keyevent, validate_android_package_name, validate_android_serial,
+    validate_bundle_id, validate_ios_udid, validate_no_leading_dash,
+};
+use workstation_application::ports::{MobileEnv, MobileToolBins};
+use workstation_domain::model::truncate_chars;
 
 fn find_on_path_with(name: &str, env: &dyn MobileEnv) -> Option<String> {
     env.var("PATH").and_then(|p| {
@@ -11,56 +17,56 @@ fn find_on_path_with(name: &str, env: &dyn MobileEnv) -> Option<String> {
     })
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct MobileToolBins {
-    pub baguette: Option<String>,
-    pub xcrun: Option<String>,
-    pub adb: Option<String>,
-    pub emulator: Option<String>,
+pub trait MobileToolBinsExt {
+    fn baguette_bin(&self) -> String;
+    fn xcrun_bin(&self) -> String;
+    fn adb_bin(&self) -> String;
+    fn emulator_bin(&self) -> String;
+    fn baguette_bin_with(&self, env: &dyn MobileEnv) -> String;
+    fn xcrun_bin_with(&self, env: &dyn MobileEnv) -> String;
+    fn adb_bin_with(&self, env: &dyn MobileEnv) -> String;
+    fn emulator_bin_with(&self, env: &dyn MobileEnv) -> String;
 }
 
-impl From<&crate::ServerConfig> for MobileToolBins {
-    fn from(cfg: &crate::ServerConfig) -> Self {
-        Self {
-            baguette: cfg.baguette_bin.clone(),
-            xcrun: cfg.xcrun_bin.clone(),
-            adb: cfg.adb_bin.clone(),
-            emulator: None,
-        }
+impl MobileToolBinsExt for MobileToolBins {
+    fn baguette_bin(&self) -> String {
+        self.baguette_bin_with(&SystemMobileEnv)
     }
-}
 
-impl MobileToolBins {
-    pub fn xcrun_bin(&self) -> String {
+    fn xcrun_bin(&self) -> String {
         self.xcrun_bin_with(&SystemMobileEnv)
     }
 
-    pub fn adb_bin(&self) -> String {
+    fn adb_bin(&self) -> String {
         self.adb_bin_with(&SystemMobileEnv)
     }
 
-    pub(super) fn baguette_bin_with(&self, env: &dyn MobileEnv) -> String {
+    fn baguette_bin_with(&self, env: &dyn MobileEnv) -> String {
         if let Some(v) = self.baguette.as_deref().filter(|s| !s.trim().is_empty()) {
             return v.to_string();
         }
         baguette_bin_with(env)
     }
 
-    pub(super) fn xcrun_bin_with(&self, env: &dyn MobileEnv) -> String {
+    fn xcrun_bin_with(&self, env: &dyn MobileEnv) -> String {
         if let Some(v) = self.xcrun.as_deref().filter(|s| !s.trim().is_empty()) {
             return v.to_string();
         }
         xcrun_bin_with(env)
     }
 
-    pub(super) fn adb_bin_with(&self, env: &dyn MobileEnv) -> String {
+    fn adb_bin_with(&self, env: &dyn MobileEnv) -> String {
         if let Some(v) = self.adb.as_deref().filter(|s| !s.trim().is_empty()) {
             return v.to_string();
         }
         adb_bin_with(env)
     }
 
-    pub(super) fn emulator_bin_with(&self, env: &dyn MobileEnv) -> String {
+    fn emulator_bin(&self) -> String {
+        self.emulator_bin_with(&SystemMobileEnv)
+    }
+
+    fn emulator_bin_with(&self, env: &dyn MobileEnv) -> String {
         if let Some(v) = self.emulator.as_deref().filter(|s| !s.trim().is_empty()) {
             return v.to_string();
         }
@@ -152,12 +158,18 @@ pub(super) fn android_home_with(env: &dyn MobileEnv) -> Option<PathBuf> {
         .filter(|p| env.is_dir(p))
 }
 
-pub(crate) async fn run_tool(
+pub async fn run_tool(
     program: &str,
     args: &[String],
     timeout_ms: u64,
 ) -> (i64, String, String, bool) {
-    run_tool_with(&SystemCommandRunner, program, args, timeout_ms).await
+    run_tool_with(
+        &SystemCommandRunner::without_shell(),
+        program,
+        args,
+        timeout_ms,
+    )
+    .await
 }
 
 pub(super) fn svec(parts: &[&str]) -> Vec<String> {
@@ -186,131 +198,6 @@ pub(super) fn safe_name(s: &str) -> String {
         })
         .collect();
     truncate_chars(&clean, 40)
-}
-
-pub(super) fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-pub(super) fn validate_android_package_name(pkg: &str) -> Result<(), String> {
-    let mut parts = pkg.split('.');
-    let Some(first) = parts.next() else {
-        return Err("Android packageName 不能为空".into());
-    };
-    let mut first_chars = first.chars();
-    let Some(c0) = first_chars.next() else {
-        return Err(format!("非法 Android packageName: '{}'", pkg));
-    };
-    if !c0.is_ascii_alphabetic() || !first_chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(format!("非法 Android packageName: '{}'", pkg));
-    }
-    let mut has_dot = false;
-    for seg in parts {
-        has_dot = true;
-        if seg.is_empty() || !seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(format!("非法 Android packageName: '{}'", pkg));
-        }
-    }
-    if !has_dot {
-        return Err(format!("非法 Android packageName: '{}'", pkg));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_android_activity(activity: &str) -> Result<(), String> {
-    if activity.is_empty()
-        || !activity
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$'))
-    {
-        return Err(format!("非法 Android activity: '{}'", activity));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_android_keyevent(code: &str) -> Result<(), String> {
-    if !code.is_empty() && code.chars().all(|c| c.is_ascii_digit()) {
-        return Ok(());
-    }
-    if let Some(rest) = code.strip_prefix("KEYCODE_")
-        && !rest.is_empty()
-        && rest
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "非法 Android keyevent '{}'（仅允许数字 keycode 或 KEYCODE_[A-Z0-9_]+）",
-        code
-    ))
-}
-
-pub(super) fn validate_android_serial(serial: &str) -> Result<(), String> {
-    if serial.is_empty()
-        || serial.starts_with('-')
-        || !serial
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
-    {
-        return Err(format!("非法 Android 设备 serial: '{}'", serial));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_android_avd(avd: &str) -> Result<(), String> {
-    if avd.is_empty()
-        || avd.starts_with('-')
-        || !avd
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(format!("非法 Android AVD 名称: '{}'", avd));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_ios_udid(udid: &str) -> Result<(), String> {
-    if udid.is_empty()
-        || udid.starts_with('-')
-        || !udid
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(format!("非法 iOS 模拟器 UDID: '{}'", udid));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_no_leading_dash(field: &str, value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.starts_with('-')
-        || value.trim_start().starts_with('-')
-        || value.chars().any(|c| c.is_control())
-    {
-        return Err(format!("非法 {}: '{}'", field, value));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_bundle_id(bundle_id: &str) -> Result<(), String> {
-    if bundle_id.is_empty()
-        || bundle_id.starts_with('-')
-        || !bundle_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(format!("非法 iOS bundleId: '{}'", bundle_id));
-    }
-    Ok(())
-}
-
-pub(super) fn format_adb_input_text(text: &str) -> Result<String, String> {
-    if text.chars().any(|c| c.is_control()) {
-        return Err("Android input text 不允许包含控制字符".into());
-    }
-    let encoded = text.replace('%', "%25").replace(' ', "%s");
-    Ok(shell_quote(&encoded))
 }
 
 #[cfg(test)]

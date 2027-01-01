@@ -281,6 +281,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         mobile: None,
         workflow_spec: None,
         template_id: None,
+        mcp_servers: vec![],
         template_version: None,
         workflow_layout: None,
         plan_mode: false,

@@ -337,8 +337,13 @@ impl Supervisor {
                     json!({ "reason": "turn_started", "taskId": task_id }),
                 );
 
+                // Ensure live driver
+                let task_for_driver = self.store_task(&state.store, &task_id).await?;
+                let mcp_servers = self
+                    .resolve_mcp_servers_for_task(&state.store, &task_for_driver)
+                    .await;
                 let mut handle = match self
-                    .ensure_driver(&self.store_task(&state.store, &task_id).await?, &rt)
+                    .ensure_driver_with_mcp(&task_for_driver, &rt, mcp_servers)
                     .await
                 {
                     Ok(h) => h,
@@ -1376,8 +1381,8 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
-            let m_res = crate::mobile::run_mobile_verify(
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+            let m_res = crate::app_runtime::mobile_run_verify(
                 &state.store,
                 task_id,
                 std::path::Path::new(input.eff_cwd),
@@ -1429,7 +1434,7 @@ impl Supervisor {
             }
             ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
             if let Some(obj) = ver.log_digest.as_object_mut() {
-                obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
+                obj.insert("mobile".into(), crate::app_runtime::mobile_to_value(&m_res));
                 if !m_res.screenshots.is_empty() {
                     obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
                 }
@@ -2948,6 +2953,7 @@ mod tests {
                     mobile: None,
                     workflow_spec: None,
                     template_id: None,
+                    mcp_servers: vec![],
                     template_version: None,
                     workflow_layout: None,
                     plan_mode: true,

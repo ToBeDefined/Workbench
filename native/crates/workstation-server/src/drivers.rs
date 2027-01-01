@@ -385,6 +385,7 @@ pub struct SpawnDriverSpec {
     pub env_extra: HashMap<String, String>,
     pub allow_custom_binary: bool,
     pub server_default_omp: Option<String>,
+    pub mcp_servers: Vec<Value>,
 }
 
 fn sanitize_env(extra: &HashMap<String, String>) -> Vec<(String, String)> {
@@ -1560,10 +1561,13 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
         reader,
         stdin,
         stderr_tail,
-        spec.cwd.clone(),
-        spec.resume_thread_id.clone(),
-        spec.driver_kind.clone(),
-        pgid,
+        AcpStartConfig {
+            cwd: spec.cwd.clone(),
+            resume_thread_id: spec.resume_thread_id.clone(),
+            driver_kind: spec.driver_kind.clone(),
+            pgid,
+            mcp_servers: spec.mcp_servers.clone(),
+        },
     )
     .await
     {
@@ -1586,19 +1590,31 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
     Ok(handle)
 }
 
-async fn start_acp_on_streams<R, W>(
-    mut reader: R,
-    stdin: W,
-    stderr_tail: Arc<Mutex<TailBuffer>>,
+struct AcpStartConfig {
     cwd: String,
     resume_thread_id: Option<String>,
     driver_kind: String,
     pgid: i32,
+    mcp_servers: Vec<Value>,
+}
+
+async fn start_acp_on_streams<R, W>(
+    mut reader: R,
+    stdin: W,
+    stderr_tail: Arc<Mutex<TailBuffer>>,
+    config: AcpStartConfig,
 ) -> RpcResult<DriverHandle>
 where
     R: AsyncBufRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    let AcpStartConfig {
+        cwd,
+        resume_thread_id,
+        driver_kind,
+        pgid,
+        mcp_servers,
+    } = config;
     let stdin_shared: StdinShared<W> = Arc::new(tokio::sync::Mutex::new(stdin));
     let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
 
@@ -1843,17 +1859,17 @@ where
         }
 
         if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
-            let load = json!({ "jsonrpc": "2.0", "method": "session/load", "params": { "sessionId": sid, "cwd": cwd, "mcpServers": [] } });
+            let load = json!({ "jsonrpc": "2.0", "method": "session/load", "params": { "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers } });
             match call_rpc(&stdin_shared, &pending, load, 30_000).await {
                 Ok(r) if r.get("error").is_none() => Ok(sid),
                 _ => {
-                    let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": [] } });
+                    let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": mcp_servers } });
                     let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
                     Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
                 }
             }
         } else {
-            let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": [] } });
+            let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": mcp_servers } });
             let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
             Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
         }
@@ -2778,10 +2794,13 @@ mod tests {
             BufReader::new(agent_to_client),
             client_to_agent,
             stderr_tail,
-            workspace_dir.to_string_lossy().into_owned(),
-            Some("stale-session-id".into()),
-            "acp-v1".into(),
-            0,
+            AcpStartConfig {
+                cwd: workspace_dir.to_string_lossy().into_owned(),
+                resume_thread_id: Some("stale-session-id".into()),
+                driver_kind: "acp-v1".into(),
+                pgid: 0,
+                mcp_servers: Vec::new(),
+            },
         )
         .await
         .expect("ACP initialize + fallback should succeed");
