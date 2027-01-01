@@ -453,6 +453,9 @@ impl Store {
         self.diff_review_line_range.set(String::new());
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
+        self.diff_apply_feedback.set(None);
+        self.workspace_path_menu_open.set(false);
+        self.code_path_menu_open.set(false);
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
         self.mobile_runs_state.set(LoadState::Loading);

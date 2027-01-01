@@ -189,6 +189,38 @@ enum Command {
         cwd: Option<String>,
     },
 
+    /// Apply a worktree task's local changes back to its base repository checkout
+    Apply {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Positional task ID
+        task_id: Option<String>,
+    },
+
+    /// Open a task's worktree (or base repo) in an external editor or Finder
+    Open {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Positional task ID
+        task_id: Option<String>,
+
+        /// Editor ID (cursor, vscode, zed, xcode, terminal)
+        #[arg(long)]
+        editor: Option<String>,
+
+        /// Reveal the task directory in Finder instead of launching an editor
+        #[arg(long)]
+        finder: bool,
+
+        /// Open the base repository checkout (`cwd`) instead of the task worktree (`effectiveCwd`)
+        #[arg(long)]
+        base: bool,
+    },
+
     /// Print JSON schemas for Workstation RPC types (works offline)
     Schemas,
 }
@@ -780,6 +812,17 @@ fn build_rpc_request(cmd: &Command) -> Result<Value, String> {
         Command::Diff { task, cwd } => {
             json!({ "method": "repo.diff", "params": { "taskId": task, "cwd": cwd } })
         }
+        Command::Apply { task, task_id } => {
+            let tid = task
+                .clone()
+                .or_else(|| task_id.clone())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| "task_id required: workstation apply <task_id>".to_string())?;
+            json!({ "method": "repo.applyToBase", "params": { "taskId": tid } })
+        }
+        Command::Open { .. } => {
+            unreachable!("open is handled asynchronously via workstation.mission + local launcher")
+        }
         Command::Schemas => {
             unreachable!("schemas is handled offline before RpcPipe::connect")
         }
@@ -833,6 +876,129 @@ async fn main() {
     };
 
     let req: Value = match cmd {
+        Command::Open {
+            task,
+            task_id,
+            editor,
+            finder,
+            base,
+        } => {
+            let Some(tid) = task
+                .clone()
+                .or_else(|| task_id.clone())
+                .filter(|s| !s.trim().is_empty())
+            else {
+                eprintln!("task_id required: workstation open <task_id>");
+                std::process::exit(2);
+            };
+            let mission = match pipe
+                .request("workstation.mission", json!({ "taskId": tid }), 15_000)
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    println!(
+                        "{}",
+                        json!({ "error": { "code": e.code, "message": e.message, "reasonCode": e.reason_code } })
+                    );
+                    std::process::exit(3);
+                }
+            };
+            let task_obj = mission.get("task").unwrap_or(&Value::Null);
+            let target_path = if *base {
+                task_obj.get("cwd").and_then(Value::as_str).unwrap_or("")
+            } else {
+                task_obj
+                    .get("effectiveCwd")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| task_obj.get("cwd").and_then(Value::as_str))
+                    .unwrap_or("")
+            };
+            if target_path.trim().is_empty() {
+                println!(
+                    "{}",
+                    json!({ "error": { "code": "NOT_FOUND", "message": "task has no workspace directory" } })
+                );
+                std::process::exit(3);
+            }
+            if *finder {
+                match workstation_server::editor::reveal_in_finder(target_path) {
+                    Ok(p) => {
+                        println!(
+                            "{}",
+                            json!({
+                                "ok": true,
+                                "taskId": tid,
+                                "action": "reveal_in_finder",
+                                "path": p.to_string_lossy(),
+                            })
+                        );
+                        return;
+                    }
+                    Err(msg) => {
+                        println!(
+                            "{}",
+                            json!({ "error": { "code": "OPEN_FAILED", "message": msg } })
+                        );
+                        std::process::exit(3);
+                    }
+                }
+            }
+            let chosen_editor = if let Some(ed) = editor.as_deref().filter(|s| !s.trim().is_empty())
+            {
+                ed.to_string()
+            } else {
+                let detected = workstation_server::editor::detect_installed_editors();
+                if let Some(first) = detected.first() {
+                    first.id.to_string()
+                } else {
+                    match workstation_server::editor::reveal_in_finder(target_path) {
+                        Ok(p) => {
+                            println!(
+                                "{}",
+                                json!({
+                                    "ok": true,
+                                    "taskId": tid,
+                                    "action": "reveal_in_finder",
+                                    "path": p.to_string_lossy(),
+                                })
+                            );
+                            return;
+                        }
+                        Err(msg) => {
+                            println!(
+                                "{}",
+                                json!({ "error": { "code": "OPEN_FAILED", "message": msg } })
+                            );
+                            std::process::exit(3);
+                        }
+                    }
+                }
+            };
+            match workstation_server::editor::open_in_editor(&chosen_editor, target_path) {
+                Ok(ed) => {
+                    println!(
+                        "{}",
+                        json!({
+                            "ok": true,
+                            "taskId": tid,
+                            "editor": ed.id,
+                            "editorName": ed.name,
+                            "path": target_path,
+                        })
+                    );
+                    return;
+                }
+                Err(msg) => {
+                    println!(
+                        "{}",
+                        json!({ "error": { "code": "OPEN_FAILED", "message": msg } })
+                    );
+                    std::process::exit(3);
+                }
+            }
+        }
         Command::Gate {
             sub:
                 Some(GateSubcommand::Resolve {
@@ -1033,5 +1199,45 @@ mod tests {
         assert_eq!(req["method"], "workflow.rollback");
         assert_eq!(req["params"]["taskId"], "t_1");
         assert_eq!(req["params"]["targetGraphVersion"], 3);
+    }
+
+    #[test]
+    fn apply_and_open_subcommands_parse_cleanly() {
+        let apply_pos = Cli::try_parse_from(["workstation", "apply", "tsk_8f2a"]).unwrap();
+        let req = build_rpc_request(apply_pos.command.as_ref().unwrap()).unwrap();
+        assert_eq!(req["method"], "repo.applyToBase");
+        assert_eq!(req["params"]["taskId"], "tsk_8f2a");
+
+        let apply_flag =
+            Cli::try_parse_from(["workstation", "apply", "--task", "tsk_9b1c"]).unwrap();
+        let req2 = build_rpc_request(apply_flag.command.as_ref().unwrap()).unwrap();
+        assert_eq!(req2["method"], "repo.applyToBase");
+        assert_eq!(req2["params"]["taskId"], "tsk_9b1c");
+
+        let open_cli = Cli::try_parse_from([
+            "workstation",
+            "open",
+            "tsk_8f2a",
+            "--editor",
+            "cursor",
+            "--base",
+        ])
+        .unwrap();
+        match open_cli.command {
+            Some(Command::Open {
+                task,
+                task_id,
+                editor,
+                finder,
+                base,
+            }) => {
+                assert_eq!(task, None);
+                assert_eq!(task_id.as_deref(), Some("tsk_8f2a"));
+                assert_eq!(editor.as_deref(), Some("cursor"));
+                assert!(!finder);
+                assert!(base);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }

@@ -1,6 +1,7 @@
 pub mod config;
 pub mod display;
 pub mod dpop;
+pub mod editor;
 pub mod notify;
 pub mod pty;
 pub mod rpc;

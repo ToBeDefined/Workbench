@@ -15,6 +15,7 @@ const METHODS: &[&str] = &[
     "repo.discard",
     "repo.commit",
     "repo.push",
+    "repo.applyToBase",
     "repo.tree",
     "repo.file",
     "github.createDraftPr",
@@ -151,6 +152,11 @@ impl RpcCapabilityModule for GitopsCapability {
                     let resp =
                         crate::gitops::repo_push_with_options(&canon_cwd, &req, trust).await?;
                     serde_json::to_value(resp).map_err(RpcError::internal)
+                }
+
+                "repo.applyToBase" => {
+                    need_scope(auth, "local:control")?;
+                    handle_repo_apply_to_base(ctx, &params).await
                 }
 
                 "github.createDraftPr" => {
@@ -320,6 +326,48 @@ impl RpcCapabilityModule for GitopsCapability {
     }
 }
 
+async fn handle_repo_apply_to_base(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let req: RepoApplyToBaseRequest = serde_json::from_value(params.clone())
+        .map_err(|e| RpcError::invalid(format!("invalid repo.applyToBase params: {}", e)))?;
+    let task_id = req.task_id.trim();
+    if task_id.is_empty() {
+        return Err(RpcError::invalid("taskId required"));
+    }
+    let task = ctx
+        .state
+        .store
+        .get_task(task_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    if task.workspace_mode != "worktree" {
+        return Err(RpcError::invalid(format!(
+            "task '{}' is running in '{}' mode, not 'worktree' mode",
+            task.id, task.workspace_mode
+        ))
+        .with_reason("not_worktree_task"));
+    }
+
+    let canon_base =
+        crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, &task.cwd).await?;
+    let eff = task.effective_cwd.trim();
+    let wt_root = ctx.state.config.home.join("worktrees");
+    let canon_wt = if let (Ok(canon_eff), Ok(canon_wt_root)) =
+        (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+        && canon_eff.starts_with(&canon_wt_root)
+        && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+    {
+        canon_eff
+    } else {
+        crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, eff).await?
+    };
+
+    let trust = resolve_git_trust_options(ctx.state).await;
+    let resp =
+        crate::gitops::repo_apply_to_base_with_options(&canon_wt, &canon_base, &task.id, trust)
+            .await?;
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
 async fn handle_repo_diff(
     state: &crate::AppState,
     auth: &super::ConnAuth,
@@ -468,5 +516,44 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(denied.code, "POLICY_DENIED");
+    }
+
+    #[tokio::test]
+    async fn repo_apply_to_base_enforces_scope_and_worktree_mode() {
+        let (_dir, state) = AppState::for_test().await;
+
+        // Missing local:control scope is rejected.
+        let read_only = remote_test_auth(&["repo:read"]);
+        let read_ctx = RpcContext {
+            state: &state,
+            auth: &read_only,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&read_ctx, "repo.applyToBase", json!({ "taskId": "t_1" }))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
+
+        // Non-worktree task is rejected cleanly.
+        let repo_dir = tempfile::tempdir().unwrap();
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "in-place task",
+            "cwd": repo_dir.path().to_string_lossy(),
+            "isolationMode": "in-place"
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let err = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "repo.applyToBase", json!({ "taskId": task.id }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_worktree_task"));
     }
 }
