@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct OverviewSnapshot {
     pub tasks: Vec<TaskRecord>,
     pub open_gates: Vec<GateRecord>,
+    pub cost_known_tasks: std::collections::HashSet<String>,
 }
 
 pub struct MissionSnapshot {
@@ -35,6 +36,10 @@ pub struct MissionSnapshot {
     pub child_open_gates: Vec<GateRecord>,
     pub workflow_nodes: Vec<Value>,
     pub mobile_runs: Vec<Value>,
+    pub total_tokens: i64,
+    pub cost_known: bool,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
 }
 
 pub struct WorkflowGraphSnapshot {
@@ -223,8 +228,26 @@ impl Store {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
                 let tasks = tasks::list_tasks_conn(&tx, None, archive_filter, lim, None, None)?;
                 let open_gates = gates::list_gates_conn(&tx, Some("open"), None, 500)?;
+                let mut cost_known_tasks = std::collections::HashSet::new();
+                for t in &tasks {
+                    if t.spent_usd > 0.0 {
+                        cost_known_tasks.insert(t.id.clone());
+                    }
+                }
+                if let Ok(mut stmt) = tx.prepare(
+                    "SELECT DISTINCT task_id FROM events WHERE kind = 'turn_usage' AND task_id IS NOT NULL AND json_extract(payload_json, '$.costKnown') = 1",
+                ) && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
+                {
+                    for tid in rows.flatten() {
+                        cost_known_tasks.insert(tid);
+                    }
+                }
                 tx.commit()?;
-                Ok(OverviewSnapshot { tasks, open_gates })
+                Ok(OverviewSnapshot {
+                    tasks,
+                    open_gates,
+                    cost_known_tasks,
+                })
             })
             .await
             .map_err(RpcError::internal)
@@ -253,6 +276,38 @@ impl Store {
                 let child_open_gates = workflows::list_child_open_gates_conn(&tx, &tid)?;
                 let workflow_nodes = workflows::list_wfn_conn(&tx, &tid);
                 let mobile_runs = workflows::list_mobile_runs_conn(&tx, Some(&tid), 20)?;
+                let total_tokens: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
+                        params![tid],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0);
+                let mut cost_known = task.spent_usd > 0.0;
+                let mut context_used: Option<i64> = None;
+                let mut context_size: Option<i64> = None;
+                if !cost_known
+                    && let Ok(known_cnt) = tx.query_row(
+                        "SELECT COUNT(1) FROM events WHERE task_id = ? AND kind = 'turn_usage' AND json_extract(payload_json, '$.costKnown') = 1",
+                        params![tid],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    && known_cnt > 0
+                {
+                    cost_known = true;
+                }
+                if let Ok(payload_str) = tx.query_row(
+                    "SELECT payload_json FROM events WHERE task_id = ? AND kind = 'turn_usage' ORDER BY seq DESC LIMIT 1",
+                    params![tid],
+                    |r| r.get::<_, String>(0),
+                ) && let Ok(payload) = serde_json::from_str::<Value>(&payload_str)
+                {
+                    if payload.get("costKnown").and_then(Value::as_bool) == Some(true) {
+                        cost_known = true;
+                    }
+                    context_used = payload.get("contextUsed").and_then(Value::as_i64);
+                    context_size = payload.get("contextSize").and_then(Value::as_i64);
+                }
                 tx.commit()?;
                 Ok(Some(MissionSnapshot {
                     task,
@@ -267,6 +322,10 @@ impl Store {
                     child_open_gates,
                     workflow_nodes,
                     mobile_runs,
+                    total_tokens,
+                    cost_known,
+                    context_used,
+                    context_size,
                 }))
             })
             .await

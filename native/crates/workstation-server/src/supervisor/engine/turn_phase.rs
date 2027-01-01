@@ -244,6 +244,7 @@ impl Supervisor {
                         "driver_spawn_failed",
                         None,
                         0.0,
+                        0,
                     )
                     .await
                     .ok();
@@ -303,6 +304,7 @@ impl Supervisor {
                     "prompt_rejected",
                     None,
                     0.0,
+                    0,
                 )
                 .await
                 .ok();
@@ -356,7 +358,8 @@ impl Supervisor {
                     &base_tree,
                     "",
                     None,
-                    0.0,
+                    pump_res.cost_usd,
+                    pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -385,7 +388,8 @@ impl Supervisor {
                         &base_tree,
                         "driver_exited",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -412,7 +416,8 @@ impl Supervisor {
                         &base_tree,
                         "",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -446,7 +451,8 @@ impl Supervisor {
                         &base_tree,
                         "",
                         None,
-                        0.0,
+                        pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
@@ -507,20 +513,71 @@ impl Supervisor {
                         "",
                         None,
                         pump_res.cost_usd,
+                        pump_res.tokens,
                     )
                     .await
                     .ok();
-                if pump_res.tokens > 0 {
+                let cur_spent = state
+                    .store
+                    .get_task(task_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|t| t.spent_usd)
+                    .unwrap_or(0.0);
+                let new_spent = if pump_res.cost_known && pump_res.cost_usd > 0.0 {
+                    let updated = cur_spent + pump_res.cost_usd;
+                    state
+                        .store
+                        .patch_task(task_id, json!({ "spentUsd": updated }))
+                        .await
+                        .ok();
+                    updated
+                } else {
+                    cur_spent
+                };
+                if pump_res.tokens > 0
+                    || pump_res.cost_known
+                    || pump_res.context_used.is_some()
+                    || pump_res.context_size.is_some()
+                {
+                    let total_tokens = state.store.task_total_tokens(task_id).await;
+                    let cost_val = if pump_res.cost_known {
+                        Value::from(pump_res.cost_usd)
+                    } else {
+                        Value::Null
+                    };
+                    let usage_payload = json!({
+                        "tokens": pump_res.tokens,
+                        "totalTokens": total_tokens,
+                        "inputTokens": pump_res.input_tokens,
+                        "outputTokens": pump_res.output_tokens,
+                        "reasoningTokens": pump_res.reasoning_tokens,
+                        "cacheReadTokens": pump_res.cache_read_tokens,
+                        "cacheWriteTokens": pump_res.cache_write_tokens,
+                        "costUsd": cost_val,
+                        "spentUsd": if pump_res.cost_known || new_spent > 0.0 { Value::from(new_spent) } else { Value::Null },
+                        "costKnown": pump_res.cost_known || new_spent > 0.0,
+                        "contextUsed": pump_res.context_used,
+                        "contextSize": pump_res.context_size,
+                    });
                     state
                         .store
                         .append_event(
                             Some(task_id.clone()),
                             Some(run_id.clone()),
                             "turn_usage",
-                            json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd }),
+                            usage_payload.clone(),
                         )
                         .await
                         .ok();
+                    let mut push_payload = usage_payload;
+                    if let Some(obj) = push_payload.as_object_mut() {
+                        obj.insert("kind".into(), Value::String("usage_update".into()));
+                    }
+                    state
+                        .hub
+                        .publish_push(&format!("task_stream:{}", task_id), push_payload);
                 }
                 if rt.flags.rewind_requested.load(Ordering::SeqCst) {
                     *rt.driver.lock().await = Some(handle);

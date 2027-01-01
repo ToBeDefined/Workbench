@@ -113,7 +113,8 @@ impl Supervisor {
                     &base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    pump_res.cost_usd,
+                    pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -134,7 +135,8 @@ impl Supervisor {
                     &base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    pump_res.cost_usd,
+                    pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -164,7 +166,8 @@ impl Supervisor {
                     &base_tree,
                     "",
                     Some("cancelled"),
-                    0.0,
+                    pump_res.cost_usd,
+                    pump_res.tokens,
                 )
                 .await
                 .ok();
@@ -306,27 +309,10 @@ impl Supervisor {
                 &ver.signature_hash,
                 Some(&ver.status),
                 pump_res.cost_usd,
+                pump_res.tokens,
             )
             .await
             .ok();
-        if pump_res.tokens > 0 || pump_res.cost_usd > 0.0 {
-            let cur_spent = state
-                .store
-                .get_task(task_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|t| t.spent_usd)
-                .unwrap_or(0.0);
-            state
-                .store
-                .patch_task(
-                    task_id,
-                    json!({ "spentUsd": cur_spent + pump_res.cost_usd }),
-                )
-                .await
-                .ok();
-        }
 
         if ver.status == "none_configured" {
             state
@@ -610,7 +596,15 @@ mod tests {
                 },
                 last_text: "implemented".into(),
                 tokens: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                reasoning_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
                 cost_usd: 0.0,
+                cost_known: false,
+                context_used: None,
+                context_size: None,
             },
         };
 
