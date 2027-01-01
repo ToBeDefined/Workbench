@@ -35,7 +35,7 @@ def _write_summary(path: Path, files: list[tuple[str, int, int]]) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
-def _all_ten_crate_files(repo_root: str) -> list[tuple[str, int, int]]:
+def _all_eleven_crate_files(repo_root: str) -> list[tuple[str, int, int]]:
     return [
         (f"{repo_root}/native/crates/workstation-domain/src/lib.rs", 90, 100),
         (f"{repo_root}/native/crates/workstation-protocol/src/lib.rs", 95, 100),
@@ -43,6 +43,7 @@ def _all_ten_crate_files(repo_root: str) -> list[tuple[str, int, int]]:
         (f"{repo_root}/native/crates/workstation-infrastructure/src/lib.rs", 95, 100),
         (f"{repo_root}/native/crates/workstation-server/src/lib.rs", 85, 100),
         (f"{repo_root}/native/crates/cmd-guard/src/lib.rs", 85, 100),
+        (f"{repo_root}/native/crates/git-cmd/src/lib.rs", 92, 100),
         (f"{repo_root}/native/crates/tree-hash/src/lib.rs", 90, 100),
         (f"{repo_root}/native/crates/log-digest/src/lib.rs", 85, 100),
         (f"{repo_root}/apps/desktop/crates/workstation-desktop-core/src/lib.rs", 90, 100),
@@ -76,6 +77,13 @@ class CoverageReportTests(unittest.TestCase):
         )
         self.assertEqual(
             coverage_report.classify_crate(
+                f"{repo_root}/native/crates/git-cmd/src/lib.rs",
+                repo_root,
+            ),
+            "workstation-git-cmd",
+        )
+        self.assertEqual(
+            coverage_report.classify_crate(
                 f"{repo_root}/native/crates/tree-hash/src/lib.rs",
                 repo_root,
             ),
@@ -102,7 +110,7 @@ class CoverageReportTests(unittest.TestCase):
             )
         )
 
-    def test_default_line_floors_cover_all_ten_linux_compatible_crates(self) -> None:
+    def test_default_line_floors_cover_all_eleven_linux_compatible_crates(self) -> None:
         expected_crates = {
             "workstation-domain",
             "workstation-protocol",
@@ -113,17 +121,18 @@ class CoverageReportTests(unittest.TestCase):
             "workstation-tree-hash",
             "workstation-log-digest",
             "workstation-cmd-guard",
+            "workstation-git-cmd",
             "workstation-ui-kit",
         }
         self.assertEqual(set(coverage_report.DEFAULT_LINE_FLOORS.keys()), expected_crates)
 
-    def test_enforce_passes_when_all_ten_crates_meet_floors(self) -> None:
+    def test_enforce_passes_when_all_eleven_crates_meet_floors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             repo_root = str(tmp_dir.resolve())
             summary_json = tmp_dir / "summary.json"
             markdown_out = tmp_dir / "summary.md"
-            _write_summary(summary_json, _all_ten_crate_files(repo_root))
+            _write_summary(summary_json, _all_eleven_crate_files(repo_root))
 
             out = io.StringIO()
             err = io.StringIO()
@@ -153,7 +162,7 @@ class CoverageReportTests(unittest.TestCase):
             repo_root = str(tmp_dir.resolve())
             summary_json = tmp_dir / "summary.json"
             markdown_out = tmp_dir / "summary.md"
-            files = _all_ten_crate_files(repo_root)
+            files = _all_eleven_crate_files(repo_root)
             files.append((f"{repo_root}/native/crates/workstation-new-crate/src/lib.rs", 99, 100))
             _write_summary(summary_json, files)
 
@@ -203,7 +212,7 @@ class CoverageReportTests(unittest.TestCase):
             markdown_out = tmp_dir / "summary.md"
             files = [
                 item
-                for item in _all_ten_crate_files(repo_root)
+                for item in _all_eleven_crate_files(repo_root)
                 if "workstation-ui-kit" not in item[0]
             ]
             _write_summary(summary_json, files)
@@ -232,6 +241,7 @@ class CoverageReportTests(unittest.TestCase):
         newly_gated = [
             "workstation-ui-kit",
             "workstation-cmd-guard",
+            "workstation-git-cmd",
             "workstation-infrastructure",
             "workstation-tree-hash",
             "workstation-log-digest",
@@ -241,7 +251,7 @@ class CoverageReportTests(unittest.TestCase):
             repo_root = str(tmp_dir.resolve())
             summary_json = tmp_dir / "summary.json"
             markdown_out = tmp_dir / "summary.md"
-            _write_summary(summary_json, _all_ten_crate_files(repo_root))
+            _write_summary(summary_json, _all_eleven_crate_files(repo_root))
 
             for crate in newly_gated:
                 out = io.StringIO()
