@@ -50,10 +50,10 @@ pub use store_helpers::{
     HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
 };
 pub use store_logic::{
-    mission_pipeline, mission_status_rank, reduce_push_batch, resolve_escape_action,
-    resolve_mod_enter_action, sort_missions_for_sidebar, ConnectionEvent, EnterAction,
-    EscapeAction, PushBatchOutcome, PushNotificationEvent, ShellModalState, SidebarMissionSortKey,
-    StageState, PIPELINE_STAGE_LABELS,
+    append_bounded_thought, mission_pipeline, mission_status_rank, reduce_push_batch,
+    resolve_escape_action, resolve_mod_enter_action, sort_missions_for_sidebar, ConnectionEvent,
+    EnterAction, EscapeAction, PushBatchOutcome, PushNotificationEvent, ShellModalState,
+    SidebarMissionSortKey, StageState, PIPELINE_STAGE_LABELS, STREAM_THOUGHT_MAX_BYTES,
 };
 pub use studio_bridge::{
     clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,

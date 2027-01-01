@@ -166,10 +166,13 @@ impl Store {
                 match res {
                     Ok(m) => {
                         let is_wf = m.mode == "workflow";
-                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight)
-                            && !st.mission.stream_text.get_untracked().is_empty()
-                        {
-                            st.mission.stream_text.set(String::new());
+                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight) {
+                            if !st.mission.stream_text.get_untracked().is_empty() {
+                                st.mission.stream_text.set(String::new());
+                            }
+                            if !st.mission.stream_thought.get_untracked().is_empty() {
+                                st.mission.stream_thought.set(String::new());
+                            }
                         }
                         let mobile_empty = m.mobile_runs.is_empty();
                         let next_mobile_state = if mobile_empty {
@@ -259,8 +262,13 @@ impl Store {
                             .timeline_latest_seq
                             .store(new_latest, Ordering::SeqCst);
                     }
-                    if should_clear && !st.mission.stream_text.get().is_empty() {
-                        st.mission.stream_text.set(String::new());
+                    if should_clear {
+                        if !st.mission.stream_text.get().is_empty() {
+                            st.mission.stream_text.set(String::new());
+                        }
+                        if !st.mission.stream_thought.get().is_empty() {
+                            st.mission.stream_thought.set(String::new());
+                        }
                     }
 
                     if is_incremental {
@@ -468,12 +476,14 @@ impl Store {
         self.nav.active_tab.set("task".to_string());
         self.mission.detail_tab.set("session".to_string());
         self.mission.stream_text.set(String::new());
+        self.mission.stream_thought.set(String::new());
         self.capsule.capsule_md.set(String::new());
         self.capsule.capsule_meta.set(String::new());
         self.diff.diff_sel.set(0);
         self.diff.diff_files.set(Arc::new(Vec::new()));
         self.diff.diff_patch.set(Arc::new(String::new()));
         self.diff.diff_summary.set(String::new());
+        self.diff.diff_error.set(String::new());
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.infra.diff_loaded_paths.lock().unwrap().clear();
         self.infra.diff_patch_loaded.store(false, Ordering::SeqCst);
@@ -482,6 +492,7 @@ impl Store {
         self.diff.diff_review_line_range.set(String::new());
         self.diff.diff_review_input.set(String::new());
         self.diff.diff_review_queue.set(Vec::new());
+        self.reset_draft_pr_state();
         self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
         self.mobile.mobile_sel_run.set(0);
         self.mobile.mobile_shot_uri.set(String::new());

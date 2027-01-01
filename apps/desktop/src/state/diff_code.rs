@@ -59,6 +59,7 @@ impl Store {
         let requested_tid = task_id.to_string();
         let req_seq = self.infra.diff_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.diff.diff_loading.set(true);
+        self.diff.diff_error.set(String::new());
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
             if st.infra.diff_req_seq.load(Ordering::SeqCst) != req_seq {
                 return;
@@ -137,6 +138,7 @@ impl Store {
                         d.summary.additions,
                         d.summary.deletions,
                     ));
+                    st.diff.diff_error.set(String::new());
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                     *st.infra.diff_loaded_paths.lock().unwrap() = loaded_paths;
 
@@ -145,6 +147,7 @@ impl Store {
                     }
                 }
                 Err(e) => {
+                    st.diff.diff_error.set(e.to_string());
                     st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
                 }
             }

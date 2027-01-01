@@ -32,6 +32,67 @@ pub(super) fn remote_test_auth(scopes: &[&str]) -> ConnAuth {
     }
 }
 
+#[cfg(test)]
+pub(super) async fn dispatch_local(
+    module: &dyn RpcCapabilityModule,
+    state: &Arc<AppState>,
+    method: &str,
+    params: Value,
+) -> RpcResult<Value> {
+    let auth = local_test_auth();
+    let ctx = RpcContext { state, auth: &auth };
+    module.dispatch(&ctx, method, params).await
+}
+
+#[cfg(test)]
+pub(super) async fn dispatch_remote(
+    module: &dyn RpcCapabilityModule,
+    state: &Arc<AppState>,
+    scopes: &[&str],
+    method: &str,
+    params: Value,
+) -> RpcResult<Value> {
+    let auth = remote_test_auth(scopes);
+    let ctx = RpcContext { state, auth: &auth };
+    module.dispatch(&ctx, method, params).await
+}
+
+#[cfg(test)]
+pub(super) fn assert_rpc_err(err: &RpcError, expected_code: &str, expected_reason: Option<&str>) {
+    assert_eq!(
+        err.code, expected_code,
+        "unexpected RpcError code: got {:?} (message: {})",
+        err.code, err.message
+    );
+    if let Some(reason) = expected_reason {
+        assert_eq!(
+            err.reason_code.as_deref(),
+            Some(reason),
+            "unexpected RpcError reason_code for {} (message: {})",
+            err.code,
+            err.message
+        );
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn assert_missing_scopes_rejected(
+    module: &dyn RpcCapabilityModule,
+    state: &Arc<AppState>,
+    cases: &[(&str, Value, &[&str])],
+) {
+    for (method, params, insufficient_scopes) in cases {
+        let err = dispatch_remote(module, state, insufficient_scopes, method, params.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.code, "POLICY_DENIED",
+            "expected POLICY_DENIED for '{}' with scopes {:?}, got {} ({})",
+            method, insufficient_scopes, err.code, err.message
+        );
+    }
+}
+
 pub type RpcFuture<'a> = Pin<Box<dyn Future<Output = RpcResult<Value>> + Send + 'a>>;
 
 /// Extensible backend RPC capability module.
