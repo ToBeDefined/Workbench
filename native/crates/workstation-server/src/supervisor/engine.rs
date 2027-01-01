@@ -20,6 +20,17 @@ impl Supervisor {
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
+        self.spawn_loop_with_attachments(state, task_id, first_prompt, Vec::new())
+            .await
+    }
+
+    pub async fn spawn_loop_with_attachments(
+        self: &Arc<Self>,
+        state: Arc<AppState>,
+        task_id: &str,
+        first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
+    ) -> RpcResult<bool> {
         let rt = self.get_or_create_rt(task_id).await;
         {
             let mut lc = rt.loop_lifecycle.lock();
@@ -30,7 +41,7 @@ impl Supervisor {
             lc.pending_restart = None;
             rt.flags.loop_running.store(true, Ordering::SeqCst);
         }
-        self.spawn_loop_task(state, task_id, rt, first_prompt);
+        self.spawn_loop_task(state, task_id, rt, first_prompt, first_attachments);
         Ok(true)
     }
 
@@ -48,19 +59,21 @@ impl Supervisor {
         let spawn_prompt = {
             let mut lc = rt.loop_lifecycle.lock();
             if lc.running || rt.flags.loop_running.load(Ordering::SeqCst) {
-                let merged_prompt = first_prompt.or_else(|| lc.pending_restart.take().flatten());
-                lc.pending_restart = Some(merged_prompt);
+                let (prev_prompt, prev_atts) =
+                    lc.pending_restart.take().unwrap_or((None, Vec::new()));
+                let merged_prompt = first_prompt.or(prev_prompt);
+                lc.pending_restart = Some((merged_prompt, prev_atts));
                 None
             } else {
                 lc.running = true;
                 lc.pending_restart = None;
                 rt.flags.loop_running.store(true, Ordering::SeqCst);
-                Some(first_prompt)
+                Some((first_prompt, Vec::new()))
             }
         };
         rt.wf_notify.notify_waiters();
-        if let Some(prompt) = spawn_prompt {
-            self.spawn_loop_task(state, task_id, rt, prompt);
+        if let Some((prompt, atts)) = spawn_prompt {
+            self.spawn_loop_task(state, task_id, rt, prompt, atts);
             Ok(true)
         } else {
             Ok(false)
@@ -73,6 +86,7 @@ impl Supervisor {
         task_id: &str,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
     ) {
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
         rt.set_cancel(false);
@@ -88,9 +102,16 @@ impl Supervisor {
                 disarmed: false,
             };
             let mut next_prompt = first_prompt;
+            let mut next_attachments = first_attachments;
             loop {
                 if let Err(e) = s
-                    .run_loop(state.clone(), tid.clone(), rt_c.clone(), next_prompt)
+                    .run_loop(
+                        state.clone(),
+                        tid.clone(),
+                        rt_c.clone(),
+                        next_prompt,
+                        next_attachments,
+                    )
                     .await
                 {
                     let msg = e.to_string();
@@ -142,7 +163,7 @@ impl Supervisor {
                     }
                 };
                 match pending {
-                    Some(prompt_opt) => {
+                    Some((prompt_opt, atts)) => {
                         rt_c.flags.cancel_requested.store(false, Ordering::SeqCst);
                         rt_c.set_cancel(false);
                         rt_c.flags
@@ -151,6 +172,7 @@ impl Supervisor {
                         rt_c.flags.pause_requested.store(false, Ordering::SeqCst);
                         rt_c.flags.rewind_requested.store(false, Ordering::SeqCst);
                         next_prompt = prompt_opt;
+                        next_attachments = atts;
                     }
                     None => {
                         rt_c.status_tx.send_modify(|_| {});
@@ -167,6 +189,7 @@ impl Supervisor {
         task_id: String,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
     ) -> anyhow::Result<()> {
         let mut task = self.store_task(&state.store, &task_id).await?;
         let mut ws = rt.workspace.lock().clone();
@@ -393,6 +416,7 @@ impl Supervisor {
         }
 
         let mut next_prompt = first_prompt.unwrap_or_else(|| task.objective.clone());
+        let mut pending_attachments = first_attachments;
         let mut repair_evidence: Option<String> = None;
         let mut prev_failed_tree = String::new();
         let mut last_failed_sig = task.failure_sig.clone();
@@ -429,12 +453,33 @@ impl Supervisor {
                     break 'outer;
                 }
 
-                let steers = state
+                let steer_items = state
                     .store
-                    .drain_queued_steer(&task_id, 30)
+                    .drain_queued_steer_items(&task_id, 30)
                     .await
                     .unwrap_or_default();
-                let (interrupt_texts, normal_texts) = supervisor_policy::partition_steers(steers);
+                let mut interrupt_attachments: Vec<PromptAttachment> = Vec::new();
+                let mut normal_attachments: Vec<PromptAttachment> = Vec::new();
+                let mut steers_pairs: Vec<(String, String)> = Vec::with_capacity(steer_items.len());
+                for item in steer_items {
+                    if item.text.starts_with("__INTERRUPT__") {
+                        interrupt_attachments.extend(item.attachments);
+                        steers_pairs.push((item.id, item.text));
+                    } else {
+                        normal_attachments.extend(item.attachments);
+                        if !item.text.trim().is_empty() {
+                            steers_pairs.push((item.id, item.text));
+                        }
+                    }
+                }
+                let (interrupt_texts, normal_texts) =
+                    supervisor_policy::partition_steers(steers_pairs);
+                let mut turn_attachments = std::mem::take(&mut pending_attachments);
+                if !interrupt_texts.is_empty() || !interrupt_attachments.is_empty() {
+                    turn_attachments = interrupt_attachments;
+                } else if !normal_attachments.is_empty() {
+                    turn_attachments.extend(normal_attachments);
+                }
 
                 if attempt > 0
                     && normal_texts.is_empty()
@@ -621,7 +666,43 @@ impl Supervisor {
                 }
 
                 let native_pid = new_id("omp_p");
-                if let Err(e) = handle.prompt(&native_pid, &prompt_text).await {
+                let resolved_attachments = if turn_attachments.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::attachments::rebase_attachments_for_worktree(
+                        std::path::Path::new(&task.cwd),
+                        std::path::Path::new(&eff_cwd),
+                        &mut turn_attachments,
+                    );
+                    match crate::attachments::resolve_attachments(
+                        std::path::Path::new(&eff_cwd),
+                        &state.config.home,
+                        &turn_attachments,
+                    )
+                    .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            state
+                                .store
+                                .append_event(
+                                    Some(task_id.clone()),
+                                    Some(run_id.clone()),
+                                    "attachment_error",
+                                    json!({ "error": e.message }),
+                                )
+                                .await
+                                .ok();
+                            Vec::new()
+                        }
+                    }
+                };
+                *rt.active_driver_tx.lock() = Some(handle.cmd_sender());
+                if let Err(e) = handle
+                    .prompt_with_attachments(&native_pid, &prompt_text, resolved_attachments)
+                    .await
+                {
+                    *rt.active_driver_tx.lock() = None;
                     rt.driver.lock().await.take();
                     state
                         .store
@@ -673,6 +754,7 @@ impl Supervisor {
                     .pump_turn(&state, &task_id, &run_id, &mut handle, &rt)
                     .await;
                 rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+                *rt.active_driver_tx.lock() = None;
                 if rt.flags.cancel_requested.load(Ordering::SeqCst)
                     && !matches!(pump_res.outcome, PumpOutcome::Cancelled)
                 {
@@ -1520,6 +1602,14 @@ impl Supervisor {
                             out.outcome = PumpOutcome::Settled { status, error };
                             break;
                         }
+                        AgentEvent::SystemNotice { kind, message, metadata } => {
+                            state.store.append_event(
+                                Some(task_id.to_string()),
+                                None,
+                                "system_notice",
+                                json!({ "kind": kind, "message": message, "metadata": metadata }),
+                            ).await.ok();
+                        }
                         AgentEvent::Exited { code, stderr_tail } => {
                             drop(dialog_fut.take());
                             emit_stream_end("driver_exited");
@@ -1621,7 +1711,13 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, Some("hello".into()))
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt,
+                Some("hello".into()),
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -1688,7 +1784,7 @@ mod tests {
         let rt_c = rt.clone();
         let loop_handle = tokio::spawn(async move {
             sup_c
-                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()))
+                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
                 .await
         });
 

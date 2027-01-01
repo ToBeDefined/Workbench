@@ -7,9 +7,9 @@ pub mod patch;
 pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
     ApplyGraphRequest, CheckpointRecord, GateChoice, GetGraphResp, NodeViewDto, NodeViewRuntime,
-    PolicyRuleRecord, SaveLayoutRequest, SaveLayoutResponse, TaskRecord, TemplateInput,
-    TemplateListQuery, ValidationIssue, WorkflowDiffRequest, WorkflowMutateRequest, WorkflowStats,
-    WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
+    PolicyRuleRecord, PromptAttachment, SaveLayoutRequest, SaveLayoutResponse, TaskRecord,
+    TemplateInput, TemplateListQuery, ValidationIssue, WorkflowDiffRequest, WorkflowMutateRequest,
+    WorkflowStats, WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
 };
 pub use error::WireErrorPayload;
 pub use event::{EventEnvelope, TaskDonePayload};

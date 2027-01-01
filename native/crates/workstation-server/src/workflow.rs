@@ -169,6 +169,7 @@ pub struct NodeExecutionRequest {
     pub upstream_md: String,
     pub prev_summary: String,
     pub directives_md: String,
+    pub attachments: Vec<crate::types::PromptAttachment>,
     pub parent_context: ParentContext,
     pub cancel: Arc<AtomicBool>,
     pub cancel_rx: tokio::sync::watch::Receiver<bool>,
@@ -195,6 +196,7 @@ impl WorkflowNodeExecutor for AppState {
                 req.upstream_md,
                 req.prev_summary,
                 req.directives_md,
+                req.attachments,
                 req.parent_context,
                 req.cancel,
                 req.cancel_rx,
@@ -262,6 +264,7 @@ async fn execute_node_inner(
     upstream_md: String,
     prev_summary: String,
     directives_md: String,
+    attachments: Vec<crate::types::PromptAttachment>,
     pctx: ParentContext,
     cancel: Arc<AtomicBool>,
     mut cancel_rx: tokio::sync::watch::Receiver<bool>,
@@ -342,6 +345,7 @@ async fn execute_node_inner(
                 template_id: None,
                 template_version: None,
                 workflow_layout: None,
+                attachments: Vec::new(),
             };
             let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
             let (child, _) = match state
@@ -399,7 +403,7 @@ async fn execute_node_inner(
 
             if state
                 .supervisor
-                .spawn_loop(state.clone(), &child_id, None)
+                .spawn_loop_with_attachments(state.clone(), &child_id, None, attachments)
                 .await
                 .is_err()
             {
@@ -1453,14 +1457,22 @@ pub async fn run_workflow_loop(
         }
 
         // Peek queued directives WITHOUT consuming them in DB. Only mark consumed once an agent node
-        // is actually spawned with the directive text embedded in its prompt.
-        let queued_steer = state.store.peek_queued_steer(task_id, 20).await;
+        // is actually spawned with the directive text/attachments embedded in its prompt.
+        let queued_steer = state.store.peek_queued_steer_items(task_id, 20).await;
         let mut directives_lines: Vec<String> = Vec::new();
+        let mut queued_attachments: Vec<crate::types::PromptAttachment> = Vec::new();
         let mut queued_steer_ids: Vec<String> = Vec::new();
-        for (sid, txt) in &queued_steer {
-            if !txt.trim().is_empty() {
-                directives_lines.push(txt.trim().to_string());
-                queued_steer_ids.push(sid.clone());
+        for item in &queued_steer {
+            let has_text = !item.text.trim().is_empty();
+            let has_atts = !item.attachments.is_empty();
+            if has_text || has_atts {
+                if has_text {
+                    directives_lines.push(item.text.trim().to_string());
+                }
+                if has_atts {
+                    queued_attachments.extend(item.attachments.clone());
+                }
+                queued_steer_ids.push(item.id.clone());
             }
         }
         let directives_md = directives_lines.join("\n\n");
@@ -1663,13 +1675,15 @@ pub async fn run_workflow_loop(
                 let n_clone = n.clone();
                 let bcwd = base_cwd.clone();
                 let pctx_c = pctx.clone();
-                let dirs_c = if n.kind == "agent" && !directives_md.is_empty() {
+                let (dirs_c, atts_c) = if n.kind == "agent"
+                    && (!directives_md.is_empty() || !queued_attachments.is_empty())
+                {
                     if delivered_steer_ids.is_empty() {
                         delivered_steer_ids = queued_steer_ids.clone();
                     }
-                    directives_md.clone()
+                    (directives_md.clone(), queued_attachments.clone())
                 } else {
-                    String::new()
+                    (String::new(), Vec::new())
                 };
                 let tx_c = out_tx.clone();
                 let tid_c = task_id.to_string();
@@ -1709,6 +1723,7 @@ pub async fn run_workflow_loop(
                             upstream_md,
                             prev_summary,
                             directives_md: dirs_c,
+                            attachments: atts_c,
                             parent_context: pctx_c,
                             cancel: eff_cancel,
                             cancel_rx: eff_cancel_rx,

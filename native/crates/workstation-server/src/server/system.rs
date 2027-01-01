@@ -688,6 +688,9 @@ async fn handle_workstation_launch(
         .filter(|s| !s.is_empty())
         .unwrap_or(".");
     let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, raw_cwd).await?;
+    if !req.attachments.is_empty() {
+        crate::attachments::validate_attachments(&canon_cwd, &state.config.home, &req.attachments)?;
+    }
     req.cwd = Some(canon_cwd.to_string_lossy().into_owned());
     if req.isolation_mode.is_none() {
         req.isolation_mode = Some("auto".into());
@@ -909,12 +912,36 @@ async fn handle_workstation_launch(
         }
     }
     let mut started = false;
+    if !req.attachments.is_empty() {
+        state
+            .store
+            .record_prompt_submitted(&task.id, &req.goal, &req.attachments)
+            .await;
+    }
     if req.auto_start {
+        if mode == "workflow" && !req.attachments.is_empty() {
+            state
+                .store
+                .enqueue_steer_with_attachments(&task.id, "", "workflow", &req.attachments)
+                .await
+                .ok();
+        }
         let launched = state
             .supervisor
-            .spawn_loop(state.clone(), &task.id, Some(req.goal.clone()))
+            .spawn_loop_with_attachments(
+                state.clone(),
+                &task.id,
+                Some(req.goal.clone()),
+                req.attachments.clone(),
+            )
             .await?;
         started = launched || state.supervisor.is_turn_in_flight(&task.id).await;
+    } else if !req.attachments.is_empty() {
+        state
+            .store
+            .enqueue_steer_with_attachments(&task.id, "", "launch", &req.attachments)
+            .await
+            .ok();
     }
     Ok(json!({
         "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },

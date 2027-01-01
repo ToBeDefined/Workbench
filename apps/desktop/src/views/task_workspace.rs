@@ -1824,10 +1824,14 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
 }
 
 fn steer_composer(st: Store) -> View {
+    use workstation_desktop_core::ComposerTarget;
     let st_send = st.clone();
     let st_m = st.clone();
     let st_s = st.clone();
     let st_i = st.clone();
+    let st_chips = st.clone();
+    let st_picker = st.clone();
+    let st_bar = st.clone();
 
     card()
         .w_full()
@@ -1870,6 +1874,14 @@ fn steer_composer(st: Store) -> View {
                     .text_color(t::text_muted()),
                 ),
         )
+        .child(super::attachments::composer_attachment_chips(
+            st_chips,
+            ComposerTarget::Steer,
+        ))
+        .child(super::attachments::composer_mention_picker(
+            st_picker,
+            ComposerTarget::Steer,
+        ))
         .child(
             view()
                 .flex_row()
@@ -1892,4 +1904,8 @@ fn steer_composer(st: Store) -> View {
                     },
                 )),
         )
+        .child(super::attachments::composer_attachment_toolbar(
+            st_bar,
+            ComposerTarget::Steer,
+        ))
 }

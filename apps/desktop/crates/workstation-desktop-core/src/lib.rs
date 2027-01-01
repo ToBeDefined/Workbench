@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod capabilities;
 pub mod diff_review;
 pub mod gates;
@@ -10,6 +11,14 @@ pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
 pub mod workflow_apply;
+
+pub use attachments::{
+    apply_at_mention_selection, attachments_to_rpc_json, detect_at_mention, detect_image_mime,
+    filter_mention_candidates, format_byte_size, is_supported_image_mime, make_diff_attachment,
+    make_file_attachment, make_image_attachment, ComposerAttachment, ComposerAttachmentKind,
+    ComposerTarget, MentionCandidate, MentionCandidateKind, ALLOWED_IMAGE_MIMES,
+    MAX_COMPOSER_ATTACHMENTS, MAX_COMPOSER_IMAGE_BYTES,
+};
 
 pub use capabilities::{
     reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,

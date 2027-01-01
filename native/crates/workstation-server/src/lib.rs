@@ -1,5 +1,6 @@
 pub mod acp_stdio;
 pub mod app_runtime;
+pub mod attachments;
 pub mod auth;
 pub mod bridge;
 pub mod capsule;
