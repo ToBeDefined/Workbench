@@ -2223,6 +2223,37 @@
     "title": "HypothesisRecord",
     "type": "object"
   },
+  "instructionFileEntry": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "preview": {
+        "type": "string"
+      },
+      "relativePath": {
+        "type": "string"
+      },
+      "sizeBytes": {
+        "format": "uint64",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "kind",
+      "preview",
+      "relativePath",
+      "sizeBytes",
+      "truncated"
+    ],
+    "title": "InstructionFileEntry",
+    "type": "object"
+  },
   "launchRequest": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
@@ -2510,6 +2541,11 @@
           "null"
         ]
       },
+      "mcpServers": {
+        "default": [],
+        "items": true,
+        "type": "array"
+      },
       "mobile": {
         "anyOf": [
           {
@@ -2589,6 +2625,135 @@
       "goal"
     ],
     "title": "LaunchRequest",
+    "type": "object"
+  },
+  "mcpServerSummary": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "secretCount": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "transport": {
+        "type": "string"
+      },
+      "workspaceRoot": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "enabled",
+      "id",
+      "name",
+      "secretCount",
+      "source",
+      "target",
+      "transport"
+    ],
+    "title": "McpServerSummary",
+    "type": "object"
+  },
+  "mcpServerView": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "args": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "command": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "env": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "type": "object"
+      },
+      "hasSecrets": {
+        "type": "boolean"
+      },
+      "headers": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "secretCount": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "transport": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "workspaceRoot": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "createdAt",
+      "enabled",
+      "hasSecrets",
+      "id",
+      "name",
+      "secretCount",
+      "transport",
+      "updatedAt"
+    ],
+    "title": "McpServerView",
     "type": "object"
   },
   "mergeConflict": {
@@ -3941,6 +4106,43 @@
     "title": "SaveLayoutResponse",
     "type": "object"
   },
+  "slashCommandEntry": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "command": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "relativePath": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source": {
+        "type": "string"
+      },
+      "template": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "command",
+      "description",
+      "name",
+      "source"
+    ],
+    "title": "SlashCommandEntry",
+    "type": "object"
+  },
   "taskDonePayload": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -4011,6 +4213,13 @@
           "null"
         ]
       },
+      "ciStatus": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "createdAt": {
         "format": "int64",
         "type": "integer"
@@ -4068,6 +4277,35 @@
         ]
       },
       "poolSlotId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prHeadSha": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prNumber": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "prProvider": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prUrl": {
+        "default": null,
         "type": [
           "string",
           "null"

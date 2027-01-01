@@ -527,6 +527,7 @@ impl Supervisor {
             template_id: None,
             template_version: None,
             workflow_layout: None,
+            mcp_servers: state.store.get_task_mcp_servers(&task.id).await,
         };
 
         let (created_task, _) = state.store.create_task(&launch_req, &fork_mode).await?;

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
-use workstation_tree_hash::git_cmd::{GitCommandProfile, HardenedGitCommand};
+use workstation_git_cmd::{GitCommandProfile, HardenedGitCommand};
 
 /// Local trust opt-ins for write Git operations (`repo.commit` and `repo.push`).
 /// Both default to `false` (strict hardening).
@@ -2449,6 +2449,735 @@ fn parse_pr_url_and_number(stdout: &str) -> (String, Option<i64>) {
     (url, number)
 }
 
+const GH_LIST_CHECK_TIMEOUT_MS: u64 = 30_000;
+const GH_DIFF_TIMEOUT_MS: u64 = 60_000;
+const GH_PR_JSON_FIELDS: &str = "number,title,state,isDraft,headRefName,baseRefName,url,author,body,headRefOid,updatedAt,statusCheckRollup";
+
+fn is_gh_auth_error(stderr: &str, stdout: &str) -> bool {
+    let lower = format!("{}\n{}", stderr, stdout).to_lowercase();
+    lower.contains("gh auth login")
+        || lower.contains("not logged into any github")
+        || lower.contains("authentication")
+        || lower.contains("token")
+        || lower.contains("401")
+}
+
+async fn run_gh_checked(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+    op_label: &str,
+    allow_nonzero_json_array: bool,
+) -> RpcResult<(String, String)> {
+    let (success, stdout, stderr) = match runner.run_gh(cwd, args, timeout_ms).await {
+        GhCommandOutcome::Output {
+            success,
+            stdout,
+            stderr,
+        } => (success, stdout, stderr),
+        GhCommandOutcome::NotFound => {
+            return Err(RpcError::new(
+                "GH_CLI_UNAVAILABLE",
+                "未找到 `gh` CLI，请安装 GitHub CLI 并运行 `gh auth login` 后重试",
+            )
+            .with_reason("gh_not_found"));
+        }
+        GhCommandOutcome::SpawnError(e) => {
+            return Err(RpcError::new(
+                "GITHUB_PR_ERROR",
+                format!("启动 gh CLI 失败: {}", e),
+            ));
+        }
+        GhCommandOutcome::TimedOut => {
+            return Err(RpcError::new(
+                "GH_TIMEOUT",
+                format!("{} 执行超时，请检查网络或运行 `gh auth login`", op_label),
+            )
+            .with_reason("gh_timeout"));
+        }
+    };
+
+    if !success {
+        if allow_nonzero_json_array {
+            let trimmed = stdout.trim();
+            if trimmed.starts_with('[') && serde_json::from_str::<Value>(trimmed).is_ok() {
+                return Ok((stdout, stderr));
+            }
+        }
+        if is_gh_auth_error(&stderr, &stdout) {
+            return Err(RpcError::new(
+                "GH_AUTH_REQUIRED",
+                format!(
+                    "gh CLI 未登录或凭据失效，请先在终端运行 `gh auth login` 后重试：{}",
+                    stderr.trim()
+                ),
+            )
+            .with_reason("gh_auth_required"));
+        }
+        return Err(RpcError::new(
+            "GITHUB_PR_ERROR",
+            format!("{} 失败: {}", op_label, stderr.trim()),
+        ));
+    }
+
+    Ok((stdout, stderr))
+}
+
+fn normalize_github_pr_state(state: &str) -> String {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "open" | "opened" => "open".to_string(),
+        "merged" => "merged".to_string(),
+        "closed" => "closed".to_string(),
+        other if !other.is_empty() => other.to_string(),
+        _ => "open".to_string(),
+    }
+}
+
+fn normalize_github_check_status(bucket: &str, state: &str, conclusion: &str) -> String {
+    let b = bucket.trim().to_ascii_lowercase();
+    match b.as_str() {
+        "pass" | "skipping" => return "pass".to_string(),
+        "fail" | "cancel" => return "fail".to_string(),
+        "pending" => return "pending".to_string(),
+        _ => {}
+    }
+    let c = conclusion.trim().to_ascii_lowercase();
+    match c.as_str() {
+        "success" | "neutral" | "skipped" => return "pass".to_string(),
+        "failure" | "timed_out" | "cancelled" | "action_required" | "startup_failure" | "stale" => {
+            return "fail".to_string();
+        }
+        _ => {}
+    }
+    let s = state.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "success" | "pass" | "completed" => "pass".to_string(),
+        "failure" | "error" | "fail" | "cancelled" | "timed_out" => "fail".to_string(),
+        _ => "pending".to_string(),
+    }
+}
+
+fn summarize_rollup_checks(rollup: Option<&Value>) -> (i64, i64, i64, i64, String) {
+    let Some(arr) = rollup.and_then(Value::as_array) else {
+        return (0, 0, 0, 0, "none".to_string());
+    };
+    let mut passed = 0i64;
+    let mut failed = 0i64;
+    let mut pending = 0i64;
+    for item in arr {
+        let bucket = item.get("bucket").and_then(Value::as_str).unwrap_or("");
+        let state = item
+            .get("state")
+            .or_else(|| item.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let conclusion = item.get("conclusion").and_then(Value::as_str).unwrap_or("");
+        match normalize_github_check_status(bucket, state, conclusion).as_str() {
+            "pass" => passed += 1,
+            "fail" => failed += 1,
+            _ => pending += 1,
+        }
+    }
+    let total = passed + failed + pending;
+    let ci_status = if total == 0 {
+        "none"
+    } else if failed > 0 {
+        "fail"
+    } else if pending > 0 {
+        "pending"
+    } else {
+        "pass"
+    };
+    (passed, failed, pending, total, ci_status.to_string())
+}
+
+fn parse_github_pr_item(v: &Value) -> GithubPrItem {
+    let number = v.get("number").and_then(Value::as_i64).unwrap_or(0);
+    let author = v
+        .get("author")
+        .and_then(|a| {
+            a.get("login")
+                .or_else(|| a.get("name"))
+                .and_then(Value::as_str)
+                .or_else(|| a.as_str())
+        })
+        .unwrap_or("")
+        .to_string();
+    let (checks_passed, checks_failed, checks_pending, checks_total, ci_status) =
+        summarize_rollup_checks(v.get("statusCheckRollup"));
+    GithubPrItem {
+        iid: number,
+        number,
+        title: v
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        state: normalize_github_pr_state(v.get("state").and_then(Value::as_str).unwrap_or("open")),
+        source_branch: v
+            .get("headRefName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        target_branch: v
+            .get("baseRefName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        web_url: v
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        author,
+        draft: v.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
+        description: truncate_chars(v.get("body").and_then(Value::as_str).unwrap_or(""), 4000)
+            .to_string(),
+        head_sha: v
+            .get("headRefOid")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        updated_at: v
+            .get("updatedAt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        ci_status,
+        checks_passed,
+        checks_failed,
+        checks_pending,
+        checks_total,
+    }
+}
+
+fn parse_unified_diff_to_files(raw_patch: &str) -> (Vec<DiffFileEntry>, String, Value) {
+    let mut files = Vec::new();
+    let mut sections: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for line in raw_patch.lines() {
+        if line.starts_with("diff --git ") && !current.is_empty() {
+            sections.push(std::mem::take(&mut current));
+        }
+        current.push_str(line);
+        current.push('\n');
+    }
+    if !current.is_empty() {
+        sections.push(current);
+    }
+
+    for section in sections.iter().take(200) {
+        let mut header_old = String::new();
+        let mut header_new = String::new();
+        let mut is_new = false;
+        let mut is_del = false;
+        for line in section.lines() {
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                let mut parts = rest.split_whitespace();
+                if let Some(a) = parts.next() {
+                    header_old = a.strip_prefix("a/").unwrap_or(a).to_string();
+                }
+                if let Some(b) = parts.next() {
+                    header_new = b.strip_prefix("b/").unwrap_or(b).to_string();
+                }
+            } else if line.starts_with("new file mode ") || line == "--- /dev/null" {
+                is_new = true;
+            } else if line.starts_with("deleted file mode ") || line == "+++ /dev/null" {
+                is_del = true;
+            } else if let Some(p) = line.strip_prefix("+++ b/") {
+                header_new = p.to_string();
+            } else if let Some(p) = line.strip_prefix("--- a/") {
+                header_old = p.to_string();
+            } else if line.starts_with("@@") {
+                break;
+            }
+        }
+        let path = if !header_new.is_empty() {
+            header_new.clone()
+        } else {
+            header_old.clone()
+        };
+        if path.is_empty() {
+            continue;
+        }
+        let (old_c, new_c, adds, dels) = crate::gitlab::expand_patch(section);
+        let status = if is_new {
+            "added"
+        } else if is_del {
+            "deleted"
+        } else {
+            "modified"
+        };
+        files.push(DiffFileEntry {
+            path,
+            old_path: if header_old.is_empty() {
+                None
+            } else {
+                Some(header_old)
+            },
+            status: status.into(),
+            old_content: if is_new { String::new() } else { old_c },
+            new_content: if is_del { String::new() } else { new_c },
+            additions: adds,
+            deletions: dels,
+            staged: false,
+            unstaged: false,
+        });
+    }
+
+    let total_adds: i64 = files.iter().map(|f| f.additions).sum();
+    let total_dels: i64 = files.iter().map(|f| f.deletions).sum();
+    let max_patch_bytes = 4 * 1024 * 1024;
+    let mut patch = raw_patch.to_string();
+    let truncated = patch.len() > max_patch_bytes;
+    if truncated {
+        let mut end = max_patch_bytes;
+        while !patch.is_char_boundary(end) && end > 0 {
+            end -= 1;
+        }
+        patch.truncate(end);
+    }
+    let summary = json!({
+        "files": files.len(),
+        "additions": total_adds,
+        "deletions": total_dels,
+        "truncated": truncated,
+    });
+    (files, patch, summary)
+}
+
+pub async fn github_list_prs(
+    cwd: &Path,
+    state: Option<&str>,
+    limit: Option<i64>,
+) -> RpcResult<GithubListPrsResponse> {
+    github_list_prs_with_runner(&TokioCommandRunner, cwd, state, limit).await
+}
+
+async fn github_list_prs_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    state: Option<&str>,
+    limit: Option<i64>,
+) -> RpcResult<GithubListPrsResponse> {
+    if !is_git_repo_with_runner(runner, cwd).await {
+        return Err(
+            RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+        );
+    }
+    let gh_state = match state
+        .map(str::trim)
+        .unwrap_or("open")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "opened" | "open" | "" => "open",
+        "merged" => "merged",
+        "closed" => "closed",
+        "all" => "all",
+        other => {
+            return Err(RpcError::invalid(format!(
+                "unsupported PR state '{}'; expected open, merged, closed, or all",
+                other
+            )));
+        }
+    };
+    let lim = limit.unwrap_or(30).clamp(1, 100).to_string();
+    let (stdout, _) = run_gh_checked(
+        runner,
+        cwd,
+        &[
+            "pr",
+            "list",
+            "--state",
+            gh_state,
+            "--limit",
+            &lim,
+            "--json",
+            GH_PR_JSON_FIELDS,
+        ],
+        GH_LIST_CHECK_TIMEOUT_MS,
+        "gh pr list",
+        false,
+    )
+    .await?;
+
+    let arr: Value = serde_json::from_str(&stdout).map_err(|e| {
+        RpcError::new(
+            "GITHUB_PR_ERROR",
+            format!("解析 gh pr list JSON 失败: {}", e),
+        )
+    })?;
+    let prs: Vec<GithubPrItem> = arr
+        .as_array()
+        .map(|items| items.iter().map(parse_github_pr_item).collect())
+        .unwrap_or_default();
+    let repo = prs.first().and_then(|p| {
+        p.web_url
+            .strip_prefix("https://github.com/")
+            .or_else(|| p.web_url.strip_prefix("http://github.com/"))
+            .and_then(|rest| {
+                let mut segs = rest.split('/');
+                let owner = segs.next()?;
+                let name = segs.next()?;
+                if !owner.is_empty() && !name.is_empty() {
+                    Some(format!("{}/{}", owner, name))
+                } else {
+                    None
+                }
+            })
+    });
+    Ok(GithubListPrsResponse { prs, repo })
+}
+
+pub async fn github_get_pr(cwd: &Path, number: i64) -> RpcResult<GithubPrItem> {
+    github_get_pr_with_runner(&TokioCommandRunner, cwd, number).await
+}
+
+async fn github_get_pr_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<GithubPrItem> {
+    if number <= 0 {
+        return Err(RpcError::invalid("PR number must be a positive integer"));
+    }
+    if !is_git_repo_with_runner(runner, cwd).await {
+        return Err(
+            RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+        );
+    }
+    let num_s = number.to_string();
+    let (stdout, _) = run_gh_checked(
+        runner,
+        cwd,
+        &["pr", "view", &num_s, "--json", GH_PR_JSON_FIELDS],
+        GH_LIST_CHECK_TIMEOUT_MS,
+        "gh pr view",
+        false,
+    )
+    .await?;
+    let v: Value = serde_json::from_str(&stdout).map_err(|e| {
+        RpcError::new(
+            "GITHUB_PR_ERROR",
+            format!("解析 gh pr view JSON 失败: {}", e),
+        )
+    })?;
+    Ok(parse_github_pr_item(&v))
+}
+
+pub async fn github_get_pr_diff(
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
+    github_get_pr_diff_with_runner(&TokioCommandRunner, cwd, number).await
+}
+
+async fn github_get_pr_diff_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
+    if number <= 0 {
+        return Err(RpcError::invalid("PR number must be a positive integer"));
+    }
+    if !is_git_repo_with_runner(runner, cwd).await {
+        return Err(
+            RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+        );
+    }
+    let num_s = number.to_string();
+    let (stdout, _) = run_gh_checked(
+        runner,
+        cwd,
+        &["pr", "diff", &num_s],
+        GH_DIFF_TIMEOUT_MS,
+        "gh pr diff",
+        false,
+    )
+    .await?;
+    Ok(parse_unified_diff_to_files(&stdout))
+}
+
+pub async fn github_get_pr_checks(cwd: &Path, number: i64) -> RpcResult<GithubPrChecksResponse> {
+    github_get_pr_checks_with_runner(&TokioCommandRunner, cwd, number).await
+}
+
+async fn github_get_pr_checks_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<GithubPrChecksResponse> {
+    if number <= 0 {
+        return Err(RpcError::invalid("PR number must be a positive integer"));
+    }
+    if !is_git_repo_with_runner(runner, cwd).await {
+        return Err(
+            RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+        );
+    }
+    let num_s = number.to_string();
+    let stdout = match run_gh_checked(
+        runner,
+        cwd,
+        &[
+            "pr",
+            "checks",
+            &num_s,
+            "--json",
+            "name,state,bucket,link,workflow,description,startedAt,completedAt",
+        ],
+        GH_LIST_CHECK_TIMEOUT_MS,
+        "gh pr checks",
+        true,
+    )
+    .await
+    {
+        Ok((out, _)) => out,
+        Err(e) if e.code == "GITHUB_PR_ERROR" && e.message.to_lowercase().contains("no checks") => {
+            return Ok(GithubPrChecksResponse {
+                number,
+                checks: Vec::new(),
+                summary: GithubPrChecksSummary {
+                    total: 0,
+                    passed: 0,
+                    failed: 0,
+                    pending: 0,
+                    ci_status: "none".to_string(),
+                },
+            });
+        }
+        Err(e) => return Err(e),
+    };
+
+    let arr: Value = serde_json::from_str(&stdout).map_err(|e| {
+        RpcError::new(
+            "GITHUB_PR_ERROR",
+            format!("解析 gh pr checks JSON 失败: {}", e),
+        )
+    })?;
+    let mut checks = Vec::new();
+    let mut passed = 0i64;
+    let mut failed = 0i64;
+    let mut pending = 0i64;
+    if let Some(items) = arr.as_array() {
+        for item in items {
+            let bucket = item.get("bucket").and_then(Value::as_str).unwrap_or("");
+            let raw_state = item.get("state").and_then(Value::as_str).unwrap_or("");
+            let status = normalize_github_check_status(bucket, raw_state, "");
+            match status.as_str() {
+                "pass" => passed += 1,
+                "fail" => failed += 1,
+                _ => pending += 1,
+            }
+            checks.push(GithubPrCheckItem {
+                name: item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                status,
+                raw_state: raw_state.to_string(),
+                workflow: item
+                    .get("workflow")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                description: item
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                link: item
+                    .get("link")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                started_at: item
+                    .get("startedAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                completed_at: item
+                    .get("completedAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            });
+        }
+    }
+    let total = passed + failed + pending;
+    let ci_status = if total == 0 {
+        "none"
+    } else if failed > 0 {
+        "fail"
+    } else if pending > 0 {
+        "pending"
+    } else {
+        "pass"
+    };
+    Ok(GithubPrChecksResponse {
+        number,
+        checks,
+        summary: GithubPrChecksSummary {
+            total,
+            passed,
+            failed,
+            pending,
+            ci_status: ci_status.to_string(),
+        },
+    })
+}
+
+pub async fn github_get_pr_comments(
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<GithubPrCommentsResponse> {
+    github_get_pr_comments_with_runner(&TokioCommandRunner, cwd, number).await
+}
+
+async fn github_get_pr_comments_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    number: i64,
+) -> RpcResult<GithubPrCommentsResponse> {
+    if number <= 0 {
+        return Err(RpcError::invalid("PR number must be a positive integer"));
+    }
+    if !is_git_repo_with_runner(runner, cwd).await {
+        return Err(
+            RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+        );
+    }
+
+    let review_endpoint = format!(
+        "repos/{{owner}}/{{repo}}/pulls/{}/comments?per_page=100",
+        number
+    );
+    let issue_endpoint = format!(
+        "repos/{{owner}}/{{repo}}/issues/{}/comments?per_page=100",
+        number
+    );
+
+    let (review_out, _) = run_gh_checked(
+        runner,
+        cwd,
+        &["api", "-X", "GET", &review_endpoint],
+        GH_LIST_CHECK_TIMEOUT_MS,
+        "gh api pulls/comments",
+        false,
+    )
+    .await?;
+    let (issue_out, _) = run_gh_checked(
+        runner,
+        cwd,
+        &["api", "-X", "GET", &issue_endpoint],
+        GH_LIST_CHECK_TIMEOUT_MS,
+        "gh api issues/comments",
+        false,
+    )
+    .await?;
+
+    let mut comments = Vec::new();
+
+    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&review_out) {
+        for item in items {
+            let id = item
+                .get("id")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| format!("review-{}", comments.len()));
+            let author = item
+                .get("user")
+                .and_then(|u| u.get("login"))
+                .and_then(Value::as_str)
+                .unwrap_or("reviewer")
+                .to_string();
+            let body = item
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if body.is_empty() {
+                continue;
+            }
+            let path = item
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let line = item
+                .get("line")
+                .or_else(|| item.get("original_line"))
+                .and_then(Value::as_i64);
+            comments.push(GithubPrCommentItem {
+                id: format!("review:{id}"),
+                kind: "review".to_string(),
+                author,
+                body: truncate_chars(&body, 2000).to_string(),
+                path,
+                line,
+                created_at: item
+                    .get("created_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                url: item
+                    .get("html_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            });
+        }
+    }
+
+    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&issue_out) {
+        for item in items {
+            let id = item
+                .get("id")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| format!("issue-{}", comments.len()));
+            let author = item
+                .get("user")
+                .and_then(|u| u.get("login"))
+                .and_then(Value::as_str)
+                .unwrap_or("commenter")
+                .to_string();
+            let body = item
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if body.is_empty() {
+                continue;
+            }
+            comments.push(GithubPrCommentItem {
+                id: format!("issue:{id}"),
+                kind: "issue".to_string(),
+                author,
+                body: truncate_chars(&body, 2000).to_string(),
+                path: None,
+                line: None,
+                created_at: item
+                    .get("created_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                url: item
+                    .get("html_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            });
+        }
+    }
+
+    comments.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+    Ok(GithubPrCommentsResponse { number, comments })
+}
+
 pub async fn github_create_draft_pr(
     cwd: &Path,
     req: &GithubCreateDraftPrRequest,
@@ -2494,66 +3223,18 @@ async fn github_create_draft_pr_with_runner(
     }
     let body = req.body.as_deref().unwrap_or("");
 
-    let (success, stdout, stderr) = match runner
-        .run_gh(
-            cwd,
-            &[
-                "pr", "create", "--draft", "--base", &target, "--head", &source, "--title", title,
-                "--body", body,
-            ],
-            60_000,
-        )
-        .await
-    {
-        GhCommandOutcome::Output {
-            success,
-            stdout,
-            stderr,
-        } => (success, stdout, stderr),
-        GhCommandOutcome::NotFound => {
-            return Err(RpcError::new(
-                "GH_CLI_UNAVAILABLE",
-                "未找到 `gh` CLI，请安装 GitHub CLI 并运行 `gh auth login` 后重试",
-            )
-            .with_reason("gh_not_found"));
-        }
-        GhCommandOutcome::SpawnError(e) => {
-            return Err(RpcError::new(
-                "GITHUB_PR_ERROR",
-                format!("启动 gh CLI 失败: {}", e),
-            ));
-        }
-        GhCommandOutcome::TimedOut => {
-            return Err(RpcError::new(
-                "GH_TIMEOUT",
-                "gh pr create 执行超时，请检查网络或运行 `gh auth login`",
-            )
-            .with_reason("gh_timeout"));
-        }
-    };
-
-    if !success {
-        let lower = format!("{}\n{}", stderr, stdout).to_lowercase();
-        if lower.contains("gh auth login")
-            || lower.contains("not logged into any github")
-            || lower.contains("authentication")
-            || lower.contains("token")
-            || lower.contains("401")
-        {
-            return Err(RpcError::new(
-                "GH_AUTH_REQUIRED",
-                format!(
-                    "gh CLI 未登录或凭据失效，请先在终端运行 `gh auth login` 后重试：{}",
-                    stderr.trim()
-                ),
-            )
-            .with_reason("gh_auth_required"));
-        }
-        return Err(RpcError::new(
-            "GITHUB_PR_ERROR",
-            format!("gh pr create 失败: {}", stderr.trim()),
-        ));
-    }
+    let (stdout, _) = run_gh_checked(
+        runner,
+        cwd,
+        &[
+            "pr", "create", "--draft", "--base", &target, "--head", &source, "--title", title,
+            "--body", body,
+        ],
+        GH_DIFF_TIMEOUT_MS,
+        "gh pr create",
+        false,
+    )
+    .await?;
 
     let (url, number) = parse_pr_url_and_number(&stdout);
     Ok(GithubCreateDraftPrResponse {
@@ -3608,7 +4289,7 @@ mod tests {
     struct FakeCommandRunner {
         git_responses:
             std::sync::Mutex<std::collections::HashMap<Vec<String>, (i64, String, String)>>,
-        gh_outcome: std::sync::Mutex<Option<GhCommandOutcome>>,
+        gh_outcomes: std::sync::Mutex<std::collections::VecDeque<GhCommandOutcome>>,
         git_calls: std::sync::Mutex<Vec<Vec<String>>>,
         gh_calls: std::sync::Mutex<Vec<Vec<String>>>,
     }
@@ -3631,7 +4312,7 @@ mod tests {
         }
 
         fn with_gh(self, outcome: GhCommandOutcome) -> Self {
-            *self.gh_outcome.lock().unwrap() = Some(outcome);
+            self.gh_outcomes.lock().unwrap().push_back(outcome);
             self
         }
 
@@ -3666,10 +4347,10 @@ mod tests {
         async fn run_gh(&self, _cwd: &Path, args: &[&str], _timeout_ms: u64) -> GhCommandOutcome {
             let key: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
             self.gh_calls.lock().unwrap().push(key);
-            self.gh_outcome
+            self.gh_outcomes
                 .lock()
                 .unwrap()
-                .take()
+                .pop_front()
                 .unwrap_or(GhCommandOutcome::NotFound)
         }
     }
@@ -4442,6 +5123,157 @@ mod tests {
             !wt_dir.exists(),
             "failed worktree directory must be cleaned up"
         );
+    }
+
+    #[tokio::test]
+    async fn fake_runner_github_read_only_pr_rpcs_parse_list_view_diff_checks_and_comments() {
+        let list_json = serde_json::json!([
+            {
+                "number": 142,
+                "title": "Add GitHub PR status and CI check polling",
+                "state": "OPEN",
+                "isDraft": true,
+                "headRefName": "feat/github-pr-loop",
+                "baseRefName": "main",
+                "url": "https://github.com/ToBeDefined/Workstation/pull/142",
+                "author": { "login": "alice" },
+                "body": "Implements background polling",
+                "headRefOid": "abc1234",
+                "updatedAt": "2027-01-01T00:00:00Z",
+                "statusCheckRollup": [
+                    { "name": "cargo fmt", "status": "COMPLETED", "conclusion": "SUCCESS" },
+                    { "name": "cargo clippy", "status": "COMPLETED", "conclusion": "SUCCESS" },
+                    { "name": "cargo test", "status": "COMPLETED", "conclusion": "FAILURE" }
+                ]
+            }
+        ])
+        .to_string();
+        let list_runner = FakeCommandRunner::git_repo().with_gh(GhCommandOutcome::Output {
+            success: true,
+            stdout: list_json,
+            stderr: String::new(),
+        });
+        let listed = github_list_prs_with_runner(
+            &list_runner,
+            Path::new("/virtual/repo"),
+            Some("opened"),
+            Some(20),
+        )
+        .await
+        .expect("listPrs should succeed");
+        assert_eq!(listed.repo.as_deref(), Some("ToBeDefined/Workstation"));
+        assert_eq!(listed.prs.len(), 1);
+        assert_eq!(listed.prs[0].number, 142);
+        assert_eq!(listed.prs[0].state, "open");
+        assert!(listed.prs[0].draft);
+        assert_eq!(listed.prs[0].ci_status, "fail");
+        assert_eq!(listed.prs[0].checks_passed, 2);
+        assert_eq!(listed.prs[0].checks_failed, 1);
+
+        // gh pr checks often exits non-zero (1 or 8) while emitting valid JSON on stdout
+        let checks_json = serde_json::json!([
+            { "name": "cargo fmt", "state": "SUCCESS", "bucket": "pass", "workflow": "CI", "link": "https://example.com/1" },
+            { "name": "cargo test", "state": "FAILURE", "bucket": "fail", "workflow": "CI", "description": "1 test failed", "link": "https://example.com/2" },
+            { "name": "desktop-e2e", "state": "PENDING", "bucket": "pending", "workflow": "CI", "link": "https://example.com/3" }
+        ])
+        .to_string();
+        let checks_runner = FakeCommandRunner::git_repo().with_gh(GhCommandOutcome::Output {
+            success: false,
+            stdout: checks_json,
+            stderr: String::new(),
+        });
+        let checks =
+            github_get_pr_checks_with_runner(&checks_runner, Path::new("/virtual/repo"), 142)
+                .await
+                .expect("getPrChecks should parse valid JSON even on non-zero exit");
+        assert_eq!(checks.summary.total, 3);
+        assert_eq!(checks.summary.passed, 1);
+        assert_eq!(checks.summary.failed, 1);
+        assert_eq!(checks.summary.pending, 1);
+        assert_eq!(checks.summary.ci_status, "fail");
+
+        // Unified diff parsing
+        let sample_diff = concat!(
+            "diff --git a/src/server/gitops.rs b/src/server/gitops.rs\n",
+            "index 1111111..2222222 100644\n",
+            "--- a/src/server/gitops.rs\n",
+            "+++ b/src/server/gitops.rs\n",
+            "@@ -1,2 +1,3 @@\n",
+            " fn a() {}\n",
+            "-fn old() {}\n",
+            "+fn new1() {}\n",
+            "+fn new2() {}\n",
+        );
+        let diff_runner = FakeCommandRunner::git_repo().with_gh(GhCommandOutcome::Output {
+            success: true,
+            stdout: sample_diff.into(),
+            stderr: String::new(),
+        });
+        let (files, patch, summary) =
+            github_get_pr_diff_with_runner(&diff_runner, Path::new("/virtual/repo"), 142)
+                .await
+                .expect("getPrDiff should succeed");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "src/server/gitops.rs");
+        assert_eq!(files[0].additions, 2);
+        assert_eq!(files[0].deletions, 1);
+        assert_eq!(summary["additions"], 2);
+        assert!(patch.contains("fn new2()"));
+
+        // Both inline review comments and issue comments merged
+        let review_json = serde_json::json!([
+            {
+                "id": 101,
+                "user": { "login": "mchen-arch" },
+                "body": "Handle gh CLI timeout cleanly here",
+                "path": "src/server/gitops.rs",
+                "line": 42,
+                "created_at": "2027-01-01T00:01:00Z",
+                "html_url": "https://github.com/ToBeDefined/Workstation/pull/142#discussion_r101"
+            }
+        ])
+        .to_string();
+        let issue_json = serde_json::json!([
+            {
+                "id": 202,
+                "user": { "login": "elena-rostova" },
+                "body": "Please add unit tests for auth failures",
+                "created_at": "2027-01-01T00:02:00Z",
+                "html_url": "https://github.com/ToBeDefined/Workstation/pull/142#issuecomment-202"
+            }
+        ])
+        .to_string();
+        let comments_runner = FakeCommandRunner::git_repo()
+            .with_gh(GhCommandOutcome::Output {
+                success: true,
+                stdout: review_json,
+                stderr: String::new(),
+            })
+            .with_gh(GhCommandOutcome::Output {
+                success: true,
+                stdout: issue_json,
+                stderr: String::new(),
+            });
+        let comments =
+            github_get_pr_comments_with_runner(&comments_runner, Path::new("/virtual/repo"), 142)
+                .await
+                .expect("getPrComments should succeed");
+        assert_eq!(comments.comments.len(), 2);
+        assert_eq!(comments.comments[0].kind, "review");
+        assert_eq!(
+            comments.comments[0].path.as_deref(),
+            Some("src/server/gitops.rs")
+        );
+        assert_eq!(comments.comments[0].line, Some(42));
+        assert_eq!(comments.comments[1].kind, "issue");
+        assert_eq!(comments.comments[1].path, None);
+
+        // Verify all gh api calls are strictly GET
+        for call in comments_runner.gh_calls() {
+            assert_eq!(call[0], "api");
+            assert_eq!(call[1], "-X");
+            assert_eq!(call[2], "GET");
+        }
     }
 
     #[test]

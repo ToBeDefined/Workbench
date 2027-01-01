@@ -326,6 +326,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     idempotency_key TEXT,
     workflow_graph_version INTEGER NOT NULL DEFAULT 1,
     archived_at INTEGER,
+    pr_provider TEXT,
+    pr_url TEXT,
+    pr_number INTEGER,
+    pr_head_sha TEXT,
+    ci_status TEXT,
     forked_from_task_id TEXT,
     forked_from_checkpoint_id TEXT
 );
@@ -645,6 +650,11 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
+    ensure_column(conn, "tasks", "pr_url", "TEXT")?;
+    ensure_column(conn, "tasks", "pr_number", "INTEGER")?;
+    ensure_column(conn, "tasks", "pr_head_sha", "TEXT")?;
+    ensure_column(conn, "tasks", "ci_status", "TEXT")?;
     ensure_column(conn, "tasks", "forked_from_task_id", "TEXT")?;
     ensure_column(conn, "tasks", "forked_from_checkpoint_id", "TEXT")?;
     conn.execute_batch(
@@ -874,6 +884,11 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("pr_provider"));
+        assert!(task_cols.contains("pr_url"));
+        assert!(task_cols.contains("pr_number"));
+        assert!(task_cols.contains("pr_head_sha"));
+        assert!(task_cols.contains("ci_status"));
 
         let spec_cols = table_columns(&conn, "task_specs");
         assert!(spec_cols.contains("source_template_id"));

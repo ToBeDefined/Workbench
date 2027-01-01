@@ -366,6 +366,16 @@ pub struct TaskRecord {
     #[serde(default)]
     pub archived_at: Option<i64>,
     #[serde(default)]
+    pub pr_provider: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_head_sha: Option<String>,
+    #[serde(default)]
+    pub ci_status: Option<String>,
+    #[serde(default)]
     pub forked_from_task_id: Option<String>,
     #[serde(default)]
     pub forked_from_checkpoint_id: Option<String>,
@@ -382,6 +392,46 @@ pub struct PolicyRuleRecord {
     pub max_risk_class: String,
     pub created_at: i64,
     pub created_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLease {
+    pub device_id: String,
+    pub platform: String,
+    pub name: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileStepResult {
+    pub index: usize,
+    pub action: String,
+    pub label: String,
+    pub status: String, // passed | failed | skipped
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_path: Option<String>,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileRunResult {
+    pub id: String,
+    pub task_id: String,
+    pub platform: String,
+    pub device_id: String,
+    pub status: String, // passed | failed | infra_busy
+    pub passed: bool,
+    pub summary: String,
+    pub steps: Vec<MobileStepResult>,
+    pub screenshots: Vec<String>,
+    pub duration_ms: i64,
+    pub created_at: i64,
 }
 
 #[cfg(test)]

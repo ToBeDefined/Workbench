@@ -1,0 +1,10 @@
+[package]
+name = "workstation-git-cmd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "workstation_git_cmd"
+path = "src/lib.rs"
