@@ -1,6 +1,8 @@
+mod common;
+
 use base64::Engine;
-use ed25519_dalek::{Signer, SigningKey};
-use futures::{SinkExt, StreamExt};
+use ed25519_dalek::SigningKey;
+use futures::SinkExt;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
@@ -118,42 +120,6 @@ async fn real_omp_local_slash_prompt_completes_without_model_via_supervisor() {
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
-}
-
-fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let jwk =
-        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
-    let hdr =
-        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_vec(
-        &json!({ "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000 }),
-    )
-    .unwrap();
-    let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
-
-async fn ws_recv_id(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
-    >,
-    want_id: &str,
-) -> Value {
-    for _ in 0..50 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
-            if let Ok(v) = serde_json::from_str::<Value>(&t)
-                && v.get("id").and_then(Value::as_str) == Some(want_id)
-            {
-                return v;
-            }
-        } else {
-            break;
-        }
-    }
-    Value::Null
 }
 
 fn generate_test_ca_and_server_cert(
@@ -365,7 +331,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     ))
     .await
     .unwrap();
-    let pre = ws_recv_id(&mut ws, "pre").await;
+    let pre = common::recv_ws_id(&mut ws, "pre").await;
     assert_eq!(pre["error"]["code"], "UNAUTHENTICATED");
 
     // Mint JWK-bound read-only token via local UDS
@@ -379,9 +345,9 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     let token = minted["token"].as_str().unwrap().to_string();
 
     let expected_htu = format!("https://localhost:{}/workstation", addr.port());
-    let proof = make_dpop(&sk, "WS", &expected_htu, "jti_tls_login_1");
+    let proof = common::make_dpop(&sk, "WS", &expected_htu, "jti_tls_login_1");
     ws.send(WsMsg::Text(json!({ "id": "login", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": expected_htu } }).to_string().into())).await.unwrap();
-    let lr = ws_recv_id(&mut ws, "login").await;
+    let lr = common::recv_ws_id(&mut ws, "login").await;
     assert_eq!(
         lr["result"]["ok"], true,
         "DPoP login over wss:// must succeed: {}",
@@ -395,7 +361,12 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     ))
     .await
     .unwrap();
-    assert!(ws_recv_id(&mut ws, "ov").await.get("result").is_some());
+    assert!(
+        common::recv_ws_id(&mut ws, "ov")
+            .await
+            .get("result")
+            .is_some()
+    );
 
     ws.send(WsMsg::Text(
         json!({ "id": "ln", "method": "workstation.launch", "params": { "goal": "x" } })
@@ -405,7 +376,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     .await
     .unwrap();
     assert_eq!(
-        ws_recv_id(&mut ws, "ln").await["error"]["code"],
+        common::recv_ws_id(&mut ws, "ln").await["error"]["code"],
         "POLICY_DENIED"
     );
 
@@ -417,7 +388,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     .await
     .unwrap();
     assert_eq!(
-        ws_recv_id(&mut ws, "mint").await["error"]["reasonCode"],
+        common::recv_ws_id(&mut ws, "mint").await["error"]["reasonCode"],
         "local_only"
     );
 
@@ -444,7 +415,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
         .unwrap();
     ws.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
     assert_eq!(
-        ws_recv_id(&mut ws, "gr").await["error"]["reasonCode"],
+        common::recv_ws_id(&mut ws, "gr").await["error"]["reasonCode"],
         "step_up_required"
     );
 
