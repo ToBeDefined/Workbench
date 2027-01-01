@@ -292,16 +292,16 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     );
 
     // 2) Real TLS wss:// client trusting only our test root CA
+    use rustls::pki_types::pem::PemObject;
     let mut roots = rustls::RootCertStore::empty();
-    let ca_bytes = std::fs::read(&ca_cert).unwrap();
-    for c in rustls_pemfile::certs(&mut &ca_bytes[..])
+    for c in rustls::pki_types::CertificateDer::pem_file_iter(&ca_cert)
+        .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap()
     {
         roots.add(c).unwrap();
     }
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let client_cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()

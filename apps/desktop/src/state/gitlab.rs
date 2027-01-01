@@ -109,7 +109,6 @@ impl Store {
         self.mr_summary.set(String::new());
         self.mr_checks.set(Vec::new());
         self.mr_comments.set(Vec::new());
-        self.mr_state.set(LoadState::Idle);
         if next == "github" {
             self.load_github_prs();
         } else if !self.mr_project_id.get().trim().is_empty() {
@@ -131,7 +130,6 @@ impl Store {
         }
         let Some(mut params) = self.draft_repo_target_params() else {
             self.mr_gh_auth_error.set(String::new());
-            self.mr_state.set(LoadState::Empty);
             return;
         };
         let raw_state = self.mr_state_filter.get();
@@ -145,7 +143,6 @@ impl Store {
         params["limit"] = json!(30);
         self.mr_loading.set(true);
         self.mr_gh_auth_error.set(String::new());
-        self.mr_state.set(LoadState::Loading);
         self.rpc_silent::<MRListResponse, _>("github.listPrs", params, 35, move |st, res| {
             st.mr_loading.set(false);
             if st.mr_provider.get() != "github" {
@@ -168,13 +165,7 @@ impl Store {
                     } else {
                         r.mrs.first().map(|m| m.iid)
                     };
-                    let is_empty = r.mrs.is_empty();
                     st.mr_list.set(r.mrs);
-                    st.mr_state.set(if is_empty {
-                        LoadState::Empty
-                    } else {
-                        LoadState::Ready(())
-                    });
                     if let Some(num) = next_num {
                         st.select_github_pr(num);
                     } else {
@@ -189,11 +180,9 @@ impl Store {
                 }
                 Err(e) => {
                     if let Some(recovery) = format_gh_auth_recovery_message(&e) {
-                        st.mr_gh_auth_error.set(recovery.clone());
-                        st.mr_state.set(LoadState::Error(recovery));
+                        st.mr_gh_auth_error.set(recovery);
                     } else {
                         st.mr_gh_auth_error.set(String::new());
-                        st.mr_state.set(LoadState::Error(e.to_string()));
                         st.set_notice(format!("Failed to load GitHub PRs: {e}"), "bad");
                     }
                 }
@@ -420,7 +409,6 @@ impl Store {
         );
         let state_f = self.mr_state_filter.get();
         self.mr_loading.set(true);
-        self.mr_state.set(LoadState::Loading);
         let pid_check = pid.clone();
         self.rpc_silent::<MRListResponse, _>(
             "gitlab.listMrs",
@@ -439,13 +427,7 @@ impl Store {
                         } else {
                             r.mrs.first().map(|m| m.iid)
                         };
-                        let is_empty = r.mrs.is_empty();
                         st.mr_list.set(r.mrs);
-                        st.mr_state.set(if is_empty {
-                            LoadState::Empty
-                        } else {
-                            LoadState::Ready(())
-                        });
                         if let Some(iid) = next_iid {
                             st.select_mr(iid);
                         } else {
@@ -457,7 +439,6 @@ impl Store {
                         }
                     }
                     Err(e) => {
-                        st.mr_state.set(LoadState::Error(e.to_string()));
                         st.set_notice(format!("获取 MR 列表失败: {e}"), "bad");
                     }
                 }
@@ -579,7 +560,6 @@ impl Store {
     pub fn open_draft_pr_modal_from_local(&self) {
         self.mr_draft_result.set(String::new());
         self.mr_draft_step_status.set(String::new());
-        self.mr_draft_url.set(String::new());
         let task_title = self.ledger.get().task.title.trim().to_string();
         if self.mr_draft_title.get().trim().is_empty() && !task_title.is_empty() {
             self.mr_draft_title.set(format!("Draft: {task_title}"));
@@ -594,7 +574,6 @@ impl Store {
     pub fn open_draft_mr(&self) {
         self.mr_draft_result.set(String::new());
         self.mr_draft_step_status.set(String::new());
-        self.mr_draft_url.set(String::new());
         let active_provider = self.mr_provider.get();
         let prov = if active_provider == "github" {
             "github"
@@ -726,7 +705,6 @@ impl Store {
 
         self.mr_draft_busy.set(true);
         self.mr_draft_result.set(String::new());
-        self.mr_draft_url.set(String::new());
 
         if need_commit {
             let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
@@ -851,7 +829,6 @@ impl Store {
                     Ok(v) => {
                         let num = v.get("number").and_then(Value::as_i64);
                         let url = v.get("url").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_url.set(url.to_string());
                         st.mr_draft_step_status
                             .set("✓ 已完成：GitHub Draft PR 创建成功".to_string());
                         let label = match num {
@@ -893,7 +870,6 @@ impl Store {
                     Ok(v) => {
                         let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
                         let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_url.set(url.to_string());
                         st.mr_draft_step_status
                             .set("✓ 已完成：GitLab Draft MR 创建成功".to_string());
                         let label = format!("已创建 Draft MR !{iid}  {url}");
