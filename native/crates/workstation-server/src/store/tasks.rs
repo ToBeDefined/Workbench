@@ -690,6 +690,7 @@ impl Store {
         failure_sig: &str,
         verify_status: Option<&str>,
         cost_usd: f64,
+        tokens: i64,
     ) -> RpcResult<()> {
         let rid = run_id.to_string();
         let st = status.to_string();
@@ -698,10 +699,24 @@ impl Store {
         let fs = failure_sig.to_string();
         let vs = verify_status.map(|s| s.to_string());
         self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=? WHERE id=?",
-                params![st, now_ms(), exit_code, sm, th, fs, vs, cost_usd, rid])?;
+            conn.execute("UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=?, tokens=? WHERE id=?",
+                params![st, now_ms(), exit_code, sm, th, fs, vs, cost_usd, tokens.max(0), rid])?;
             Ok(())
         }).await.map_err(RpcError::internal)
+    }
+
+    pub(crate) async fn task_total_tokens(&self, task_id: &str) -> i64 {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<i64> {
+                Ok(conn.query_row(
+                    "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
+                    params![tid],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap_or(0)
     }
 
     pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
@@ -1191,6 +1206,7 @@ mod tests {
                 "",
                 Some("passed"),
                 0.42,
+                1250,
             )
             .await
             .unwrap();
@@ -1199,6 +1215,7 @@ mod tests {
         assert_eq!(runs[0].status, "done");
         assert_eq!(runs[0].exit_code, Some(0));
         assert_eq!(runs[0].verify_status.as_deref(), Some("passed"));
+        assert_eq!(runs[0].tokens, 1250);
 
         let ver = VerificationRecord {
             id: "ver-1".into(),
