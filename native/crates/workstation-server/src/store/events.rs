@@ -83,6 +83,30 @@ impl Store {
             .ok()
             .flatten()
     }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_events_for_test(
+        &self,
+        events: Vec<(Option<String>, String, Value)>,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        self.tx(move |conn, _hub| -> anyhow::Result<Vec<EventEnvelope>> {
+            let tx = conn.transaction()?;
+            let mut out = Vec::with_capacity(events.len());
+            for (task_id, kind, payload) in events {
+                out.push(emit_event_tx(
+                    &tx,
+                    task_id.as_deref(),
+                    None,
+                    &kind,
+                    payload,
+                )?);
+            }
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+        .map_err(RpcError::internal)
+    }
 }
 
 #[cfg(test)]

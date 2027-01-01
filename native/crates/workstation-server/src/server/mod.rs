@@ -1503,39 +1503,29 @@ mod tests {
 
     #[tokio::test]
     async fn replay_events_catchup_paginates_500_boundary_dedups_and_errors_on_closed_channel() {
-        let (_dir, state) = AppState::for_test().await;
+        let (dir, state) = AppState::for_test().await;
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "replay catchup test task",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
 
-        // Insert 505 events directly to exercise multi-batch replay across the 500-event page boundary
-        state
-            .store
-            .db
-            .run(|conn| -> anyhow::Result<()> {
-                let tx = conn.transaction()?;
-                for i in 1..=505i64 {
-                    let kind = if i == 504 { "gate_opened" } else { "task_log" };
-                    tx.execute(
-                        "INSERT INTO events(task_id, task_seq, run_id, kind, ts, payload_json) VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
-                        rusqlite::params![
-                            "task-replay",
-                            i,
-                            kind,
-                            1_000 + i,
-                            format!("{{\"i\":{i}}}")
-                        ],
-                    )?;
-                }
-                tx.commit()?;
-                Ok(())
+        // Seed 504 more events (task_created is seq 1 => total seqs 1..=505) to exercise multi-batch replay across the 500-event page boundary
+        let seeded: Vec<_> = (2..=505i64)
+            .map(|i| {
+                let kind = if i == 504 { "gate_opened" } else { "task_log" };
+                (Some(task.id.clone()), kind.to_string(), json!({ "i": i }))
             })
-            .await
-            .unwrap();
+            .collect();
+        state.store.seed_events_for_test(seeded).await.unwrap();
 
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(600);
         // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
         let ev_state = EventSubState::new_buffering(2);
         replay_events_catchup(
             &state,
-            &Some("task-replay".into()),
+            &Some(task.id.clone()),
             &ev_state,
             "ev-ch",
             &out_tx,
@@ -1564,7 +1554,7 @@ mod tests {
         let ev_state_closed = EventSubState::new_buffering(0);
         let err = replay_events_catchup(
             &state,
-            &Some("task-replay".into()),
+            &Some(task.id),
             &ev_state_closed,
             "ev-ch",
             &closed_tx,
@@ -1855,14 +1845,7 @@ mod tests {
         // Failed replay on closed channel leaves no dangling subscription in subs
         state
             .store
-            .db
-            .run(|conn| -> anyhow::Result<()> {
-                conn.execute(
-                    "INSERT INTO events(task_id, task_seq, run_id, kind, ts, payload_json) VALUES ('t-rb', 1, NULL, 'task_log', 1000, '{}')",
-                    [],
-                )?;
-                Ok(())
-            })
+            .seed_events_for_test(vec![(None, "task_log".to_string(), json!({}))])
             .await
             .unwrap();
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
@@ -1956,14 +1939,7 @@ mod tests {
         // Failed replay on closed channel leaves no dangling subscription
         state
             .store
-            .db
-            .run(|conn| -> anyhow::Result<()> {
-                conn.execute(
-                    "INSERT INTO events(task_id, task_seq, run_id, kind, ts, payload_json) VALUES ('t-gen-rb', 1, NULL, 'task_log', 1000, '{}')",
-                    [],
-                )?;
-                Ok(())
-            })
+            .seed_events_for_test(vec![(None, "task_log".to_string(), json!({}))])
             .await
             .unwrap();
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
