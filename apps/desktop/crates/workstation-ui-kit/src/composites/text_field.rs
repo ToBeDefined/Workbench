@@ -2,6 +2,56 @@ use crate::primitives::field_label;
 use crate::tokens as t;
 use nsh_core::prelude::*;
 
+const TEXT_FIELD_SELECTION_OPACITY: f32 = 0.28;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TextFieldConfig {
+    multiline: bool,
+    height: f32,
+    pad_x: f32,
+    pad_y: f32,
+    bg: AdaptiveColor,
+    text_color: AdaptiveColor,
+    placeholder_color: Hsla,
+    caret_color: Hsla,
+    selection_color: Hsla,
+    text_size: f32,
+    radius: f32,
+    border_width: f32,
+    border_color: AdaptiveColor,
+    hover_border_color: AdaptiveColor,
+    focus_border_color: AdaptiveColor,
+    focus_ring_width: f32,
+    transition_duration_ms: f32,
+}
+
+fn text_field_config(multiline: bool, height: f32) -> TextFieldConfig {
+    let palette = t::current();
+    TextFieldConfig {
+        multiline,
+        height,
+        pad_x: 11.0,
+        pad_y: t::spacing::MD,
+        bg: t::ac(palette.well),
+        text_color: t::ac(palette.text),
+        placeholder_color: t::hsla(palette.text_muted),
+        caret_color: t::hsla(palette.accent),
+        selection_color: t::hsla_op(palette.accent, TEXT_FIELD_SELECTION_OPACITY),
+        text_size: t::typography::SIZE_BASE,
+        radius: t::radii::INPUT,
+        border_width: 1.0,
+        border_color: t::ac(palette.border),
+        hover_border_color: t::ac(palette.accent_soft),
+        focus_border_color: t::ac(palette.focus_ring),
+        focus_ring_width: t::FOCUS_RING_INPUT_WIDTH_PX,
+        transition_duration_ms: 160.0,
+    }
+}
+
+fn inline_text_field_multiline() -> bool {
+    false
+}
+
 fn text_field_inner_on_change(
     label: impl IntoReactive<SharedString>,
     value: Signal<String>,
@@ -11,32 +61,33 @@ fn text_field_inner_on_change(
     height: f32,
     on_change: impl Fn(&str) + 'static,
 ) -> Input {
+    let cfg = text_field_config(multiline, height);
     nsh_base::input()
         .label(label)
         .value(value)
         .placeholder(placeholder.to_string())
         .on_change(on_change)
-        .multiline(multiline)
+        .multiline(cfg.multiline)
         .w_full()
-        .h(px(height))
-        .px(px(11.0))
-        .py(px(t::spacing::MD))
-        .bg(t::well())
-        .text_color(t::text())
-        .placeholder_color(t::hsla(t::current().text_muted))
-        .caret_color(t::hsla(t::current().accent))
-        .selection_color(t::hsla_op(t::current().accent, 0.28))
-        .text_size(px(t::typography::SIZE_BASE))
-        .rounded(px(t::radii::INPUT))
-        .border(px(1.0))
-        .border_color(t::border())
+        .h(px(cfg.height))
+        .px(px(cfg.pad_x))
+        .py(px(cfg.pad_y))
+        .bg(cfg.bg)
+        .text_color(cfg.text_color)
+        .placeholder_color(cfg.placeholder_color)
+        .caret_color(cfg.caret_color)
+        .selection_color(cfg.selection_color)
+        .text_size(px(cfg.text_size))
+        .rounded(px(cfg.radius))
+        .border(px(cfg.border_width))
+        .border_color(cfg.border_color)
         .transition_all()
-        .duration(160.0)
-        .hover(|s| s.border_color(t::accent_soft()))
-        .focus(|s| {
-            s.border_color(t::focus_ring())
-                .ring(px(t::FOCUS_RING_INPUT_WIDTH_PX))
-                .ring_color(t::focus_ring())
+        .duration(cfg.transition_duration_ms)
+        .hover(move |s| s.border_color(cfg.hover_border_color))
+        .focus(move |s| {
+            s.border_color(cfg.focus_border_color)
+                .ring(px(cfg.focus_ring_width))
+                .ring_color(cfg.focus_border_color)
         })
         .test_id(test_id)
 }
@@ -159,8 +210,44 @@ pub fn labeled_text_field_inline(
         .gap(px(t::spacing::SM))
         .child(field_label(label.to_string()).flex_none())
         .child(
-            text_field_inner(label, value, placeholder, test_id, false, height)
-                .flex_1()
-                .min_w(px(0.0)),
+            text_field_inner(
+                label,
+                value,
+                placeholder,
+                test_id,
+                inline_text_field_multiline(),
+                height,
+            )
+            .flex_1()
+            .min_w(px(0.0)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_field_config_sets_dimensions_and_focus_ring_defaults() {
+        let single = text_field_config(false, 36.0);
+        assert!(!single.multiline);
+        assert_eq!(single.height, 36.0);
+        assert_eq!(single.pad_x, 11.0);
+        assert_eq!(single.pad_y, t::spacing::MD);
+        assert_eq!(single.text_size, t::typography::SIZE_BASE);
+        assert_eq!(single.radius, t::radii::INPUT);
+        assert_eq!(single.border_width, 1.0);
+        assert_eq!(single.focus_ring_width, t::FOCUS_RING_INPUT_WIDTH_PX);
+        assert_eq!(single.transition_duration_ms, 160.0);
+        assert!((single.selection_color.a - TEXT_FIELD_SELECTION_OPACITY).abs() < 1e-6);
+
+        let multi = text_field_config(true, 120.0);
+        assert!(multi.multiline);
+        assert_eq!(multi.height, 120.0);
+    }
+
+    #[test]
+    fn inline_text_field_is_always_single_line() {
+        assert!(!inline_text_field_multiline());
+    }
 }
