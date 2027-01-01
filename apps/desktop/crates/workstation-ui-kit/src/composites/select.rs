@@ -31,18 +31,78 @@ fn pill_colors(selected: bool) -> PillColors {
     }
 }
 
+fn disabled_pill_opacity() -> f32 {
+    0.5
+}
+
+fn map_dynamic_pill_options(pairs: Vec<(String, String)>) -> Vec<SelectPillOption> {
+    pairs
+        .into_iter()
+        .map(|(v, l)| SelectPillOption::available(v, l))
+        .collect()
+}
+
+fn render_interactive_pill(
+    v: String,
+    l: String,
+    selected: Signal<String>,
+    on_change: Arc<dyn Fn(String) + 'static>,
+    tid: Option<String>,
+) -> AnyElement {
+    let v2 = v.clone();
+    let v_bg = v.clone();
+    let v_sel = v.clone();
+    let item = nsh_base::button()
+        .px(px(10.0))
+        .py(px(t::spacing::XS))
+        .rounded(px(7.5))
+        .cursor_pointer()
+        .selected(move || selected.get() == v_sel)
+        .bg(move || pill_colors(selected.get() == v_bg).bg)
+        .transition_all()
+        .duration(150.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .focus_visible(|s| {
+            s.ring(px(t::FOCUS_RING_WIDTH_PX))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(|s| s.scale(0.97))
+        .on_press(move || on_change(v.clone()))
+        .child(
+            text(l)
+                .text_size(px(t::typography::SIZE_SM))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || pill_colors(selected.get() == v2).text),
+        );
+    let item = match tid {
+        Some(ref tid) => item.test_id(tid),
+        None => item,
+    };
+    item.into_element()
+}
+
 pub fn select_pills(
     options: &[(&str, &str)],
     selected: Signal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
-    let opts: Vec<(String, String)> = options
+    let on_change: Arc<dyn Fn(String) + 'static> = Arc::new(on_change);
+    let kids: Vec<AnyElement> = options
         .iter()
-        .map(|(v, l)| (v.to_string(), l.to_string()))
+        .map(|(v, l)| {
+            let tid = pill_test_id(test_prefix, v);
+            render_interactive_pill(
+                (*v).to_string(),
+                (*l).to_string(),
+                selected,
+                on_change.clone(),
+                tid,
+            )
+        })
         .collect();
-    let on_change = Arc::new(on_change);
-    let mut row = view()
+    view()
         .flex_row()
         .items_center()
         .gap(px(3.0))
@@ -50,47 +110,8 @@ pub fn select_pills(
         .rounded(px(t::radii::CARD_SM))
         .bg(t::track_bg())
         .border(px(1.0))
-        .border_color(t::hairline());
-
-    let mut kids: Vec<AnyElement> = Vec::new();
-    for (v, l) in opts {
-        let v2 = v.clone();
-        let v_bg = v.clone();
-        let v_sel = v.clone();
-        let l2 = l.clone();
-        let cb = on_change.clone();
-        let tid = pill_test_id(test_prefix, &v);
-        let item = nsh_base::button()
-            .px(px(10.0))
-            .py(px(t::spacing::XS))
-            .rounded(px(7.5))
-            .cursor_pointer()
-            .selected(move || selected.get() == v_sel)
-            .bg(move || pill_colors(selected.get() == v_bg).bg)
-            .transition_all()
-            .duration(150.0)
-            .ease_bezier(0.23, 1.0, 0.32, 1.0)
-            .focus_visible(|s| {
-                s.ring(px(t::FOCUS_RING_WIDTH_PX))
-                    .ring_color(t::focus_ring())
-                    .border_color(t::focus_ring())
-            })
-            .active(|s| s.scale(0.97))
-            .on_press(move || cb(v.clone()))
-            .child(
-                text(l2)
-                    .text_size(px(t::typography::SIZE_SM))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || pill_colors(selected.get() == v2).text),
-            );
-        let item = match tid {
-            Some(ref tid) => item.test_id(tid),
-            None => item,
-        };
-        kids.push(item.into_element());
-    }
-    row = row.children(kids);
-    row
+        .border_color(t::hairline())
+        .children(kids)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,11 +143,7 @@ impl SelectPillOption {
     }
 
     pub fn test_id(&self, prefix: &str) -> String {
-        if prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{prefix}{}", self.value)
-        }
+        pill_test_id(prefix, &self.value).unwrap_or_default()
     }
 }
 
@@ -136,7 +153,7 @@ pub fn select_pills_dynamic_rich(
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
-    let on_change = Arc::new(on_change);
+    let on_change: Arc<dyn Fn(String) + 'static> = Arc::new(on_change);
     let prefix = test_prefix.to_string();
     view()
         .flex_row()
@@ -152,18 +169,15 @@ pub fn select_pills_dynamic_rich(
             SelectPillOption::key,
             move |opt: ReadSignal<SelectPillOption>, _idx: ReadSignal<usize>| -> AnyElement {
                 let item_opt = opt.get();
-                let v = item_opt.value;
-                let l = item_opt.label;
-                let tid = pill_test_id(&prefix, &v);
-
+                let tid = pill_test_id(&prefix, &item_opt.value);
                 if !item_opt.available {
                     let disabled_pill = view()
                         .px(px(10.0))
                         .py(px(t::spacing::XS))
                         .rounded(px(7.5))
-                        .opacity(0.5)
+                        .opacity(disabled_pill_opacity())
                         .child(
-                            text(l)
+                            text(item_opt.label)
                                 .text_size(px(t::typography::SIZE_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t::text_muted()),
@@ -175,38 +189,13 @@ pub fn select_pills_dynamic_rich(
                     return disabled_pill.into_element();
                 }
 
-                let v2 = v.clone();
-                let v_bg = v.clone();
-                let v_sel = v.clone();
-                let cb = on_change.clone();
-                let item = nsh_base::button()
-                    .px(px(10.0))
-                    .py(px(t::spacing::XS))
-                    .rounded(px(7.5))
-                    .cursor_pointer()
-                    .selected(move || selected.get() == v_sel)
-                    .bg(move || pill_colors(selected.get() == v_bg).bg)
-                    .transition_all()
-                    .duration(150.0)
-                    .ease_bezier(0.23, 1.0, 0.32, 1.0)
-                    .focus_visible(|s| {
-                        s.ring(px(t::FOCUS_RING_WIDTH_PX))
-                            .ring_color(t::focus_ring())
-                            .border_color(t::focus_ring())
-                    })
-                    .active(|s| s.scale(0.97))
-                    .on_press(move || cb(v.clone()))
-                    .child(
-                        text(l)
-                            .text_size(px(t::typography::SIZE_SM))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || pill_colors(selected.get() == v2).text),
-                    );
-                let item = match tid {
-                    Some(ref tid) => item.test_id(tid),
-                    None => item,
-                };
-                item.into_element()
+                render_interactive_pill(
+                    item_opt.value,
+                    item_opt.label,
+                    selected,
+                    on_change.clone(),
+                    tid,
+                )
             },
         ))
 }
@@ -218,12 +207,7 @@ pub fn select_pills_dynamic(
     test_prefix: &str,
 ) -> View {
     select_pills_dynamic_rich(
-        move || {
-            options_fn()
-                .into_iter()
-                .map(|(v, l)| SelectPillOption::available(v, l))
-                .collect()
-        },
+        move || map_dynamic_pill_options(options_fn()),
         selected,
         on_change,
         test_prefix,
@@ -256,6 +240,23 @@ mod tests {
         assert_eq!(ok.test_id("drv-"), "drv-acp");
         assert_eq!(disabled.test_id("drv-"), "drv-acp");
         assert_eq!(disabled.test_id(""), "");
+    }
+
+    #[test]
+    fn map_dynamic_pill_options_marks_all_pairs_available_and_opacity_is_muted() {
+        let mapped = map_dynamic_pill_options(vec![
+            ("auto".to_string(), "Automatic".to_string()),
+            ("manual".to_string(), "Manual".to_string()),
+        ]);
+        assert_eq!(
+            mapped,
+            vec![
+                SelectPillOption::available("auto", "Automatic"),
+                SelectPillOption::available("manual", "Manual"),
+            ]
+        );
+        assert!(map_dynamic_pill_options(Vec::new()).is_empty());
+        assert!((disabled_pill_opacity() - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]

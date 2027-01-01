@@ -1563,6 +1563,33 @@ mod tests {
             format_rule_prefix("cargo", &["test".to_string()]),
             "cargo test"
         );
+        assert_eq!(format_rule_prefix("cargo", &[]), "cargo");
+        assert_eq!(format!("{empty}"), empty.message);
+
+        assert_eq!(
+            validate_policy_rule_spec_detailed("  ", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_empty"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("cargo test", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_program_whitespace"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_bare_program"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &["-c".to_string(), "1".to_string()])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_unsafe_signal"
+        );
     }
 
     #[test]

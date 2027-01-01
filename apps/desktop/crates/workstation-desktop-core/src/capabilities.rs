@@ -588,4 +588,67 @@ mod tests {
         assert!(!st.supports_feature(DesktopFeature::MobileLaunch));
         assert!(!st.supports_feature(DesktopFeature::MobileNode));
     }
+
+    #[test]
+    fn desktop_feature_copy_and_connection_state_default_are_non_empty() {
+        assert_eq!(ConnectionState::default(), ConnectionState::Connecting);
+        for feature in [
+            DesktopFeature::WorkflowStudio,
+            DesktopFeature::Mr,
+            DesktopFeature::Code,
+            DesktopFeature::MobileVerify,
+            DesktopFeature::MobileLaunch,
+            DesktopFeature::MobileNode,
+            DesktopFeature::GitopsDeliver,
+        ] {
+            assert!(!feature.title_zh().is_empty());
+            assert!(!feature.unavailable_description_zh().is_empty());
+        }
+    }
+
+    #[test]
+    fn studio_driver_options_and_resolve_selected_driver_cover_unavailable_and_fallback_paths() {
+        let empty_st = CapabilityState::default();
+        let fallback_no_inherit = empty_st.studio_driver_options(false);
+        assert_eq!(
+            fallback_no_inherit,
+            vec![
+                DriverOption::available("omp-rpc", "omp"),
+                DriverOption::available("acp:claude", "Claude ACP"),
+                DriverOption::available("acp:codex", "Codex ACP"),
+            ]
+        );
+        let fallback_inherit = empty_st.studio_driver_options(true);
+        assert_eq!(fallback_inherit[0], DriverOption::available("", "继承"));
+
+        let mut st = CapabilityState::default();
+        let mut manifest = sample_manifest(true, false);
+        manifest.drivers[1].available = false;
+        reduce_capabilities(
+            &mut st,
+            CapabilityEvent::FetchSucceeded { epoch: 1, manifest },
+        );
+        let unready = st.studio_driver_options(false);
+        assert!(unready
+            .iter()
+            .all(|o| !o.available && o.unavailable_reason.is_some()));
+        assert!(unready
+            .iter()
+            .any(|o| o.value == "acp:claude" && o.label.contains("未就绪")));
+        assert!(unready
+            .iter()
+            .any(|o| o.value == "omp-rpc" && o.label.contains("未就绪")));
+
+        // When all options are unavailable, resolve_selected_driver preserves current.
+        assert_eq!(st.resolve_selected_driver("omp-rpc", &unready), "omp-rpc");
+        // Unknown driver value is preserved as-is.
+        assert_eq!(st.resolve_selected_driver("custom", &unready), "custom");
+        // Already available driver stays selected.
+        let mixed = vec![
+            DriverOption::unavailable("omp-rpc", "omp (未就绪)", "missing"),
+            DriverOption::available("acp", "ACP Agent"),
+        ];
+        assert_eq!(st.resolve_selected_driver("acp", &mixed), "acp");
+        assert_eq!(st.resolve_selected_driver("omp-rpc", &mixed), "acp");
+    }
 }
