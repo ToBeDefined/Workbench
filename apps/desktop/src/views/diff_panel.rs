@@ -937,6 +937,7 @@ fn review_drawer(
 ) -> View {
     let prefix_s = prefix.to_string();
     let confirm_clear = signal(false);
+    let set_confirm_clear = move |v: bool| confirm_clear.set(v);
     let st_close = st.clone();
     let st_count = st.clone();
     let st_add = st.clone();
@@ -987,7 +988,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.close_diff_review(),
                 )),
         )
         .child(
@@ -1038,7 +1039,7 @@ fn review_drawer(
                     k::BtnKind::Secondary,
                     &format!("{prefix_s}btn-add-review-comment"),
                     move || {
-                        confirm_clear.set(false);
+                        set_confirm_clear(false);
                         let p = selected_diff_file(files_sig, sel_sig)
                             .map(|f| f.path.clone())
                             .unwrap_or_default();
@@ -1065,7 +1066,7 @@ fn review_drawer(
                                     &format!("{p_clr}btn-clear-review"),
                                     move || {
                                         if !st_ck.diff_review_queue.get().is_empty() {
-                                            confirm_clear.set(true);
+                                            set_confirm_clear(true);
                                         }
                                     },
                                 )
@@ -1097,7 +1098,7 @@ fn review_drawer(
                                         &format!("{p_clr_confirm}btn-clear-review-confirm"),
                                         move || {
                                             st_c.clear_diff_review_comments();
-                                            confirm_clear.set(false);
+                                            set_confirm_clear(false);
                                         },
                                     ))
                                     .child(k::btn_small(
@@ -1105,7 +1106,7 @@ fn review_drawer(
                                         k::BtnKind::Ghost,
                                         &format!("{p_clr_confirm}btn-clear-review-cancel"),
                                         move || {
-                                            confirm_clear.set(false);
+                                            set_confirm_clear(false);
                                         },
                                     ))
                                     .into_element()
@@ -1119,7 +1120,7 @@ fn review_drawer(
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
-                                    confirm_clear.set(false);
+                                    set_confirm_clear(false);
                                     let p = selected_diff_file(files_sig, sel_sig)
                                         .map(|f| f.path.clone())
                                         .unwrap_or_default();

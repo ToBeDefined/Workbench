@@ -370,6 +370,10 @@ impl Store {
         self.diff_review_open.set(!self.diff_review_open.get());
     }
 
+    pub fn close_diff_review(&self) {
+        self.diff_review_open.set(false);
+    }
+
     pub fn add_diff_review_comment(&self, path: &str) {
         let mut q = self.diff_review_queue.get();
         let body = self.diff_review_input.get();
