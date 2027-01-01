@@ -14,8 +14,7 @@ check_design_tokens=0
 check_desktop_purity_source=0
 check_desktop_purity_deps=0
 check_workflows=0
-staged_sh=()
-staged_py=()
+staged_scripts=()
 
 while IFS= read -r -d '' file; do
   case "$file" in
@@ -47,11 +46,8 @@ while IFS= read -r -d '' file; do
       ;;
   esac
   case "$file" in
-    .githooks/pre-commit|*.sh)
-      staged_sh+=("$file")
-      ;;
-    *.py)
-      staged_py+=("$file")
+    .githooks/pre-commit|*.sh|*.py)
+      staged_scripts+=("$file")
       ;;
   esac
 done < <(git diff --cached --name-only --diff-filter=ACMR -z)
@@ -120,46 +116,10 @@ if [ "$check_desktop_purity_deps" -eq 1 ]; then
   fi
 fi
 
-if [ "${#staged_sh[@]}" -gt 0 ]; then
-  has_shellcheck=0
-  if command -v shellcheck >/dev/null 2>&1; then
-    has_shellcheck=1
-  fi
-
-  for script in "${staged_sh[@]}"; do
-    echo "pre-commit: checking shell syntax ($script)..."
-    if ! bash -n "$script"; then
-      echo "pre-commit: bash syntax check failed for $script." >&2
-      exit 1
-    fi
-    if [ "$has_shellcheck" -eq 1 ]; then
-      echo "pre-commit: running shellcheck ($script)..."
-      if ! shellcheck "$script"; then
-        echo "pre-commit: shellcheck failed for $script." >&2
-        exit 1
-      fi
-    fi
-  done
-fi
-
-if [ "${#staged_py[@]}" -gt 0 ]; then
-  pycache_dir="$(mktemp -d)"
-  trap 'rm -rf "$pycache_dir"' EXIT
-
-  for script in "${staged_py[@]}"; do
-    echo "pre-commit: checking Python syntax ($script)..."
-    if ! PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$script"; then
-      echo "pre-commit: python3 py_compile failed for $script." >&2
-      exit 1
-    fi
-  done
-
-  if command -v ruff >/dev/null 2>&1; then
-    echo "pre-commit: running ruff check on staged Python files..."
-    if ! ruff check "${staged_py[@]}"; then
-      echo "pre-commit: ruff check failed." >&2
-      exit 1
-    fi
+if [ "${#staged_scripts[@]}" -gt 0 ]; then
+  if ! bash scripts/lint-scripts.sh "${staged_scripts[@]}"; then
+    echo "pre-commit: script linting failed." >&2
+    exit 1
   fi
 fi
 

@@ -33,8 +33,8 @@ pub(super) fn right_inspector(st: Store, window_id: &str) -> View {
     );
 
     view()
-        .w(px(318.0))
-        .min_w(px(318.0))
+        .w(px(296.0))
+        .min_w(px(296.0))
         .h_full()
         .flex_col()
         .bg(t::bg_side())
