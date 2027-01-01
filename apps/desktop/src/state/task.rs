@@ -4,10 +4,6 @@ use workstation_desktop_core::{
 };
 
 impl Store {
-    pub fn set_steer_mode(&self, mode: String) {
-        self.steer_mode.set(mode);
-    }
-
     pub fn refresh_all(&self) {
         self.refresh_overview();
         if !self.selected_id.get().is_empty() {

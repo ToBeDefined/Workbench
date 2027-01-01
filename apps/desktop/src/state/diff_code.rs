@@ -407,6 +407,7 @@ impl Store {
     }
 
     pub fn clear_diff_review_comments(&self) {
+        self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
         clear_review_comments(&mut q);
         self.diff_review_queue.set(q);
