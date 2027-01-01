@@ -687,4 +687,19 @@ mod tests {
         assert_ne!(active.border, inactive.border);
         assert_ne!(active.text, inactive.text);
     }
+
+    #[test]
+    fn btn_small_and_btn_small_dyn_build_with_optional_test_ids() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _entered = rt.enter();
+        let label = signal("Run".to_string());
+        let _static_btn = btn_small("Save", BtnKind::Primary, "btn-save", || {});
+        let _dyn_with_id = btn_small_dyn(
+            move || SharedString::from(label.get()),
+            BtnKind::Secondary,
+            "btn-run",
+            || {},
+        );
+        let _dyn_without_id = btn_small_dyn(SharedString::from("Close"), BtnKind::Ghost, "", || {});
+    }
 }

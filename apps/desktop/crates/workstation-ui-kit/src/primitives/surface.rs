@@ -102,4 +102,12 @@ mod tests {
         assert_ne!(card.radius, flat.radius);
         assert_ne!(flat.radius, well.radius);
     }
+
+    #[test]
+    fn surface_builders_and_divider_construct_views() {
+        let _card = card();
+        let _flat = flat_card();
+        let _well = well();
+        let _divider = divider();
+    }
 }

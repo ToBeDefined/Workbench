@@ -253,6 +253,33 @@ mod tests {
         assert_eq!(opt.value, "all");
         assert_eq!(opt.label, "All");
         assert!(opt.badge.is_none());
+
+        let with_badge = SegmentedOption::new("gates", "Gates").with_badge(view().into_element());
+        assert_eq!(with_badge.value, "gates");
+        assert_eq!(with_badge.label, "Gates");
+        assert!(with_badge.badge.is_some());
+    }
+
+    #[test]
+    fn select_pills_full_builds_with_and_without_badges_and_prefixes() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _entered = rt.enter();
+        let selected = signal("all".to_string());
+        let _with_prefix = select_pills_full(
+            vec![
+                SegmentedOption::new("all", "All"),
+                SegmentedOption::new("gates", "Gates").with_badge(text("2").into_element()),
+            ],
+            selected,
+            |_| {},
+            "filter-task-",
+        );
+        let _without_prefix = select_pills_full(
+            vec![SegmentedOption::new("done", "Done")],
+            selected,
+            |_| {},
+            "",
+        );
     }
 
     #[test]
