@@ -854,5 +854,87 @@ mod tests {
         let node_rt: NodeViewDto = serde_json::from_value(node_val).unwrap();
         assert_eq!(node_rt.child_status, None);
         assert_eq!(node_rt, node);
+
+        let hyp = HypothesisRecord {
+            id: "hyp_1".into(),
+            task_id: "task_1".into(),
+            statement: "Cache key collision".into(),
+            status: "open".into(),
+            evidence: "logs".into(),
+            created_at: 100,
+            updated_at: 200,
+        };
+        let hyp_rt: HypothesisRecord =
+            serde_json::from_value(serde_json::to_value(&hyp).unwrap()).unwrap();
+        assert_eq!(hyp_rt, hyp);
+        assert_eq!(HypothesisRecord::default().id, "");
+
+        let dec = DecisionRecord {
+            id: "dec_1".into(),
+            task_id: "task_1".into(),
+            title: "Promote DTOs".into(),
+            rationale: "Single wire contract".into(),
+            created_at: 150,
+        };
+        let dec_rt: DecisionRecord =
+            serde_json::from_value(serde_json::to_value(&dec).unwrap()).unwrap();
+        assert_eq!(dec_rt, dec);
+        assert_eq!(DecisionRecord::default().title, "");
+
+        let wu = WorkUnitRecord {
+            id: "wu_1".into(),
+            task_id: "task_1".into(),
+            title: "Update views".into(),
+            status: "done".into(),
+            updated_at: 300,
+        };
+        let wu_rt: WorkUnitRecord =
+            serde_json::from_value(serde_json::to_value(&wu).unwrap()).unwrap();
+        assert_eq!(wu_rt, wu);
+        assert_eq!(WorkUnitRecord::default().status, "");
+
+        let branch: RepoBranchInfo = serde_json::from_value(json!({
+            "isGitRepo": true,
+            "branch": "main",
+            "detached": false,
+            "defaultTargetBranch": "main",
+            "dirtyCount": 0,
+            "stagedCount": 0,
+            "unstagedCount": 0,
+            "ahead": 1,
+            "behind": 0,
+            "remoteName": "origin",
+            "remoteUrl": null,
+            "provider": "github",
+            "repoSlug": "ToBeDefined/Workstation",
+            "suggestedBranch": null
+        }))
+        .unwrap();
+        assert_eq!(branch.remote_url, None);
+        let branch_rt: RepoBranchInfo =
+            serde_json::from_value(serde_json::to_value(&branch).unwrap()).unwrap();
+        assert_eq!(branch_rt, branch);
+        assert!(!RepoBranchInfo::default().is_git_repo);
+
+        let graph = GetGraphResp {
+            task_id: "task_1".into(),
+            mode: "dag".into(),
+            supported: true,
+            graph_version: 2,
+            max_parallel: 4,
+            name: "Main".into(),
+            nodes: vec![node],
+            ..Default::default()
+        };
+        let graph_rt: GetGraphResp =
+            serde_json::from_value(serde_json::to_value(&graph).unwrap()).unwrap();
+        assert_eq!(graph_rt, graph);
+        assert_eq!(GetGraphResp::default().max_parallel, 0);
+        assert_eq!(NodeViewDto::default().node_id, "");
+        assert_eq!(VerificationRecord::default().attempt, 0);
+        assert_eq!(GateRecord::default().revision, 0);
+        assert_eq!(PoolSlot::default().id, "");
+        assert_eq!(DeviceLease::default().device_id, "");
+        assert_eq!(DiffFileEntry::default().path, "");
     }
 }

@@ -368,9 +368,26 @@ impl Store {
 
     pub fn toggle_diff_review(&self) {
         self.diff_review_open.set(!self.diff_review_open.get());
+        self.diff_review_confirm_clear.set(false);
+    }
+
+    pub fn close_diff_review(&self) {
+        self.diff_review_open.set(false);
+        self.diff_review_confirm_clear.set(false);
+    }
+
+    pub fn request_clear_diff_review(&self) {
+        if !self.diff_review_queue.get().is_empty() {
+            self.diff_review_confirm_clear.set(true);
+        }
+    }
+
+    pub fn cancel_clear_diff_review(&self) {
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn add_diff_review_comment(&self, path: &str) {
+        self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
         let body = self.diff_review_input.get();
         let line_range = self.diff_review_line_range.get();
@@ -393,9 +410,11 @@ impl Store {
         let mut q = self.diff_review_queue.get();
         clear_review_comments(&mut q);
         self.diff_review_queue.set(q);
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn submit_diff_review_comments(&self, active_path: &str) {
+        self.diff_review_confirm_clear.set(false);
         if self.diff_review_sending.get() {
             return;
         }
