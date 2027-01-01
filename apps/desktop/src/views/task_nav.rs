@@ -265,10 +265,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
                         .child(
                             text(move || {
                                 let m = item.get();
-                                k::sh(format!(
-                                    "#{}/{} · ${:.2}",
-                                    m.attempt, m.max_attempts, m.spent_usd
-                                ))
+                                k::sh(format_nav_task_meta(&m))
                             })
                             .text_size(px(10.5))
                             .font_family("SF Mono, Menlo, monospace")
@@ -606,4 +603,35 @@ fn filter_segmented(st: Store) -> View {
         row = row.child(btn);
     }
     row
+}
+
+pub(crate) fn format_nav_task_meta(m: &TaskSummary) -> String {
+    let spend = workstation_desktop_core::format_spend_compact(m.spent_usd, m.cost_known, 2);
+    format!("#{}/{} · {}", m.attempt, m.max_attempts, spend)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nav_task_meta_formats_known_and_unknown_cost() {
+        let known = TaskSummary {
+            attempt: 2,
+            max_attempts: 4,
+            spent_usd: 0.35,
+            cost_known: true,
+            ..Default::default()
+        };
+        assert_eq!(format_nav_task_meta(&known), "#2/4 · $0.35");
+
+        let unknown = TaskSummary {
+            attempt: 1,
+            max_attempts: 3,
+            spent_usd: 0.0,
+            cost_known: false,
+            ..Default::default()
+        };
+        assert_eq!(format_nav_task_meta(&unknown), "#1/3 · —");
+    }
 }
