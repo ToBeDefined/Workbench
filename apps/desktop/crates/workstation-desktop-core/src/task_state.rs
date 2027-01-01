@@ -210,6 +210,60 @@ pub fn task_mode_label_zh(mode: &str) -> &str {
     }
 }
 
+pub fn format_model_reasoning_badge(
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
+) -> Option<String> {
+    let model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let effort = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    match (model, effort) {
+        (Some(m), Some(e)) => Some(format!("{m} · {e}")),
+        (Some(m), None) => Some(m.to_string()),
+        (None, Some(e)) => Some(format!("thinking:{e}")),
+        (None, None) => None,
+    }
+}
+
+pub fn model_presets_for_driver(driver: &str) -> Vec<(String, String)> {
+    let d = driver.trim();
+    if d == "codex-acp" || d.contains("codex") {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("o3".into(), "o3".into()),
+            ("gpt-4.1".into(), "gpt-4.1".into()),
+        ]
+    } else if d == "claude-code-acp" || d.contains("claude") {
+        vec![
+            ("".into(), "默认".into()),
+            ("sonnet".into(), "sonnet".into()),
+            ("opus".into(), "opus".into()),
+            ("haiku".into(), "haiku".into()),
+        ]
+    } else if d == "omp-rpc" || d.is_empty() || d.contains("omp") {
+        vec![
+            ("".into(), "默认".into()),
+            (
+                "anthropic/claude-sonnet-4-5".into(),
+                "claude-sonnet-4-5".into(),
+            ),
+            ("anthropic/claude-opus-4-1".into(), "claude-opus-4-1".into()),
+            ("openai/gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+        ]
+    } else {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("claude-sonnet-4-5".into(), "claude-sonnet-4-5".into()),
+            ("opus".into(), "opus".into()),
+        ]
+    }
+}
+
 pub fn format_task_header_meta(
     attempt: i64,
     max_attempts: i64,
@@ -762,5 +816,36 @@ mod tests {
         assert_eq!(v_pass.title, "第 2 次验收 · 通过");
         assert_eq!(v_pass.summary, "passed");
         assert_eq!(v_pass.commands_joined, "cargo fmt && cargo test");
+    }
+
+    #[test]
+    fn model_reasoning_badge_and_presets() {
+        assert_eq!(format_model_reasoning_badge(None, None), None);
+        assert_eq!(
+            format_model_reasoning_badge(Some(""), Some("default")),
+            None
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("gpt-5.3-codex"), Some("high")),
+            Some("gpt-5.3-codex · high".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("sonnet"), Some("default")),
+            Some("sonnet".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(None, Some("medium")),
+            Some("thinking:medium".to_string())
+        );
+
+        let codex = model_presets_for_driver("codex-acp");
+        assert_eq!(codex[0].0, "");
+        assert!(codex.iter().any(|(id, _)| id == "gpt-5.3-codex"));
+        let claude = model_presets_for_driver("claude-code-acp");
+        assert!(claude.iter().any(|(id, _)| id == "sonnet"));
+        let omp = model_presets_for_driver("omp-rpc");
+        assert!(omp
+            .iter()
+            .any(|(id, _)| id == "anthropic/claude-sonnet-4-5"));
     }
 }

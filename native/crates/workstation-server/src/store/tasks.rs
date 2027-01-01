@@ -3,6 +3,15 @@ use crate::types::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+pub(super) fn normalize_optional_launch_setting(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+        None
+    } else {
+        Some(truncate_chars(trimmed, 200))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveFilter {
     ActiveOnly,
@@ -52,7 +61,7 @@ pub(super) fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            let graph_version = r.get::<_, Option<i64>>(29)?.unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -269,9 +278,11 @@ impl Store {
             let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
             let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
             let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+            let model = normalize_optional_launch_setting(req_c.model.as_deref());
+            let reasoning_effort = normalize_optional_launch_setting(req_c.reasoning_effort.as_deref());
             tx.execute(
-                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key],
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key, model, reasoning_effort],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_created", serde_json::to_value(&t).unwrap_or(Value::Null))?;

@@ -172,6 +172,7 @@ pub fn build_overview_from_snapshot(
         json!({
             "id": t.id, "taskId": t.id, "title": t.title, "objective": truncate_chars(&t.objective, 400),
             "status": t.status, "mode": t.mode, "driverKind": t.driver_kind,
+            "model": t.model, "reasoningEffort": t.reasoning_effort,
             "autonomyProfile": t.autonomy_profile, "spentUsd": t.spent_usd, "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
             "archivedAt": t.archived_at,
@@ -435,6 +436,8 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at,
+            model: None,
+            reasoning_effort: None,
         }
     }
 
@@ -639,5 +642,55 @@ mod tests {
         assert_eq!(m["plan"][1]["id"], "wu-2");
         assert_eq!(m["runs"][0]["verification"]["treeHash"], "tree-abc");
         assert_eq!(m["bindings"][0]["threadId"], "th-t-m1");
+    }
+
+    #[tokio::test]
+    async fn launch_request_persists_model_and_reasoning_in_sqlite_overview_and_mission() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(&dir.path().join("model_rt.db"))
+            .await
+            .unwrap();
+        let hub = std::sync::Arc::new(crate::hub::Hub::new());
+        let store = crate::store::Store::new(db, hub);
+
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "Investigate deadlock",
+            "driverKind": "codex-acp",
+            "model": "gpt-5.3-codex",
+            "reasoningEffort": "high"
+        }))
+        .unwrap();
+        let (created, _) = store.create_task(&req, "autonomy").await.unwrap();
+        assert_eq!(created.model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(created.reasoning_effort.as_deref(), Some("high"));
+
+        let loaded = store.get_task(&created.id).await.unwrap().unwrap();
+        assert_eq!(loaded.model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(loaded.reasoning_effort.as_deref(), Some("high"));
+
+        let ov_snap = store.get_overview_snapshot(20).await.unwrap();
+        let ov = build_overview_from_snapshot(&ov_snap, true, 999);
+        assert_eq!(ov["missions"][0]["model"], "gpt-5.3-codex");
+        assert_eq!(ov["missions"][0]["reasoningEffort"], "high");
+
+        let m_snap = store
+            .get_mission_snapshot(&created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mission = build_mission_from_snapshot(m_snap, false, false, true, 999);
+        assert_eq!(mission["task"]["model"], "gpt-5.3-codex");
+        assert_eq!(mission["task"]["reasoningEffort"], "high");
+
+        // Leaving defaults ("default" / None) persists NULL
+        let req_default: LaunchRequest = serde_json::from_value(json!({
+            "goal": "Routine edit",
+            "model": "default",
+            "reasoningEffort": "   "
+        }))
+        .unwrap();
+        let (created_def, _) = store.create_task(&req_default, "autonomy").await.unwrap();
+        assert_eq!(created_def.model, None);
+        assert_eq!(created_def.reasoning_effort, None);
     }
 }

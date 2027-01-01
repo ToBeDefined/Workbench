@@ -29,6 +29,8 @@ impl Store {
         cfg.remote_insecure = self.remote_insecure.get();
         cfg.recent_repos = self.recent_repos.get();
         cfg.dev_diagnostics = self.dev_diagnostics.get();
+        cfg.default_models = self.default_models.get();
+        cfg.default_reasoning_efforts = self.default_reasoning_efforts.get();
         let _ = cfg.save_default();
     }
 

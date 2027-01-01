@@ -243,6 +243,7 @@ pub struct SpawnDriverSpec {
     pub session_dir: String,
     pub resume_thread_id: Option<String>,
     pub model: Option<String>,
+    pub thinking_level: Option<String>,
     pub autonomy_profile: String,
     pub budget_usd: Option<f64>,
     pub max_time: Option<String>,
@@ -523,6 +524,67 @@ pub async fn spawn_driver(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<Driv
     }
 }
 
+pub(crate) fn build_omp_args(
+    spec: &SpawnDriverSpec,
+    overlay_path: &Path,
+    session_id: &str,
+    is_resume: bool,
+    session_dir: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--mode".into(),
+        "rpc".into(),
+        "--cwd".into(),
+        spec.cwd.clone(),
+        "--config".into(),
+        overlay_path.to_string_lossy().into_owned(),
+    ];
+    if is_resume {
+        let looks_uuid = session_id.len() == 36 && session_id.matches('-').count() == 4;
+        if looks_uuid {
+            args.push("--session-id".into());
+            args.push(session_id.to_lowercase());
+        } else {
+            args.push("--resume".into());
+            args.push(session_id.to_string());
+        }
+    } else {
+        args.push("--session-id".into());
+        args.push(session_id.to_string());
+    }
+    if !session_dir.as_os_str().is_empty() {
+        args.push("--session-dir".into());
+        args.push(session_dir.to_string_lossy().into_owned());
+    }
+    if let Some(m) = spec
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        args.push("--model".into());
+        args.push(m.to_string());
+    }
+    if let Some(level) = spec
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        args.push("--thinking".into());
+        args.push(level.to_string());
+    }
+    if let Some(b) = spec.budget_usd.filter(|v| *v > 0.0) {
+        args.push("--max-cost".into());
+        args.push(b.to_string());
+    }
+    if let Some(mt) = &spec.max_time {
+        args.push("--max-time".into());
+        args.push(mt.clone());
+    }
+    args
+}
+
 async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
     validate_driver_binary(
         "omp-rpc",
@@ -547,43 +609,7 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
         uuid::Uuid::new_v4().to_string()
     };
 
-    let mut args: Vec<String> = vec![
-        "--mode".into(),
-        "rpc".into(),
-        "--cwd".into(),
-        spec.cwd.clone(),
-        "--config".into(),
-        overlay_path.to_string_lossy().into_owned(),
-    ];
-    if is_resume {
-        let looks_uuid = session_id.len() == 36 && session_id.matches('-').count() == 4;
-        if looks_uuid {
-            args.push("--session-id".into());
-            args.push(session_id.to_lowercase());
-        } else {
-            args.push("--resume".into());
-            args.push(session_id.clone());
-        }
-    } else {
-        args.push("--session-id".into());
-        args.push(session_id.clone());
-    }
-    if !session_dir.as_os_str().is_empty() {
-        args.push("--session-dir".into());
-        args.push(session_dir.to_string_lossy().into_owned());
-    }
-    if let Some(m) = &spec.model {
-        args.push("--model".into());
-        args.push(m.clone());
-    }
-    if let Some(b) = spec.budget_usd.filter(|v| *v > 0.0) {
-        args.push("--max-cost".into());
-        args.push(b.to_string());
-    }
-    if let Some(mt) = &spec.max_time {
-        args.push("--max-time".into());
-        args.push(mt.clone());
-    }
+    let args = build_omp_args(spec, &overlay_path, &session_id, is_resume, &session_dir);
 
     let mut child = make_command(&omp_bin, &args, &cwd, &spec.env_extra)
         .spawn()
@@ -1154,6 +1180,8 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
         spec.cwd.clone(),
         spec.resume_thread_id.clone(),
         spec.driver_kind.clone(),
+        spec.model.clone(),
+        spec.thinking_level.clone(),
         pgid,
     )
     .await
@@ -1177,6 +1205,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
     Ok(handle)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn start_acp_on_streams<R, W>(
     mut reader: R,
     stdin: W,
@@ -1184,6 +1213,8 @@ async fn start_acp_on_streams<R, W>(
     cwd: String,
     resume_thread_id: Option<String>,
     driver_kind: String,
+    model: Option<String>,
+    thinking_level: Option<String>,
     pgid: i32,
 ) -> RpcResult<DriverHandle>
 where
@@ -1399,7 +1430,7 @@ where
         });
     });
 
-    let thread_id: String = async {
+    let (thread_id, session_result): (String, Value) = async {
         let init = json!({ "jsonrpc": "2.0", "method": "initialize", "params": {
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "terminal": false }
@@ -1412,19 +1443,36 @@ where
         if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
             let load = json!({ "jsonrpc": "2.0", "method": "session/load", "params": { "sessionId": sid, "cwd": cwd, "mcpServers": [] } });
             match call_rpc(&stdin_shared, &pending, load, 30_000).await {
-                Ok(r) if r.get("error").is_none() => Ok(sid),
+                Ok(r) if r.get("error").is_none() => {
+                    let result = r.get("result").cloned().unwrap_or(Value::Null);
+                    Ok((sid, result))
+                }
                 _ => {
                     let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": [] } });
                     let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
-                    Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
+                    let result = r.get("result").cloned().unwrap_or(Value::Null);
+                    let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
+                    Ok((sid, result))
                 }
             }
         } else {
             let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": [] } });
             let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
-            Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
+            let result = r.get("result").cloned().unwrap_or(Value::Null);
+            let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
+            Ok((sid, result))
         }
     }.await?;
+
+    apply_acp_initial_model_and_thinking(
+        &stdin_shared,
+        &pending,
+        &thread_id,
+        &session_result,
+        model.as_deref(),
+        thinking_level.as_deref(),
+    )
+    .await;
 
     // Writer + prompt forwarder
     {
@@ -1493,6 +1541,149 @@ where
         driver_kind,
         closing: Arc::new(AtomicBool::new(false)),
     })
+}
+
+pub(crate) fn find_acp_config_id_by_category(
+    config_options: &[Value],
+    category: &str,
+) -> Option<String> {
+    config_options.iter().find_map(|opt| {
+        let cat = opt.get("category").and_then(Value::as_str)?;
+        if cat == category {
+            opt.get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        } else {
+            None
+        }
+    })
+}
+
+async fn apply_acp_initial_model_and_thinking<W: AsyncWrite + Unpin>(
+    stdin_shared: &StdinShared<W>,
+    pending: &PendingMap,
+    session_id: &str,
+    session_result: &Value,
+    model: Option<&str>,
+    thinking_level: Option<&str>,
+) {
+    let model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let thinking = thinking_level
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    if model.is_none() && thinking.is_none() {
+        return;
+    }
+
+    let mut config_options = session_result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    if !config_options.is_empty() {
+        if let Some(m) = model
+            && let Some(config_id) = find_acp_config_id_by_category(&config_options, "model")
+        {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "method": "session/set_config_option",
+                "params": {
+                    "sessionId": session_id,
+                    "configId": config_id,
+                    "value": m,
+                }
+            });
+            match call_rpc(stdin_shared, pending, req, 15_000).await {
+                Ok(resp) if resp.get("error").is_none() => {
+                    if let Some(updated) = resp
+                        .get("result")
+                        .and_then(|r| r.get("configOptions"))
+                        .and_then(Value::as_array)
+                    {
+                        config_options = updated.clone();
+                    }
+                }
+                Ok(resp) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(model) returned error for session {} (model={}): {}",
+                        session_id,
+                        m,
+                        resp.get("error").cloned().unwrap_or(Value::Null)
+                    );
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(model) failed for session {} (model={}): {}",
+                        session_id, m, e.message
+                    );
+                }
+            }
+        }
+        if let Some(level) = thinking
+            && let Some(config_id) =
+                find_acp_config_id_by_category(&config_options, "thought_level")
+        {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "method": "session/set_config_option",
+                "params": {
+                    "sessionId": session_id,
+                    "configId": config_id,
+                    "value": level,
+                }
+            });
+            match call_rpc(stdin_shared, pending, req, 15_000).await {
+                Ok(resp) if resp.get("error").is_none() => {}
+                Ok(resp) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(thought_level) returned error for session {} (level={}): {}",
+                        session_id,
+                        level,
+                        resp.get("error").cloned().unwrap_or(Value::Null)
+                    );
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(thought_level) failed for session {} (level={}): {}",
+                        session_id, level, e.message
+                    );
+                }
+            }
+        }
+    } else if session_result.get("models").is_some_and(Value::is_object)
+        && let Some(m) = model
+    {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "method": "session/set_model",
+            "params": {
+                "sessionId": session_id,
+                "modelId": m,
+            }
+        });
+        match call_rpc(stdin_shared, pending, req, 15_000).await {
+            Ok(resp) if resp.get("error").is_none() => {}
+            Ok(resp) => {
+                eprintln!(
+                    "[workstation-server] ACP legacy session/set_model returned error for session {} (model={}): {}",
+                    session_id,
+                    m,
+                    resp.get("error").cloned().unwrap_or(Value::Null)
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "[workstation-server] ACP legacy session/set_model failed for session {} (model={}): {}",
+                    session_id, m, e.message
+                );
+            }
+        }
+    }
 }
 
 pub fn read_workspace_file(root_cwd: &str, req_path: &str) -> Result<String, String> {
@@ -2347,6 +2538,8 @@ mod tests {
             workspace_dir.to_string_lossy().into_owned(),
             Some("stale-session-id".into()),
             "acp-v1".into(),
+            None,
+            None,
             0,
         )
         .await
@@ -2427,5 +2620,264 @@ mod tests {
         }
 
         agent_task.await.unwrap();
+    }
+
+    #[test]
+    fn build_omp_args_includes_model_and_thinking_only_when_set() {
+        let mut spec = SpawnDriverSpec {
+            driver_kind: "omp-rpc".into(),
+            cwd: "/tmp/ws".into(),
+            session_dir: "/tmp/sessions".into(),
+            resume_thread_id: None,
+            model: Some("anthropic/claude-opus-4-1".into()),
+            thinking_level: Some("high".into()),
+            autonomy_profile: "A2".into(),
+            budget_usd: None,
+            max_time: None,
+            driver_command: None,
+            env_extra: HashMap::new(),
+            allow_custom_binary: true,
+            server_default_omp: None,
+        };
+        let args = build_omp_args(
+            &spec,
+            Path::new("/tmp/overlay.yml"),
+            "sess-1",
+            false,
+            Path::new("/tmp/sessions"),
+        );
+        let model_idx = args.iter().position(|a| a == "--model").expect("--model");
+        assert_eq!(args[model_idx + 1], "anthropic/claude-opus-4-1");
+        let thinking_idx = args
+            .iter()
+            .position(|a| a == "--thinking")
+            .expect("--thinking");
+        assert_eq!(args[thinking_idx + 1], "high");
+
+        spec.model = None;
+        spec.thinking_level = Some("default".into());
+        let args_default = build_omp_args(
+            &spec,
+            Path::new("/tmp/overlay.yml"),
+            "sess-1",
+            false,
+            Path::new("/tmp/sessions"),
+        );
+        assert!(!args_default.iter().any(|a| a == "--model"));
+        assert!(!args_default.iter().any(|a| a == "--thinking"));
+    }
+
+    #[tokio::test]
+    async fn start_acp_applies_dynamic_config_options_for_codex_and_omp_and_legacy_set_model_for_claude()
+     {
+        // 1. codex-acp shape: category=thought_level has id="reasoning_effort"
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                assert_eq!(init_req["method"], "initialize");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                assert_eq!(new_req["method"], "session/new");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "codex-sess-1",
+                            "configOptions": [
+                                { "category": "mode", "id": "mode", "type": "select", "currentValue": "auto" },
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "gpt-5.3-codex" },
+                                { "category": "thought_level", "id": "reasoning_effort", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_model = read_json_line(&mut in_reader).await;
+                assert_eq!(set_model["method"], "session/set_config_option");
+                assert_eq!(set_model["params"]["sessionId"], "codex-sess-1");
+                assert_eq!(set_model["params"]["configId"], "model");
+                assert_eq!(set_model["params"]["value"], "o3");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": set_model["id"],
+                        "result": {
+                            "configOptions": [
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "o3" },
+                                { "category": "thought_level", "id": "reasoning_effort", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_think = read_json_line(&mut in_reader).await;
+                assert_eq!(set_think["method"], "session/set_config_option");
+                assert_eq!(set_think["params"]["sessionId"], "codex-sess-1");
+                assert_eq!(set_think["params"]["configId"], "reasoning_effort");
+                assert_eq!(set_think["params"]["value"], "high");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_think["id"], "result": { "configOptions": [] } }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                "/tmp".into(),
+                None,
+                "codex-acp".into(),
+                Some("o3".into()),
+                Some("high".into()),
+                0,
+            )
+            .await
+            .expect("codex-acp startup should succeed");
+            assert_eq!(handle.thread_id, "codex-sess-1");
+            agent_task.await.unwrap();
+        }
+
+        // 2. omp-acp shape: category=thought_level has id="thinking"
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "omp-acp-sess-1",
+                            "configOptions": [
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "demo/demo" },
+                                { "category": "thought_level", "id": "thinking", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_think = read_json_line(&mut in_reader).await;
+                assert_eq!(set_think["method"], "session/set_config_option");
+                assert_eq!(set_think["params"]["configId"], "thinking");
+                assert_eq!(set_think["params"]["value"], "low");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_think["id"], "result": { "configOptions": [] } }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                "/tmp".into(),
+                None,
+                "acp:omp acp".into(),
+                None,
+                Some("low".into()),
+                0,
+            )
+            .await
+            .expect("omp-acp startup should succeed");
+            assert_eq!(handle.thread_id, "omp-acp-sess-1");
+            agent_task.await.unwrap();
+        }
+
+        // 3. claude-code-acp legacy shape: models without configOptions (and no thought_level)
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "claude-sess-1",
+                            "models": {
+                                "currentModelId": "default",
+                                "availableModels": [
+                                    { "modelId": "default", "name": "Default" },
+                                    { "modelId": "opus", "name": "Opus" }
+                                ]
+                            }
+                        }
+                    }),
+                )
+                .await;
+
+                let set_model = read_json_line(&mut in_reader).await;
+                assert_eq!(set_model["method"], "session/set_model");
+                assert_eq!(set_model["params"]["sessionId"], "claude-sess-1");
+                assert_eq!(set_model["params"]["modelId"], "opus");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_model["id"], "result": {} }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                "/tmp".into(),
+                None,
+                "claude-code-acp".into(),
+                Some("opus".into()),
+                Some("high".into()),
+                0,
+            )
+            .await
+            .expect("claude-code-acp startup should succeed even without thinking option");
+            assert_eq!(handle.thread_id, "claude-sess-1");
+            agent_task.await.unwrap();
+        }
     }
 }

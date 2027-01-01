@@ -13,6 +13,7 @@ pub fn settings_view(st: Store) -> View {
                 .pb(px(20.0))
                 .child(k::heading("连接与设置", 16.0))
                 .child(appearance_card(st.clone()))
+                .child(model_defaults_card(st.clone()))
                 .child(connection_card(st.clone()))
                 .child(allowlist_rules_card(st.clone()))
                 .child(dpop_card(st.clone()))
@@ -20,6 +21,101 @@ pub fn settings_view(st: Store) -> View {
                 .child(developer_diagnostics_card(st.clone())),
         ),
     )
+}
+
+fn model_defaults_card(st: Store) -> View {
+    let st_drv = st.clone();
+    let st_presets = st.clone();
+    let st_model_set = st.clone();
+    let st_reason_set = st.clone();
+    let st_save = st.clone();
+    let st_status = st.clone();
+
+    card()
+        .p(px(16.0))
+        .flex_col()
+        .gap(px(11.0))
+        .test_id("card-model-defaults")
+        .child(k::heading("默认模型与推理强度", 14.0))
+        .child(k::text_label(
+            "按驱动配置新建任务时的默认模型与推理强度（仅保存非敏感偏好，留空则沿用驱动原生模型角色配置）。",
+            11.5,
+            t::text_muted(),
+        ))
+        .child(
+            view()
+                .flex_col()
+                .gap(px(5.0))
+                .child(k::text_label("目标驱动", 11.5, t::text_sec()))
+                .child(k::select_pills(
+                    &[
+                        ("omp-rpc", "OMP RPC"),
+                        ("codex-acp", "Codex ACP"),
+                        ("claude-code-acp", "Claude Code ACP"),
+                        ("acp-v1", "ACP v1"),
+                    ],
+                    st.settings_model_driver,
+                    move |v| st_drv.select_settings_model_driver(v),
+                    "settings-model-driver-",
+                )),
+        )
+        .child(
+            view()
+                .flex_col()
+                .gap(px(5.0))
+                .child(k::text_label("模型预设", 11.5, t::text_sec()))
+                .child(k::select_pills_dynamic(
+                    move || {
+                        let drv = st_presets.settings_model_driver.get();
+                        workstation_desktop_core::model_presets_for_driver(&drv)
+                    },
+                    st.settings_default_model,
+                    move |v| st_model_set.settings_default_model.set(v),
+                    "settings-default-model-",
+                )),
+        )
+        .child(k::labeled_text_field(
+            "默认模型 ID（留空使用驱动默认）",
+            st.settings_default_model,
+            "例如 anthropic/claude-sonnet-4-5 或 gpt-5.3-codex",
+            "input-settings-default-model",
+            false,
+            34.0,
+        ))
+        .child(
+            view()
+                .flex_col()
+                .gap(px(5.0))
+                .child(k::text_label("默认推理强度", 11.5, t::text_sec()))
+                .child(k::select_pills(
+                    &[
+                        ("", "默认"),
+                        ("low", "Low"),
+                        ("medium", "Medium"),
+                        ("high", "High"),
+                    ],
+                    st.settings_default_reasoning,
+                    move |v| st_reason_set.settings_default_reasoning.set(v),
+                    "settings-default-reasoning-",
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(k::btn(
+                    "保存默认配置",
+                    k::BtnKind::Primary,
+                    "btn-save-model-defaults",
+                    move || st_save.save_model_defaults(),
+                ))
+                .child(k::text_label_dyn(
+                    move || k::sh(st_status.settings_model_status.get()),
+                    11.3,
+                    t::text_sec(),
+                )),
+        )
 }
 
 fn connection_card(st: Store) -> View {

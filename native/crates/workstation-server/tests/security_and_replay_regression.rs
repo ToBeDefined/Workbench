@@ -331,6 +331,8 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         parent_task_id: None,
         pool_slot_id: None,
         driver_command: None,
+        model: None,
+        reasoning_effort: None,
         mobile: None,
         workflow_spec: None,
         template_id: None,

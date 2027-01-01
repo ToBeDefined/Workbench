@@ -337,6 +337,8 @@ async fn execute_node_inner(
                 parent_task_id: Some(parent_task_id.clone()),
                 pool_slot_id: None,
                 driver_command: None,
+                model: None,
+                reasoning_effort: None,
                 mobile: None,
                 workflow_spec: None,
                 template_id: None,

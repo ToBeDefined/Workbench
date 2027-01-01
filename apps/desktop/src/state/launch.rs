@@ -55,12 +55,41 @@ impl Store {
         self.composer_advanced_open.set(false);
         self.composer_open.set(true);
         self.refresh_studio_templates();
+        let driver = self.launch_driver.get();
+        self.apply_driver_defaults_to_composer(&driver);
         if self.launch_cwd.get().is_empty() {
             let cwd = self.ledger.get().task.effective_cwd.clone();
             if !cwd.is_empty() {
                 self.launch_cwd.set(cwd);
             }
         }
+    }
+
+    pub fn apply_driver_defaults_to_composer(&self, driver: &str) {
+        let key = if driver.trim().is_empty() {
+            "omp-rpc"
+        } else {
+            driver.trim()
+        };
+        let def_model = self
+            .default_models
+            .get()
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
+        let def_effort = self
+            .default_reasoning_efforts
+            .get()
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
+        self.launch_model.set(def_model);
+        self.launch_reasoning_effort.set(def_effort);
+    }
+
+    pub fn select_composer_driver(&self, driver: String) {
+        self.launch_driver.set(driver.clone());
+        self.apply_driver_defaults_to_composer(&driver);
     }
 
     pub fn close_composer(&self) {
@@ -81,6 +110,8 @@ pub struct ComposerLaunchDraft {
     pub auto: String,
     pub driver: String,
     pub acp_cmd: String,
+    pub model: String,
+    pub reasoning_effort: String,
     pub max_attempts: String,
     pub budget: String,
     pub mobile_on: bool,
@@ -125,6 +156,14 @@ pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key
         "autonomyProfile": draft.auto,
         "idempotencyKey": idempotency_key,
     });
+    let model = draft.model.trim();
+    if !model.is_empty() && !model.eq_ignore_ascii_case("default") {
+        p["model"] = json!(model);
+    }
+    let reasoning_effort = draft.reasoning_effort.trim();
+    if !reasoning_effort.is_empty() && !reasoning_effort.eq_ignore_ascii_case("default") {
+        p["reasoningEffort"] = json!(reasoning_effort);
+    }
     let cwd = draft.cwd.trim();
     if !cwd.is_empty() {
         p["cwd"] = json!(cwd);
@@ -192,6 +231,7 @@ impl Store {
         self.launch_auto.set("A2".to_string());
         self.launch_driver.set("omp-rpc".to_string());
         self.launch_acp_cmd.set(String::new());
+        self.apply_driver_defaults_to_composer("omp-rpc");
         self.launch_max_attempts.set("4".to_string());
         self.launch_budget.set(String::new());
         self.launch_mobile_on.set(false);
@@ -212,6 +252,8 @@ impl Store {
             auto: self.launch_auto.get(),
             driver: self.launch_driver.get(),
             acp_cmd: self.launch_acp_cmd.get(),
+            model: self.launch_model.get(),
+            reasoning_effort: self.launch_reasoning_effort.get(),
             max_attempts: self.launch_max_attempts.get(),
             budget: self.launch_budget.get(),
             mobile_on: self.launch_mobile_on.get(),
@@ -321,6 +363,8 @@ mod tests {
             auto: "A3".to_string(),
             driver: "omp-rpc".to_string(),
             acp_cmd: "codex-acp".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            reasoning_effort: "high".to_string(),
             max_attempts: "8".to_string(),
             budget: "12.5".to_string(),
             mobile_on: true,
@@ -332,6 +376,8 @@ mod tests {
         assert_eq!(p["mode"], "autonomy");
         assert_eq!(p["cwd"], "/tmp/repo");
         assert_eq!(p["driverKind"], "acp:codex-acp");
+        assert_eq!(p["model"], "gpt-5.3-codex");
+        assert_eq!(p["reasoningEffort"], "high");
         assert_eq!(p["isolationMode"], "worktree");
         assert_eq!(p["autonomyProfile"], "A3");
         assert_eq!(
@@ -385,5 +431,31 @@ mod tests {
         let p = build_omni_launch_params(&draft, "nsh-test-3".to_string());
         assert_eq!(p["mode"], "autonomy");
         assert!(p.get("cwd").is_none());
+    }
+
+    #[test]
+    fn composer_draft_omits_model_and_reasoning_when_default_or_blank() {
+        let draft = ComposerLaunchDraft {
+            goal: "Routine refactor".to_string(),
+            mode: "autonomy".to_string(),
+            cwd: String::new(),
+            verify: String::new(),
+            protected: String::new(),
+            tpl_choice: String::new(),
+            iso: "auto".to_string(),
+            auto: "A2".to_string(),
+            driver: "omp-rpc".to_string(),
+            acp_cmd: String::new(),
+            model: "default".to_string(),
+            reasoning_effort: "  ".to_string(),
+            max_attempts: "4".to_string(),
+            budget: String::new(),
+            mobile_on: false,
+            mobile_plat: "ios".to_string(),
+            mobile_assert: String::new(),
+        };
+        let p = build_composer_launch_params(&draft, "nsh-test-4".to_string());
+        assert!(p.get("model").is_none());
+        assert!(p.get("reasoningEffort").is_none());
     }
 }

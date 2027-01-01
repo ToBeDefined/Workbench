@@ -352,6 +352,10 @@ pub struct LaunchRequest {
     #[serde(default)]
     pub driver_command: Option<String>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
     pub mobile: Option<crate::mobile::MobileVerifySpec>,
     #[serde(default)]
     pub workflow_spec: Option<serde_json::Value>,

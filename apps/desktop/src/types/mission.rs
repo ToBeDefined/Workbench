@@ -140,6 +140,10 @@ pub struct TaskSummary {
     pub mode: String,
     #[serde(default, deserialize_with = "nd")]
     pub driver_kind: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default, deserialize_with = "nd")]
     pub autonomy_profile: String,
     #[serde(default)]
@@ -201,6 +205,10 @@ pub struct TaskRecord {
     pub mode: String,
     #[serde(default, deserialize_with = "nd")]
     pub driver_kind: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
     #[serde(default, deserialize_with = "nd")]
