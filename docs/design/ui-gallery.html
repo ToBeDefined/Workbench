@@ -7,7 +7,7 @@
 <style>
   :root {
     --bg: #0E131A; --rail: #0B0F15; --card: #141B24; --raised: #1B2430; --well: #0F151D;
-    --border: #202A37; --border-soft: #19212D; --text: #ECEFF5; --sub: #97A4B8; --mute: #5E6B80;
+    --border: #202A37; --border-soft: #19212D; --text: #ECEFF5; --sub: #97A4B8; --mute: #7B8AA3;
     --accent: #3B7EF6; --accent-fg: #8BB8FF; --accent-soft: rgba(59, 126, 246, 0.14);
   }
   * { box-sizing: border-box; }
@@ -17,7 +17,8 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
     line-height: 1.6;
   }
-  header, .swatches, .changes, .matrix, .section-head, .cards, footer { max-width: 1360px; margin-left: auto; margin-right: auto; }
+  header, main, .swatches, .changes, .matrix, .section-head, .cards, footer { max-width: 1360px; margin-left: auto; margin-right: auto; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
   .logo { width: 38px; height: 38px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-family: Menlo, monospace; font-size: 19px; }
   h1 { font-size: 25px; font-weight: 650; margin: 0; letter-spacing: -0.2px; }
@@ -31,7 +32,7 @@
   .chg p { margin: 0; font-size: 12.5px; color: var(--sub); line-height: 1.7; }
   .chg code, .matrix code, footer code { color: var(--text); font-family: Menlo, monospace; font-size: 11.5px; }
   .matrix { margin-top: 20px; background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; overflow: hidden; }
-  .matrix h3 { margin: 0; padding: 12px 16px; font-size: 13.5px; border-bottom: 1px solid var(--border-soft); background: #111822; }
+  .matrix h2 { margin: 0; padding: 12px 16px; font-size: 13.5px; font-weight: 600; border-bottom: 1px solid var(--border-soft); background: #111822; }
   .matrix table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .matrix th, .matrix td { text-align: left; padding: 9px 16px; border-bottom: 1px solid var(--border-soft); }
   .matrix tr:last-child td { border-bottom: 0; }
@@ -47,12 +48,18 @@
   .card-title { font-size: 14.5px; font-weight: 600; }
   .card-tag { font-size: 12px; color: var(--accent-fg); font-family: Menlo, monospace; }
   .shot-wrap { background: var(--rail); padding: 12px; }
-  .shot-wrap img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--border-soft); cursor: zoom-in; }
+  .shot-btn { display: block; width: 100%; padding: 0; margin: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: 6px; text-align: left; }
+  .shot-btn:focus-visible, .lightbox-close:focus-visible, a:focus-visible { outline: 2px solid #8BB8FF; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(14, 19, 26, 0.9); }
+  .shot-wrap img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--border-soft); }
   .notes { padding: 11px 18px; color: var(--sub); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .notes b { color: var(--text); font-weight: 600; }
   footer { margin-top: 36px; color: var(--mute); font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 16px; }
-  #lightbox { position: fixed; inset: 0; background: rgba(4,7,12,.88); display: none; align-items: center; justify-content: center; z-index: 999; cursor: zoom-out; }
-  #lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.6); }
+  #lightbox { padding: 0; border: 0; background: transparent; max-width: 96vw; max-height: 96vh; overflow: visible; color: var(--text); }
+  #lightbox::backdrop { background: rgba(4, 7, 12, .88); }
+  #lightbox .lightbox-inner { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+  #lightbox .lightbox-close { background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  #lightbox .lightbox-close:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #lightbox img { max-width: 94vw; max-height: 86vh; display: block; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
@@ -72,7 +79,10 @@
     <span class="mpill dim">100% 原生 GPU · 零 WebView · 静音</span>
     <span class="mpill dim">像素级多帧插值自动化测试实证</span>
   </div>
+</header>
 
+<main id="main-content">
+  <h2 class="sr-only">核心升级要点</h2>
   <div class="changes">
     <div class="chg">
       <h3>1 · 标题栏：去掉系统白条，原生一体化</h3>
@@ -93,7 +103,7 @@
   </div>
 
   <div class="matrix">
-    <h3>MyGo 第三方 UI 组件库兼容性实测（以本仓库锁定的 mygo v1.0.0-beta.18 为准）</h3>
+    <h2>MyGo 第三方 UI 组件库兼容性实测（以本仓库锁定的 mygo v1.0.0-beta.18 为准）</h2>
     <table>
       <tr><th>组件库</th><th>声明的 MyGo 版本</th><th>能否接入</th><th>说明</th></tr>
       <tr><td><code>CrychicUI v1.1.1</code></td><td><code>v1.0.0-beta.15</code>（MVS 采用 beta.18）</td><td class="ok">已实测编译与渲染通过，选择性接入</td><td>40 个 agent 专用组件 + 55 反馈组件等；遵循 Palette 令牌；支持一键静音；已用 ui.Tester 离屏实拍验证</td></tr>
@@ -108,12 +118,11 @@
     <h2>真实像素评审图（点击任意图片放大，Esc 关闭）</h2>
     <span>重生成：cd apps/desktop &amp;&amp; WORKSTATION_UI_PREVIEW_DIR=/tmp/workstation-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
   </div>
-</header>
 
 <div class="cards">
   <div class="card">
     <div class="card-head"><span class="card-title">1. 一体化标题栏 + 任务对话与插话 + 新工具卡与计划卡</span><span class="card-tag">titlebar · task / session</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/01_task_session.png" alt="任务会话与插话" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/01_task_session.png" alt="任务会话与插话" /></button></div>
     <div class="notes">
       <span><b>顶部 46px 一体化顶栏</b>：原生红绿灯位于最左（离屏渲染无红绿灯，侧栏开关已避让），面包屑 + 状态徽章 + ⌘K + 连接状态。</span>
       <span><b>新组件</b>：CrychicUI <code>ToolCall</code> 弹簧折叠工具卡（含成功徽章、旋转 chevron）+ <code>Plan</code> 计划轨道卡。</span>
@@ -122,7 +131,7 @@
 
   <div class="card">
     <div class="card-head"><span class="card-title">2. 任务内联 Gate 审批横幅（置顶于所有子标签之上）</span><span class="card-tag">gate banner · spring enter</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/02_task_gate.png" alt="任务内联门禁横幅" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/02_task_gate.png" alt="任务内联门禁横幅" /></button></div>
     <div class="notes">
       <span><b>视觉层级</b>：琥珀色细边框卡片 + 风险徽章 + digest 指纹 + CrychicUI 主/次按钮；入场带 210ms 弹簧上浮淡入。</span>
       <span><b>跨标签常驻</b>：切到代码变更或验证截图仍可一键裁决（已有真实 Server E2E 覆盖）。</span>
@@ -131,7 +140,7 @@
 
   <div class="card">
     <div class="card-head"><span class="card-title">3. 任务代码变更（原生 DiffView 满高显示）</span><span class="card-tag">task / changes</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/03_task_changes.png" alt="任务代码 Diff" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/03_task_changes.png" alt="任务代码 Diff" /></button></div>
     <div class="notes">
       <span><b>下划线紧贴标签栏底线</b>：激活下划线用 Match 弹簧在标签间滑行。</span>
       <span><b>内容区交叉淡入</b>：切换子标签时旧面板淡出、新面板 210ms 淡入上浮。</span>
@@ -140,13 +149,13 @@
 
   <div class="card">
     <div class="card-head"><span class="card-title">4. 任务验证与移动截图证据</span><span class="card-tag">task / verify</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/04_task_verify.png" alt="任务验证与模拟器截图" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/04_task_verify.png" alt="任务验证与模拟器截图" /></button></div>
     <div class="notes"><span><b>原生位图</b>：手机框内直接绘制原生 <code>ui.Bitmap</code>，支持多图切换与放大查看。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">5. 计划与上下文 · 滑块分段控件</span><span class="card-tag">task / context · hypotheses</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/05_task_context.png" alt="假设账本与滑块分段控件" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/05_task_context.png" alt="假设账本与滑块分段控件" /></button></div>
     <div class="notes">
       <span><b>滑块分段</b>：假设账本 / 工作流 DAG / Harness 胶囊交接 采用共享 Match 滑块，切换时滑块弹簧滑过去而非生硬跳色。</span>
     </div>
@@ -154,13 +163,13 @@
 
   <div class="card">
     <div class="card-head"><span class="card-title">6. 跨 Harness 上下文胶囊预览与交接</span><span class="card-tag">task / context · capsule</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/06_capsule_preview.png" alt="上下文胶囊预览" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/06_capsule_preview.png" alt="上下文胶囊预览" /></button></div>
     <div class="notes"><span><b>Markdown 渲染</b>：修复深色 Palette 后正文清晰，蓝色行内代码高亮。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">7. 新建任务模态弹窗（弹簧入场 + 标签化选项行）</span><span class="card-tag">composer modal · spring</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/07_composer_modal.png" alt="新建任务模态弹窗" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/07_composer_modal.png" alt="新建任务模态弹窗" /></button></div>
     <div class="notes">
       <span><b>弹簧入场</b>：Snappy 弹簧从 Scale(0.96)/Y(14)/Opacity(0) 弹到静止，关闭时 130ms 淡出下沉，背景遮罩同步淡入淡出。</span>
     </div>
@@ -168,46 +177,80 @@
 
   <div class="card">
     <div class="card-head"><span class="card-title">8. 全部任务看板（统一顶栏下干净的内容画布）</span><span class="card-tag">board</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/08_board.png" alt="全部任务看板" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/08_board.png" alt="全部任务看板" /></button></div>
     <div class="notes"><span><b>去掉重复标题条</b>：工具页标题上移进一体化顶栏，内容区不再叠两层标题。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">9. 底部工具坞 · 资源与目录池（滑块分段）</span><span class="card-tag">utility / pool</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/09_resources.png" alt="资源与目录池" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/09_resources.png" alt="资源与目录池" /></button></div>
     <div class="notes"><span><b>分段统一</b>：资源页内切换目录池与模拟器也换成弹簧滑块分段控件。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">10. 底部工具坞 · 连接与安全设置</span><span class="card-tag">utility / settings</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/10_settings.png" alt="连接与安全设置" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/10_settings.png" alt="连接与安全设置" /></button></div>
     <div class="notes"><span><b>精简文案</b>：远程 WSS / DPoP Token / GitLab 配置保持紧凑卡片布局。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">11. 原生 Toast 通知反馈（MyGo 官方 ToastViewport）</span><span class="card-tag">native toast feedback</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/11_toast_and_motion.png" alt="原生 Toast 通知" /></div>
+    <div class="shot-wrap"><button type="button" class="shot-btn"><img src="./ui-previews/11_toast_and_motion.png" alt="原生 Toast 通知" /></button></div>
     <div class="notes">
       <span><b>深色高对比 Toast</b>：通过 <code>Inverse=#1E2C40</code> / <code>InverseText=#EEF3FC</code> 令牌定制深色高亮通知，告别白底弹条。</span>
       <span><b>原生交互</b>：3.4 秒自动消失（鼠标悬停暂停计时、Esc 关闭），多条通知自动堆叠；App 启动首次同步不弹 Toast。</span>
     </div>
   </div>
 </div>
+</main>
 
 <footer>
   本画廊全部图片来自真实 Go 代码（<code>apps/desktop/internal/e2e/ui_preview_test.go</code>）的离屏渲染，不使用 HTML/CSS 仿制 App 界面。动画的多帧插值与收敛由 <code>motion_test.go</code> 的逐帧像素差测试自动验证。相关文档：<code>docs/design/task-first-ui-design.md</code>、<code>docs/architecture/rust-server-mygo-native-architecture.md</code>。
 </footer>
 
-<div id="lightbox"><img src="" alt="放大预览" /></div>
+<dialog id="lightbox" aria-label="放大预览">
+  <div class="lightbox-inner">
+    <button type="button" class="lightbox-close" aria-label="关闭放大预览">✕ 关闭</button>
+    <img src="" alt="" />
+  </div>
+</dialog>
 <script>
   (function () {
     var lb = document.getElementById('lightbox');
     var img = lb.querySelector('img');
-    document.querySelectorAll('.shot-wrap img').forEach(function (el) {
-      el.addEventListener('click', function () { img.src = el.src; lb.style.display = 'flex'; });
+    var closeBtn = lb.querySelector('.lightbox-close');
+    var lastTrigger = null;
+
+    document.querySelectorAll('.shot-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var shot = btn.querySelector('img');
+        if (!shot) return;
+        lastTrigger = btn;
+        img.src = shot.src;
+        img.alt = shot.alt || '放大预览';
+        if (typeof lb.showModal === 'function') {
+          lb.showModal();
+        } else {
+          lb.setAttribute('open', '');
+        }
+        closeBtn.focus();
+      });
     });
-    lb.addEventListener('click', function () { lb.style.display = 'none'; });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') lb.style.display = 'none'; });
+
+    closeBtn.addEventListener('click', function () {
+      if (lb.open) lb.close();
+    });
+
+    lb.addEventListener('click', function (e) {
+      if (e.target === lb && lb.open) lb.close();
+    });
+
+    lb.addEventListener('close', function () {
+      if (lastTrigger && typeof lastTrigger.focus === 'function') {
+        lastTrigger.focus();
+      }
+      lastTrigger = null;
+    });
   })();
 </script>
 </body>
