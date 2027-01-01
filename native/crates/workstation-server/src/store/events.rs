@@ -70,6 +70,23 @@ impl Store {
     pub(crate) async fn last_agent_message(&self, task_id: &str) -> Option<String> {
         self.events.last_agent_message(task_id).await.ok().flatten()
     }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_events_for_test(
+        &self,
+        events: Vec<(Option<String>, String, Value)>,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        let batch = events
+            .into_iter()
+            .map(|(task_id, kind, payload)| OutboxEvent {
+                task_id,
+                run_id: None,
+                kind,
+                payload,
+            })
+            .collect();
+        self.append_events_batch(batch, false).await
+    }
 }
 
 #[cfg(test)]
