@@ -20,14 +20,59 @@ impl Supervisor {
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
         let rt = self.get_or_create_rt(task_id).await;
-        if rt
-            .flags
-            .loop_running
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
         {
-            return Ok(false);
+            let mut lc = rt.loop_lifecycle.lock();
+            if lc.running || rt.flags.loop_running.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
+            lc.running = true;
+            lc.pending_restart = None;
+            rt.flags.loop_running.store(true, Ordering::SeqCst);
         }
+        self.spawn_loop_task(state, task_id, rt, first_prompt);
+        Ok(true)
+    }
+
+    /// Ensures a task loop will process newly persisted work without losing
+    /// reactivations during the window where an exiting loop has already left
+    /// its inner loop (e.g. after persisting `done`/`failed`) but has not yet
+    /// released `loop_running`.
+    pub async fn ensure_loop_running(
+        self: &Arc<Self>,
+        state: Arc<AppState>,
+        task_id: &str,
+        first_prompt: Option<String>,
+    ) -> RpcResult<bool> {
+        let rt = self.get_or_create_rt(task_id).await;
+        let spawn_prompt = {
+            let mut lc = rt.loop_lifecycle.lock();
+            if lc.running || rt.flags.loop_running.load(Ordering::SeqCst) {
+                let merged_prompt = first_prompt.or_else(|| lc.pending_restart.take().flatten());
+                lc.pending_restart = Some(merged_prompt);
+                None
+            } else {
+                lc.running = true;
+                lc.pending_restart = None;
+                rt.flags.loop_running.store(true, Ordering::SeqCst);
+                Some(first_prompt)
+            }
+        };
+        rt.wf_notify.notify_waiters();
+        if let Some(prompt) = spawn_prompt {
+            self.spawn_loop_task(state, task_id, rt, prompt);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn spawn_loop_task(
+        self: &Arc<Self>,
+        state: Arc<AppState>,
+        task_id: &str,
+        rt: Arc<TaskRuntime>,
+        first_prompt: Option<String>,
+    ) {
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
         rt.set_cancel(false);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
@@ -37,49 +82,82 @@ impl Supervisor {
         let tid = task_id.to_string();
         let rt_c = rt.clone();
         tokio::spawn(async move {
-            let _guard = LoopGuard { rt: rt.clone() };
-            if let Err(e) = s
-                .run_loop(state.clone(), tid.clone(), rt_c.clone(), first_prompt)
-                .await
-            {
-                let msg = e.to_string();
-                tracing_eprintln(&format!("task loop error: {}", msg));
-                if let Ok(Some(cur)) = state.store.get_task(&tid).await
-                    && !matches!(cur.status.as_str(), "done" | "cancelled" | "paused")
+            let mut guard = LoopGuard {
+                rt: rt.clone(),
+                disarmed: false,
+            };
+            let mut next_prompt = first_prompt;
+            loop {
+                if let Err(e) = s
+                    .run_loop(state.clone(), tid.clone(), rt_c.clone(), next_prompt)
+                    .await
                 {
-                    state
-                        .store
-                        .patch_task(
-                            &tid,
-                            json!({ "status": "failed", "activeRunId": Value::Null }),
-                        )
-                        .await
-                        .ok();
-                    state
-                        .store
-                        .append_event(
-                            Some(tid.clone()),
-                            None,
-                            "task_failed",
-                            json!({ "error": msg }),
-                        )
-                        .await
-                        .ok();
-                    state.hub.publish_push(
-                        "overview",
-                        json!({ "reason": "task_failed", "taskId": tid }),
-                    );
+                    let msg = e.to_string();
+                    tracing_eprintln(&format!("task loop error: {}", msg));
+                    if let Ok(Some(cur)) = state.store.get_task(&tid).await
+                        && !matches!(cur.status.as_str(), "done" | "cancelled" | "paused")
+                    {
+                        state
+                            .store
+                            .patch_task(
+                                &tid,
+                                json!({ "status": "failed", "activeRunId": Value::Null }),
+                            )
+                            .await
+                            .ok();
+                        state
+                            .store
+                            .append_event(
+                                Some(tid.clone()),
+                                None,
+                                "task_failed",
+                                json!({ "error": msg }),
+                            )
+                            .await
+                            .ok();
+                        state.hub.publish_push(
+                            "overview",
+                            json!({ "reason": "task_failed", "taskId": tid }),
+                        );
+                    }
+                    let ws_opt = {
+                        let mut g = rt_c.workspace.lock();
+                        g.take()
+                    };
+                    if let Some(ws) = ws_opt {
+                        workspace::release_workspace(&state.store, &ws, &tid, false).await;
+                    }
                 }
-                let ws_opt = {
-                    let mut g = rt_c.workspace.lock();
-                    g.take()
+
+                let pending = {
+                    let mut lc = rt_c.loop_lifecycle.lock();
+                    if let Some(prompt_opt) = lc.pending_restart.take() {
+                        Some(prompt_opt)
+                    } else {
+                        lc.running = false;
+                        rt_c.flags.loop_running.store(false, Ordering::SeqCst);
+                        guard.disarmed = true;
+                        None
+                    }
                 };
-                if let Some(ws) = ws_opt {
-                    workspace::release_workspace(&state.store, &ws, &tid, false).await;
+                match pending {
+                    Some(prompt_opt) => {
+                        rt_c.flags.cancel_requested.store(false, Ordering::SeqCst);
+                        rt_c.set_cancel(false);
+                        rt_c.flags
+                            .interrupt_requested
+                            .store(false, Ordering::SeqCst);
+                        rt_c.flags.pause_requested.store(false, Ordering::SeqCst);
+                        rt_c.flags.rewind_requested.store(false, Ordering::SeqCst);
+                        next_prompt = prompt_opt;
+                    }
+                    None => {
+                        rt_c.status_tx.send_modify(|_| {});
+                        break;
+                    }
                 }
             }
         });
-        Ok(true)
     }
 
     async fn run_loop(
@@ -267,7 +345,9 @@ impl Supervisor {
                 .flatten()
                 .map(|t| t.status)
                 .unwrap_or_default();
-            if matches!(final_st.as_str(), "done" | "cancelled" | "failed") {
+            if matches!(final_st.as_str(), "done" | "cancelled" | "failed")
+                && !rt.has_pending_restart()
+            {
                 workspace::release_workspace(&state.store, &ws_ref, &task_id, final_st == "done")
                     .await;
                 *rt.workspace.lock() = None;
@@ -1696,5 +1776,135 @@ mod tests {
             .await;
         assert!(matches!(res.outcome, PumpOutcome::Interrupted));
         assert!(!clock.recorded_sleeps().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn ensure_loop_running_restarts_workflow_across_rapid_done_to_mutate_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        supervisor.authorize_local_task(&task.id);
+
+        let initial_spec = json!({
+            "name": "rapid-reactivate",
+            "nodes": [
+                { "id": "n0", "title": "N0", "kind": "command", "command": "echo n0 >> run.log" }
+            ]
+        });
+        state
+            .store
+            .set_task_workflow_spec(&task.id, &initial_spec.to_string())
+            .await
+            .unwrap();
+        supervisor
+            .ensure_loop_running(state.clone(), &task.id, None)
+            .await
+            .unwrap();
+
+        let wait_done = |st: Arc<AppState>, tid: String, target_node: String| async move {
+            let dl = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            loop {
+                let t_done = st
+                    .store
+                    .get_task(&tid)
+                    .await
+                    .unwrap()
+                    .map(|t| t.status == "done")
+                    .unwrap_or(false);
+                let n_done = st
+                    .store
+                    .list_workflow_nodes(&tid)
+                    .await
+                    .iter()
+                    .find(|n| n.get("nodeId").and_then(Value::as_str) == Some(target_node.as_str()))
+                    .and_then(|n| n.get("status").and_then(Value::as_str))
+                    == Some("done");
+                if t_done && n_done {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < dl,
+                    "timed out waiting for node {target_node} and task {tid} to reach done"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+
+        wait_done(state.clone(), task.id.clone(), "n0".into()).await;
+
+        // Immediately append 12 nodes back-to-back as soon as `done` is visible in SQLite,
+        // exercising the exact window where the prior loop has persisted `done` but may not
+        // yet have finished workspace cleanup and released `loop_running`.
+        for i in 1..=12 {
+            let prev = format!("n{}", i - 1);
+            let nid = format!("n{}", i);
+            let op: crate::workflow_edit::GraphOp = serde_json::from_value(json!({
+                "op": "addNode",
+                "node": {
+                    "id": nid,
+                    "title": format!("N{}", i),
+                    "kind": "command",
+                    "command": format!("echo {} >> run.log", nid)
+                },
+                "insertAfter": [prev]
+            }))
+            .unwrap();
+            let res = supervisor
+                .apply_workflow_mutation(
+                    &state,
+                    &task.id,
+                    None,
+                    None,
+                    "test",
+                    "rapid append",
+                    vec![op],
+                )
+                .await
+                .unwrap();
+            assert_eq!(res["parentShouldRun"], true);
+            wait_done(state.clone(), task.id.clone(), nid).await;
+        }
+
+        let log = std::fs::read_to_string(ws_dir.join("run.log")).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 13, "each node n0..=n12 must run exactly once");
+        for (i, line) in lines.iter().enumerate() {
+            assert_eq!(*line, format!("n{}", i));
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_task_clears_pending_restart_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        {
+            let mut lc = rt.loop_lifecycle.lock();
+            lc.running = true;
+            rt.flags.loop_running.store(true, Ordering::SeqCst);
+        }
+
+        let spawned = supervisor
+            .ensure_loop_running(state.clone(), &task.id, None)
+            .await
+            .unwrap();
+        assert!(!spawned, "must queue pending restart while loop is active");
+        assert!(rt.has_pending_restart());
+
+        supervisor.cancel_task(&state, &task.id).await.unwrap();
+        assert!(
+            !rt.has_pending_restart(),
+            "cancel_task must clear pending_restart to prevent spurious relaunch"
+        );
     }
 }

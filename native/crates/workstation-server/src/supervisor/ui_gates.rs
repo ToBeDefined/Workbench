@@ -981,10 +981,6 @@ impl Supervisor {
         match gate.kind.as_str() {
             "stagnation" => {
                 if choice == "retry_new_direction" {
-                    let rt = self.get_or_create_rt(tid).await;
-                    if rt.flags.loop_running.load(Ordering::SeqCst) {
-                        return;
-                    }
                     let ma = state
                         .store
                         .get_task(tid)
@@ -1001,7 +997,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    self.spawn_loop(state.clone(), tid, Some("人工已审阅停滞现场并批准换方向继续。请彻底放弃此前已证伪的实现思路，分析根因后采用不同方案修复，直到通过 Core 独立验收。".into())).await.ok();
+                    self.ensure_loop_running(state.clone(), tid, Some("人工已审阅停滞现场并批准换方向继续。请彻底放弃此前已证伪的实现思路，分析根因后采用不同方案修复，直到通过 Core 独立验收。".into())).await.ok();
                 } else if choice == "abort" {
                     self.cancel_task(state, tid).await.ok();
                 }
@@ -1015,17 +1011,21 @@ impl Supervisor {
                 {
                     let rt = self.get_or_create_rt(tid).await;
                     rt.wf_notify.notify_waiters();
-                    if !rt.flags.loop_running.load(Ordering::SeqCst) {
-                        if choice == "abort" {
+                    if choice == "abort" {
+                        if !rt.flags.loop_running.load(Ordering::SeqCst) {
                             self.cancel_task(state, tid).await.ok();
-                        } else {
+                        }
+                    } else {
+                        if !rt.flags.loop_running.load(Ordering::SeqCst) {
                             state
                                 .store
                                 .patch_task(tid, json!({ "status": "ready" }))
                                 .await
                                 .ok();
-                            self.spawn_loop(state.clone(), tid, None).await.ok();
                         }
+                        self.ensure_loop_running(state.clone(), tid, None)
+                            .await
+                            .ok();
                     }
                     return;
                 }
@@ -1039,7 +1039,7 @@ impl Supervisor {
                         .map(|t| t.attempt)
                         .unwrap_or(4);
                     state.store.patch_task(tid, json!({ "status": "ready", "maxAttempts": cur + 5, "repeatFailCount": 0 })).await.ok();
-                    self.spawn_loop(
+                    self.ensure_loop_running(
                         state.clone(),
                         tid,
                         Some("人工已批准追加预算轮次，请继续修复剩余失败项并通过独立验收。".into()),
@@ -1110,10 +1110,7 @@ impl Supervisor {
                         }
                     }
                     state.store.patch_task(tid, json!({ "status": "ready", "verifyCommands": cmds, "protectedPaths": prot, "activeRunId": Value::Null, "repeatFailCount": 0, "failureSig": "" })).await.ok();
-                    let rt = self.get_or_create_rt(tid).await;
-                    if !rt.flags.loop_running.load(Ordering::SeqCst) {
-                        self.spawn_loop(state.clone(), tid, Some("人工已补充独立验收命令。请核对当前实现是否满足原始目标，确认后由 Core 运行新验收命令独立复验。".into())).await.ok();
-                    }
+                    self.ensure_loop_running(state.clone(), tid, Some("人工已补充独立验收命令。请核对当前实现是否满足原始目标，确认后由 Core 运行新验收命令独立复验。".into())).await.ok();
                 } else if choice == "abort" {
                     self.cancel_task(state, tid).await.ok();
                 }
@@ -1138,21 +1135,27 @@ impl Supervisor {
                                     .patch_task(&cid, json!({ "status": "ready" }))
                                     .await
                                     .ok();
-                                self.spawn_loop(state.clone(), &cid, None).await.ok();
+                                self.ensure_loop_running(state.clone(), &cid, None)
+                                    .await
+                                    .ok();
                             }
                             state
                                 .store
                                 .patch_task(tid, json!({ "status": "ready" }))
                                 .await
                                 .ok();
-                            self.spawn_loop(state.clone(), tid, None).await.ok();
+                            self.ensure_loop_running(state.clone(), tid, None)
+                                .await
+                                .ok();
                         } else {
                             state
                                 .store
                                 .patch_task(tid, json!({ "status": "ready", "repeatFailCount": 0 }))
                                 .await
                                 .ok();
-                            self.spawn_loop(state.clone(), tid, None).await.ok();
+                            self.ensure_loop_running(state.clone(), tid, None)
+                                .await
+                                .ok();
                         }
                     }
                 } else if choice == "abort" {
@@ -1174,6 +1177,15 @@ impl Supervisor {
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
                         self.cancel_task(state, tid).await.ok();
                     }
+                } else if choice == "fail_workflow" {
+                    if !rt.flags.loop_running.load(Ordering::SeqCst) {
+                        state
+                            .store
+                            .patch_task(tid, json!({ "status": "ready" }))
+                            .await
+                            .ok();
+                        self.spawn_loop(state.clone(), tid, None).await.ok();
+                    }
                 } else {
                     if cur_status != "failed" {
                         state
@@ -1188,22 +1200,37 @@ impl Supervisor {
                             .patch_task(tid, json!({ "status": "ready" }))
                             .await
                             .ok();
-                        self.spawn_loop(state.clone(), tid, None).await.ok();
                     }
+                    self.ensure_loop_running(state.clone(), tid, None)
+                        .await
+                        .ok();
                 }
             }
             "workflow_approval" => {
                 let rt = self.get_or_create_rt(tid).await;
                 rt.wf_notify.notify_waiters();
-                if !rt.flags.loop_running.load(Ordering::SeqCst)
-                    && !matches!(cur_status.as_str(), "done" | "cancelled" | "failed")
-                {
-                    state
-                        .store
-                        .patch_task(tid, json!({ "status": "ready" }))
-                        .await
-                        .ok();
-                    self.spawn_loop(state.clone(), tid, None).await.ok();
+                if !matches!(cur_status.as_str(), "done" | "cancelled" | "failed") {
+                    if choice == "reject" {
+                        if !rt.flags.loop_running.load(Ordering::SeqCst) {
+                            state
+                                .store
+                                .patch_task(tid, json!({ "status": "ready" }))
+                                .await
+                                .ok();
+                            self.spawn_loop(state.clone(), tid, None).await.ok();
+                        }
+                    } else {
+                        if !rt.flags.loop_running.load(Ordering::SeqCst) {
+                            state
+                                .store
+                                .patch_task(tid, json!({ "status": "ready" }))
+                                .await
+                                .ok();
+                        }
+                        self.ensure_loop_running(state.clone(), tid, None)
+                            .await
+                            .ok();
+                    }
                 }
             }
             "infra_paused" | "pool_exhausted" | "device_busy" => {
@@ -1213,7 +1240,9 @@ impl Supervisor {
                         .patch_task(tid, json!({ "status": "ready", "repeatFailCount": 0 }))
                         .await
                         .ok();
-                    self.spawn_loop(state.clone(), tid, None).await.ok();
+                    self.ensure_loop_running(state.clone(), tid, None)
+                        .await
+                        .ok();
                 } else if choice == "abort" {
                     self.cancel_task(state, tid).await.ok();
                 }

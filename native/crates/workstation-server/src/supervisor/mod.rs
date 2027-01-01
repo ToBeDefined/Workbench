@@ -29,9 +29,16 @@ pub struct RuntimeFlags {
     pub rewind_requested: AtomicBool,
 }
 
+#[derive(Default)]
+pub struct LoopLifecycle {
+    pub running: bool,
+    pub pending_restart: Option<Option<String>>,
+}
+
 pub struct TaskRuntime {
     pub task_id: String,
     pub flags: Arc<RuntimeFlags>,
+    pub loop_lifecycle: parking_lot::Mutex<LoopLifecycle>,
     pub driver: Mutex<Option<DriverHandle>>,
     pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
@@ -46,6 +53,14 @@ impl TaskRuntime {
     pub fn set_cancel(&self, cancelled: bool) {
         self.cancel_signal.store(cancelled, Ordering::SeqCst);
         let _ = self.cancel_tx.send(cancelled);
+    }
+
+    pub fn clear_pending_restart(&self) {
+        self.loop_lifecycle.lock().pending_restart = None;
+    }
+
+    pub fn has_pending_restart(&self) -> bool {
+        self.loop_lifecycle.lock().pending_restart.is_some()
     }
 
     pub fn publish_status(&self, status: &str) {
@@ -63,9 +78,18 @@ impl TaskRuntime {
 
 pub(super) struct LoopGuard {
     pub(super) rt: Arc<TaskRuntime>,
+    pub(super) disarmed: bool,
 }
 impl Drop for LoopGuard {
     fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        {
+            let mut lc = self.rt.loop_lifecycle.lock();
+            lc.running = false;
+            lc.pending_restart = None;
+        }
         self.rt.flags.loop_running.store(false, Ordering::SeqCst);
         self.rt.status_tx.send_modify(|_| {});
     }
@@ -217,6 +241,7 @@ impl Supervisor {
                 pause_requested: AtomicBool::new(false),
                 rewind_requested: AtomicBool::new(false),
             }),
+            loop_lifecycle: parking_lot::Mutex::new(LoopLifecycle::default()),
             driver: Mutex::new(None),
             workspace: parking_lot::Mutex::new(None),
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
