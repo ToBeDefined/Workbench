@@ -71,12 +71,12 @@ else
   bash "$REPO/scripts/architecture-guard.sh"
 
   echo "==> [1/6] Verify zero QuickJS / nsh-js in normal dependency tree"
-  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$HERE/Cargo.toml"
+  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$HERE/Cargo.toml" --locked
   echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 
   echo "==> [2/6] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
-  cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
-  (cd "$HERE" && cargo test -q --workspace -- --test-threads=1)
+  cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server --locked
+  (cd "$HERE" && cargo test -q --workspace --locked -- --test-threads=1)
 fi
 
 rm -rf "$SHOTS_OUT"

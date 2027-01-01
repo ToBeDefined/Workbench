@@ -8,7 +8,6 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
 CARGO_BIN="${CARGO:-cargo}"
-CI_MODE=0
 ENFORCE=1
 OUT_DIR="$REPO/coverage"
 
@@ -17,7 +16,7 @@ usage() {
 Usage: bash scripts/coverage.sh [OPTIONS]
 
 Options:
-  --ci              Use --locked for Cargo invocations (CI parity)
+  --ci              Accepted for CI compatibility (--locked is always enforced)
   --out-dir <DIR>   Output directory for LCOV and summary files (default: coverage/)
   --no-enforce      Report coverage without failing when a crate is below its floor
   -h, --help        Show this help message
@@ -27,7 +26,6 @@ EOF
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --ci)
-      CI_MODE=1
       ;;
     --out-dir)
       if [ "$#" -lt 2 ]; then
@@ -61,18 +59,13 @@ if ! "$CARGO_BIN" llvm-cov --version >/dev/null 2>&1; then
   exit 1
 fi
 
-CARGO_LOCKED_ARGS=()
-if [ "$CI_MODE" -eq 1 ]; then
-  CARGO_LOCKED_ARGS=(--locked)
-fi
-
 mkdir -p "$OUT_DIR"
 
 echo "==> [1/4] Measuring line coverage for native/ workspace"
 "$CARGO_BIN" llvm-cov \
   --manifest-path "$REPO/native/Cargo.toml" \
   --workspace \
-  ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} \
+  --locked \
   --no-report \
   -- --test-threads=4
 
@@ -91,7 +84,7 @@ echo "==> [2/4] Measuring line coverage for workstation-desktop-core"
 "$CARGO_BIN" llvm-cov \
   --manifest-path "$REPO/apps/desktop/Cargo.toml" \
   -p workstation-desktop-core \
-  ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} \
+  --locked \
   --no-report
 
 "$CARGO_BIN" llvm-cov report \
@@ -111,7 +104,7 @@ echo "==> [3/4] Measuring line coverage for workstation-ui-kit"
 "$CARGO_BIN" llvm-cov \
   --manifest-path "$REPO/apps/desktop/Cargo.toml" \
   -p workstation-ui-kit \
-  ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} \
+  --locked \
   --no-report
 
 "$CARGO_BIN" llvm-cov report \

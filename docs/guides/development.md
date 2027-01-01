@@ -4,14 +4,14 @@
 
 ## 环境依赖
 
-- **macOS**（桌面 App 基于 AppKit / CoreText 原生渲染，CI 运行于 `macos-15`）。
+- **macOS**（桌面 App 基于 AppKit / CoreText 原生渲染，CI 运行于 `macos-latest`）。
 - **Rust toolchain**：固定稳定版 **`1.99.1`**（`cargo`、`rustc`、`rustfmt`、`clippy`）。仓库根目录与两个 Rust workspace 均通过 `rust-toolchain.toml`（`rust-toolchain.toml`、`native/rust-toolchain.toml`、`apps/desktop/rust-toolchain.toml`）锁定 `channel = "1.99.1"`、`profile = "minimal"` 与 `components = ["rustfmt", "clippy"]`，并在 `native/Cargo.toml`（全部 8 个子 crate 通过 `rust-version.workspace = true` 继承）与 `apps/desktop` 的 3 个 manifest 中统一声明 `rust-version = "1.99.1"`（满足 NSH `0.11.1` 的 `1.97` 最低版本要求）。如需手动升级工具链：同步修改上述 3 个 `rust-toolchain.toml` 中的 `channel`（若需提升 MSRV，同步更新 `native/Cargo.toml` 与 `apps/desktop` 3 个 `Cargo.toml` 中的 `rust-version`），随后运行 `bash scripts/architecture-guard.sh`、`make preflight` 与 `make lint` 确认格式与 `-D warnings` Clippy 全部通过后再提交。
 - **`python3`**：用于 Schema JSON 校验与 Luau 测试包装器。**生产构建与测试均不需要 Node.js / npm**。
 - **可选工具**：
   - `shellcheck`：`make lint` 与 pre-commit 钩子在检测到时会自动执行 Shell 静态检查。
   - Tern 二进制（默认 `/Applications/Tern.app/Contents/MacOS/tern` 或 PATH 中的 `tern`）：Tern Luau 插件测试使用。
-  - `luau-lsp`：可选 Lua 类型检查，放入 `.workbench-local/tools/luau-lsp/luau-lsp` 或 PATH。
-  - NSH CLI `0.11.1`：仅离屏像素 E2E 测试需要，用 `bash apps/desktop/scripts/setup-nsh-cli.sh` 安装到隔离的 `.workbench-local/tools/` 目录，不覆盖全局 `nsh`。
+  - `luau-lsp`：可选 Lua 类型检查，放入 `.workstation-local/tools/luau-lsp/luau-lsp` 或 PATH。
+  - NSH CLI `0.11.1`：仅离屏像素 E2E 测试需要，用 `bash apps/desktop/scripts/setup-nsh-cli.sh` 安装到隔离的 `.workstation-local/tools/` 目录，不覆盖全局 `nsh`。
 
 ## 目录结构
 
@@ -105,7 +105,7 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/workstation-nsh-gallery
   - 数据目录 `~/.workstation`（socket `workstation.sock`、默认数据库 `workstation-server.db`）；环境变量前缀 `WORKSTATION_*`（如 `WORKSTATION_CORE_SOCKET`、`WORKSTATION_HOME`）。
   - 引擎标识 `rust-workstation-server`；启动哨兵 `WORKSTATION_SERVER_READY`；token 前缀 `workstation_`。
   - Tern 插件 id `workstation`、自定义 agent id `workstation-omp`、Lua host op 前缀 `workstation.*`；契约 schema 文件 `contracts/workstation-server-schemas.json`。
-- **保留不动的非品牌名称**：标准 WebSocket 协议 URL `ws://` / `wss://`、WebSocket 票据字段 `ws_ticket*`、npm 历史依赖名 `ws` / `@types/ws`、代码内既有的非品牌局部变量（如 `ws_url`），以及 gitignored 工具缓存目录 `.workbench-local/`。
+- **保留不动的非品牌名称**：标准 WebSocket 协议 URL `ws://` / `wss://`、WebSocket 票据字段 `ws_ticket*`、npm 历史依赖名 `ws` / `@types/ws`、代码内既有的非品牌局部变量（如 `ws_url`），以及 gitignored 工具缓存目录 `.workstation-local/`。
 - **旧安装自动迁移**：运行 `bash scripts/install-local.sh` 会注销并备份旧 launchd `dev.workbench.server`、将 `~/.workbench` 数据无覆盖合并迁入 `~/.workstation`、清理旧 `wb*` / `ws*` 旧二进制与陈旧 socket、迁移 Tern `plugin-data/workbench` 与 `wb-omp` / `ws-omp` agent 引用到 `workstation-omp`、unlink 旧插件 `workbench` 并 link 新插件 `workstation`、清理旧 `~/Applications/Workbench.app` 并安装 `Workstation.app`。
 
 ## 关于产品语言与仓库内少量 JS / TSX 文件

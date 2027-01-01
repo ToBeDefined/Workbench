@@ -591,6 +591,28 @@ pub async fn remove_worktree(repo_cwd: &Path, target_dir: &Path) {
 const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
 const MAX_DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RepoDiffMode {
+    #[default]
+    Full,
+    Summary,
+    Patch,
+}
+
+impl RepoDiffMode {
+    pub fn parse(raw: Option<&str>) -> RpcResult<Self> {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            None | Some("full") => Ok(Self::Full),
+            Some("summary") => Ok(Self::Summary),
+            Some("patch") => Ok(Self::Patch),
+            Some(other) => Err(RpcError::invalid(format!(
+                "invalid repo.diff mode '{}': expected 'full', 'summary', or 'patch'",
+                other
+            ))),
+        }
+    }
+}
+
 struct ParsedStatusEntry {
     path: String,
     old_path: Option<String>,
@@ -598,6 +620,196 @@ struct ParsedStatusEntry {
     staged: bool,
     unstaged: bool,
     is_untracked: bool,
+}
+
+fn parse_porcelain_z_entries(
+    status_out: &str,
+    max_entries: usize,
+) -> (Vec<ParsedStatusEntry>, bool) {
+    let parts: Vec<&str> = status_out.split('\0').collect();
+    let status_truncated = parts.len() > 200;
+    let mut parsed_entries = Vec::new();
+    let mut i = 0usize;
+    while i < parts.len() && parsed_entries.len() < max_entries {
+        let entry = parts[i];
+        i += 1;
+        if entry.len() < 4 {
+            continue;
+        }
+        let xy = &entry[..2];
+        let path = entry[3..].to_string();
+        let mut old_path = None;
+        if (xy.starts_with('R') || xy.starts_with('C')) && i < parts.len() {
+            old_path = Some(parts[i].to_string());
+            i += 1;
+        }
+        if crate::drivers::has_sensitive_dir_component(Path::new(&path)) {
+            continue;
+        }
+        let xy_bytes = xy.as_bytes();
+        let x_ch = xy_bytes.first().copied().unwrap_or(b' ') as char;
+        let y_ch = xy_bytes.get(1).copied().unwrap_or(b' ') as char;
+        let is_untracked = xy == "??";
+        let (staged, unstaged) = if is_untracked {
+            (false, true)
+        } else {
+            (x_ch != ' ' && x_ch != '?', y_ch != ' ')
+        };
+        let status_label = if is_untracked {
+            "added"
+        } else if xy.contains('D') {
+            "deleted"
+        } else if xy.contains('R') {
+            "renamed"
+        } else if x_ch == 'A' {
+            "added"
+        } else {
+            "modified"
+        };
+        parsed_entries.push(ParsedStatusEntry {
+            path,
+            old_path,
+            status_label,
+            staged,
+            unstaged,
+            is_untracked,
+        });
+    }
+    (parsed_entries, status_truncated)
+}
+
+fn parse_numstat_z(raw: &str) -> std::collections::HashMap<String, (i64, i64)> {
+    let mut map = std::collections::HashMap::new();
+    let parts: Vec<&str> = raw.split('\0').collect();
+    let mut i = 0usize;
+    while i < parts.len() {
+        let rec = parts[i];
+        i += 1;
+        if rec.is_empty() {
+            continue;
+        }
+        let mut cols = rec.splitn(3, '\t');
+        let (Some(add_s), Some(del_s), Some(path_part)) = (cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        let adds = add_s.parse::<i64>().unwrap_or(0);
+        let dels = del_s.parse::<i64>().unwrap_or(0);
+        if path_part.is_empty() {
+            // Rename/copy format under `-z`: `<adds>\t<dels>\t\0<old_path>\0<new_path>\0`.
+            if i + 1 < parts.len() {
+                let new_path = parts[i + 1];
+                i += 2;
+                if !new_path.is_empty() {
+                    map.insert(new_path.to_string(), (adds, dels));
+                }
+            }
+        } else {
+            map.insert(path_part.to_string(), (adds, dels));
+        }
+    }
+    map
+}
+
+async fn git_diff_numstat(
+    cwd: &Path,
+    tracked_diff_paths: &[String],
+) -> std::collections::HashMap<String, (i64, i64)> {
+    if tracked_diff_paths.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let mut args: Vec<&str> = Vec::with_capacity(8 + tracked_diff_paths.len());
+    args.extend([
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "HEAD",
+        "--",
+    ]);
+    for p in tracked_diff_paths {
+        args.push(p.as_str());
+    }
+    let (dc, out, _) = run_git(cwd, &args, 30_000).await;
+    if dc == 0 {
+        return parse_numstat_z(&out);
+    }
+    // Unborn HEAD (empty repo with staged files): fall back to --cached.
+    let mut cached_args: Vec<&str> = Vec::with_capacity(8 + tracked_diff_paths.len());
+    cached_args.extend([
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "--cached",
+        "--",
+    ]);
+    for p in tracked_diff_paths {
+        cached_args.push(p.as_str());
+    }
+    let (cc, cached_out, _) = run_git(cwd, &cached_args, 30_000).await;
+    if cc == 0 {
+        parse_numstat_z(&cached_out)
+    } else {
+        std::collections::HashMap::new()
+    }
+}
+
+fn read_working_tree_file_sync(cwd: &Path, canon_cwd: &Path, rel_path: &str) -> String {
+    let full = cwd.join(rel_path);
+    if let Ok(canon_full) = std::fs::canonicalize(&full)
+        && canon_full.starts_with(canon_cwd)
+        && !crate::drivers::has_sensitive_dir_component(&canon_full)
+        && std::fs::metadata(&canon_full)
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+    {
+        read_capped_sync(&canon_full, MAX_DIFF_FILE_BYTES)
+    } else {
+        String::new()
+    }
+}
+
+fn count_lines_capped_sync(cwd: &Path, canon_cwd: &Path, rel_path: &str, max_bytes: usize) -> i64 {
+    use std::io::Read;
+    let full = cwd.join(rel_path);
+    let Ok(canon_full) = std::fs::canonicalize(&full) else {
+        return 0;
+    };
+    if !canon_full.starts_with(canon_cwd)
+        || crate::drivers::has_sensitive_dir_component(&canon_full)
+        || !std::fs::metadata(&canon_full)
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+    {
+        return 0;
+    }
+    let Ok(file) = std::fs::File::open(&canon_full) else {
+        return 0;
+    };
+    let mut reader = file.take(max_bytes as u64);
+    let mut buf = [0u8; 8192];
+    let mut lines = 0i64;
+    let mut total = 0usize;
+    let mut last_byte = b'\n';
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                total += n;
+                last_byte = buf[n - 1];
+                lines += buf[..n].iter().filter(|&&b| b == b'\n').count() as i64;
+            }
+        }
+    }
+    if total > 0 && last_byte != b'\n' {
+        lines += 1;
+    }
+    lines
 }
 
 async fn batch_git_cat_file(
@@ -717,6 +929,14 @@ async fn batch_git_cat_file(
 }
 
 pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
+    repo_diff_with_options(cwd, RepoDiffMode::Full, None).await
+}
+
+pub async fn repo_diff_with_options(
+    cwd: &Path,
+    mode: RepoDiffMode,
+    selected_path: Option<&str>,
+) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
     if !is_git_repo(cwd).await {
         return Ok((
             Vec::new(),
@@ -734,104 +954,79 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         return Err(RpcError::new("WORKSPACE_ERROR", "git status failed"));
     }
 
-    let parts: Vec<&str> = status_out.split('\0').collect();
-    let status_truncated = parts.len() > 200;
-    let mut parsed_entries = Vec::new();
-    let mut i = 0usize;
-    while i < parts.len() && parsed_entries.len() < 100 {
-        let entry = parts[i];
-        i += 1;
-        if entry.len() < 4 {
-            continue;
-        }
-        let xy = &entry[..2];
-        let path = entry[3..].to_string();
-        let mut old_path = None;
-        if (xy.starts_with('R') || xy.starts_with('C')) && i < parts.len() {
-            old_path = Some(parts[i].to_string());
-            i += 1;
-        }
-        if crate::drivers::has_sensitive_dir_component(Path::new(&path)) {
-            continue;
-        }
-        let xy_bytes = xy.as_bytes();
-        let x_ch = xy_bytes.first().copied().unwrap_or(b' ') as char;
-        let y_ch = xy_bytes.get(1).copied().unwrap_or(b' ') as char;
-        let is_untracked = xy == "??";
-        let (staged, unstaged) = if is_untracked {
-            (false, true)
-        } else {
-            (x_ch != ' ' && x_ch != '?', y_ch != ' ')
-        };
-        let status_label = if is_untracked {
-            "added"
-        } else if xy.contains('D') {
-            "deleted"
-        } else if xy.contains('R') {
-            "renamed"
-        } else if x_ch == 'A' {
-            "added"
-        } else {
-            "modified"
-        };
-        parsed_entries.push(ParsedStatusEntry {
-            path,
-            old_path,
-            status_label,
-            staged,
-            unstaged,
-            is_untracked,
-        });
-    }
+    let (parsed_entries, status_truncated) = parse_porcelain_z_entries(&status_out, 100);
 
-    let mut tracked_indices: Vec<usize> = Vec::new();
-    let mut tracked_specs: Vec<String> = Vec::new();
+    let want_patch = !matches!(mode, RepoDiffMode::Summary);
+    let mut old_content_indices: Vec<usize> = Vec::new();
+    let mut old_content_specs: Vec<String> = Vec::new();
     let mut tracked_diff_paths: Vec<String> = Vec::new();
+    let mut read_plan: Vec<(usize, String, bool, bool)> = Vec::new();
+
     for (idx, entry) in parsed_entries.iter().enumerate() {
+        let is_selected = selected_path.is_some_and(|sp| sp == entry.path);
         if !entry.is_untracked {
-            tracked_indices.push(idx);
-            let old_p = entry.old_path.as_deref().unwrap_or(&entry.path);
-            tracked_specs.push(format!("HEAD:{}", old_p));
             tracked_diff_paths.push(entry.path.clone());
             if let Some(op) = &entry.old_path
                 && op != &entry.path
             {
                 tracked_diff_paths.push(op.clone());
             }
+            let want_old = match mode {
+                RepoDiffMode::Full => true,
+                RepoDiffMode::Summary => is_selected,
+                RepoDiffMode::Patch => false,
+            };
+            if want_old {
+                old_content_indices.push(idx);
+                let old_p = entry.old_path.as_deref().unwrap_or(&entry.path);
+                old_content_specs.push(format!("HEAD:{}", old_p));
+            }
+        }
+        let want_new_content = match mode {
+            RepoDiffMode::Full => true,
+            RepoDiffMode::Summary => is_selected,
+            RepoDiffMode::Patch => entry.is_untracked,
+        };
+        let want_untracked_line_count = entry.is_untracked && !want_new_content;
+        if want_new_content || want_untracked_line_count {
+            read_plan.push((
+                idx,
+                entry.path.clone(),
+                want_new_content,
+                want_untracked_line_count,
+            ));
         }
     }
 
     let cwd_for_reads = cwd.to_path_buf();
-    let new_content_paths: Vec<String> = parsed_entries.iter().map(|e| e.path.clone()).collect();
+    let entry_count = parsed_entries.len();
     let read_new_contents_fut = tokio::task::spawn_blocking(move || {
         let canon_cwd =
             std::fs::canonicalize(&cwd_for_reads).unwrap_or_else(|_| cwd_for_reads.clone());
-        let mut contents = Vec::with_capacity(new_content_paths.len());
-        for rel_path in &new_content_paths {
-            let full = cwd_for_reads.join(rel_path);
-            let content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
-                if canon_full.starts_with(&canon_cwd)
-                    && !crate::drivers::has_sensitive_dir_component(&canon_full)
-                    && std::fs::metadata(&canon_full)
-                        .map(|m| m.is_file())
-                        .unwrap_or(false)
-                {
-                    read_capped_sync(&canon_full, MAX_DIFF_FILE_BYTES)
-                } else {
-                    String::new()
-                }
-            } else {
-                String::new()
-            };
-            contents.push(content);
+        let mut contents = vec![String::new(); entry_count];
+        let mut untracked_line_counts = vec![0i64; entry_count];
+        for (idx, rel_path, want_new_content, want_line_count) in read_plan {
+            if want_new_content {
+                let content = read_working_tree_file_sync(&cwd_for_reads, &canon_cwd, &rel_path);
+                untracked_line_counts[idx] = content.lines().count() as i64;
+                contents[idx] = content;
+            } else if want_line_count {
+                untracked_line_counts[idx] = count_lines_capped_sync(
+                    &cwd_for_reads,
+                    &canon_cwd,
+                    &rel_path,
+                    MAX_DIFF_FILE_BYTES,
+                );
+            }
         }
-        contents
+        (contents, untracked_line_counts)
     });
 
-    let cat_file_fut = batch_git_cat_file(cwd, &tracked_specs, MAX_DIFF_FILE_BYTES, 30_000);
+    let cat_file_fut = batch_git_cat_file(cwd, &old_content_specs, MAX_DIFF_FILE_BYTES, 30_000);
+    let numstat_fut = git_diff_numstat(cwd, &tracked_diff_paths);
 
     let diff_fut = async {
-        if tracked_diff_paths.is_empty() {
+        if !want_patch || tracked_diff_paths.is_empty() {
             return (0i64, String::new());
         }
         let mut args: Vec<&str> = Vec::with_capacity(6 + tracked_diff_paths.len());
@@ -854,19 +1049,19 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
     };
 
-    let (new_contents_res, tracked_old_contents, (_diff_code, tracked_patch)) =
-        tokio::join!(read_new_contents_fut, cat_file_fut, diff_fut);
-    let new_contents = new_contents_res.map_err(RpcError::internal)?;
+    let (new_contents_res, tracked_old_contents, numstat_map, (_diff_code, tracked_patch)) =
+        tokio::join!(read_new_contents_fut, cat_file_fut, numstat_fut, diff_fut);
+    let (new_contents, untracked_line_counts) = new_contents_res.map_err(RpcError::internal)?;
 
     let cwd_for_summary = cwd.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let mut old_contents = vec![String::new(); parsed_entries.len()];
-        for (entry_idx, val) in tracked_indices.into_iter().zip(tracked_old_contents) {
+        for (entry_idx, val) in old_content_indices.into_iter().zip(tracked_old_contents) {
             old_contents[entry_idx] = val;
         }
 
         let mut patches = String::new();
-        if !tracked_patch.is_empty() {
+        if want_patch && !tracked_patch.is_empty() {
             patches.push_str(&tracked_patch);
             if !tracked_patch.ends_with('\n') {
                 patches.push('\n');
@@ -874,25 +1069,36 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
 
         let mut files = Vec::with_capacity(parsed_entries.len());
-        for ((entry, new_content), old_content) in parsed_entries
+        for (((entry, new_content), old_content), untracked_lines) in parsed_entries
             .into_iter()
             .zip(new_contents)
             .zip(old_contents)
+            .zip(untracked_line_counts)
         {
-            let (adds, dels) = count_line_delta(&old_content, &new_content);
-            if entry.is_untracked
-                || (tracked_patch.is_empty()
-                    && entry.status_label == "added"
-                    && !new_content.is_empty())
+            let (adds, dels) = if entry.is_untracked {
+                (untracked_lines, 0)
+            } else {
+                numstat_map.get(&entry.path).copied().unwrap_or((0, 0))
+            };
+            if want_patch
+                && (entry.is_untracked
+                    || (tracked_patch.is_empty()
+                        && entry.status_label == "added"
+                        && !new_content.is_empty()))
             {
                 patches.push_str(&format_untracked_patch(&entry.path, &new_content));
             }
+            let (entry_old, entry_new) = if matches!(mode, RepoDiffMode::Patch) {
+                (String::new(), String::new())
+            } else {
+                (old_content, new_content)
+            };
             files.push(DiffFileEntry {
                 path: entry.path,
                 old_path: entry.old_path,
                 status: entry.status_label.to_string(),
-                old_content,
-                new_content,
+                old_content: entry_old,
+                new_content: entry_new,
                 additions: adds,
                 deletions: dels,
                 staged: entry.staged,
@@ -910,12 +1116,103 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         });
         (
             files,
-            truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
+            if want_patch {
+                truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES)
+            } else {
+                String::new()
+            },
             summary,
         )
     })
     .await
     .map_err(RpcError::internal)
+}
+
+pub async fn repo_diff_file(cwd: &Path, rel_path: &str) -> RpcResult<DiffFileEntry> {
+    if !is_git_repo(cwd).await {
+        return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
+    }
+    let norm = validate_repo_rel_path(cwd, rel_path)?;
+    if crate::drivers::has_sensitive_dir_component(Path::new(&norm)) {
+        return Err(RpcError::forbidden("sensitive path rejected").with_reason("sensitive_path"));
+    }
+
+    let (code, status_out, _) = run_git(
+        cwd,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            &norm,
+        ],
+        15_000,
+    )
+    .await;
+    if code != 0 {
+        return Err(RpcError::new("WORKSPACE_ERROR", "git status failed"));
+    }
+
+    let (entries, _) = parse_porcelain_z_entries(&status_out, 8);
+    let parsed = entries.into_iter().find(|e| e.path == norm);
+    let (old_path, status_label, staged, unstaged, is_untracked) = match parsed {
+        Some(e) => (
+            e.old_path,
+            e.status_label,
+            e.staged,
+            e.unstaged,
+            e.is_untracked,
+        ),
+        None => (None, "modified", false, false, false),
+    };
+
+    let cwd_owned = cwd.to_path_buf();
+    let norm_for_read = norm.clone();
+    let read_new_fut = tokio::task::spawn_blocking(move || {
+        let canon_cwd = std::fs::canonicalize(&cwd_owned).unwrap_or_else(|_| cwd_owned.clone());
+        read_working_tree_file_sync(&cwd_owned, &canon_cwd, &norm_for_read)
+    });
+
+    let old_specs = if is_untracked {
+        Vec::new()
+    } else {
+        let old_p = old_path.as_deref().unwrap_or(&norm);
+        vec![format!("HEAD:{}", old_p)]
+    };
+    let cat_file_fut = batch_git_cat_file(cwd, &old_specs, MAX_DIFF_FILE_BYTES, 15_000);
+
+    let mut numstat_paths = Vec::new();
+    if !is_untracked {
+        numstat_paths.push(norm.clone());
+        if let Some(op) = &old_path
+            && op != &norm
+        {
+            numstat_paths.push(op.clone());
+        }
+    }
+    let numstat_fut = git_diff_numstat(cwd, &numstat_paths);
+
+    let (new_res, old_vec, numstat_map) = tokio::join!(read_new_fut, cat_file_fut, numstat_fut);
+    let new_content = new_res.map_err(RpcError::internal)?;
+    let old_content = old_vec.into_iter().next().unwrap_or_default();
+    let (additions, deletions) = if is_untracked {
+        (new_content.lines().count() as i64, 0)
+    } else {
+        numstat_map.get(&norm).copied().unwrap_or((0, 0))
+    };
+
+    Ok(DiffFileEntry {
+        path: norm,
+        old_path,
+        status: status_label.to_string(),
+        old_content,
+        new_content,
+        additions,
+        deletions,
+        staged,
+        unstaged,
+    })
 }
 
 fn format_untracked_patch(path: &str, new_content: &str) -> String {
@@ -1115,25 +1412,6 @@ fn truncate_bytes(s: &str, max: usize) -> String {
         end -= 1;
     }
     s[..end].to_string()
-}
-
-fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
-    use std::collections::HashMap;
-    let mut counts: HashMap<&str, i64> = HashMap::new();
-    for l in old.lines() {
-        *counts.entry(l).or_insert(0) += 1;
-    }
-    let mut adds = 0i64;
-    for l in new.lines() {
-        let e = counts.entry(l).or_insert(0);
-        if *e > 0 {
-            *e -= 1;
-        } else {
-            adds += 1;
-        }
-    }
-    let dels: i64 = counts.values().filter(|&&v| v > 0).sum();
-    (adds, dels)
 }
 
 pub async fn repo_tree(
@@ -1379,10 +1657,6 @@ async fn validate_branch_name_with_runner(
             .with_reason("invalid_branch_name"));
     }
     Ok(name)
-}
-
-pub async fn validate_branch_name(cwd: &Path, raw: &str) -> RpcResult<String> {
-    validate_branch_name_with_runner(&TokioCommandRunner, cwd, raw).await
 }
 
 pub fn validate_remote_name(raw: &str) -> RpcResult<String> {
@@ -2953,6 +3227,7 @@ mod tests {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
         let state = Arc::new(AppState {
             config: cfg,
             store: store.clone(),
@@ -2960,6 +3235,7 @@ mod tests {
             supervisor,
             gitlab: GitlabClient::from_env(),
             auth,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         });
@@ -4052,5 +4328,19 @@ mod tests {
                 "Body text",
             ]]
         );
+    }
+
+    #[test]
+    fn parse_numstat_z_handles_modified_binary_and_renamed_entries() {
+        let raw = concat!(
+            "12\t4\tsrc/main.rs\0",
+            "-\t-\tassets/logo.png\0",
+            "3\t1\t\0old/name.rs\0new/name.rs\0",
+        );
+        let stats = parse_numstat_z(raw);
+        assert_eq!(stats.get("src/main.rs"), Some(&(12, 4)));
+        assert_eq!(stats.get("assets/logo.png"), Some(&(0, 0)));
+        assert_eq!(stats.get("new/name.rs"), Some(&(3, 1)));
+        assert_eq!(stats.len(), 3);
     }
 }
