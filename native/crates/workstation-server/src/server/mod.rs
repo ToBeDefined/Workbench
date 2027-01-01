@@ -1948,9 +1948,11 @@ mod tests {
 
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(16);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
-        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
-            .await
-            .unwrap();
+        assert!(
+            drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
+                .await
+                .unwrap()
+        );
 
         let mut seqs = Vec::new();
         while let Ok(frame) = out_rx.try_recv() {
@@ -1963,9 +1965,11 @@ mod tests {
         assert!(ev_state.lock().pending.is_none());
 
         // Calling again when already live (pending == None) is a no-op
-        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
-            .await
-            .unwrap();
+        assert!(
+            drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
+                .await
+                .unwrap()
+        );
 
         // Closed channel during live handoff returns INTERNAL error
         let ev_state_closed = EventSubState::new_buffering(0);
