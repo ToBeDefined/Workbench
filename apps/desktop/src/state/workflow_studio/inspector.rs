@@ -4,10 +4,19 @@ use crate::studio_model as m;
 impl Store {
     // ---------- Inspector field setters ----------
 
-    fn studio_edit_selected<F: FnOnce(&mut m::StudioNodeSpec)>(&self, tag: &str, f: F) {
+    fn studio_edit_selected_with_scope<F: FnOnce(&mut m::StudioNodeSpec)>(
+        &self,
+        tag: &str,
+        affects_canvas_card: bool,
+        f: F,
+    ) {
         let s = &self.wf_studio;
-        let id = s.selected_node.get();
-        if id.is_empty() || !m::node_exists(&s.nodes.get(), &id) {
+        let id = s.selected_node.get_untracked();
+        if id.is_empty() {
+            return;
+        }
+        let exists = s.nodes.with_untracked(|list| m::node_exists(list, &id));
+        if !exists {
             return;
         }
         self.push_studio_undo(tag);
@@ -16,7 +25,23 @@ impl Store {
                 f(n);
             }
         });
-        self.after_studio_doc_change(true);
+        self.after_studio_field_edit(true, affects_canvas_card);
+    }
+
+    fn studio_edit_selected_canvas_field<F: FnOnce(&mut m::StudioNodeSpec)>(
+        &self,
+        tag: &str,
+        f: F,
+    ) {
+        self.studio_edit_selected_with_scope(tag, true, f);
+    }
+
+    fn studio_edit_selected_inspector_only<F: FnOnce(&mut m::StudioNodeSpec)>(
+        &self,
+        tag: &str,
+        f: F,
+    ) {
+        self.studio_edit_selected_with_scope(tag, false, f);
     }
 
     pub fn studio_set_graph_name(&self, name: &str) {
@@ -47,7 +72,7 @@ impl Store {
 
     pub fn studio_set_sel_title(&self, v: &str) {
         self.wf_studio.sel_title.set(v.to_string());
-        self.studio_edit_selected("field:title", |n| n.title = v.to_string());
+        self.studio_edit_selected_canvas_field("field:title", |n| n.title = v.to_string());
     }
 
     pub fn studio_set_sel_pos_x_input(&self, v: &str) {
@@ -84,7 +109,7 @@ impl Store {
         if !m::valid_node_kind(kind) {
             return;
         }
-        self.studio_edit_selected("kind", |n| {
+        self.studio_edit_selected_canvas_field("kind", |n| {
             n.kind = kind.to_string();
             if kind == "gate" {
                 n.auto_retry = Some(0);
@@ -99,7 +124,7 @@ impl Store {
     pub fn studio_set_sel_goal(&self, v: &str) {
         self.wf_studio.sel_goal.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:goal", move |n| n.goal = normalized);
+        self.studio_edit_selected_canvas_field("field:goal", move |n| n.goal = normalized);
     }
 
     pub fn studio_insert_goal_placeholder(&self) {
@@ -111,19 +136,19 @@ impl Store {
     pub fn studio_set_sel_notes(&self, v: &str) {
         self.wf_studio.sel_notes.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:notes", move |n| n.notes = normalized);
+        self.studio_edit_selected_inspector_only("field:notes", move |n| n.notes = normalized);
     }
 
     pub fn studio_set_sel_command(&self, v: &str) {
         self.wf_studio.sel_command.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:command", move |n| n.command = normalized);
+        self.studio_edit_selected_canvas_field("field:command", move |n| n.command = normalized);
     }
 
     pub fn studio_set_sel_verify(&self, v: &str) {
         self.wf_studio.sel_verify.set(v.to_string());
         let owned = v.to_string();
-        self.studio_edit_selected("field:verify", move |n| {
+        self.studio_edit_selected_canvas_field("field:verify", move |n| {
             n.verify_commands = m::split_commands_text(&owned)
         });
     }
@@ -131,27 +156,33 @@ impl Store {
     pub fn studio_set_sel_driver(&self, v: &str) {
         self.wf_studio.sel_driver_kind.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:driver", move |n| n.driver_kind = normalized);
+        self.studio_edit_selected_inspector_only("field:driver", move |n| {
+            n.driver_kind = normalized
+        });
     }
 
     pub fn studio_set_sel_autonomy(&self, v: &str) {
         self.wf_studio.sel_autonomy.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:autonomy", move |n| n.autonomy_profile = normalized);
+        self.studio_edit_selected_inspector_only("field:autonomy", move |n| {
+            n.autonomy_profile = normalized
+        });
     }
 
     pub fn studio_set_sel_cwd(&self, v: &str) {
         self.wf_studio.sel_cwd.set(v.to_string());
         let normalized = workstation_desktop_core::normalize_optional_text(v);
-        self.studio_edit_selected("field:cwd", move |n| n.cwd = normalized);
+        self.studio_edit_selected_inspector_only("field:cwd", move |n| n.cwd = normalized);
     }
 
     pub fn studio_set_sel_timeout(&self, v: &str) {
         self.wf_studio.sel_timeout.set(v.to_string());
         if v.trim().is_empty() {
-            self.studio_edit_selected("field:timeout", move |n| n.timeout_sec = None);
+            self.studio_edit_selected_canvas_field("field:timeout", move |n| n.timeout_sec = None);
         } else if let Ok(t) = v.trim().parse::<u64>() {
-            self.studio_edit_selected("field:timeout", move |n| n.timeout_sec = Some(t));
+            self.studio_edit_selected_canvas_field("field:timeout", move |n| {
+                n.timeout_sec = Some(t)
+            });
         }
     }
 
@@ -162,14 +193,14 @@ impl Store {
     pub fn studio_set_sel_protected(&self, v: &str) {
         self.wf_studio.sel_protected.set(v.to_string());
         let owned = v.to_string();
-        self.studio_edit_selected("field:protected", move |n| {
+        self.studio_edit_selected_inspector_only("field:protected", move |n| {
             n.protected_paths = m::split_commands_text(&owned)
         });
     }
 
     pub fn studio_set_sel_optional(&self, on: bool) {
         self.wf_studio.sel_optional.set(on);
-        self.studio_edit_selected("optional", move |n| {
+        self.studio_edit_selected_canvas_field("optional", move |n| {
             n.optional = if on { Some(true) } else { Some(false) }
         });
         self.sync_selected_form();
@@ -177,13 +208,15 @@ impl Store {
 
     pub fn studio_set_sel_locked(&self, on: bool) {
         self.wf_studio.sel_locked.set(on);
-        self.studio_edit_selected("locked", move |n| n.locked = Some(on));
+        self.studio_edit_selected_canvas_field("locked", move |n| n.locked = Some(on));
     }
 
     pub fn studio_set_sel_auto_retry(&self, val: &str) {
         self.wf_studio.sel_auto_retry.set(val.to_string());
         if let Some(clamped) = workstation_desktop_core::clamp_auto_retry_input(val) {
-            self.studio_edit_selected("autoRetry", move |n| n.auto_retry = Some(clamped));
+            self.studio_edit_selected_canvas_field("autoRetry", move |n| {
+                n.auto_retry = Some(clamped)
+            });
         }
     }
 
@@ -192,7 +225,9 @@ impl Store {
             return;
         }
         self.wf_studio.sel_on_failure.set(val.to_string());
-        self.studio_edit_selected("onFailure", move |n| n.on_failure = Some(val.to_string()));
+        self.studio_edit_selected_inspector_only("onFailure", move |n| {
+            n.on_failure = Some(val.to_string())
+        });
     }
 
     pub fn studio_set_sel_mobile_platform(&self, val: &str) {
@@ -200,7 +235,7 @@ impl Store {
             return;
         }
         self.wf_studio.sel_mobile_platform.set(val.to_string());
-        self.studio_edit_selected("mplat", move |n| {
+        self.studio_edit_selected_canvas_field("mplat", move |n| {
             n.mobile = Some(m::mobile_with_str(&n.mobile, "platform", val))
         });
         self.sync_selected_form();
@@ -208,14 +243,14 @@ impl Store {
 
     pub fn studio_set_sel_mobile_scheme(&self, val: &str) {
         self.wf_studio.sel_mobile_scheme.set(val.to_string());
-        self.studio_edit_selected("field:mscheme", move |n| {
+        self.studio_edit_selected_inspector_only("field:mscheme", move |n| {
             n.mobile = Some(m::mobile_with_str(&n.mobile, "scheme", val))
         });
     }
 
     pub fn studio_set_sel_mobile_id(&self, val: &str) {
         self.wf_studio.sel_mobile_id.set(val.to_string());
-        self.studio_edit_selected("field:mid", move |n| {
+        self.studio_edit_selected_inspector_only("field:mid", move |n| {
             let key = if n
                 .mobile
                 .as_ref()
@@ -233,7 +268,7 @@ impl Store {
 
     pub fn studio_set_sel_mobile_build(&self, val: &str) {
         self.wf_studio.sel_mobile_build.set(val.to_string());
-        self.studio_edit_selected("field:mbuild", move |n| {
+        self.studio_edit_selected_inspector_only("field:mbuild", move |n| {
             n.mobile = Some(m::mobile_with_str(&n.mobile, "buildCommand", val))
         });
     }
@@ -241,7 +276,7 @@ impl Store {
     pub fn studio_set_sel_mobile_steps(&self, val: &str) {
         self.wf_studio.sel_mobile_steps.set(val.to_string());
         let steps = m::mobile_steps_from_text(val);
-        self.studio_edit_selected("field:msteps", move |n| {
+        self.studio_edit_selected_canvas_field("field:msteps", move |n| {
             n.mobile = Some(m::mobile_with_steps(&n.mobile, steps))
         });
     }

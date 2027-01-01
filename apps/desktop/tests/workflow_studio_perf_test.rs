@@ -642,3 +642,160 @@ fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
         "120 pan/zoom events must emit exactly 120 viewport notifications"
     );
 }
+
+#[test]
+fn studio_inspector_typing_50_nodes_decouples_canvas_and_debounces_validation() {
+    let mut app = start_perf_app("perf-inspector-typing");
+
+    let edges_paints = Arc::new(AtomicUsize::new(0));
+    let minimap_paints = Arc::new(AtomicUsize::new(0));
+    let grid_paints = Arc::new(AtomicUsize::new(0));
+
+    let ep = edges_paints.clone();
+    let mp = minimap_paints.clone();
+    let gp = grid_paints.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::Canvas { drawing, .. } = item {
+                if is_grid_drawing(&drawing.ops) {
+                    gp.fetch_add(1, Ordering::SeqCst);
+                } else if drawing.ops.iter().any(|op| matches!(op, CanvasOp::Save)) {
+                    ep.fetch_add(1, Ordering::SeqCst);
+                } else if drawing
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, CanvasOp::FillRect { .. }))
+                {
+                    mp.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+
+    // Select node n00 and settle before measuring keystrokes.
+    on_engine(&mut app, |st| {
+        st.studio_select_node_silent("n00");
+        st.studio_recompute_local_validation();
+    });
+    edges_paints.store(0, Ordering::SeqCst);
+    minimap_paints.store(0, Ordering::SeqCst);
+    grid_paints.store(0, Ordering::SeqCst);
+    let wc_before = app.work_counts().unwrap();
+
+    // 1. 50 consecutive inspector-only keystrokes across notes, cwd, driver, autonomy, protected_paths.
+    let mut key_times = Vec::with_capacity(50);
+    let mut buf = String::new();
+    for i in 0..50 {
+        buf.push((b'a' + (i % 26) as u8) as char);
+        let text = buf.clone();
+        let t0 = Instant::now();
+        on_engine(&mut app, move |st| match i % 5 {
+            0 => st.studio_set_sel_notes(&text),
+            1 => st.studio_set_sel_cwd(&format!("/tmp/work/{text}")),
+            2 => st.studio_set_sel_driver(&text),
+            3 => st.studio_set_sel_autonomy(&text),
+            _ => st.studio_set_sel_protected(&format!("src/{text}.rs")),
+        });
+        key_times.push(t0.elapsed().as_micros());
+    }
+    let wc_after_insp = app.work_counts().unwrap();
+    let insp_edges = edges_paints.load(Ordering::SeqCst);
+    let insp_minimap = minimap_paints.load(Ordering::SeqCst);
+    let insp_grid = grid_paints.load(Ordering::SeqCst);
+    let insp_list_binds = wc_after_insp.list_binds - wc_before.list_binds;
+
+    let (dirty_after_insp, val_due_after_insp) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.graph_dirty.get_untracked(),
+            st.infra.studio_local_val_due_ms.load(Ordering::SeqCst),
+        )
+    });
+
+    println!(
+        "AFTER INSPECTOR-ONLY TYPING (50 keys on 50 nodes): p50={:.2}ms p95={:.2}ms edges_paints={} minimap_paints={} grid_paints={} list_binds={} val_due_pending={}",
+        percentile_ms(&mut key_times, 0.50),
+        percentile_ms(&mut key_times, 0.95),
+        insp_edges,
+        insp_minimap,
+        insp_grid,
+        insp_list_binds,
+        val_due_after_insp > 0,
+    );
+
+    assert_eq!(
+        insp_edges, 0,
+        "inspector-only typing must trigger 0 studio_edges_painter repaints"
+    );
+    assert_eq!(
+        insp_minimap, 0,
+        "inspector-only typing must trigger 0 minimap_painter repaints"
+    );
+    assert_eq!(
+        insp_list_binds, 0,
+        "inspector-only typing must trigger 0 items_src card rebuilds"
+    );
+    assert!(
+        dirty_after_insp,
+        "graph_dirty must remain accurate after inspector-only edits"
+    );
+    assert!(
+        val_due_after_insp > 0,
+        "local validation must be debounced (pending) immediately after inspector typing"
+    );
+
+    // 2. Canvas-visible field edits (title, goal, command) update card display without repainting edges or minimap.
+    edges_paints.store(0, Ordering::SeqCst);
+    minimap_paints.store(0, Ordering::SeqCst);
+    let (card_epoch_before, topo_epoch_before) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.card_render_epoch.get_untracked(),
+            st.wf_studio.topology_epoch.get_untracked(),
+        )
+    });
+    on_engine(&mut app, |st| {
+        st.studio_set_sel_title("Updated Title");
+        st.studio_set_sel_goal("Updated Goal");
+        st.studio_set_sel_command("cargo test");
+    });
+    let (card_epoch_after, topo_epoch_after) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.card_render_epoch.get_untracked(),
+            st.wf_studio.topology_epoch.get_untracked(),
+        )
+    });
+    assert_eq!(
+        edges_paints.load(Ordering::SeqCst),
+        0,
+        "canvas-visible field typing must trigger 0 studio_edges_painter repaints"
+    );
+    assert_eq!(
+        minimap_paints.load(Ordering::SeqCst),
+        0,
+        "canvas-visible field typing must trigger 0 minimap_painter repaints"
+    );
+    assert_eq!(
+        topo_epoch_after, topo_epoch_before,
+        "canvas-visible field typing must not bump topology_epoch"
+    );
+    assert!(
+        card_epoch_after > card_epoch_before,
+        "canvas-visible field typing must bump card_render_epoch"
+    );
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Updated Title")),
+        "canvas-visible title edit must appear on rendered canvas card"
+    );
+
+    // 3. Flushing pending debounced validation on node switch runs validation synchronously.
+    let val_due_after_switch = on_engine(&mut app, |st| {
+        st.studio_select_node_silent("n01");
+        st.infra.studio_local_val_due_ms.load(Ordering::SeqCst)
+    });
+    assert_eq!(
+        val_due_after_switch, 0,
+        "node switch must flush pending debounced local validation synchronously"
+    );
+}

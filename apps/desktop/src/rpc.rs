@@ -116,13 +116,6 @@ impl RpcError {
         }
     }
 
-    pub fn is_step_up_required(&self) -> bool {
-        let m = format!("{} {}", self.message, self.code).to_lowercase();
-        m.contains("step_up")
-            || m.contains("step-up")
-            || self.code == "FORBIDDEN" && m.contains("elevated")
-    }
-
     pub fn is_generic_disconnect(&self) -> bool {
         matches!(
             self.code.as_str(),
@@ -1939,7 +1932,7 @@ mod lifecycle_tests {
     }
 
     #[test]
-    fn rpc_error_from_wire_step_up_and_disconnect_helpers() {
+    fn rpc_error_from_wire_and_disconnect_helpers() {
         let full = RpcError::from_wire(&json!({
             "code": "FORBIDDEN",
             "domainCode": "AUTH_STEP_UP",
@@ -1954,20 +1947,16 @@ mod lifecycle_tests {
         assert_eq!(full.reason_code, "TOTP_REQUIRED");
         assert!(full.retryable);
         assert_eq!(full.details["scope"], "gate:resolve");
-        assert!(full.is_step_up_required());
         assert!(!full.is_generic_disconnect());
 
         let minimal = RpcError::from_wire(&json!({}));
         assert_eq!(minimal.code, "REMOTE_ERROR");
         assert_eq!(minimal.message, "未知错误");
         assert!(!minimal.retryable);
-        assert!(!minimal.is_step_up_required());
 
         let code_only = RpcError::from_wire(&json!({ "code": "STEP_UP_REQUIRED" }));
         assert_eq!(code_only.message, "STEP_UP_REQUIRED");
-        assert!(code_only.is_step_up_required());
 
-        assert!(RpcError::new("E", "need step-up auth").is_step_up_required());
         assert!(RpcError::new("BRIDGE_UNAVAILABLE", "x").is_generic_disconnect());
         assert!(RpcError::new("CLOSED", "x").is_generic_disconnect());
         assert!(RpcError::new("DISCONNECTED", "x").is_generic_disconnect());

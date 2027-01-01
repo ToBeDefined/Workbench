@@ -163,7 +163,8 @@ fn studio_edges_painter(st: Store) -> Painter {
     let pan_y = vp.pan_y;
     let z = vp.zoom.max(0.2) as f32;
     let positions = s.positions.get();
-    let nodes = s.nodes.get();
+    let _ = s.topology_epoch.get();
+    let nodes = s.nodes.get_untracked();
     let selected_edge = s.selected_edge.get();
     let connect_from = s.connect_from.get();
     let cursor_g = s.cursor_g.get();
@@ -233,7 +234,8 @@ fn minimap_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
     let pal = t::current();
     let positions = s.positions.get();
-    let nodes = s.nodes.get();
+    let _ = s.topology_epoch.get();
+    let nodes = s.nodes.get_untracked();
     let mut p = Painter::new();
 
     // Compute graph bounds of all nodes and map into a 136x76 box.
@@ -279,24 +281,17 @@ pub(super) fn canvas_area(st: Store) -> View {
     let items_src = {
         let s = s.clone();
         move || {
-            let nodes = s.nodes.get();
+            let _ = s.card_render_epoch.get();
+            let nodes = s.nodes.get_untracked();
             let sel = s.selected_node.get();
             let cf = s.connect_from.get();
             let is_inst = s.mode.get() == "instance";
             let rt = s.runtime_map.get();
-            let val = s.validation.get();
-            let mut err_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-            let mut warn_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-            for e in &val.errors {
-                if let Some(id) = &e.node_id {
-                    err_ids.insert(id.clone());
-                }
-            }
-            for w in &val.warnings {
-                if let Some(id) = &w.node_id {
-                    warn_ids.insert(id.clone());
-                }
-            }
+            let (err_list, warn_list) = s.validation_badges.get();
+            let err_ids: std::collections::HashSet<&str> =
+                err_list.iter().map(String::as_str).collect();
+            let warn_ids: std::collections::HashSet<&str> =
+                warn_list.iter().map(String::as_str).collect();
 
             nodes
                 .iter()
@@ -390,8 +385,9 @@ pub(super) fn canvas_area(st: Store) -> View {
                         connect_src: cf == n.id,
                         status_text,
                         status_tone,
-                        has_issue_err: err_ids.contains(&n.id),
-                        has_issue_warn: !err_ids.contains(&n.id) && warn_ids.contains(&n.id),
+                        has_issue_err: err_ids.contains(n.id.as_str()),
+                        has_issue_warn: !err_ids.contains(n.id.as_str())
+                            && warn_ids.contains(n.id.as_str()),
                     }
                 })
                 .collect::<Vec<StudioCardItem>>()
