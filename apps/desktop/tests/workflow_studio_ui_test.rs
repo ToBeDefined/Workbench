@@ -1239,3 +1239,86 @@ fn studio_a11y_ux_polish_undo_inspector_cancel_guard_and_zoom() {
         "secondary command subline is hidden below 0.8x zoom for legibility"
     );
 }
+
+#[test]
+fn studio_narrow_ci_viewport_preserves_dependency_badge_and_toolbar_reachability() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    *lock_shared() = MockStudioServer::new();
+
+    unsafe {
+        std::env::set_var(
+            "WORKSTATION_CORE_SOCKET",
+            format!("/tmp/workstation-studio-narrow-{}.sock", std::process::id()),
+        );
+    }
+    let mut config = EngineConfig::new(Root::of::<StudioTestRoot>());
+    // Match macOS CI headless display dimensions (1024x768) where canvas width is ~454px.
+    config.viewport = Size::new(px(1024.0), px(768.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start Headless at 1024x768");
+    app.first_render().expect("first render");
+    pump_steps(&mut app, 8, 80);
+
+    app.press("id:nav-util-workflow_studio")
+        .expect("open workflow studio");
+    assert!(wait_text(&mut app, "标准双阶段交付", 40));
+
+    // Simulate narrow CI canvas viewport (454x520) and create a new blueprint (impl -> verify).
+    on_engine(&mut app, |st| {
+        st.wf_studio.viewport_w.set(454.0);
+        st.wf_studio.viewport_h.set(520.0);
+    });
+    app.press("id:studio-new-template-btn")
+        .expect("create new template");
+    advance(&mut app, 150);
+    if has_text(&app, "存在未保存的画布更改") {
+        app.press("id:studio-discard-confirm")
+            .expect("discard unsaved changes");
+        advance(&mut app, 150);
+    }
+
+    // Confirm fit_viewport zoomed below 0.8x on narrow CI viewport (512px graph in 454px viewport -> ~0.69x).
+    let zoom_after_new = on_engine(&mut app, |st| st.wf_studio.viewport.get().zoom);
+    assert!(
+        zoom_after_new < 0.8,
+        "expected narrow CI viewport to auto-fit below 0.8x zoom, got {zoom_after_new}"
+    );
+
+    // Reproduce workflow_studio_e2e.test.tsx step 4: add cmd after impl, wire cmd -> verify, expect "依赖 2".
+    app.press("id:studio-node-impl").expect("select impl");
+    advance(&mut app, 100);
+    app.press("id:studio-add-command")
+        .expect("add command node");
+    advance(&mut app, 150);
+    app.press("id:studio-port-out-cmd")
+        .expect("start connect from cmd");
+    assert!(
+        wait_text(&mut app, "连线模式", 20),
+        "connect mode pill visible"
+    );
+    app.press("id:studio-port-in-verify")
+        .expect("connect cmd -> verify");
+    assert!(
+        wait_text(&mut app, "依赖 2", 20),
+        "dependency badge '依赖 2' must remain visible at narrow CI zoom={zoom_after_new}; texts={:?}",
+        app.screen().texts()
+    );
+
+    // Also verify auto-layout + toolbar buttons remain reachable at 1024px width.
+    app.press("id:btn-studio-auto-layout")
+        .expect("auto layout at 1024px");
+    advance(&mut app, 150);
+    assert!(
+        has_text(&app, "命令验证"),
+        "node kind label remains visible after auto-layout"
+    );
+    app.press("id:btn-studio-history-tab")
+        .expect("history tab button reachable at 1024px");
+    advance(&mut app, 100);
+    app.press("id:btn-studio-open-launch")
+        .expect("open launch modal reachable at 1024px");
+    assert!(
+        wait_text(&mut app, "以此图新建工作流任务", 20),
+        "launch modal opens at 1024px"
+    );
+}
