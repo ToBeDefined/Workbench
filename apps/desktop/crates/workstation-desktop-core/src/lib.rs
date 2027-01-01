@@ -2,6 +2,7 @@ pub mod capabilities;
 pub mod diff_review;
 pub mod gates;
 pub mod geometry;
+pub mod mcp_commands;
 pub mod model;
 pub mod reducer;
 pub mod settings;
@@ -30,6 +31,11 @@ pub use geometry::{
     cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan, point_to_polyline_dist,
     snap_grid, zoom_at,
 };
+pub use mcp_commands::{
+    McpServerDraft, SlashCommandMeta, ValidatedMcpUpsert, filter_slash_commands, format_kv_lines,
+    is_slash_command_input, parse_args_line, parse_kv_lines, resolve_slash_command_text,
+    slash_command_query, validate_mcp_server_draft,
+};
 pub use model::{
     ApplyAckOk, BannerKind, BannerState, DocSnapshot, DraftAckOk, Effect, InFlightSave, ModalKind,
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
@@ -53,11 +59,12 @@ pub use studio_bridge::{
     studio_nodes_vec, to_domain_node,
 };
 pub use task_state::{
-    DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions, ToolStatusBadge,
-    VerificationCardVm, derive_dag_node_actions, derive_gate_input_spec,
+    ContextMeterDisplay, DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions,
+    ToolStatusBadge, VerificationCardVm, derive_dag_node_actions, derive_gate_input_spec,
     derive_task_lifecycle_actions, derive_tool_status_badge, derive_verification_card_vm,
-    format_steer_queue_status, format_task_header_meta, format_time_ago_cn, is_active_lifecycle,
-    is_retryable_lifecycle, is_terminal_lifecycle, is_terminal_task_status,
+    format_context_meter, format_spend_compact, format_spend_workspace, format_steer_queue_status,
+    format_task_header_meta, format_task_header_usage_meta, format_time_ago_cn, format_tokens,
+    is_active_lifecycle, is_retryable_lifecycle, is_terminal_lifecycle, is_terminal_task_status,
     mission_matches_sidebar_filter, mission_subtitle, select_auto_task,
     select_first_pending_gate_task, short_digest, should_auto_scroll_timeline, should_clear_stream,
     task_matches_filter, task_mode_label_zh, timeline_event_glyph,
