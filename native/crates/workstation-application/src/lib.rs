@@ -1,6 +1,7 @@
 pub mod domain_services;
 pub mod driver_policy;
 pub mod error;
+pub mod mobile_policy;
 pub mod policy;
 pub mod ports;
 pub mod security_policy;
@@ -20,14 +21,23 @@ pub use driver_policy::{
     validate_relative_subpath,
 };
 pub use error::AppError;
-pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
+pub use mobile_policy::validate_mobile_spec;
+pub use policy::{
+    ActorContext, ActorKind, GraphMutationPolicy, PolicyDecision, action_digest, autonomy_rank,
+    canonical_json, classify_analysis, evaluate_shell, evaluate_shell_with_analysis,
+    evaluate_shell_with_rules, extract_rule_specs_from_command, gate_choices_for,
+    invocation_matches_rule, matches_persistent_allowlist, parse_command_prefix_rule, risk_rank,
+    sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
+};
 pub use ports::{
-    BackgroundJob, BackgroundJobPort, BoxFuture, Clock, EngineControlPort, EventBroadcaster,
-    EventsHistoryQuery, GateInfo, GateResolveInput, GitOpsPort, GraphVersionInsert,
-    IdempotencyRepository, MobileTaskContext, MobileVerifyExecRequest, MobileVerifyExecResult,
-    MobileVerifyPort, MobileVerifyRequest, OutboxEvent, SystemOpsPort, TaskGatePort, TaskHeader,
-    TemplateGateway, UnitOfWork, UnitOfWorkFn, UnitOfWorkTx, VerifyTaskInfo, WorkflowPort,
-    WorkflowRollbackRequest,
+    BackgroundJob, BackgroundJobPort, BoxFuture, Clock, CommandOutcome, EngineControlPort,
+    EventBroadcaster, EventsHistoryQuery, GateInfo, GateResolveInput, GitOpsPort,
+    GraphVersionInsert, IdempotencyRepository, MobileClock, MobileCommandRunner,
+    MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence, MobileShellRunner, MobileStore,
+    MobileTaskContext, MobileToolBins, MobileVerifyExecRequest, MobileVerifyExecResult,
+    MobileVerifyPort, MobileVerifyRequest, OutboxEvent, PortFuture, SystemOpsPort, TaskGatePort,
+    TaskHeader, TemplateGateway, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
+    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRollbackRequest,
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,

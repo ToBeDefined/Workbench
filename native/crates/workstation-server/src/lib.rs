@@ -10,7 +10,6 @@ pub mod gitlab;
 pub mod gitops;
 pub mod hub;
 pub mod mcp;
-pub(crate) mod mobile;
 pub mod ndjson;
 pub mod policy;
 pub mod read_model;

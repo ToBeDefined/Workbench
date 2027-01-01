@@ -386,6 +386,46 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_guard4_enforces_mobile_and_policy_extraction_boundaries(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            _write(srv / "policy.rs", "pub use workstation_application::policy::*;\n")
+            ag.check_guard4_server(root, baseline)
+
+            # Re-introducing policy logic in policy.rs fails
+            _write(srv / "policy.rs", "pub fn evaluate() {}\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("policy.rs must stay a thin re-export", str(ctx.exception))
+            _write(srv / "policy.rs", "pub use workstation_application::policy::*;\n")
+
+            # Re-introducing mobile/ under workstation-server fails
+            _write(srv / "mobile/mod.rs", "pub fn run() {}\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("mobile* must not exist", str(ctx.exception))
+            (srv / "mobile/mod.rs").unlink()
+            (srv / "mobile").rmdir()
+
+            # Direct libc::kill outside drivers.rs / verify.rs fails
+            _write(srv / "extra.rs", "pub fn kill_it() { unsafe { libc::kill(1, 9); } }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("libc::kill", str(ctx.exception))
+            (srv / "extra.rs").unlink()
+
+            # Mobile CLI token in supervisor/ fails
+            _write(srv / "supervisor/mod.rs", 'pub fn bad() { let _ = "simctl"; }\n')
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("simctl", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

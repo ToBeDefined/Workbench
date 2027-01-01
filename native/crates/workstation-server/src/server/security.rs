@@ -52,7 +52,7 @@ fn reject_remote_driver_overrides(
 #[cfg(test)]
 fn reject_remote_mobile_build_override(
     auth: &ConnAuth,
-    spec: &crate::mobile::MobileVerifySpec,
+    spec: &workstation_domain::MobileVerifySpec,
 ) -> RpcResult<()> {
     let actor = actor_from_test_auth(auth);
     workstation_application::security_policy::reject_remote_mobile_build_override(&actor, spec)
@@ -100,8 +100,11 @@ fn check_remote_verify_commands(
         return Ok(());
     }
     for cmd in commands {
-        let (decision, analysis) =
-            crate::policy::evaluate_shell_with_analysis(cmd, cwd, autonomy_profile);
+        let (decision, analysis) = workstation_application::policy::evaluate_shell_with_analysis(
+            cmd,
+            cwd,
+            autonomy_profile,
+        );
         if !decision.allowed_without_gate || !analysis.parse_ok {
             return Err(RpcError::forbidden(format!(
                 "command '{}' blocked by shell policy on remote session (risk={}): {}",
@@ -161,7 +164,7 @@ mod tests {
         .unwrap()
     }
 
-    fn mobile_spec(build_command: Option<&str>) -> crate::mobile::MobileVerifySpec {
+    fn mobile_spec(build_command: Option<&str>) -> workstation_domain::MobileVerifySpec {
         serde_json::from_value(json!({
             "platform": "ios",
             "appBundleId": "com.example.app",

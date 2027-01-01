@@ -10,7 +10,6 @@ pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
 
 use crate::drivers::DriverHandle;
-use crate::policy;
 use crate::store::Store;
 use crate::types::*;
 use crate::workspace::PreparedWorkspace;
@@ -19,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, broadcast, watch};
+use workstation_application::policy;
 
 pub struct RuntimeFlags {
     pub turn_in_flight: AtomicBool,

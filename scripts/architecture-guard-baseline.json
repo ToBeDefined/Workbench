@@ -16,7 +16,7 @@
   },
   "guard4_oversized_rpc_arms": {},
   "guard4_non_server_append_event": {
-    "mobile/runner.rs": 1,
+    "app_runtime.rs": 1,
     "store/events.rs": 3,
     "store/tasks.rs": 2,
     "supervisor/engine.rs": 10,

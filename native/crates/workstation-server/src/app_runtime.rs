@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::ServerConfig;
 use crate::drivers;
 use crate::hub::Hub;
 use crate::read_model;
@@ -9,18 +10,20 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use workstation_application::{
-    ActorContext, AppError, BackgroundJob, BackgroundJobPort, BoxFuture, EventBroadcaster,
-    GateInfo, GateResolveInput, GitOpsAppService, GitOpsPort, InstanceGraphAppService,
-    MobileTaskContext, MobileVerifyAppService, MobileVerifyExecRequest, MobileVerifyExecResult,
-    MobileVerifyPort, SystemOpsAppService, SystemOpsPort, TaskGateAppService, TaskGatePort,
-    TemplateAppService, TemplateGateway, VerifyTaskInfo, WorkflowAppService, WorkflowPort,
-    WorkflowRollbackRequest,
+    ActorContext, AppError, BackgroundJob, BackgroundJobPort, BoxFuture, CommandOutcome,
+    EventBroadcaster, GateInfo, GateResolveInput, GitOpsAppService, GitOpsPort,
+    InstanceGraphAppService, MobileDeviceLeaseStore, MobileRunPersistence, MobileShellRunner,
+    MobileTaskContext, MobileToolBins, MobileVerifyAppService, MobileVerifyExecRequest,
+    MobileVerifyExecResult, MobileVerifyPort, PortFuture, SystemOpsAppService, SystemOpsPort,
+    TaskGateAppService, TaskGatePort, TemplateAppService, TemplateGateway, VerifyTaskInfo,
+    WorkflowAppService, WorkflowPort, WorkflowRollbackRequest,
 };
 use workstation_domain::MobileVerifySpec;
+use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
 use workstation_infrastructure::{SqliteUnitOfWork, SystemClock};
 use workstation_protocol::{
-    ApplyGraphRequest, EventEnvelope, TemplateInput, TemplateListQuery, WorkflowMutateRequest,
-    WorkflowValidateRequest,
+    ApplyGraphRequest, DeviceLease, EventEnvelope, MobileRunResult, TemplateInput,
+    TemplateListQuery, WorkflowMutateRequest, WorkflowValidateRequest,
 };
 
 pub struct HubEventBroadcaster(pub Arc<Hub>);
@@ -122,8 +125,11 @@ fn check_remote_verify_commands_app(
     autonomy_profile: &str,
 ) -> Result<(), AppError> {
     for cmd in commands {
-        let (decision, analysis) =
-            crate::policy::evaluate_shell_with_analysis(cmd, cwd, autonomy_profile);
+        let (decision, analysis) = workstation_application::policy::evaluate_shell_with_analysis(
+            cmd,
+            cwd,
+            autonomy_profile,
+        );
         if !decision.allowed_without_gate || !analysis.parse_ok {
             return Err(AppError::forbidden_with_reason(
                 format!(
@@ -974,14 +980,8 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         let weak = self.state.clone();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
-            Ok(crate::mobile::list_mobile_devices(
-                &state.store,
-                platform.as_deref(),
-                &tools,
-                include_full,
-            )
-            .await)
+            let tools = mobile_tool_bins(&state.config);
+            Ok(mobile_list_devices(&state.store, platform.as_deref(), &tools, include_full).await)
         })
     }
 
@@ -1038,8 +1038,8 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         let dk = device_key.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
-            crate::mobile::boot_mobile_device(&dk, &tools)
+            let tools = mobile_tool_bins(&state.config);
+            mobile_boot_device(&dk, &tools)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -1050,8 +1050,8 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         let dk = device_key.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
-            crate::mobile::shutdown_mobile_device(&dk, &tools)
+            let tools = mobile_tool_bins(&state.config);
+            mobile_shutdown_device(&dk, &tools)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -1117,7 +1117,7 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
     }
 
     fn validate_mobile_spec(&self, spec: &MobileVerifySpec) -> Result<(), AppError> {
-        crate::mobile::validate_mobile_spec(spec).map_err(AppError::invalid)
+        workstation_application::validate_mobile_spec(spec).map_err(AppError::invalid)
     }
 
     fn check_remote_build_command(
@@ -1136,9 +1136,9 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         let weak = self.state.clone();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            let tools = mobile_tool_bins(&state.config);
             let cwd_p = PathBuf::from(&req.cwd);
-            let r = crate::mobile::run_mobile_verify_with_policy(
+            let r = mobile_run_verify_with_policy(
                 &state.store,
                 &req.task_id,
                 &cwd_p,
@@ -1149,7 +1149,7 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
             .await;
             Ok(MobileVerifyExecResult {
                 passed: r.passed,
-                payload: crate::mobile::to_value(&r),
+                payload: mobile_to_value(&r),
             })
         })
     }
@@ -1727,9 +1727,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
                 .await
                 .map_err(app_err_from_rpc)?;
             if let Some(cmd) = reset_cmd.as_deref() {
-                crate::policy::validate_pool_reset_command(cmd, &paths[0]).map_err(|reason| {
-                    AppError::forbidden_with_reason(reason, "command_policy_denied")
-                })?;
+                workstation_application::policy::validate_pool_reset_command(cmd, &paths[0])
+                    .map_err(|reason| {
+                        AppError::forbidden_with_reason(reason, "command_policy_denied")
+                    })?;
             }
             let slots = state
                 .store
@@ -1884,8 +1885,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
                 .store
                 .list_active_policy_rules_for_workspace(&cwd)
                 .await;
-            let (dec, _, matched_rule) =
-                crate::policy::evaluate_shell_with_rules(&cmd, &cwd, &prof, &rules);
+            let (dec, _, matched_rule) = workstation_application::policy::evaluate_shell_with_rules(
+                &cmd, &cwd, &prof, &rules,
+            );
             Ok(json!({
                 "allowedWithoutGate": dec.allowed_without_gate,
                 "riskClass": dec.risk_class,
@@ -1940,7 +1942,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                crate::policy::parse_command_prefix_rule(cmd_prefix).map_err(AppError::invalid)?
+                workstation_application::policy::parse_command_prefix_rule(cmd_prefix)
+                    .map_err(AppError::invalid)?
             } else {
                 let prog = params
                     .get("program")
@@ -1957,7 +1960,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
                             .collect()
                     })
                     .unwrap_or_default();
-                crate::policy::validate_policy_rule_spec(prog, &tokens)
+                workstation_application::policy::validate_policy_rule_spec(prog, &tokens)
                     .map_err(AppError::invalid)?
             };
             let rule = state
@@ -2713,4 +2716,218 @@ impl GitOpsPort for ServerGitOpsPort {
                 .map_err(app_err_from_rpc)
         })
     }
+}
+
+pub struct StoreMobileAdapter {
+    pub store: Store,
+}
+
+impl MobileDeviceLeaseStore for StoreMobileAdapter {
+    fn list_devices(&self) -> PortFuture<'_, Vec<DeviceLease>> {
+        let store = self.store.clone();
+        Box::pin(async move { store.list_devices().await })
+    }
+
+    fn acquire_device<'a>(
+        &'a self,
+        device_id: &'a str,
+        task_id: &'a str,
+        ttl_ms: i64,
+    ) -> BoxFuture<'a, DeviceLease> {
+        let store = self.store.clone();
+        let did = device_id.to_string();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            store
+                .acquire_device(&did, &tid, ttl_ms)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn release_device<'a>(&'a self, device_id: &'a str, task_id: &'a str) -> BoxFuture<'a, ()> {
+        let store = self.store.clone();
+        let did = device_id.to_string();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            store
+                .release_device(&did, &tid)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn upsert_devices(&self, devices: Vec<DeviceLease>) -> BoxFuture<'_, Vec<DeviceLease>> {
+        let store = self.store.clone();
+        Box::pin(async move {
+            store
+                .upsert_devices(devices)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+}
+
+impl MobileRunPersistence for StoreMobileAdapter {
+    fn artifacts_dir(&self) -> PathBuf {
+        self.store.artifacts_dir()
+    }
+
+    fn insert_mobile_run<'a>(
+        &'a self,
+        run: &'a MobileRunResult,
+        evidence: &'a Value,
+    ) -> BoxFuture<'a, ()> {
+        let store = self.store.clone();
+        let id = run.id.clone();
+        let task_id = run.task_id.clone();
+        let platform = run.platform.clone();
+        let device_id = run.device_id.clone();
+        let status = run.status.clone();
+        let summary = run.summary.clone();
+        let evidence = evidence.clone();
+        Box::pin(async move {
+            store
+                .insert_mobile_run(
+                    &id, &task_id, &platform, &device_id, &status, &summary, &evidence,
+                )
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn append_mobile_event<'a>(
+        &'a self,
+        task_id: Option<String>,
+        run_id: Option<String>,
+        kind: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, ()> {
+        let store = self.store.clone();
+        let kind = kind.to_string();
+        Box::pin(async move {
+            store
+                .append_event(task_id, run_id, &kind, payload)
+                .await
+                .map(|_| ())
+                .map_err(app_err_from_rpc)
+        })
+    }
+}
+
+pub struct VerifyMobileShellRunner;
+
+impl MobileShellRunner for VerifyMobileShellRunner {
+    fn run_shell_with_policy<'a>(
+        &'a self,
+        command: &'a str,
+        cwd: &'a Path,
+        timeout_ms: u64,
+        autonomy_profile: &'a str,
+    ) -> PortFuture<'a, CommandOutcome> {
+        Box::pin(crate::verify::run_shell_capture_with_policy(
+            command,
+            cwd,
+            timeout_ms,
+            None,
+            autonomy_profile,
+        ))
+    }
+}
+
+pub fn mobile_tool_bins(cfg: &ServerConfig) -> MobileToolBins {
+    MobileToolBins {
+        baguette: cfg.baguette_bin.clone(),
+        xcrun: cfg.xcrun_bin.clone(),
+        adb: cfg.adb_bin.clone(),
+        emulator: None,
+    }
+}
+
+pub fn mobile_resolve_xcrun_bin(tools: &MobileToolBins) -> String {
+    tools.xcrun_bin()
+}
+
+pub fn mobile_resolve_adb_bin(tools: &MobileToolBins) -> String {
+    tools.adb_bin()
+}
+
+pub async fn mobile_run_tool(
+    program: &str,
+    args: &[String],
+    timeout_ms: u64,
+) -> (i64, String, String, bool) {
+    infra_mobile::run_tool(program, args, timeout_ms).await
+}
+
+pub async fn mobile_list_devices(
+    store: &Store,
+    platform: Option<&str>,
+    tools: &MobileToolBins,
+    include_host_details: bool,
+) -> Value {
+    let adapter = StoreMobileAdapter {
+        store: store.clone(),
+    };
+    infra_mobile::list_mobile_devices(&adapter, platform, tools, include_host_details).await
+}
+
+pub async fn mobile_boot_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
+    infra_mobile::boot_mobile_device(device_key, tools)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn mobile_shutdown_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
+    infra_mobile::shutdown_mobile_device(device_key, tools)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn mobile_run_verify(
+    store: &Store,
+    task_id: &str,
+    cwd: &Path,
+    spec: &MobileVerifySpec,
+    tools: &MobileToolBins,
+) -> MobileRunResult {
+    let adapter = StoreMobileAdapter {
+        store: store.clone(),
+    };
+    infra_mobile::run_mobile_verify(
+        &adapter,
+        Arc::new(VerifyMobileShellRunner),
+        task_id,
+        cwd,
+        spec,
+        tools,
+    )
+    .await
+}
+
+pub async fn mobile_run_verify_with_policy(
+    store: &Store,
+    task_id: &str,
+    cwd: &Path,
+    spec: &MobileVerifySpec,
+    tools: &MobileToolBins,
+    autonomy_profile: &str,
+) -> MobileRunResult {
+    let adapter = StoreMobileAdapter {
+        store: store.clone(),
+    };
+    infra_mobile::run_mobile_verify_with_policy(
+        &adapter,
+        Arc::new(VerifyMobileShellRunner),
+        task_id,
+        cwd,
+        spec,
+        tools,
+        autonomy_profile,
+    )
+    .await
+}
+
+pub fn mobile_to_value(r: &MobileRunResult) -> Value {
+    infra_mobile::to_value(r)
 }
