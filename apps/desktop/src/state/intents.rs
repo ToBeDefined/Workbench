@@ -186,7 +186,7 @@ impl Store {
                     EscapeAction::CloseOmni => self.omni_open.set(false),
                     EscapeAction::CloseComposer => self.close_composer(),
                     EscapeAction::CloseStepUp => self.step_up_open.set(false),
-                    EscapeAction::CloseMrDraft => self.mr_draft_open.set(false),
+                    EscapeAction::CloseMrDraft => self.close_draft_pr_modal(),
                     EscapeAction::CloseShotZoom => self.shot_zoom_open.set(false),
                     EscapeAction::CloseWfNodeModal => self.wf_node_modal_open.set(false),
                     EscapeAction::CancelWfRemove => self.cancel_wf_remove(),
@@ -339,7 +339,7 @@ impl Store {
                 self.omni_warroom.set(!cur);
             }
             DesktopIntent::CloseMrDraft => {
-                self.mr_draft_open.set(false);
+                self.close_draft_pr_modal();
             }
             DesktopIntent::SetMrDraftProvider(provider) => {
                 self.mr_draft_provider.set(provider);

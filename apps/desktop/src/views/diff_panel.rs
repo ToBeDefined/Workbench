@@ -34,7 +34,11 @@ pub fn diff_panel(
     sel_sig: ReadSignal<usize>,
     all_sig: ReadSignal<bool>,
     layout_sig: ReadSignal<String>,
+    loading_sig: ReadSignal<bool>,
+    error_sig: ReadSignal<String>,
     target: DiffTarget,
+    empty_title: &str,
+    empty_subtitle: &str,
     on_refresh: impl Fn() + 'static,
     on_open_window: Option<fn(Store)>,
     st: Store,
@@ -287,7 +291,7 @@ pub fn diff_panel(
             k::btn_small_loading(
                 "刷新",
                 "刷新中…",
-                st.diff_loading(),
+                loading_sig,
                 k::BtnKind::Secondary,
                 &format!("{prefix}btn-refresh-diff"),
                 move || {
@@ -396,56 +400,16 @@ pub fn diff_panel(
             )),
     );
 
-    let old_c = move || -> Option<SharedString> {
-        if all_sig.get() {
-            return None;
-        }
-        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.old_content.as_str()))
-    };
-    let new_c = move || -> Option<SharedString> {
-        if all_sig.get() {
-            return None;
-        }
-        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.new_content.as_str()))
-    };
-    let patch_c = move || -> Option<SharedString> {
-        if all_sig.get() {
-            k::some_sh(patch_sig.get().as_str())
-        } else {
-            None
-        }
-    };
-    let lang_c = move || -> Option<SharedString> {
-        if all_sig.get() {
-            return None;
-        }
-        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(language_for_path(&f.path)))
-    };
-    let layout_c = move || {
-        if layout_sig.get() == "unified" {
-            DiffLayout::Unified
-        } else {
-            DiffLayout::Split
-        }
-    };
-
-    let dv = diff_view()
-        .w_full()
-        .h_full()
-        .old_value(old_c)
-        .new_value(new_c)
-        .patch(patch_c)
-        .language(lang_c)
-        .layout(layout_c)
-        .component_ref(&cref)
-        .test_id("nsh-diff-view");
-
     let list_width = if interactive { 256.0 } else { 228.0 };
     let st_drawer_open = st.clone();
     let st_drawer = st.clone();
-    let st_empty = st.clone();
     let prefix_drawer = prefix.clone();
     let prefix_list = prefix.clone();
+    let prefix_load = prefix.clone();
+    let prefix_err = prefix.clone();
+    let empty_title_s = empty_title.to_string();
+    let empty_subtitle_s = empty_subtitle.to_string();
+    let on_refresh_err = on_refresh.clone();
     let file_list_slot = std::rc::Rc::new(std::cell::RefCell::new(Some(file_list)));
 
     let diff_card_body = view()
@@ -454,24 +418,86 @@ pub fn diff_panel(
         .h_full()
         .flex_col()
         .child(when(
-            move || files_sig.get().is_empty() && !st_empty.diff_loading().get(),
-            || {
-                k::empty_state(
-                    "",
-                    "工作区干净 · 暂无文件差异",
-                    "任务产生代码改动或修改文件后，可在此查看 Split / Unified Diff 并执行暂存与评审",
+            move || loading_sig.get(),
+            move || {
+                k::loading_state("正在加载文件差异…", &format!("{prefix_load}diff-loading"))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || !loading_sig.get() && !error_sig.get().is_empty(),
+            move || {
+                let cb = on_refresh_err.clone();
+                k::error_state(
+                    "加载差异失败",
+                    error_sig.get(),
+                    "重试",
+                    &format!("{prefix_err}btn-retry-diff"),
+                    move || cb(),
                 )
                 .into_element()
             },
         ))
-        .child(
-            scroll()
-                .horizontal()
-                .flex_1()
-                .w_full()
-                .h_full()
-                .child(view().min_w(px(640.0)).w_full().h_full().child(dv)),
-        );
+        .child(when(
+            move || !loading_sig.get() && error_sig.get().is_empty() && files_sig.get().is_empty(),
+            move || k::empty_state("", &empty_title_s, &empty_subtitle_s).into_element(),
+        ))
+        .child(when(
+            move || !loading_sig.get() && error_sig.get().is_empty() && !files_sig.get().is_empty(),
+            move || {
+                let old_c = move || -> Option<SharedString> {
+                    if all_sig.get() {
+                        return None;
+                    }
+                    selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.old_content.as_str()))
+                };
+                let new_c = move || -> Option<SharedString> {
+                    if all_sig.get() {
+                        return None;
+                    }
+                    selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.new_content.as_str()))
+                };
+                let patch_c = move || -> Option<SharedString> {
+                    if all_sig.get() {
+                        k::some_sh(patch_sig.get().as_str())
+                    } else {
+                        None
+                    }
+                };
+                let lang_c = move || -> Option<SharedString> {
+                    if all_sig.get() {
+                        return None;
+                    }
+                    selected_diff_file(files_sig, sel_sig)
+                        .map(|f| k::sh(language_for_path(&f.path)))
+                };
+                let layout_c = move || {
+                    if layout_sig.get() == "unified" {
+                        DiffLayout::Unified
+                    } else {
+                        DiffLayout::Split
+                    }
+                };
+                let dv = diff_view()
+                    .w_full()
+                    .h_full()
+                    .old_value(old_c)
+                    .new_value(new_c)
+                    .patch(patch_c)
+                    .language(lang_c)
+                    .layout(layout_c)
+                    .component_ref(&cref)
+                    .test_id("nsh-diff-view");
+
+                scroll()
+                    .horizontal()
+                    .flex_1()
+                    .w_full()
+                    .h_full()
+                    .child(view().min_w(px(640.0)).w_full().h_full().child(dv))
+                    .into_element()
+            },
+        ));
 
     let st_list = st.clone();
     let mut root = view()
@@ -567,8 +593,14 @@ pub fn diff_panel(
                     v.child(when(
                         move || st_drawer_open.diff_review_open().get(),
                         move || {
-                            review_drawer(st_drawer.clone(), files_sig, sel_sig, &prefix_drawer)
-                                .into_element()
+                            review_drawer(
+                                st_drawer.clone(),
+                                files_sig,
+                                sel_sig,
+                                all_sig,
+                                &prefix_drawer,
+                            )
+                            .into_element()
                         },
                     ))
                 }),
@@ -918,19 +950,28 @@ fn review_drawer(
     st: Store,
     files_sig: ReadSignal<Arc<Vec<Arc<DiffFile>>>>,
     sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
     prefix: &str,
 ) -> View {
     let prefix_s = prefix.to_string();
+    let confirm_clear = signal(false);
     let st_close = st.clone();
     let st_count = st.clone();
     let st_add = st.clone();
     let st_list = st.clone();
     let st_rem = st.clone();
     let st_clear = st.clone();
+    let st_clear_cond = st.clone();
+    let st_clear_cond2 = st.clone();
+    let st_clear_dis = st.clone();
+    let st_clear_op = st.clone();
+    let st_clear_click = st.clone();
     let st_send = st.clone();
     let st_send_lbl = st.clone();
     let st_send_op = st.clone();
     let p_rem = prefix_s.clone();
+    let p_clr = prefix_s.clone();
+    let p_clr_confirm = prefix_s.clone();
 
     card()
         .w(px(312.0))
@@ -972,6 +1013,9 @@ fn review_drawer(
         .child(
             k::well().px(px(9.0)).py(px(6.0)).child(
                 text(move || {
+                    if all_sig.get() {
+                        return k::sh("全量 Patch 模式（切换「单文件」可精准锚定文件）");
+                    }
                     let p = selected_diff_file(files_sig, sel_sig)
                         .map(|f| f.path.clone())
                         .unwrap_or_default();
@@ -1014,6 +1058,7 @@ fn review_drawer(
                     k::BtnKind::Secondary,
                     &format!("{prefix_s}btn-add-review-comment"),
                     move || {
+                        confirm_clear.set(false);
                         let p = selected_diff_file(files_sig, sel_sig)
                             .map(|f| f.path.clone())
                             .unwrap_or_default();
@@ -1025,18 +1070,76 @@ fn review_drawer(
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .child(k::btn_small(
-                            "清空",
-                            k::BtnKind::Ghost,
-                            &format!("{prefix_s}btn-clear-review"),
-                            move || st_clear.clear_diff_review_comments(),
+                        .child(when(
+                            move || {
+                                !confirm_clear.get()
+                                    || st_clear_cond.diff_review_queue().get().is_empty()
+                            },
+                            move || {
+                                let st_dis = st_clear_dis.clone();
+                                let st_op = st_clear_op.clone();
+                                let st_ck = st_clear_click.clone();
+                                k::btn_small(
+                                    "清空",
+                                    k::BtnKind::Ghost,
+                                    &format!("{p_clr}btn-clear-review"),
+                                    move || {
+                                        if !st_ck.diff_review_queue().get().is_empty() {
+                                            confirm_clear.set(true);
+                                        }
+                                    },
+                                )
+                                .disabled(move || st_dis.diff_review_queue().get().is_empty())
+                                .opacity(move || {
+                                    if st_op.diff_review_queue().get().is_empty() {
+                                        0.45_f32
+                                    } else {
+                                        1.0_f32
+                                    }
+                                })
+                                .into_element()
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                confirm_clear.get()
+                                    && !st_clear_cond2.diff_review_queue().get().is_empty()
+                            },
+                            move || {
+                                let st_c = st_clear.clone();
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(k::btn_small(
+                                        "确认清空?",
+                                        k::BtnKind::Danger,
+                                        &format!("{p_clr_confirm}btn-clear-review-confirm"),
+                                        move || {
+                                            st_c.clear_diff_review_comments();
+                                            confirm_clear.set(false);
+                                        },
+                                    ))
+                                    .child(k::btn_small(
+                                        "取消",
+                                        k::BtnKind::Ghost,
+                                        &format!("{p_clr_confirm}btn-clear-review-cancel"),
+                                        move || {
+                                            confirm_clear.set(false);
+                                        },
+                                    ))
+                                    .into_element()
+                            },
                         ))
                         .child(
-                            k::btn_small(
+                            k::btn_small_loading(
                                 "发送评审",
+                                "发送中…",
+                                st.diff_review_sending(),
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
+                                    confirm_clear.set(false);
                                     let p = selected_diff_file(files_sig, sel_sig)
                                         .map(|f| f.path.clone())
                                         .unwrap_or_default();
@@ -1044,9 +1147,10 @@ fn review_drawer(
                                 },
                             )
                             .opacity(move || {
-                                if st_send_op.diff_review_sending().get()
-                                    || (st_send_lbl.diff_review_queue().get().is_empty()
-                                        && st_send_lbl.diff_review_input.get().trim().is_empty())
+                                if st_send_op.diff_review_sending().get() {
+                                    0.60_f32
+                                } else if st_send_lbl.diff_review_queue().get().is_empty()
+                                    && st_send_lbl.diff_review_input.get().trim().is_empty()
                                 {
                                     0.55_f32
                                 } else {

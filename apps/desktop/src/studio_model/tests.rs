@@ -238,6 +238,113 @@ fn local_validate_matches_server_rule_shapes() {
 }
 
 #[test]
+fn local_validate_enforces_all_six_server_parity_rules() {
+    // 1. invalid_title (>300 chars)
+    let mut long_title = n("a", "command", &[]);
+    long_title.title = "标".repeat(301);
+    let v_title = local_validate(&[long_title], 3, "/tmp", &[], &[], false, "instance");
+    assert!(!v_title.ok);
+    assert!(v_title.errors.iter().any(|e| e.code == "invalid_title"));
+
+    // 2. duplicate_dependency hint
+    let dup_dep = vec![n("a", "command", &[]), n("b", "command", &["a", "a"])];
+    let v_dup = local_validate(&dup_dep, 3, "/tmp", &[], &[], false, "instance");
+    assert!(v_dup.ok);
+    assert_eq!(v_dup.stats.edge_count, 1);
+    assert!(
+        v_dup
+            .hints
+            .iter()
+            .any(|h| h.code == "duplicate_dependency" && h.node_id.as_deref() == Some("b"))
+    );
+
+    // 3. single-reported self_dependency (without dangling_dependency or cycle_dependency)
+    let self_dep = vec![n("a", "command", &["a"])];
+    let v_self = local_validate(&self_dep, 3, "/tmp", &[], &[], false, "instance");
+    assert!(!v_self.ok);
+    assert_eq!(
+        v_self
+            .errors
+            .iter()
+            .filter(|e| e.code == "self_dependency")
+            .count(),
+        1
+    );
+    assert!(
+        !v_self
+            .errors
+            .iter()
+            .any(|e| e.code == "dangling_dependency")
+    );
+    assert!(!v_self.errors.iter().any(|e| e.code == "cycle_dependency"));
+
+    // 4. mobile_default_platform forwards parent_has_mobile
+    let mut mob = n("m", "mobile", &[]);
+    mob.mobile = None;
+    mob.timeout_sec = None;
+    let v_mob_no_parent = local_validate(
+        std::slice::from_ref(&mob),
+        3,
+        "/tmp",
+        &[],
+        &[],
+        false,
+        "instance",
+    );
+    assert!(v_mob_no_parent.ok);
+    assert!(
+        v_mob_no_parent
+            .hints
+            .iter()
+            .any(|h| h.code == "mobile_default_platform")
+    );
+    assert!(
+        !v_mob_no_parent
+            .hints
+            .iter()
+            .any(|h| h.code == "mobile_no_steps")
+    );
+
+    let v_mob_with_parent = local_validate(&[mob], 3, "/tmp", &[], &[], true, "instance");
+    assert!(v_mob_with_parent.ok);
+    assert!(
+        !v_mob_with_parent
+            .hints
+            .iter()
+            .any(|h| h.code == "mobile_default_platform")
+    );
+
+    // 5. a.id == b.id contention guard for duplicate node IDs
+    let dup_ids = vec![n("same", "command", &[]), n("same", "command", &[])];
+    let v_dup_ids = local_validate(&dup_ids, 3, "/tmp", &[], &[], false, "instance");
+    assert!(!v_dup_ids.ok);
+    assert!(
+        v_dup_ids
+            .errors
+            .iter()
+            .any(|e| e.code == "duplicate_node_id")
+    );
+    assert!(
+        !v_dup_ids
+            .warnings
+            .iter()
+            .any(|w| w.code == "parallel_cwd_contention")
+    );
+
+    // 6. unified 2700s default timeout for non-agent and agent nodes
+    let mut cmd = n("c", "command", &[]);
+    cmd.timeout_sec = None;
+    let mut ag = n("a", "agent", &["c"]);
+    ag.timeout_sec = None;
+    let v_timeout = local_validate(&[cmd, ag], 3, "/tmp", &[], &[], false, "instance");
+    assert!(v_timeout.ok);
+    assert_eq!(
+        v_timeout.stats.estimated_timeout_sec,
+        workstation_domain::DEFAULT_NODE_TIMEOUT_SEC * 2
+    );
+}
+
+#[test]
 fn diff_and_exec_changed_semantics() {
     let a = n("a", "command", &[]);
     let mut b = a.clone();
