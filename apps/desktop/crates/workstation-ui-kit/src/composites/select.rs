@@ -222,4 +222,25 @@ mod tests {
         let transparent_dark = t::ac(0xFFFFFF).opacity(0.0);
         assert!(unselected.bg == transparent_light || unselected.bg == transparent_dark);
     }
+
+    #[test]
+    fn select_pills_builders_construct_under_reactive_runtime() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _guard = rt.enter();
+        let selected = signal(String::from("a"));
+        let _ = select_pills_labeled(
+            "模式",
+            &[("a", "自动"), ("b", "手动")],
+            selected,
+            |_| {},
+            "mode-",
+        );
+        let _ = select_pills_dynamic_labeled(
+            "设备",
+            || vec![("a".to_string(), "iOS".to_string())],
+            selected,
+            |_| {},
+            "dev-",
+        );
+    }
 }

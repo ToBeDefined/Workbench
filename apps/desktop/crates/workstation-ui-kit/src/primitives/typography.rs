@@ -102,4 +102,15 @@ mod tests {
         assert_eq!(heading_level_for_size(13.4), 3);
         assert_eq!(heading_level_for_size(12.0), 3);
     }
+
+    #[test]
+    fn typography_builders_construct_semantic_labels_and_headings() {
+        let _ = text_label("Body", 12.0, t::text());
+        let _ = mono_label("code()", 11.0, t::text_sec());
+        let _ = heading("Main Title", 16.0);
+        let _ = heading_level("Section", 14.0, 2);
+        let _ = text_label_dyn("Dynamic", 12.0, t::text_muted());
+        let _ = kbd_hint("⌘K");
+        let _ = field_label("Timeout");
+    }
 }
