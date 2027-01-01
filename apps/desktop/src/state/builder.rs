@@ -204,6 +204,7 @@ impl Store {
             diff_review_input: signal(String::new()),
             diff_review_queue: signal(Vec::<DiffReviewComment>::new()),
             diff_review_sending: signal(false),
+            diff_review_confirm_clear: signal(false),
 
             resources: signal(Resources::default()),
             resources_state: signal(LoadState::Idle),

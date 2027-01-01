@@ -1882,14 +1882,17 @@ mod tests {
         state.store.seed_events_for_test(seeded).await.unwrap();
 
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(600);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
         // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
         let ev_state = EventSubState::new_buffering(2);
         replay_events_catchup(
             &state,
+            None,
             &Some(task.id.clone()),
             &ev_state,
             "ev-ch",
             &out_tx,
+            &mut stop_rx,
             false,
             true,
         )
@@ -1915,10 +1918,12 @@ mod tests {
         let ev_state_closed = EventSubState::new_buffering(0);
         let err = replay_events_catchup(
             &state,
+            None,
             &Some(task.id),
             &ev_state_closed,
             "ev-ch",
             &closed_tx,
+            &mut stop_rx,
             true,
             true,
         )
@@ -1942,7 +1947,8 @@ mod tests {
         }
 
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(16);
-        drain_pending_and_activate_live(&ev_state, "live-ch", &out_tx)
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
             .await
             .unwrap();
 
@@ -1957,7 +1963,7 @@ mod tests {
         assert!(ev_state.lock().pending.is_none());
 
         // Calling again when already live (pending == None) is a no-op
-        drain_pending_and_activate_live(&ev_state, "live-ch", &out_tx)
+        drain_pending_and_activate_live(None, &ev_state, "live-ch", &out_tx, &mut stop_rx)
             .await
             .unwrap();
 
@@ -1971,9 +1977,15 @@ mod tests {
             .push((1, json!({ "seq": 1 })));
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
-        let err = drain_pending_and_activate_live(&ev_state_closed, "live-ch", &closed_tx)
-            .await
-            .unwrap_err();
+        let err = drain_pending_and_activate_live(
+            None,
+            &ev_state_closed,
+            "live-ch",
+            &closed_tx,
+            &mut stop_rx,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, "INTERNAL_ERROR");
         assert!(
             err.message
@@ -1986,6 +1998,7 @@ mod tests {
         let (_dir, state) = AppState::for_test().await;
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
         let local_auth = auth_with(&["local:all"], true);
         let remote_read_auth = auth_with(&["task:read", "local:read"], false);
 
@@ -1994,6 +2007,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.ping",
             json!({}),
             &local_auth,
@@ -2007,6 +2021,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.status",
             json!({}),
             &local_auth,
@@ -2019,6 +2034,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.resync",
             json!({}),
             &local_auth,
@@ -2031,6 +2047,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.unknown",
             json!({}),
             &local_auth,
@@ -2044,6 +2061,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({ "method": "bridge.ping" }),
             &local_auth,
@@ -2056,6 +2074,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({ "method": "overview.subscribe" }),
             &local_auth,
@@ -2069,6 +2088,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({ "method": "system.health", "params": { "topic": "*" } }),
             &remote_read_auth,
@@ -2082,6 +2102,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({ "method": "system.health", "params": { "topic": "custom" } }),
             &remote_read_auth,
@@ -2096,6 +2117,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({ "method": "events.subscribe", "snapshotMethod": "bridge.ping" }),
             &local_auth,
@@ -2110,6 +2132,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({
                 "subscriptionId": "sub-fail-closed",
@@ -2130,6 +2153,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({
                 "subscriptionId": "sub-1",
@@ -2153,6 +2177,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.unsubscribe",
             json!({ "subscriptionId": "sub-1" }),
             &local_auth,
@@ -2167,6 +2192,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({
                 "subscriptionId": "sub-2",
@@ -2181,6 +2207,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.unsubscribe",
             json!({ "channel": "ch-by-name" }),
             &local_auth,
@@ -2195,6 +2222,7 @@ mod tests {
             &state,
             &subs,
             &out_tx,
+            &mut stop_rx,
             "bridge.unsubscribe",
             json!({ "subscriptionId": "does-not-exist" }),
             &local_auth,
@@ -2215,6 +2243,7 @@ mod tests {
             &state,
             &subs,
             &closed_tx,
+            &mut stop_rx,
             "bridge.subscribe",
             json!({
                 "subscriptionId": "sub-rollback",
@@ -2234,6 +2263,7 @@ mod tests {
         let (_dir, state) = AppState::for_test().await;
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
 
         // Missing task:read rejected
         let no_scope_auth = auth_with(&[], false);
@@ -2244,6 +2274,7 @@ mod tests {
             "overview.subscribe",
             json!({}),
             &out_tx,
+            &mut stop_rx,
             &no_scope_auth,
         )
         .await
@@ -2260,6 +2291,7 @@ mod tests {
             "overview.subscribe",
             json!({ "channel": "ov-ch" }),
             &out_tx,
+            &mut stop_rx,
             &read_auth,
         )
         .await
@@ -2284,6 +2316,7 @@ mod tests {
             "tasks.subscribe",
             json!({ "subscriptionId": "ev-generic-1" }),
             &out_tx,
+            &mut stop_rx,
             &read_auth,
         )
         .await
@@ -2312,6 +2345,7 @@ mod tests {
             "tasks.subscribe",
             json!({ "subscriptionId": "ev-generic-rb" }),
             &closed_tx,
+            &mut stop_rx,
             &read_auth,
         )
         .await
