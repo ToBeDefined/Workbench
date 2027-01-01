@@ -11,6 +11,143 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader}
 use tokio::process::Command;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+const TOOL_PREVIEW_MAX_CHARS: usize = 4000;
+
+fn extract_acp_content_block(block: &Value) -> Option<String> {
+    if let Some(s) = block.as_str() {
+        let t = s.trim();
+        return (!t.is_empty()).then(|| t.to_string());
+    }
+    let obj = block.as_object()?;
+    let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "content" => {
+            if let Some(inner) = obj.get("content") {
+                return extract_acp_content_block(inner);
+            }
+        }
+        "text" => {
+            if let Some(t) = obj.get("text").and_then(Value::as_str) {
+                let t = t.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+        "diff" => {
+            let path = obj.get("path").and_then(Value::as_str).unwrap_or("");
+            let old_text = obj.get("oldText").and_then(Value::as_str).unwrap_or("");
+            let new_text = obj.get("newText").and_then(Value::as_str).unwrap_or("");
+            let mut parts = Vec::new();
+            if !path.is_empty() {
+                parts.push(format!("diff: {path}"));
+            }
+            if !old_text.is_empty() && new_text.is_empty() {
+                parts.push(format!("- {old_text}"));
+            } else if !new_text.is_empty() {
+                parts.push(new_text.to_string());
+            }
+            if !parts.is_empty() {
+                return Some(parts.join("\n"));
+            }
+        }
+        "terminal" => {
+            if let Some(tid) = obj.get("terminalId").and_then(Value::as_str)
+                && !tid.trim().is_empty()
+            {
+                return Some(format!("terminal: {}", tid.trim()));
+            }
+        }
+        _ => {}
+    }
+    if let Some(t) = obj.get("text").and_then(Value::as_str)
+        && !t.trim().is_empty()
+    {
+        return Some(t.trim().to_string());
+    }
+    if let Some(c) = obj.get("content").and_then(Value::as_str)
+        && !c.trim().is_empty()
+    {
+        return Some(c.trim().to_string());
+    }
+    let raw = serde_json::to_string(block).unwrap_or_default();
+    (!raw.is_empty() && raw != "{}" && raw != "null").then_some(raw)
+}
+
+fn summarize_acp_raw_output(raw: &Value) -> String {
+    if let Some(s) = raw.as_str() {
+        return s.trim().to_string();
+    }
+    if let Some(obj) = raw.as_object() {
+        for key in [
+            "formatted_output",
+            "formattedOutput",
+            "output",
+            "text",
+            "summary",
+            "message",
+        ] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str)
+                && !s.trim().is_empty()
+            {
+                return s.trim().to_string();
+            }
+        }
+        let stdout = obj
+            .get("stdout")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let stderr = obj
+            .get("stderr")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if !stdout.is_empty() || !stderr.is_empty() {
+            return match (stdout.is_empty(), stderr.is_empty()) {
+                (false, true) => stdout.to_string(),
+                (true, false) => stderr.to_string(),
+                (false, false) => format!("{stdout}\n{stderr}"),
+                (true, true) => String::new(),
+            };
+        }
+        if let Some(err) = obj.get("error").and_then(Value::as_str)
+            && !err.trim().is_empty()
+        {
+            return err.trim().to_string();
+        }
+    }
+    if raw.is_null() {
+        return String::new();
+    }
+    let serialized = serde_json::to_string(raw).unwrap_or_default();
+    if serialized == "{}" || serialized == "[]" {
+        String::new()
+    } else {
+        serialized
+    }
+}
+
+pub(crate) fn extract_acp_tool_preview(upd: &Value) -> String {
+    let from_content = match upd.get("content") {
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(extract_acp_content_block)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(v) if !v.is_null() => extract_acp_content_block(v).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let chosen = if !from_content.trim().is_empty() {
+        from_content
+    } else if let Some(raw) = upd.get("rawOutput") {
+        summarize_acp_raw_output(raw)
+    } else {
+        String::new()
+    };
+    crate::types::truncate_chars(&chosen, TOOL_PREVIEW_MAX_CHARS)
+}
+
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
     TextDelta(String),
@@ -942,7 +1079,7 @@ where
                             .unwrap_or("unknown")
                             .to_string(),
                         is_error: is_err,
-                        preview: crate::types::truncate_chars(&res_str, 500),
+                        preview: crate::types::truncate_chars(&res_str, TOOL_PREVIEW_MAX_CHARS),
                     });
                 }
                 "command_output" => {
@@ -1313,10 +1450,7 @@ where
                                         .unwrap_or("tool")
                                         .to_string(),
                                     is_error: st == "failed",
-                                    preview: upd
-                                        .get("content")
-                                        .map(|v| v.to_string())
-                                        .unwrap_or_default(),
+                                    preview: extract_acp_tool_preview(&upd),
                                 });
                             }
                         }
@@ -2360,11 +2494,15 @@ mod tests {
         }
         match next_event(&mut handle.events).await {
             AgentEvent::ToolEnd {
-                id, name, is_error, ..
+                id,
+                name,
+                is_error,
+                preview,
             } => {
                 assert_eq!(id, "tc1");
                 assert_eq!(name, "read_file");
                 assert!(!is_error);
+                assert_eq!(preview, "ok");
             }
             other => panic!("expected ToolEnd, got {:?}", other),
         }
@@ -2413,5 +2551,50 @@ mod tests {
         }
 
         agent_task.await.unwrap();
+    }
+
+    #[test]
+    fn acp_tool_preview_extracts_content_blocks_diff_raw_output_and_caps_at_4000_chars() {
+        // 1. Nested ACP content blocks (text + diff)
+        let upd_blocks = json!({
+            "content": [
+                { "type": "content", "content": { "type": "text", "text": "Read 42 lines" } },
+                { "type": "diff", "path": "src/lib.rs", "oldText": "a", "newText": "pub fn ok() {}" }
+            ],
+            "rawOutput": { "formatted_output": "should not override content" }
+        });
+        let p = extract_acp_tool_preview(&upd_blocks);
+        assert!(p.contains("Read 42 lines"));
+        assert!(p.contains("diff: src/lib.rs"));
+        assert!(p.contains("pub fn ok() {}"));
+        assert!(!p.contains("should not override content"));
+
+        // 2. Fallback to Codex-style rawOutput.formatted_output when content is empty/missing
+        let upd_codex = json!({
+            "content": [],
+            "rawOutput": {
+                "process_id": "p1",
+                "formatted_output": "test result: ok. 12 passed; 0 failed"
+            }
+        });
+        assert_eq!(
+            extract_acp_tool_preview(&upd_codex),
+            "test result: ok. 12 passed; 0 failed"
+        );
+
+        // 3. Fallback to rawOutput stdout + stderr
+        let upd_stdio = json!({
+            "rawOutput": { "stdout": "line1", "stderr": "warn1" }
+        });
+        assert_eq!(extract_acp_tool_preview(&upd_stdio), "line1\nwarn1");
+
+        // 4. 4,000-character preview cap (with trailing ellipsis)
+        let long_text = "x".repeat(4500);
+        let upd_long = json!({
+            "content": [{ "type": "text", "text": long_text }]
+        });
+        let capped = extract_acp_tool_preview(&upd_long);
+        assert_eq!(capped.chars().count(), 4001);
+        assert!(capped.ends_with('…'));
     }
 }
