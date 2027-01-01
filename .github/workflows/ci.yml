@@ -213,7 +213,7 @@ jobs:
             -p workstation-ui-kit \
             --locked
 
-      - name: Check workstation-server and run gitops unit tests on Linux
+      - name: Check workstation-server and run unit tests on Linux
         run: |
           cargo check --manifest-path native/Cargo.toml \
             -p workstation-server \
@@ -221,8 +221,9 @@ jobs:
             --locked
           cargo test --manifest-path native/Cargo.toml \
             -p workstation-server \
-            --lib gitops \
-            --locked
+            --lib \
+            --locked \
+            -- --test-threads=4
 
   native-and-desktop:
     name: Full macOS verification
