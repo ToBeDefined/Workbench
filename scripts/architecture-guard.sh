@@ -9,7 +9,7 @@ cd "$REPO"
 NATIVE_MANIFEST="$REPO/native/Cargo.toml"
 DESKTOP_MANIFEST="$REPO/apps/desktop/Cargo.toml"
 
-echo "==> [guard 1/6] Cargo dependency tree purity (Domain / Protocol / Application / Desktop-Core / UI-Kit)"
+echo "==> [guard 1/6] Cargo dependency tree purity (Domain / Protocol / Application / Utilities / Desktop-Core / UI-Kit)"
 
 python3 - "$REPO" "$NATIVE_MANIFEST" "$DESKTOP_MANIFEST" <<'PY'
 import pathlib
@@ -77,6 +77,51 @@ assert_pure(native_manifest, "workstation-domain", {"rusqlite", "reqwest", "hype
 assert_pure(native_manifest, "workstation-protocol", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 assert_pure(native_manifest, "workstation-application", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 assert_pure(native_manifest, "workstation-infrastructure", {"workstation-server", "nsh-core", "nsh-base", "nsh-engine"}, ("nsh-",))
+
+git_cmd_manifest = repo / "native/crates/git-cmd/Cargo.toml"
+git_cmd_direct = direct_deps_from_manifest(git_cmd_manifest)
+if git_cmd_direct:
+    raise SystemExit(
+        f"ARCH_GUARD_FAIL: workstation-git-cmd must be std-only with zero dependencies, got {sorted(git_cmd_direct)}"
+    )
+git_cmd_tree = tree_names(native_manifest, "workstation-git-cmd")
+if git_cmd_tree != {"workstation-git-cmd"}:
+    raise SystemExit(
+        f"ARCH_GUARD_FAIL: workstation-git-cmd must have no transitive normal dependencies, got {sorted(git_cmd_tree)}"
+    )
+print("  OK: workstation-git-cmd is std-only (zero dependencies)")
+
+utility_banned_runtime = {
+    "rusqlite",
+    "reqwest",
+    "hyper",
+    "workstation-domain",
+    "workstation-protocol",
+    "workstation-application",
+    "workstation-infrastructure",
+    "workstation-server",
+    "nsh-core",
+    "nsh-base",
+    "nsh-engine",
+}
+assert_pure(
+    native_manifest,
+    "workstation-tree-hash",
+    utility_banned_runtime | {"workstation-cmd-guard", "workstation-log-digest"},
+    ("tokio", "nsh-"),
+)
+assert_pure(
+    native_manifest,
+    "workstation-cmd-guard",
+    utility_banned_runtime | {"workstation-git-cmd", "workstation-tree-hash", "workstation-log-digest"},
+    ("tokio", "nsh-"),
+)
+assert_pure(
+    native_manifest,
+    "workstation-log-digest",
+    utility_banned_runtime | {"workstation-git-cmd", "workstation-tree-hash", "workstation-cmd-guard"},
+    ("tokio", "nsh-"),
+)
 assert_pure(desktop_manifest, "workstation-desktop-core", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 
 ui_kit_banned_business = {
@@ -107,13 +152,75 @@ assert_pure(desktop_manifest, "workstation-ui-kit", ui_kit_banned_business, ("ns
 print(f"  OK: workstation-ui-kit direct deps clean: {sorted(ui_kit_direct)}")
 PY
 
-echo "==> [guard 2/6] Pure core & UI-kit source files never import forbidden runtime/business layers"
+echo "==> [guard 2/6] Pure core, utility crates & UI-kit source files never import forbidden runtime/business layers"
 python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
 checks = [
     (repo / "native/crates/workstation-domain/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "std::process::Command")),
     (repo / "native/crates/workstation-application/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core")),
+    (
+        repo / "native/crates/git-cmd/src",
+        (
+            "rusqlite",
+            "reqwest",
+            "tokio::",
+            "use tokio",
+            "serde",
+            "workstation_domain",
+            "workstation_protocol",
+            "workstation_application",
+            "workstation_infrastructure",
+            "workstation_server",
+            "use nsh_",
+            "nsh_core",
+        ),
+    ),
+    (
+        repo / "native/crates/tree-hash/src",
+        (
+            "rusqlite",
+            "reqwest",
+            "tokio::",
+            "use tokio",
+            "workstation_infrastructure",
+            "workstation_server",
+            "use nsh_",
+            "nsh_core",
+            "GitCommandProfile::commit",
+            "GitCommandProfile::push",
+        ),
+    ),
+    (
+        repo / "native/crates/cmd-guard/src",
+        (
+            "rusqlite",
+            "reqwest",
+            "tokio::",
+            "use tokio",
+            "workstation_infrastructure",
+            "workstation_server",
+            "workstation_git_cmd",
+            "use nsh_",
+            "nsh_core",
+            "std::process::Command",
+        ),
+    ),
+    (
+        repo / "native/crates/log-digest/src",
+        (
+            "rusqlite",
+            "reqwest",
+            "tokio::",
+            "use tokio",
+            "workstation_infrastructure",
+            "workstation_server",
+            "workstation_git_cmd",
+            "use nsh_",
+            "nsh_core",
+            "std::process::Command",
+        ),
+    ),
     (repo / "apps/desktop/crates/workstation-desktop-core/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base")),
     (
         repo / "apps/desktop/crates/workstation-ui-kit/src",
@@ -146,7 +253,25 @@ for folder, needles in checks:
         for n in needles:
             if n in txt:
                 raise SystemExit(f"ARCH_GUARD_FAIL: {f.relative_to(repo)} contains forbidden token {n!r}")
-print("  OK: domain/application/desktop-core/ui-kit source files satisfy purity boundaries")
+
+legacy_git_cmd = repo / "native/crates/tree-hash/src/git_cmd.rs"
+if legacy_git_cmd.exists():
+    raise SystemExit(
+        "ARCH_GUARD_FAIL: native/crates/tree-hash/src/git_cmd.rs must not exist (Git hardening lives in workstation-git-cmd)"
+    )
+
+for pure_log_file in (
+    repo / "native/crates/log-digest/src/patterns.rs",
+    repo / "native/crates/log-digest/src/accumulator.rs",
+):
+    assert pure_log_file.is_file(), f"missing expected log-digest pure module {pure_log_file}"
+    txt = pure_log_file.read_text(encoding="utf-8")
+    if "std::fs::File" in txt:
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: {pure_log_file.relative_to(repo)} contains forbidden token 'std::fs::File' (file I/O must stay in io.rs)"
+        )
+
+print("  OK: domain/application/utilities/desktop-core/ui-kit source files satisfy purity boundaries")
 PY
 
 echo "==> [guard 3/6] Presentation layer purity: View does not mutate business Signals or run domain planners/diffs"

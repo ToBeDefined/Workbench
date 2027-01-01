@@ -211,6 +211,7 @@ jobs:
             -p workstation-application \
             -p workstation-infrastructure \
             -p workstation-cmd-guard \
+            -p workstation-git-cmd \
             -p workstation-tree-hash \
             -p workstation-log-digest \
             --locked

@@ -42,6 +42,7 @@ workstation-protocol = { path = "../workstation-protocol" }
 workstation-application = { path = "../workstation-application" }
 workstation-infrastructure = { path = "../workstation-infrastructure" }
 workstation-cmd-guard = { path = "../cmd-guard" }
+workstation-git-cmd = { path = "../git-cmd" }
 workstation-tree-hash = { path = "../tree-hash" }
 workstation-log-digest = { path = "../log-digest" }
 
