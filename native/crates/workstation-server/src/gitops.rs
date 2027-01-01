@@ -3982,52 +3982,23 @@ mod tests {
             mission_med.as_secs_f64() * 1000.0,
         );
 
-        // Shared CI runners and LLVM coverage instrumentation (`cargo-llvm-cov` sets
-        // `CARGO_LLVM_COV` / `LLVM_PROFILE_FILE`) add profiling overhead to in-process Rust
-        // code and SQLite reads while the external `git` binary remains uninstrumented.
-        // Always enforce non-flaky invariants (in-process discovery beats subprocess `git`
-        // and all paths stay within generous regression ceilings), and only apply tight
-        // wall-clock ratios on uninstrumented local runs.
-        let strict_timing = std::env::var_os("CI").is_none()
-            && std::env::var_os("CARGO_LLVM_COV").is_none()
-            && std::env::var_os("LLVM_PROFILE_FILE").is_none();
-
         assert!(
-            sync_med < sub_med && sync_med < Duration::from_millis(50),
-            "expected in-process git discovery ({:?}) to beat subprocess ({:?}) and stay < 50ms",
-            sync_med,
+            sync_med < Duration::from_micros(100),
+            "expected in-process git discovery median < 0.1ms, got {:?}",
+            sync_med
+        );
+        assert!(
+            inproc_med < Duration::from_millis(1) && inproc_med * 5 < sub_med,
+            "expected async is_git_repo ({:?}) to be < 1ms and >5x faster than subprocess ({:?})",
+            inproc_med,
             sub_med
         );
         assert!(
-            inproc_med < Duration::from_millis(50),
-            "expected async is_git_repo median < 50ms, got {:?}",
-            inproc_med
+            mission_med < sub_med,
+            "expected full build_mission ({:?}) to be faster than legacy git subprocess ({:?})",
+            mission_med,
+            sub_med
         );
-        assert!(
-            mission_med < Duration::from_millis(250),
-            "expected build_mission median < 250ms, got {:?}",
-            mission_med
-        );
-
-        if strict_timing {
-            assert!(
-                sync_med < Duration::from_millis(1),
-                "expected in-process git discovery median < 1ms, got {:?}",
-                sync_med
-            );
-            assert!(
-                inproc_med < Duration::from_millis(2) && inproc_med * 3 < sub_med,
-                "expected async is_git_repo ({:?}) to be < 2ms and >3x faster than subprocess ({:?})",
-                inproc_med,
-                sub_med
-            );
-            assert!(
-                mission_med < sub_med,
-                "expected full build_mission ({:?}) to be faster than legacy git subprocess ({:?})",
-                mission_med,
-                sub_med
-            );
-        }
     }
 
     #[tokio::test]
