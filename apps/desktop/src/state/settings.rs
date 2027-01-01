@@ -293,6 +293,189 @@ impl Store {
             }
         });
     }
+
+    pub fn load_mcp_servers(&self) {
+        self.rpc_silent::<McpServerListResp, _>("mcp.list", json!({}), 15, |st, res| match res {
+            Ok(resp) => {
+                st.settings.mcp_servers.set(resp.servers);
+            }
+            Err(e) => {
+                st.settings
+                    .mcp_status
+                    .set(format!("加载 MCP 服务器失败: {e}"));
+            }
+        });
+    }
+
+    pub fn edit_mcp_server(&self, entry: &McpServerEntry) {
+        self.settings.mcp_edit_id.set(entry.id.clone());
+        self.settings.mcp_name.set(entry.name.clone());
+        self.settings.mcp_transport.set(entry.transport.clone());
+        self.settings.mcp_enabled.set(entry.enabled);
+        self.settings
+            .mcp_workspace
+            .set(entry.workspace_root.clone().unwrap_or_default());
+        self.settings
+            .mcp_command
+            .set(entry.command.clone().unwrap_or_default());
+        self.settings.mcp_args.set(entry.args.join(" "));
+        self.settings
+            .mcp_env
+            .set(workstation_desktop_core::format_kv_lines(&entry.env, "="));
+        self.settings
+            .mcp_url
+            .set(entry.url.clone().unwrap_or_default());
+        self.settings
+            .mcp_headers
+            .set(workstation_desktop_core::format_kv_lines(
+                &entry.headers,
+                ": ",
+            ));
+        self.settings
+            .mcp_status
+            .set(format!("正在编辑 MCP 服务器「{}」", entry.name));
+    }
+
+    pub fn cancel_edit_mcp_server(&self) {
+        self.settings.mcp_edit_id.set(String::new());
+        self.settings.mcp_name.set(String::new());
+        self.settings.mcp_transport.set("stdio".to_string());
+        self.settings.mcp_enabled.set(true);
+        self.settings.mcp_workspace.set(String::new());
+        self.settings.mcp_command.set(String::new());
+        self.settings.mcp_args.set(String::new());
+        self.settings.mcp_env.set(String::new());
+        self.settings.mcp_url.set(String::new());
+        self.settings.mcp_headers.set(String::new());
+        self.settings.mcp_status.set(String::new());
+    }
+
+    pub fn save_mcp_server(&self) {
+        if self.settings.mcp_busy.get() {
+            return;
+        }
+        let draft = workstation_desktop_core::McpServerDraft {
+            id: self.settings.mcp_edit_id.get(),
+            name: self.settings.mcp_name.get(),
+            transport: self.settings.mcp_transport.get(),
+            enabled: self.settings.mcp_enabled.get(),
+            workspace_root: self.settings.mcp_workspace.get(),
+            command: self.settings.mcp_command.get(),
+            args_line: self.settings.mcp_args.get(),
+            env_lines: self.settings.mcp_env.get(),
+            url: self.settings.mcp_url.get(),
+            headers_lines: self.settings.mcp_headers.get(),
+        };
+        let validated = match workstation_desktop_core::validate_mcp_server_draft(&draft) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.settings.mcp_status.set(msg);
+                return;
+            }
+        };
+        self.settings.mcp_busy.set(true);
+        self.settings
+            .mcp_status
+            .set("正在保存 MCP 服务器…".to_string());
+        let payload = json!({
+            "id": validated.id,
+            "name": validated.name,
+            "transport": validated.transport,
+            "enabled": validated.enabled,
+            "workspaceRoot": validated.workspace_root,
+            "command": validated.command,
+            "args": validated.args,
+            "env": validated.env,
+            "url": validated.url,
+            "headers": validated.headers,
+        });
+        self.rpc_silent::<McpServerListResp, _>("mcp.upsert", payload, 15, |st, res| {
+            st.settings.mcp_busy.set(false);
+            match res {
+                Ok(resp) => {
+                    st.settings.mcp_servers.set(resp.servers);
+                    st.cancel_edit_mcp_server();
+                    st.settings
+                        .mcp_status
+                        .set("已保存 MCP 服务器配置".to_string());
+                    st.set_notice("已保存 MCP 服务器配置", "ok");
+                }
+                Err(e) => {
+                    st.settings
+                        .mcp_status
+                        .set(format!("保存 MCP 服务器失败: {e}"));
+                    st.set_notice(format!("保存 MCP 服务器失败: {e}"), "bad");
+                }
+            }
+        });
+    }
+
+    pub fn toggle_mcp_server(&self, entry: &McpServerEntry) {
+        if self.settings.mcp_busy.get() {
+            return;
+        }
+        self.settings.mcp_busy.set(true);
+        let next_enabled = !entry.enabled;
+        let payload = json!({
+            "id": entry.id,
+            "name": entry.name,
+            "transport": entry.transport,
+            "enabled": next_enabled,
+            "workspaceRoot": entry.workspace_root,
+            "command": entry.command,
+            "args": entry.args,
+            "env": entry.env,
+            "url": entry.url,
+            "headers": entry.headers,
+        });
+        self.rpc_silent::<McpServerListResp, _>("mcp.upsert", payload, 15, move |st, res| {
+            st.settings.mcp_busy.set(false);
+            match res {
+                Ok(resp) => {
+                    st.settings.mcp_servers.set(resp.servers);
+                    st.settings.mcp_status.set(if next_enabled {
+                        "已启用 MCP 服务器".to_string()
+                    } else {
+                        "已停用 MCP 服务器".to_string()
+                    });
+                }
+                Err(e) => {
+                    st.settings
+                        .mcp_status
+                        .set(format!("切换 MCP 状态失败: {e}"));
+                    st.set_notice(format!("切换 MCP 状态失败: {e}"), "bad");
+                }
+            }
+        });
+    }
+
+    pub fn set_mcp_transport(&self, transport: String) {
+        self.settings.mcp_transport.set(transport);
+    }
+
+    pub fn delete_mcp_server(&self, id: &str) {
+        let sid = id.trim().to_string();
+        if sid.is_empty() || self.settings.mcp_busy.get() {
+            return;
+        }
+        self.settings.mcp_busy.set(true);
+        self.rpc_silent::<Value, _>("mcp.delete", json!({ "id": sid }), 15, |st, res| {
+            st.settings.mcp_busy.set(false);
+            match res {
+                Ok(_) => {
+                    st.settings.mcp_status.set("已删除 MCP 服务器".to_string());
+                    st.set_notice("已删除 MCP 服务器", "ok");
+                    st.load_mcp_servers();
+                }
+                Err(e) => {
+                    st.settings
+                        .mcp_status
+                        .set(format!("删除 MCP 服务器失败: {e}"));
+                    st.set_notice(format!("删除 MCP 服务器失败: {e}"), "bad");
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]

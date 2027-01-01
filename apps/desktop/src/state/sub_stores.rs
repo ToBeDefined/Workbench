@@ -45,6 +45,7 @@ pub struct MissionStore {
     pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
+    pub task_commands: Signal<Vec<workstation_desktop_core::SlashCommandMeta>>,
 }
 
 #[derive(Clone)]
@@ -97,6 +98,7 @@ pub struct DiffReviewStore {
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
     pub diff_review_open: Signal<bool>,
+    pub diff_review_confirm_clear: Signal<bool>,
     pub diff_review_line_range: Signal<String>,
     pub diff_review_input: Signal<String>,
     pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
@@ -133,6 +135,9 @@ pub struct ContextCapsuleStore {
     pub capsule_md: Signal<String>,
     pub capsule_meta: Signal<String>,
     pub capsule_loading: Signal<bool>,
+    pub task_instructions: Signal<TaskInstructionsResp>,
+    pub task_instructions_loading: Signal<bool>,
+    pub task_instructions_error: Signal<String>,
 }
 
 #[derive(Clone)]
@@ -246,6 +251,19 @@ pub struct SettingsAuthStore {
     pub policy_rule_command: Signal<String>,
     pub policy_rule_status: Signal<String>,
     pub policy_rule_busy: Signal<bool>,
+    pub mcp_servers: Signal<Vec<McpServerEntry>>,
+    pub mcp_edit_id: Signal<String>,
+    pub mcp_name: Signal<String>,
+    pub mcp_transport: Signal<String>,
+    pub mcp_command: Signal<String>,
+    pub mcp_args: Signal<String>,
+    pub mcp_env: Signal<String>,
+    pub mcp_url: Signal<String>,
+    pub mcp_headers: Signal<String>,
+    pub mcp_workspace: Signal<String>,
+    pub mcp_enabled: Signal<bool>,
+    pub mcp_status: Signal<String>,
+    pub mcp_busy: Signal<bool>,
     pub step_up_open: Signal<bool>,
     pub step_up_code: Signal<String>,
     pub step_up_error: Signal<String>,

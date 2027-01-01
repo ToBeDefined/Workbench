@@ -2,14 +2,14 @@
   "guard3_view_signal_mutations": {
     "board.rs": 3,
     "context_panel.rs": 2,
-    "diff_panel.rs": 15,
+    "diff_panel.rs": 10,
     "modals.rs": 20,
     "mr_code.rs": 2,
     "pool_mobile.rs": 6,
     "settings.rs": 6,
     "shell.rs": 11,
     "task_nav.rs": 2,
-    "task_workspace.rs": 6,
+    "task_workspace.rs": 5,
     "terminal_view.rs": 10,
     "theme_picker.rs": 3,
     "titlebar.rs": 3
@@ -19,7 +19,7 @@
     "server/mod.rs::bridge.unsubscribe | subscription.unsubscribe | rpc.unsubscribe | unsubscribe": 21
   },
   "guard4_non_server_append_event": {
-    "mobile/runner.rs": 1,
+    "app_runtime.rs": 1,
     "store/events.rs": 3,
     "store/tasks.rs": 2,
     "supervisor/engine.rs": 10,

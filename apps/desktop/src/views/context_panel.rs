@@ -20,12 +20,15 @@ pub fn context_tab(st: Store) -> View {
                 ("dag", "工作流 DAG"),
                 ("verify", "独立验收记录"),
                 ("capsule", "跨 Harness 胶囊"),
+                ("rules", "规则与 MCP"),
             ],
             st.capsule.ctx_subtab,
             move |v| {
                 st_sub.capsule.ctx_subtab.set(v.clone());
                 if v == "dag" {
                     st_sub.refresh_workflow_graph();
+                } else if v == "rules" {
+                    st_sub.load_task_instructions();
                 }
             },
             "ctx-sub-",
@@ -39,6 +42,7 @@ fn context_router(st: Store) -> AnyElement {
     let s3 = st.clone();
     let s4 = st.clone();
     let s5 = st.clone();
+    let s6 = st.clone();
     view()
         .flex_1()
         .h_full()
@@ -62,7 +66,164 @@ fn context_router(st: Store) -> AnyElement {
             move || s5.capsule.ctx_subtab.get() == "capsule",
             move || capsule_view(s5.clone()).into_element(),
         ))
+        .child(when(
+            move || s6.capsule.ctx_subtab.get() == "rules",
+            move || rules_view(s6.clone()).into_element(),
+        ))
         .into_element()
+}
+
+fn rules_view(st: Store) -> View {
+    let st_ref = st.clone();
+    let st_loading = st.clone();
+    let st_err_c = st.clone();
+    let st_err_b = st.clone();
+    let st_files_empty = st.clone();
+    let st_files = st.clone();
+    let st_mcp_empty = st.clone();
+    let st_mcp = st.clone();
+
+    card().flex_1().h_full().test_id("ctx-rules-view").child(
+        scroll().w_full().h_full().child(
+            view()
+                .flex_col()
+                .gap(px(12.0))
+                .p(px(16.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::heading("项目指令文件 (AGENTS.md / CLAUDE.md)", 13.5))
+                        .child(k::btn_small(
+                            "刷新",
+                            k::BtnKind::Ghost,
+                            "btn-refresh-rules",
+                            move || st_ref.load_task_instructions(),
+                        )),
+                )
+                .child(when(
+                    move || st_loading.capsule.task_instructions_loading.get(),
+                    || k::text_label("正在扫描工作区指令文件与活跃 MCP…", 11.5, t::accent_soft()).into_element(),
+                ))
+                .child(when(
+                    move || !st_err_c.capsule.task_instructions_error.get().is_empty(),
+                    move || {
+                        let s = st_err_b.clone();
+                        text(move || k::sh(s.capsule.task_instructions_error.get()))
+                            .text_size(px(11.5))
+                            .text_color(t::bad())
+                            .into_element()
+                    },
+                ))
+                .child(when(
+                    move || st_files_empty.capsule.task_instructions.get().files.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "未发现工作区指令文件",
+                            "在仓库根目录添加 AGENTS.md、CLAUDE.md、.claude/commands/*.md 或 .omp/mcp.json 后将显示在此处",
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
+                    move || st_files.capsule.task_instructions.get().files.clone(),
+                    |f: &crate::types::InstructionFileItem| f.relative_path.clone(),
+                    move |item: ReadSignal<crate::types::InstructionFileItem>, _| -> AnyElement {
+                        let f = item.get();
+                        let size_label = if f.truncated {
+                            format!("{} bytes · 已截断预览", f.size_bytes)
+                        } else {
+                            format!("{} bytes", f.size_bytes)
+                        };
+                        k::well()
+                            .w_full()
+                            .p(px(10.0))
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        text(f.relative_path.clone())
+                                            .text_size(px(12.2))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t::text()),
+                                    )
+                                    .child(k::text_label(
+                                        format!("{} · {}", f.kind, size_label),
+                                        10.8,
+                                        t::text_muted(),
+                                    )),
+                            )
+                            .child(
+                                text(f.preview)
+                                    .text_size(px(11.2))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_sec())
+                                    .select_text(),
+                            )
+                            .into_element()
+                    },
+                ))
+                .child(k::heading("当前任务生效的 MCP Servers", 13.5))
+                .child(when(
+                    move || st_mcp_empty.capsule.task_instructions.get().mcp_servers.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "当前任务无活跃 MCP 服务器",
+                            "可在「设置 → MCP Servers 工具注册表」中配置全局或工作区级 MCP 服务",
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
+                    move || st_mcp.capsule.task_instructions.get().mcp_servers.clone(),
+                    |s: &crate::types::McpServerSummaryItem| format!("{}:{}", s.source, s.name),
+                    move |item: ReadSignal<crate::types::McpServerSummaryItem>, _| -> AnyElement {
+                        let s = item.get();
+                        let badge = format!("{} · {}", s.transport.to_uppercase(), s.source);
+                        let meta = if s.secret_count > 0 {
+                            format!("{} 项密钥已脱敏", s.secret_count)
+                        } else {
+                            "无密钥".to_string()
+                        };
+                        k::well()
+                            .w_full()
+                            .p(px(10.0))
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        text(s.name)
+                                            .text_size(px(12.2))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t::text()),
+                                    )
+                                    .child(k::text_label(badge, 10.8, t::accent())),
+                            )
+                            .child(
+                                text(s.target)
+                                    .text_size(px(11.2))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_sec()),
+                            )
+                            .child(k::text_label(meta, 10.5, t::text_muted()))
+                            .into_element()
+                    },
+                )),
+        ),
+    )
 }
 
 fn plan_view(st: Store) -> View {
