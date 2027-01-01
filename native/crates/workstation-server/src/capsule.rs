@@ -208,6 +208,11 @@ mod tests {
             archived_at: None,
             model: None,
             reasoning_effort: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 

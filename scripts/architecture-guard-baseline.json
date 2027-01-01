@@ -2,7 +2,7 @@
   "guard3_view_signal_mutations": {
     "board.rs": 3,
     "context_panel.rs": 2,
-    "diff_panel.rs": 10,
+    "diff_panel.rs": 9,
     "modals.rs": 19,
     "mr_code.rs": 2,
     "pool_mobile.rs": 6,
