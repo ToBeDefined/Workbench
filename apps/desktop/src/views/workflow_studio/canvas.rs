@@ -547,36 +547,18 @@ fn canvas_bottom_strip(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
+        .gap(px(8.0))
         .px(px(12.0))
         .bg(t::bg_side())
         .border_t(px(1.0))
         .border_color(t::hairline())
         .child(
-            text({
-                let s = s.clone();
-                move || {
-                    let v = s.validation.get();
-                    k::sh(format!(
-                        "{} 节点 · {} 连线 · {} 层 · 关键路径 {} · 链路超时上限 {}",
-                        v.stats.node_count,
-                        v.stats.edge_count,
-                        v.stats.layer_count,
-                        v.stats.critical_path_length,
-                        format_min_sec(v.stats.estimated_timeout_sec),
-                    ))
-                }
-            })
-            .text_size(px(10.5))
-            .font_family("SF Mono, Menlo, monospace")
-            .text_color(t::text_muted())
-            .number_of_lines(1),
-        )
-        .child(
             view()
                 .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .flex_row()
                 .items_center()
-                .justify_center()
                 .gap(px(8.0))
                 .child(when(
                     {
@@ -588,38 +570,51 @@ fn canvas_bottom_strip(st: Store) -> View {
                         move || {
                             let sc = c.clone();
                             view()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(k::pill("连线模式", "accent"))
+                                .child(view().flex_none().child(k::pill("连线模式", "accent")))
                                 .child(
-                                    text({
-                                        let s = c.wf_studio.clone();
-                                        move || {
-                                            let from = s.connect_from.get();
-                                            let title = s
-                                                .nodes
-                                                .get()
-                                                .into_iter()
-                                                .find(|n| n.id == from)
-                                                .map(|n| n.title)
-                                                .unwrap_or(from);
-                                            k::sh(format!(
-                                                "从「{}」→ 点击目标节点或左圆点完成",
-                                                title
-                                            ))
-                                        }
-                                    })
-                                    .text_size(px(11.0))
-                                    .text_color(t::accent_soft())
-                                    .number_of_lines(1),
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .child(
+                                            text({
+                                                let s = c.wf_studio.clone();
+                                                move || {
+                                                    let from = s.connect_from.get();
+                                                    let title = s
+                                                        .nodes
+                                                        .get()
+                                                        .into_iter()
+                                                        .find(|n| n.id == from)
+                                                        .map(|n| n.title)
+                                                        .unwrap_or(from);
+                                                    k::sh(format!(
+                                                        "从「{}」→ 点击目标节点或左圆点完成",
+                                                        title
+                                                    ))
+                                                }
+                                            })
+                                            .text_size(px(11.0))
+                                            .text_color(t::accent_soft())
+                                            .truncate()
+                                            .whitespace_nowrap()
+                                            .number_of_lines(1),
+                                        ),
                                 )
-                                .child(k::btn_small(
-                                    "取消 (Esc)",
-                                    k::BtnKind::Ghost,
-                                    "studio-cancel-connect",
-                                    move || sc.studio_cancel_connect(),
-                                ))
+                                .child(
+                                    k::btn_small(
+                                        "取消 (Esc)",
+                                        k::BtnKind::Ghost,
+                                        "studio-cancel-connect",
+                                        move || sc.studio_cancel_connect(),
+                                    )
+                                    .flex_none(),
+                                )
                                 .into_element()
                         }
                     },
@@ -635,29 +630,44 @@ fn canvas_bottom_strip(st: Store) -> View {
                         move || {
                             let sc = c.clone();
                             view()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(k::pill("已选连线", "accent"))
+                                .child(view().flex_none().child(k::pill("已选连线", "accent")))
                                 .child(
-                                    text({
-                                        let esig = c.wf_studio.selected_edge;
-                                        move || {
-                                            esig.get()
-                                                .map(|(f, t)| k::sh(format!("{} → {}", f, t)))
-                                                .unwrap_or_else(|| k::sh(""))
-                                        }
-                                    })
-                                    .text_size(px(11.0))
-                                    .text_color(t::text_sec())
-                                    .number_of_lines(1),
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .child(
+                                            text({
+                                                let esig = c.wf_studio.selected_edge;
+                                                move || {
+                                                    esig.get()
+                                                        .map(|(f, t)| {
+                                                            k::sh(format!("{} → {}", f, t))
+                                                        })
+                                                        .unwrap_or_else(|| k::sh(""))
+                                                }
+                                            })
+                                            .text_size(px(11.0))
+                                            .text_color(t::text_sec())
+                                            .truncate()
+                                            .whitespace_nowrap()
+                                            .number_of_lines(1),
+                                        ),
                                 )
-                                .child(k::btn_small(
-                                    "删除连线 (Del)",
-                                    k::BtnKind::Danger,
-                                    "studio-delete-edge-btn",
-                                    move || sc.studio_delete_selected_edge(),
-                                ))
+                                .child(
+                                    k::btn_small(
+                                        "删除连线 (Del)",
+                                        k::BtnKind::Danger,
+                                        "studio-delete-edge-btn",
+                                        move || sc.studio_delete_selected_edge(),
+                                    )
+                                    .flex_none(),
+                                )
                                 .into_element()
                         }
                     },
@@ -667,25 +677,55 @@ fn canvas_bottom_strip(st: Store) -> View {
                         let s = s.clone();
                         move || s.connect_from.get().is_empty() && s.selected_edge.get().is_none()
                     },
-                    || {
-                        k::text_label(
-                            "滚轮平移 · ⌘/Ctrl+滚轮缩放 · 点击节点右圆点连线 · 点击连线可选中删除",
-                            10.8,
-                            t::text_muted(),
-                        )
-                        .into_element()
+                    {
+                        let s = s.clone();
+                        move || {
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    text({
+                                        let s = s.clone();
+                                        move || {
+                                            let v = s.validation.get();
+                                            k::sh(format!(
+                                                "{} 节点 · {} 连线 · {} 层 · 关键路径 {} · 链路超时上限 {}",
+                                                v.stats.node_count,
+                                                v.stats.edge_count,
+                                                v.stats.layer_count,
+                                                v.stats.critical_path_length,
+                                                format_min_sec(v.stats.estimated_timeout_sec),
+                                            ))
+                                        }
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_muted())
+                                    .truncate()
+                                    .whitespace_nowrap()
+                                    .number_of_lines(1),
+                                )
+                                .into_element()
+                        }
                     },
                 )),
         )
-        .child(k::btn_small(
-            "缩略图",
-            k::BtnKind::Ghost,
-            "btn-studio-toggle-minimap",
-            {
-                let c = st.clone();
-                move || c.studio_toggle_minimap()
-            },
-        ))
+        .child(
+            k::btn_small(
+                "缩略图",
+                k::BtnKind::Ghost,
+                "btn-studio-toggle-minimap",
+                {
+                    let c = st.clone();
+                    move || c.studio_toggle_minimap()
+                },
+            )
+            .flex_none(),
+        )
 }
 
 fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {

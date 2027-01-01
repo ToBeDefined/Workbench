@@ -22,33 +22,31 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
         }
     };
 
-    view()
+    let row_primary = view()
         .w_full()
-        .h(px(58.0))
-        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .bg(t::bg_side())
-        .border_b(px(1.0))
-        .border_color(t::hairline())
+        .gap(px(8.0))
+        .px(px(12.0))
+        .pt(px(7.0))
+        .pb(px(5.0))
         .child(
             view()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
-                .child(k::btn_small(
-                    "← 任务",
-                    k::BtnKind::Ghost,
-                    "btn-studio-back-tasks",
-                    {
+                .gap(px(8.0))
+                .child(
+                    k::btn_small("← 任务", k::BtnKind::Ghost, "btn-studio-back-tasks", {
                         let c = st.clone();
                         move || c.set_tab("task")
-                    },
-                ))
-                .child(k::select_pills(
+                    })
+                    .flex_none(),
+                )
+                .child(view().flex_none().child(k::select_pills(
                     &[("template", "模板工坊"), ("instance", "实例编排")],
                     sw.mode,
                     {
@@ -56,11 +54,14 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                         move |v| c.studio_request_switch_mode(&v)
                     },
                     "studio-mode-",
-                ))
+                )))
                 .child(
                     view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(1.5))
                         .child(
                             text({
                                 let s = sw.clone();
@@ -82,10 +83,11 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                                     }
                                 }
                             })
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t::text())
-                            .max_w(px(220.0))
+                            .truncate()
+                            .whitespace_nowrap()
                             .number_of_lines(1),
                         )
                         .child(
@@ -93,6 +95,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
+                                .overflow_hidden()
                                 .child(
                                     text({
                                         let s = sw.clone();
@@ -150,103 +153,10 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
         )
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .child(k::btn_small("↶", k::BtnKind::Ghost, "btn-studio-undo", {
-                    let c = st.clone();
-                    move || c.studio_undo()
-                }))
-                .child(k::btn_small("↷", k::BtnKind::Ghost, "btn-studio-redo", {
-                    let c = st.clone();
-                    move || c.studio_redo()
-                }))
-                .child(k::btn_small(
-                    "自动排版",
-                    k::BtnKind::Secondary,
-                    "btn-studio-auto-layout",
-                    {
-                        let c = st.clone();
-                        move || c.studio_auto_layout_nodes()
-                    },
-                ))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(1.0))
-                        .p(px(2.0))
-                        .rounded(px(9.0))
-                        .bg(t::track_bg())
-                        .border(px(1.0))
-                        .border_color(t::hairline())
-                        .child(dyn_btn("-", k::BtnKind::Ghost, "btn-studio-zoom-out", {
-                            let c = st.clone();
-                            move || c.studio_zoom_step(0.9)
-                        }))
-                        .child(
-                            k::interactive_row("btn-studio-zoom-reset", {
-                                let c = st.clone();
-                                move || c.studio_zoom_reset()
-                            })
-                            .px(px(6.0))
-                            .child(
-                                text({
-                                    let sig = sw.viewport;
-                                    move || {
-                                        k::sh(format!(
-                                            "{}%",
-                                            (sig.get().zoom * 100.0).round() as i32
-                                        ))
-                                    }
-                                })
-                                .text_size(px(11.0))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::text_sec()),
-                            ),
-                        )
-                        .child(dyn_btn("+", k::BtnKind::Ghost, "btn-studio-zoom-in", {
-                            let c = st.clone();
-                            move || c.studio_zoom_step(1.1)
-                        }))
-                        .child(dyn_btn("适应", k::BtnKind::Ghost, "btn-studio-fit", {
-                            let c = st.clone();
-                            move || c.studio_fit_canvas()
-                        })),
-                ),
-        )
-        .child(
-            view()
+                .flex_none()
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(dyn_btn(
-                    preflight_label,
-                    k::BtnKind::Secondary,
-                    "btn-studio-preflight-jump",
-                    {
-                        let c = st.clone();
-                        move || c.studio_select_right_tab("check")
-                    },
-                ))
-                .child(k::btn_small(
-                    "历史",
-                    k::BtnKind::Secondary,
-                    "btn-studio-history-tab",
-                    {
-                        let c = st.clone();
-                        move || c.studio_select_right_tab("history")
-                    },
-                ))
-                .child(k::btn_small(
-                    "独立窗口",
-                    k::BtnKind::Ghost,
-                    "btn-studio-detach-window",
-                    {
-                        let c = st.clone();
-                        move || c.studio_toggle_window_open()
-                    },
-                ))
                 .child(when(
                     {
                         let sig = sw.mode;
@@ -370,7 +280,130 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                         }
                     },
                 )),
+        );
+
+    let row_tools = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(5.0))
+        .border_t(px(1.0))
+        .border_color(t::hairline())
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(k::btn_small("↶", k::BtnKind::Ghost, "btn-studio-undo", {
+                    let c = st.clone();
+                    move || c.studio_undo()
+                }))
+                .child(k::btn_small("↷", k::BtnKind::Ghost, "btn-studio-redo", {
+                    let c = st.clone();
+                    move || c.studio_redo()
+                }))
+                .child(k::btn_small(
+                    "自动排版",
+                    k::BtnKind::Secondary,
+                    "btn-studio-auto-layout",
+                    {
+                        let c = st.clone();
+                        move || c.studio_auto_layout_nodes()
+                    },
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(1.0))
+                        .p(px(2.0))
+                        .rounded(px(9.0))
+                        .bg(t::track_bg())
+                        .border(px(1.0))
+                        .border_color(t::hairline())
+                        .child(dyn_btn("-", k::BtnKind::Ghost, "btn-studio-zoom-out", {
+                            let c = st.clone();
+                            move || c.studio_zoom_step(0.9)
+                        }))
+                        .child(
+                            k::interactive_row("btn-studio-zoom-reset", {
+                                let c = st.clone();
+                                move || c.studio_zoom_reset()
+                            })
+                            .px(px(6.0))
+                            .child(
+                                text({
+                                    let sig = sw.viewport;
+                                    move || {
+                                        k::sh(format!(
+                                            "{}%",
+                                            (sig.get().zoom * 100.0).round() as i32
+                                        ))
+                                    }
+                                })
+                                .text_size(px(11.0))
+                                .font_family("SF Mono, Menlo, monospace")
+                                .text_color(t::text_sec()),
+                            ),
+                        )
+                        .child(dyn_btn("+", k::BtnKind::Ghost, "btn-studio-zoom-in", {
+                            let c = st.clone();
+                            move || c.studio_zoom_step(1.1)
+                        }))
+                        .child(dyn_btn("适应", k::BtnKind::Ghost, "btn-studio-fit", {
+                            let c = st.clone();
+                            move || c.studio_fit_canvas()
+                        })),
+                ),
         )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(dyn_btn(
+                    preflight_label,
+                    k::BtnKind::Secondary,
+                    "btn-studio-preflight-jump",
+                    {
+                        let c = st.clone();
+                        move || c.studio_select_right_tab("check")
+                    },
+                ))
+                .child(k::btn_small(
+                    "历史",
+                    k::BtnKind::Secondary,
+                    "btn-studio-history-tab",
+                    {
+                        let c = st.clone();
+                        move || c.studio_select_right_tab("history")
+                    },
+                ))
+                .child(k::btn_small(
+                    "独立窗口",
+                    k::BtnKind::Ghost,
+                    "btn-studio-detach-window",
+                    {
+                        let c = st.clone();
+                        move || c.studio_toggle_window_open()
+                    },
+                )),
+        );
+
+    view()
+        .w_full()
+        .flex_none()
+        .flex_col()
+        .bg(t::bg_side())
+        .border_b(px(1.0))
+        .border_color(t::hairline())
+        .child(row_primary)
+        .child(row_tools)
 }
 
 pub(super) fn studio_banner(st: Store, window_id: &str) -> View {
