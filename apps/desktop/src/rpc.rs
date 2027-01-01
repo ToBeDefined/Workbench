@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
-pub type StatusCallback = Arc<dyn Fn(bool) + Send + Sync>;
 pub type PushCallback = Arc<dyn Fn(String, Value) + Send + Sync>;
-pub type ErrorCallback = Arc<dyn Fn(String) + Send + Sync>;
 pub type LifecycleCallback = Arc<dyn Fn(ConnectionEvent) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,29 +65,6 @@ pub fn sanitize_connection_error(raw: &str, token: &str) -> String {
         }
     }
     out
-}
-
-fn legacy_callbacks_to_lifecycle(
-    on_status: StatusCallback,
-    on_open: Arc<dyn Fn() + Send + Sync>,
-    on_error: ErrorCallback,
-) -> LifecycleCallback {
-    Arc::new(move |ev| match ev {
-        ConnectionEvent::Connecting => {}
-        ConnectionEvent::Connected { .. } => {
-            (on_status)(true);
-            let open_cb = Arc::clone(&on_open);
-            std::thread::spawn(move || {
-                open_cb();
-            });
-        }
-        ConnectionEvent::Failed { error } => {
-            (on_error)(error);
-        }
-        ConnectionEvent::Disconnected { .. } => {
-            (on_status)(false);
-        }
-    })
 }
 
 #[derive(Debug, Clone)]
@@ -204,6 +179,48 @@ pub fn fetch_capabilities(
     call_typed(transport, "system.capabilities", json!({}), timeout)
 }
 
+#[derive(Debug)]
+enum IncomingFrame {
+    Response {
+        id: String,
+        outcome: Result<Value, RpcError>,
+    },
+    Push {
+        channel: String,
+        data: Value,
+    },
+}
+
+fn parse_incoming_frame(raw: &Value) -> Option<IncomingFrame> {
+    let obj = raw.as_object()?;
+    let id_opt = obj.get("id").and_then(|id| {
+        id.as_str()
+            .map(str::to_string)
+            .or_else(|| id.as_i64().map(|n| n.to_string()))
+    });
+    let error_v = obj.get("error").filter(|v| !v.is_null());
+    if let Some(id) = id_opt
+        && (obj.contains_key("result") || error_v.is_some())
+    {
+        let outcome = if let Some(err_v) = error_v {
+            Err(RpcError::from_wire(err_v))
+        } else {
+            Ok(obj.get("result").cloned().unwrap_or(Value::Null))
+        };
+        return Some(IncomingFrame::Response { id, outcome });
+    }
+    let channel = obj
+        .get("channel")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
+        let data = obj.get("data").cloned().unwrap_or_else(|| json!({}));
+        return Some(IncomingFrame::Push { channel, data });
+    }
+    None
+}
+
 struct UdsInner {
     socket_path: String,
     writer: Mutex<Option<UnixStream>>,
@@ -222,26 +239,6 @@ pub struct UdsClient {
 }
 
 impl UdsClient {
-    pub fn new(
-        socket_path: impl Into<String>,
-        on_status: StatusCallback,
-        on_push: PushCallback,
-        on_open: Arc<dyn Fn() + Send + Sync>,
-    ) -> Arc<Self> {
-        Self::new_with_error(socket_path, on_status, on_push, on_open, Arc::new(|_| {}))
-    }
-
-    pub fn new_with_error(
-        socket_path: impl Into<String>,
-        on_status: StatusCallback,
-        on_push: PushCallback,
-        on_open: Arc<dyn Fn() + Send + Sync>,
-        on_error: ErrorCallback,
-    ) -> Arc<Self> {
-        let on_lifecycle = legacy_callbacks_to_lifecycle(on_status, on_open, on_error);
-        Self::new_with_lifecycle(socket_path, on_lifecycle, on_push)
-    }
-
     pub fn new_with_lifecycle(
         socket_path: impl Into<String>,
         on_lifecycle: LifecycleCallback,
@@ -432,34 +429,16 @@ impl UdsInner {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
-        if let Some(obj) = raw.as_object() {
-            let id_opt = obj.get("id").and_then(|id| {
-                id.as_str()
-                    .map(str::to_string)
-                    .or_else(|| id.as_i64().map(|n| n.to_string()))
-            });
-            if let Some(id) = id_opt
-                && (obj.contains_key("result") || obj.contains_key("error"))
-            {
-                let ch = self.pending.lock().unwrap().remove(&id);
-                if let Some(ch) = ch {
-                    if let Some(err_v) = obj.get("error").filter(|v| !v.is_null()) {
-                        let _ = ch.send(Err(RpcError::from_wire(err_v)));
-                    } else {
-                        let _ = ch.send(Ok(obj.get("result").cloned().unwrap_or(Value::Null)));
-                    }
+        match parse_incoming_frame(&raw) {
+            Some(IncomingFrame::Response { id, outcome }) => {
+                if let Some(ch) = self.pending.lock().unwrap().remove(&id) {
+                    let _ = ch.send(outcome);
                 }
-                return;
             }
-            let channel = obj
-                .get("channel")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
-                let data = obj.get("data").cloned().unwrap_or(json!({}));
+            Some(IncomingFrame::Push { channel, data }) => {
                 (self.on_push)(channel, data);
             }
+            None => {}
         }
     }
 
@@ -617,54 +596,6 @@ impl WsClient {
         let htu = derive_dpop_htu(&url)
             .ok_or_else(|| RpcError::new("INVALID_URL", "无法从连接地址推导合法的 DPoP htu"))?;
         Ok((url, htu))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        raw_url: &str,
-        token: &str,
-        dpop: Arc<DPoPKey>,
-        ca_pem: Option<Vec<u8>>,
-        insecure: bool,
-        on_status: StatusCallback,
-        on_push: PushCallback,
-        on_open: Arc<dyn Fn() + Send + Sync>,
-    ) -> Result<Arc<Self>, RpcError> {
-        Self::new_with_error(
-            raw_url,
-            token,
-            dpop,
-            ca_pem,
-            insecure,
-            on_status,
-            on_push,
-            on_open,
-            Arc::new(|_| {}),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_with_error(
-        raw_url: &str,
-        token: &str,
-        dpop: Arc<DPoPKey>,
-        ca_pem: Option<Vec<u8>>,
-        insecure: bool,
-        on_status: StatusCallback,
-        on_push: PushCallback,
-        on_open: Arc<dyn Fn() + Send + Sync>,
-        on_error: ErrorCallback,
-    ) -> Result<Arc<Self>, RpcError> {
-        let on_lifecycle = legacy_callbacks_to_lifecycle(on_status, on_open, on_error);
-        Self::new_with_lifecycle(
-            raw_url,
-            token,
-            dpop,
-            ca_pem,
-            insecure,
-            on_lifecycle,
-            on_push,
-        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1259,33 +1190,16 @@ async fn reply_close_frame(
 }
 
 fn handle_ws_value(shared: &Arc<WsShared>, v: &Value, pending: &mut HashMap<String, PendingEntry>) {
-    let id_opt = v.get("id").and_then(|id| {
-        id.as_str()
-            .map(str::to_string)
-            .or_else(|| id.as_i64().map(|n| n.to_string()))
-    });
-    if let Some(id) = id_opt
-        && (v.get("result").is_some() || v.get("error").map(|e| !e.is_null()).unwrap_or(false))
-        && let Some(p) = pending.remove(&id)
-    {
-        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
-            let _ = p.tx.send(Err(RpcError::from_wire(err)));
-        } else {
-            let _ =
-                p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
+    match parse_incoming_frame(v) {
+        Some(IncomingFrame::Response { id, outcome }) => {
+            if let Some(p) = pending.remove(&id) {
+                let _ = p.tx.send(outcome);
+            }
         }
-        return;
-    }
-    if let Some(obj) = v.as_object() {
-        let channel = obj
-            .get("channel")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
-            let data = obj.get("data").cloned().unwrap_or_else(|| v.clone());
+        Some(IncomingFrame::Push { channel, data }) => {
             (shared.on_push)(channel, data);
         }
+        None => {}
     }
 }
 
@@ -1654,6 +1568,164 @@ mod lifecycle_tests {
             saw_disconnected,
             "expected Disconnected event after pong timeout"
         );
+    }
+
+    #[test]
+    fn parse_incoming_frame_handles_string_and_i64_response_ids() {
+        match parse_incoming_frame(&json!({ "id": "nsh-7", "result": { "ok": true } })) {
+            Some(IncomingFrame::Response { id, outcome: Ok(v) }) => {
+                assert_eq!(id, "nsh-7");
+                assert_eq!(v, json!({ "ok": true }));
+            }
+            other => panic!("expected Ok Response for string id, got {other:?}"),
+        }
+
+        match parse_incoming_frame(&json!({ "id": 42, "result": null })) {
+            Some(IncomingFrame::Response { id, outcome: Ok(v) }) => {
+                assert_eq!(id, "42");
+                assert_eq!(v, Value::Null);
+            }
+            other => panic!("expected Ok Response for i64 id, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_incoming_frame_decodes_wire_errors_and_handles_null_error_fields() {
+        let err_frame = json!({
+            "id": "wss-9",
+            "error": {
+                "code": "FORBIDDEN",
+                "domainCode": "AUTH_SCOPE",
+                "message": "scope denied",
+                "reasonCode": "MISSING_SCOPE",
+                "retryable": true,
+                "details": { "scope": "task:submit" }
+            }
+        });
+        match parse_incoming_frame(&err_frame) {
+            Some(IncomingFrame::Response {
+                id,
+                outcome: Err(err),
+            }) => {
+                assert_eq!(id, "wss-9");
+                assert_eq!(err.code, "FORBIDDEN");
+                assert_eq!(err.domain_code, "AUTH_SCOPE");
+                assert_eq!(err.message, "scope denied");
+                assert_eq!(err.reason_code, "MISSING_SCOPE");
+                assert!(err.retryable);
+                assert_eq!(*err.details, json!({ "scope": "task:submit" }));
+            }
+            other => panic!("expected Err Response, got {other:?}"),
+        }
+
+        // Null error with a result is treated as a successful response.
+        match parse_incoming_frame(&json!({ "id": "nsh-8", "result": 123, "error": null })) {
+            Some(IncomingFrame::Response { id, outcome: Ok(v) }) => {
+                assert_eq!(id, "nsh-8");
+                assert_eq!(v, json!(123));
+            }
+            other => {
+                panic!("expected Ok Response when error is null and result present, got {other:?}")
+            }
+        }
+
+        // Null error without a result must NOT be treated as a valid response.
+        assert!(parse_incoming_frame(&json!({ "id": "nsh-9", "error": null })).is_none());
+    }
+
+    #[test]
+    fn parse_incoming_frame_classifies_push_frames_and_ignores_unknown_frames() {
+        match parse_incoming_frame(&json!({
+            "channel": "workstation_domain_events",
+            "data": { "seq": 11 }
+        })) {
+            Some(IncomingFrame::Push { channel, data }) => {
+                assert_eq!(channel, "workstation_domain_events");
+                assert_eq!(data, json!({ "seq": 11 }));
+            }
+            other => panic!("expected Push with data, got {other:?}"),
+        }
+
+        // Missing push data defaults to `{}` across both transports.
+        match parse_incoming_frame(&json!({
+            "channel": "workstation_hub_push",
+            "extra": "should_not_leak"
+        })) {
+            Some(IncomingFrame::Push { channel, data }) => {
+                assert_eq!(channel, "workstation_hub_push");
+                assert_eq!(data, json!({}));
+            }
+            other => panic!("expected Push with empty object fallback, got {other:?}"),
+        }
+
+        // `type: "push"` without channel still classifies as Push with empty object fallback.
+        match parse_incoming_frame(&json!({ "type": "push" })) {
+            Some(IncomingFrame::Push { channel, data }) => {
+                assert_eq!(channel, "");
+                assert_eq!(data, json!({}));
+            }
+            other => panic!("expected Push for type=push, got {other:?}"),
+        }
+
+        // Ignored frames.
+        assert!(parse_incoming_frame(&json!(null)).is_none());
+        assert!(parse_incoming_frame(&json!([1, 2, 3])).is_none());
+        assert!(parse_incoming_frame(&json!({ "id": "orphan" })).is_none());
+        assert!(parse_incoming_frame(&json!({ "foo": "bar" })).is_none());
+    }
+
+    #[test]
+    fn stale_response_id_does_not_invoke_on_push_in_uds_or_ws() {
+        let uds_pushes = Arc::new(AtomicUsize::new(0));
+        let uds_pushes_cb = Arc::clone(&uds_pushes);
+        let uds_inner = UdsInner {
+            socket_path: "/tmp/unused-test.sock".to_string(),
+            writer: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+            conn_gen: AtomicU64::new(0),
+            connected: AtomicBool::new(true),
+            closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
+            on_lifecycle: Arc::new(|_| {}),
+            on_push: Arc::new(move |_, _| {
+                uds_pushes_cb.fetch_add(1, Ordering::SeqCst);
+            }),
+        };
+        let stale_frame = json!({
+            "id": "stale-1",
+            "result": { "ok": true },
+            "channel": "workstation_domain_events",
+            "type": "push"
+        });
+        uds_inner.dispatch_value(stale_frame.clone());
+        assert_eq!(uds_pushes.load(Ordering::SeqCst), 0);
+
+        let ws_pushes = Arc::new(AtomicUsize::new(0));
+        let ws_pushes_cb = Arc::clone(&ws_pushes);
+        let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let ws_shared = Arc::new(WsShared {
+            url: "ws://127.0.0.1:1/workstation".to_string(),
+            htu: "http://127.0.0.1:1/workstation".to_string(),
+            ca_pem: None,
+            insecure: false,
+            heartbeat: WsHeartbeatConfig::default(),
+            token: Mutex::new(String::new()),
+            dpop: Arc::new(DPoPKey::from_seed([9u8; 32])),
+            seq: AtomicU64::new(1),
+            connected: AtomicBool::new(true),
+            closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
+            scopes: Mutex::new(Vec::new()),
+            cmd_tx,
+            on_lifecycle: Arc::new(|_| {}),
+            on_push: Arc::new(move |_, _| {
+                ws_pushes_cb.fetch_add(1, Ordering::SeqCst);
+            }),
+        });
+        let mut pending = HashMap::new();
+        handle_ws_value(&ws_shared, &stale_frame, &mut pending);
+        assert_eq!(ws_pushes.load(Ordering::SeqCst), 0);
     }
 
     impl UdsClient {
