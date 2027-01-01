@@ -1,5 +1,4 @@
 use crate::AppState;
-use crate::mobile::{self, MobileVerifySpec};
 use crate::types::{LaunchRequest, truncate_chars};
 use crate::verify;
 use serde_json::json;
@@ -10,7 +9,7 @@ use std::time::Duration;
 use workstation_application::workflow_policy::{
     build_agent_node_goal, is_child_hold_status, union_strings,
 };
-use workstation_domain::WorkflowNodeSpec;
+use workstation_domain::{MobileVerifySpec, WorkflowNodeSpec};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WorkflowWakeupStats {
@@ -273,6 +272,7 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
                 mobile: None,
                 workflow_spec: None,
                 template_id: None,
+                mcp_servers: Vec::new(),
                 template_version: None,
                 workflow_layout: None,
             };
@@ -559,11 +559,11 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
             if ms.platform.trim().is_empty() {
                 ms.platform = "ios".into();
             }
-            let tools = mobile::MobileToolBins::from(&state.config);
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
             let policy_profile = state
                 .supervisor
                 .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
-            let res = mobile::run_mobile_verify_with_policy(
+            let res = crate::app_runtime::mobile_run_verify_with_policy(
                 &state.store,
                 &parent_task_id,
                 &cwd_pb,

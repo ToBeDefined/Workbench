@@ -80,7 +80,7 @@ async fn initialize_workflow_run(
 ) -> anyhow::Result<
     Option<(
         crate::types::TaskRecord,
-        Option<crate::mobile::MobileVerifySpec>,
+        Option<workstation_domain::MobileVerifySpec>,
         WorkflowSpec,
         i64,
     )>,
@@ -501,7 +501,7 @@ async fn refresh_cached_spec(
 
 fn build_parent_context(
     parent_task_now: Option<&crate::types::TaskRecord>,
-    parent_mobile: &Option<crate::mobile::MobileVerifySpec>,
+    parent_mobile: &Option<workstation_domain::MobileVerifySpec>,
     fallback_objective: &str,
     base_cwd: &str,
 ) -> ParentContext {

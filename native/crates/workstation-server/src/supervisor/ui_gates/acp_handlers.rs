@@ -1,7 +1,6 @@
 use super::wait_gate_choice;
 use crate::AppState;
 use crate::drivers::UiResponder;
-use crate::policy;
 use crate::supervisor::helpers::{build_choices_from_acp, command_sig, pick_acp_option};
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
@@ -9,6 +8,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
+use workstation_application::policy;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {

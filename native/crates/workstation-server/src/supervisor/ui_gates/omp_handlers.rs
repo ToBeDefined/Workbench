@@ -1,7 +1,6 @@
 use super::wait_gate_choice;
 use crate::AppState;
 use crate::drivers::UiResponder;
-use crate::policy;
 use crate::supervisor::helpers::{
     command_sig, is_allow_choice, pick_omp_option, worst_policy_decision_with_rules,
 };
@@ -11,6 +10,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::broadcast;
+use workstation_application::policy;
 use workstation_application::supervisor_policy;
 use workstation_domain::TaskStatus;
 

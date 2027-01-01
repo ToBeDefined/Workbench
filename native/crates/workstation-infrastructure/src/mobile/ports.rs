@@ -1,41 +1,13 @@
-use crate::types::now_ms;
-use crate::verify::{self, CommandOutcome};
-use futures::future::BoxFuture;
+use crate::clock::SystemClock;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
-
-/// Raw output from executing an external mobile CLI tool:
-/// `(exit_code, stdout_bytes, stderr_text, timed_out)`.
-pub type ToolRawOutput = (i64, Vec<u8>, String, bool);
-
-/// Text output from executing an external mobile CLI tool:
-/// `(exit_code, stdout_text, stderr_text, timed_out)`.
-pub type ToolTextOutput = (i64, String, String, bool);
-
-/// Abstracts subprocess execution, background emulator spawning, and process-group teardown.
-pub trait MobileCommandRunner: Send + Sync {
-    fn run_tool_raw<'a>(
-        &'a self,
-        program: &'a str,
-        args: &'a [String],
-        timeout_ms: u64,
-        cwd: Option<&'a Path>,
-    ) -> BoxFuture<'a, ToolRawOutput>;
-
-    fn run_shell_with_policy<'a>(
-        &'a self,
-        command: &'a str,
-        cwd: &'a Path,
-        timeout_ms: u64,
-        autonomy_profile: &'a str,
-    ) -> BoxFuture<'a, CommandOutcome>;
-
-    fn spawn_background(&self, program: &str, args: &[String]) -> Result<i32, String>;
-
-    fn kill_process_group(&self, pgid: i32, force: bool);
-}
+use workstation_application::Clock;
+use workstation_application::ports::{
+    CommandOutcome, MobileClock, MobileCommandRunner, MobileEnv, MobileShellRunner, PortFuture,
+    ToolRawOutput, ToolTextOutput,
+};
 
 pub(super) async fn run_tool_with(
     runner: &dyn MobileCommandRunner,
@@ -47,54 +19,25 @@ pub(super) async fn run_tool_with(
     (c, String::from_utf8_lossy(&o).into_owned(), e, to)
 }
 
-/// Abstracts environment variable lookups and filesystem path existence checks
-/// for mobile tool binary and SDK path discovery.
-pub trait MobileEnv: Send + Sync {
-    fn var(&self, key: &str) -> Option<String>;
-
-    fn is_file(&self, path: &Path) -> bool {
-        path.is_file()
-    }
-
-    fn is_dir(&self, path: &Path) -> bool {
-        path.is_dir()
-    }
-}
-
-/// Abstracts wall-clock timestamps, monotonic deadlines, and async sleeps.
-pub trait MobileClock: Send + Sync {
-    fn now_epoch_ms(&self) -> i64;
-    fn now_monotonic_ms(&self) -> u64;
-    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()>;
-
-    fn deadline_after(&self, timeout_ms: u64) -> u64 {
-        self.now_monotonic_ms().saturating_add(timeout_ms)
-    }
-
-    fn is_past_deadline(&self, deadline_ms: u64) -> bool {
-        self.now_monotonic_ms() >= deadline_ms
-    }
-
-    fn elapsed_ms(&self, start_monotonic_ms: u64) -> i64 {
-        self.now_monotonic_ms().saturating_sub(start_monotonic_ms) as i64
-    }
-}
-
 /// Bundled runtime dependencies for mobile orchestration.
 #[derive(Clone)]
-pub(super) struct MobileContext {
+pub struct MobileContext {
     pub(super) runner: Arc<dyn MobileCommandRunner>,
     pub(super) env: Arc<dyn MobileEnv>,
     pub(super) clock: Arc<dyn MobileClock>,
 }
 
 impl MobileContext {
-    pub(super) fn system() -> Self {
+    pub fn system(shell_runner: Option<Arc<dyn MobileShellRunner>>) -> Self {
         Self {
-            runner: Arc::new(SystemCommandRunner),
+            runner: Arc::new(SystemCommandRunner::new(shell_runner)),
             env: Arc::new(SystemMobileEnv),
             clock: Arc::new(SystemMobileClock),
         }
+    }
+
+    pub fn system_tools_only() -> Self {
+        Self::system(None)
     }
 }
 
@@ -132,9 +75,19 @@ impl Drop for ProcessGroupGuard {
 }
 
 /// Production OS command runner preserving Unix process-group isolation and `SIGKILL` cleanup.
-pub(super) struct SystemCommandRunner;
+pub struct SystemCommandRunner {
+    shell_runner: Option<Arc<dyn MobileShellRunner>>,
+}
 
 impl SystemCommandRunner {
+    pub fn new(shell_runner: Option<Arc<dyn MobileShellRunner>>) -> Self {
+        Self { shell_runner }
+    }
+
+    pub fn without_shell() -> Self {
+        Self { shell_runner: None }
+    }
+
     async fn run_tool_raw_impl(
         program: &str,
         args: &[String],
@@ -255,7 +208,7 @@ impl MobileCommandRunner for SystemCommandRunner {
         args: &'a [String],
         timeout_ms: u64,
         cwd: Option<&'a Path>,
-    ) -> BoxFuture<'a, ToolRawOutput> {
+    ) -> PortFuture<'a, ToolRawOutput> {
         Box::pin(Self::run_tool_raw_impl(program, args, timeout_ms, cwd))
     }
 
@@ -265,14 +218,23 @@ impl MobileCommandRunner for SystemCommandRunner {
         cwd: &'a Path,
         timeout_ms: u64,
         autonomy_profile: &'a str,
-    ) -> BoxFuture<'a, CommandOutcome> {
-        Box::pin(verify::run_shell_capture_with_policy(
-            command,
-            cwd,
-            timeout_ms,
-            None,
-            autonomy_profile,
-        ))
+    ) -> PortFuture<'a, CommandOutcome> {
+        if let Some(sr) = &self.shell_runner {
+            sr.run_shell_with_policy(command, cwd, timeout_ms, autonomy_profile)
+        } else {
+            let cmd = command.to_string();
+            Box::pin(async move {
+                CommandOutcome {
+                    command: cmd,
+                    exit_code: -1,
+                    timed_out: false,
+                    cancelled: false,
+                    duration_ms: 0,
+                    stdout: String::new(),
+                    stderr: "mobile shell runner not configured".into(),
+                }
+            })
+        }
     }
 
     fn spawn_background(&self, program: &str, args: &[String]) -> Result<i32, String> {
@@ -309,7 +271,7 @@ impl MobileCommandRunner for SystemCommandRunner {
 }
 
 /// Production OS environment adapter.
-pub(super) struct SystemMobileEnv;
+pub struct SystemMobileEnv;
 
 impl MobileEnv for SystemMobileEnv {
     fn var(&self, key: &str) -> Option<String> {
@@ -318,7 +280,7 @@ impl MobileEnv for SystemMobileEnv {
 }
 
 /// Production OS clock adapter.
-pub(super) struct SystemMobileClock;
+pub struct SystemMobileClock;
 
 fn monotonic_origin() -> Instant {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -327,14 +289,14 @@ fn monotonic_origin() -> Instant {
 
 impl MobileClock for SystemMobileClock {
     fn now_epoch_ms(&self) -> i64 {
-        now_ms()
+        SystemClock.now_ms()
     }
 
     fn now_monotonic_ms(&self) -> u64 {
         monotonic_origin().elapsed().as_millis() as u64
     }
 
-    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
+    fn sleep(&self, duration: Duration) -> PortFuture<'_, ()> {
         Box::pin(tokio::time::sleep(duration))
     }
 }

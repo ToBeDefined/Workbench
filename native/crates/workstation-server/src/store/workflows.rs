@@ -31,7 +31,7 @@ impl Store {
     pub async fn get_task_mobile_spec(
         &self,
         task_id: &str,
-    ) -> Option<crate::mobile::MobileVerifySpec> {
+    ) -> Option<workstation_domain::MobileVerifySpec> {
         let tid = task_id.to_string();
         let row: Option<String> = self
             .db
@@ -486,7 +486,7 @@ pub(super) fn get_workflow_task_specs_conn(
                     source_template_version,
                     has_parent_mobile: mj
                         .and_then(|s| {
-                            serde_json::from_str::<crate::mobile::MobileVerifySpec>(&s).ok()
+                            serde_json::from_str::<workstation_domain::MobileVerifySpec>(&s).ok()
                         })
                         .is_some(),
                 })
