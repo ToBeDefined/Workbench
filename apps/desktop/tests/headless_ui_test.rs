@@ -516,6 +516,7 @@ fn ModalLifecycleRoot() -> impl IntoElement {
 
 #[test]
 fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<ModalLifecycleRoot>()).expect("start ModalLifecycleRoot");
     app.first_render().expect("first render");
@@ -1557,6 +1558,7 @@ fn StatusCuesRoot() -> impl IntoElement {
 
 #[test]
 fn headless_status_cues_and_toast_severity_badges() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
     app.first_render().expect("first render");
@@ -1631,6 +1633,7 @@ fn A11yHelpersRoot() -> impl IntoElement {
 
 #[test]
 fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app =
         Headless::start(desktop_config::<A11yHelpersRoot>()).expect("start A11yHelpersRoot");
     app.first_render().expect("first render");
@@ -2462,6 +2465,7 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
 
 #[test]
 fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     static MISSING_CWD: OnceLock<Mutex<String>> = OnceLock::new();
 
     #[component]
@@ -2985,6 +2989,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
 
 #[test]
 fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     #[component]
     fn LiveTermPanelRoot() -> impl IntoElement {
         theme::apply_active_theme();

@@ -885,6 +885,7 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
 #[test]
 fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
     use workstation_desktop_core::ModalKind;
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 
