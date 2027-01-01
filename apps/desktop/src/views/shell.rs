@@ -122,39 +122,13 @@ pub fn app_shell(st: Store) -> AnyElement {
         },
     );
 
+    register_studio_shortcuts(st.clone(), "main", KeyScope::default());
+
     {
         let key_opts_ne = || nsh_core::element::KeyOptions {
             when: nsh_core::keymap::When::NotEditing,
             ..Default::default()
         };
-        let st_k = st.clone();
-        on_key_with("mod+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
-                && !st_k.studio_has_blocking_modal_in_window("main")
-            {
-                st_k.studio_undo();
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
-                && !st_k.studio_has_blocking_modal_in_window("main")
-            {
-                st_k.studio_redo();
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("backspace", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
-                st_k.studio_shortcut_delete_in_window("main");
-            }
-        });
-        let st_k = st.clone();
-        on_key_with("delete", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
-                st_k.studio_shortcut_delete_in_window("main");
-            }
-        });
         let st_help_q = st.clone();
         on_key_with("shift+/", key_opts_ne(), move |_| {
             if !shell_modal_state(&st_help_q).has_blocking_modal() {
@@ -805,33 +779,11 @@ fn detached_windows(st: Store) -> AnyElement {
                                         st_esc.studio_escape_action_in_window("studio-detached");
                                     },
                                 );
-                                let key_opts_ne = || KeyOptions {
-                                    scope: KeyScope::Window,
-                                    when: nsh_core::keymap::When::NotEditing,
-                                    ..Default::default()
-                                };
-                                let st_u = sb.clone();
-                                on_key_with("mod+z", key_opts_ne(), move |_| {
-                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached")
-                                    {
-                                        st_u.studio_undo();
-                                    }
-                                });
-                                let st_r = sb.clone();
-                                on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached")
-                                    {
-                                        st_r.studio_redo();
-                                    }
-                                });
-                                let st_d1 = sb.clone();
-                                on_key_with("backspace", key_opts_ne(), move |_| {
-                                    st_d1.studio_shortcut_delete_in_window("studio-detached");
-                                });
-                                let st_d2 = sb.clone();
-                                on_key_with("delete", key_opts_ne(), move |_| {
-                                    st_d2.studio_shortcut_delete_in_window("studio-detached");
-                                });
+                                register_studio_shortcuts(
+                                    sb.clone(),
+                                    "studio-detached",
+                                    KeyScope::Window,
+                                );
 
                                 let mut root = view()
                                     .test_id("studio-detached-window-root")
@@ -859,4 +811,166 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .into_element()
+}
+
+fn can_handle_studio_shortcut(st: &Store, window_id: &str) -> bool {
+    let active = if window_id == "main" {
+        st.active_tab.get() == "workflow_studio"
+    } else {
+        st.wf_studio.window_open.get()
+    };
+    active && !st.studio_has_blocking_modal_in_window(window_id)
+}
+
+fn register_studio_shortcuts(st: Store, window_id: &'static str, scope: KeyScope) {
+    let key_opts_ne = move || KeyOptions {
+        scope,
+        when: nsh_core::keymap::When::NotEditing,
+        ..Default::default()
+    };
+
+    let st_k = st.clone();
+    on_key_with("mod+z", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_undo();
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("mod+shift+z", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_redo();
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("backspace", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_shortcut_delete_in_window(window_id);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("delete", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_shortcut_delete_in_window(window_id);
+        }
+    });
+
+    const PAN_STEP: f64 = 64.0;
+    const PAN_FINE: f64 = 16.0;
+    const NUDGE_FINE: f64 = 2.0;
+
+    // Directional arrows: nudge selected node by GRID_SNAP, or pan viewport when no node selected.
+    for (key, dx, dy) in [
+        ("left", -1.0_f64, 0.0_f64),
+        ("right", 1.0_f64, 0.0_f64),
+        ("up", 0.0_f64, -1.0_f64),
+        ("down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if !can_handle_studio_shortcut(&st_k, window_id) {
+                return;
+            }
+            if !st_k.wf_studio.selected_node.get().is_empty() {
+                let step = crate::studio_model::GRID_SNAP;
+                st_k.studio_nudge_selected_node(dx * step, dy * step, true);
+            } else {
+                st_k.studio_pan_by(-dx * PAN_STEP, -dy * PAN_STEP);
+            }
+        });
+    }
+
+    // Shift + arrows: fine nudge (unsnapped) when node selected, or fine pan otherwise.
+    for (key, dx, dy) in [
+        ("shift+left", -1.0_f64, 0.0_f64),
+        ("shift+right", 1.0_f64, 0.0_f64),
+        ("shift+up", 0.0_f64, -1.0_f64),
+        ("shift+down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if !can_handle_studio_shortcut(&st_k, window_id) {
+                return;
+            }
+            if !st_k.wf_studio.selected_node.get().is_empty() {
+                st_k.studio_nudge_selected_node(dx * NUDGE_FINE, dy * NUDGE_FINE, false);
+            } else {
+                st_k.studio_pan_by(-dx * PAN_FINE, -dy * PAN_FINE);
+            }
+        });
+    }
+
+    // Alt + arrows: always pan the viewport even while a node is selected.
+    for (key, dx, dy) in [
+        ("alt+left", -1.0_f64, 0.0_f64),
+        ("alt+right", 1.0_f64, 0.0_f64),
+        ("alt+up", 0.0_f64, -1.0_f64),
+        ("alt+down", 0.0_f64, 1.0_f64),
+    ] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_pan_by(-dx * PAN_STEP, -dy * PAN_STEP);
+            }
+        });
+    }
+
+    // Node cycling: '[' (previous) and ']' (next).
+    let st_k = st.clone();
+    on_key_with("[", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_node(-1);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("]", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_node(1);
+        }
+    });
+
+    // Edge cycling: 'shift+[' (previous) and 'shift+]' (next).
+    let st_k = st.clone();
+    on_key_with("shift+[", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_edge(-1);
+        }
+    });
+    let st_k = st.clone();
+    on_key_with("shift+]", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_cycle_edge(1);
+        }
+    });
+
+    // Zoom & fit shortcuts.
+    for key in ["=", "mod+="] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_step(1.1);
+            }
+        });
+    }
+    for key in ["-", "mod+-"] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_step(0.9);
+            }
+        });
+    }
+    for key in ["0", "mod+0"] {
+        let st_k = st.clone();
+        on_key_with(key, key_opts_ne(), move |_| {
+            if can_handle_studio_shortcut(&st_k, window_id) {
+                st_k.studio_zoom_reset();
+            }
+        });
+    }
+    let st_k = st.clone();
+    on_key_with("f", key_opts_ne(), move |_| {
+        if can_handle_studio_shortcut(&st_k, window_id) {
+            st_k.studio_fit_canvas();
+        }
+    });
 }

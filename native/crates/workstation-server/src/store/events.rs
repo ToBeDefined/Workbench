@@ -31,7 +31,7 @@ impl Store {
         Ok(self.events_after_page(task_id, after_seq, limit).await?.0)
     }
 
-    pub async fn events_after_page(
+    pub(crate) async fn events_after_page(
         &self,
         task_id: Option<String>,
         after_seq: i64,
@@ -56,7 +56,7 @@ impl Store {
             .0
     }
 
-    pub async fn recent_events_page(
+    pub(crate) async fn recent_events_page(
         &self,
         task_id: Option<String>,
         before_seq: Option<i64>,
@@ -75,7 +75,7 @@ impl Store {
             .unwrap_or_else(|_| (Vec::new(), false))
     }
 
-    pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
+    pub(crate) async fn last_agent_message(&self, task_id: &str) -> Option<String> {
         let tid = task_id.to_string();
         self.db
             .read(move |conn| Ok(infra_events::last_agent_message_conn(conn, &tid)?))
