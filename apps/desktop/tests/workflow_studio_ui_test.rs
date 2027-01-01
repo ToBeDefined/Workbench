@@ -25,6 +25,7 @@ struct MockStudioServer {
     layout_calls: Vec<Value>,
     save_draft_calls: Vec<Value>,
     publish_calls: Vec<Value>,
+    mutate_calls: Vec<Value>,
     fail_next_apply_conflict: bool,
     next_tpl_num: i64,
 }
@@ -64,6 +65,7 @@ impl MockStudioServer {
             layout_calls: Vec::new(),
             save_draft_calls: Vec::new(),
             publish_calls: Vec::new(),
+            mutate_calls: Vec::new(),
             fail_next_apply_conflict: false,
             next_tpl_num: 1,
         };
@@ -425,6 +427,7 @@ impl MockStudioServer {
                 Ok(json!({ "currentGraphVersion": self.instance_gv, "versions": self.history }))
             }
             "workflow.mutate" => {
+                self.mutate_calls.push(params.clone());
                 self.history.insert(
                     0,
                     json!({ "graphVersion": self.instance_gv + 1, "actor": "mutate" }),
@@ -1105,6 +1108,238 @@ fn studio_instance_node_status_remains_visible_when_zoomed_out() {
             app.screen().texts()
         );
     }
+}
+
+#[test]
+fn studio_a11y_ux_polish_undo_inspector_cancel_guard_and_zoom() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    use workstation_desktop::state::workflow_studio::StudioViewport;
+
+    {
+        let mut m = MockStudioServer::new();
+        let statuses: HashMap<String, (String, i64, String)> = [
+            (
+                "a".to_string(),
+                ("running".to_string(), 1, "执行基础任务中".to_string()),
+            ),
+            ("b".to_string(), ("pending".to_string(), 0, String::new())),
+        ]
+        .into_iter()
+        .collect();
+        m.rebuild_instance_nodes(Some(&statuses));
+        *lock_shared() = m;
+    }
+
+    let mut app = start_app();
+
+    // Open instance workflow in Studio.
+    app.press("id:task-row-task_wf_studio_inst")
+        .expect("select workflow instance in sidebar");
+    assert!(wait_text(&mut app, "实例工作流任务标题", 30));
+    app.press("id:tab-context").expect("open context tab");
+    advance(&mut app, 150);
+    app.press("id:ctx-sub-dag").expect("open DAG subtab");
+    assert!(wait_text(&mut app, "打开编排画布", 30));
+    app.press("id:btn-dag-open-studio")
+        .expect("open instance in studio");
+    assert!(wait_text(&mut app, "基础节点A", 40));
+
+    // 1. Undo/Redo reactive state: initially both cannot undo/redo; after edit undo is enabled; after undo redo is enabled.
+    let (can_u0, can_r0) = on_engine(&mut app, |st| (st.studio_can_undo(), st.studio_can_redo()));
+    assert!(!can_u0 && !can_r0, "undo/redo start disabled");
+
+    app.press("id:studio-node-b")
+        .expect("select pending node b");
+    advance(&mut app, 150);
+
+    // 2. Inspector hierarchy & plain-Chinese copy:
+    //    - 节点标题 is immediately visible
+    //    - Internal node ID rename input is hidden inside collapsed Advanced section until expanded
+    //    - Zero raw schema keys leak into rendered text
+    assert!(
+        has_text(&app, "节点标题"),
+        "节点标题 must be visible in inspector"
+    );
+    assert!(
+        !has_text(&app, "改名时会自动同步更新"),
+        "internal node ID rename controls must be collapsed by default"
+    );
+    for forbidden in [
+        "maxParallel",
+        "nodeId",
+        "timeoutSec",
+        "protectedPaths",
+        "verifyCommands",
+        "autoRetry",
+        "onFailure",
+    ] {
+        assert!(
+            !has_text(&app, forbidden),
+            "raw schema key {forbidden} leaked into inspector UI"
+        );
+    }
+
+    app.press("id:studio-advanced-toggle")
+        .expect("expand advanced node ID section");
+    assert!(
+        wait_text(&mut app, "改名时会自动同步更新", 20),
+        "expanding Advanced reveals internal node ID rename input and hint"
+    );
+
+    // Edit title via shared UI-kit input -> Undo becomes enabled; pressing Undo disables Undo and enables Redo.
+    app.type_text("id:studio-ins-title", "（已改）")
+        .expect("edit node b title");
+    advance(&mut app, 150);
+    let (can_u1, can_r1) = on_engine(&mut app, |st| (st.studio_can_undo(), st.studio_can_redo()));
+    assert!(
+        can_u1 && !can_r1,
+        "after edit, undo enabled and redo disabled"
+    );
+
+    app.press("id:btn-studio-undo").expect("press undo");
+    advance(&mut app, 150);
+    let (can_u2, can_r2) = on_engine(&mut app, |st| (st.studio_can_undo(), st.studio_can_redo()));
+    assert!(
+        !can_u2 && can_r2,
+        "after undo, undo disabled and redo enabled"
+    );
+
+    // 3. Runtime node cancel confirmation guard:
+    //    Select running node `a`, click cancel -> opens confirmation modal WITHOUT calling workflow.mutate yet;
+    //    confirming dispatches workflow.mutate with op="cancelNode".
+    app.press("id:studio-node-a")
+        .expect("select running node a");
+    advance(&mut app, 150);
+    assert!(
+        lock_shared().mutate_calls.is_empty(),
+        "no mutate calls before cancel"
+    );
+    app.press("id:studio-cancel-live-node")
+        .expect("click cancel live node");
+    assert!(
+        wait_text(&mut app, "确认取消运行中的节点", 20),
+        "cancel live node opens confirmation modal"
+    );
+    assert!(
+        lock_shared().mutate_calls.is_empty(),
+        "workflow.mutate must NOT fire before confirmation"
+    );
+    app.press("id:studio-confirm-cancel-node")
+        .expect("confirm cancel live node");
+    pump_steps(&mut app, 20, 80);
+    let calls = lock_shared().mutate_calls.clone();
+    assert_eq!(
+        calls.len(),
+        1,
+        "confirming cancel dispatches exactly one workflow.mutate call"
+    );
+    assert_eq!(calls[0]["ops"][0]["op"], "cancelNode");
+    assert_eq!(calls[0]["ops"][0]["nodeId"], "a");
+
+    // 4. Zoom-safe canvas cards: at zoom=0.60 (< 0.80), secondary command subline is hidden while node titles remain visible.
+    assert!(
+        has_text(&app, "touch b.txt"),
+        "at zoom=1.0 secondary command subline is visible on canvas"
+    );
+    on_engine(&mut app, |st| {
+        st.wf_studio.viewport.set(StudioViewport {
+            pan_x: 20.0,
+            pan_y: 20.0,
+            zoom: 0.60,
+        });
+    });
+    advance(&mut app, 150);
+    assert!(
+        has_text(&app, "基础节点A") && has_text(&app, "下游节点B"),
+        "node titles remain visible at zoom=0.60"
+    );
+    assert!(
+        !has_text(&app, "touch b.txt"),
+        "secondary command subline is hidden below 0.8x zoom for legibility"
+    );
+}
+
+#[test]
+fn studio_narrow_ci_viewport_preserves_dependency_badge_and_toolbar_reachability() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    *lock_shared() = MockStudioServer::new();
+
+    unsafe {
+        std::env::set_var(
+            "WORKSTATION_CORE_SOCKET",
+            format!("/tmp/workstation-studio-narrow-{}.sock", std::process::id()),
+        );
+    }
+    let mut config = EngineConfig::new(Root::of::<StudioTestRoot>());
+    // Match macOS CI headless display dimensions (1024x768) where canvas width is ~454px.
+    config.viewport = Size::new(px(1024.0), px(768.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start Headless at 1024x768");
+    app.first_render().expect("first render");
+    pump_steps(&mut app, 8, 80);
+
+    app.press("id:nav-util-workflow_studio")
+        .expect("open workflow studio");
+    assert!(wait_text(&mut app, "标准双阶段交付", 40));
+
+    // Simulate narrow CI canvas viewport (454x520) and create a new blueprint (impl -> verify).
+    on_engine(&mut app, |st| {
+        st.wf_studio.viewport_w.set(454.0);
+        st.wf_studio.viewport_h.set(520.0);
+    });
+    app.press("id:studio-new-template-btn")
+        .expect("create new template");
+    advance(&mut app, 150);
+    if has_text(&app, "存在未保存的画布更改") {
+        app.press("id:studio-discard-confirm")
+            .expect("discard unsaved changes");
+        advance(&mut app, 150);
+    }
+
+    // Confirm fit_viewport zoomed below 0.8x on narrow CI viewport (512px graph in 454px viewport -> ~0.69x).
+    let zoom_after_new = on_engine(&mut app, |st| st.wf_studio.viewport.get().zoom);
+    assert!(
+        zoom_after_new < 0.8,
+        "expected narrow CI viewport to auto-fit below 0.8x zoom, got {zoom_after_new}"
+    );
+
+    // Reproduce workflow_studio_e2e.test.tsx step 4: add cmd after impl, wire cmd -> verify, expect "依赖 2".
+    app.press("id:studio-node-impl").expect("select impl");
+    advance(&mut app, 100);
+    app.press("id:studio-add-command")
+        .expect("add command node");
+    advance(&mut app, 150);
+    app.press("id:studio-port-out-cmd")
+        .expect("start connect from cmd");
+    assert!(
+        wait_text(&mut app, "连线模式", 20),
+        "connect mode pill visible"
+    );
+    app.press("id:studio-port-in-verify")
+        .expect("connect cmd -> verify");
+    assert!(
+        wait_text(&mut app, "依赖 2", 20),
+        "dependency badge '依赖 2' must remain visible at narrow CI zoom={zoom_after_new}; texts={:?}",
+        app.screen().texts()
+    );
+
+    // Also verify auto-layout + toolbar buttons remain reachable at 1024px width.
+    app.press("id:btn-studio-auto-layout")
+        .expect("auto layout at 1024px");
+    advance(&mut app, 150);
+    assert!(
+        has_text(&app, "命令验证"),
+        "node kind label remains visible after auto-layout"
+    );
+    app.press("id:btn-studio-history-tab")
+        .expect("history tab button reachable at 1024px");
+    advance(&mut app, 100);
+    app.press("id:btn-studio-open-launch")
+        .expect("open launch modal reachable at 1024px");
+    assert!(
+        wait_text(&mut app, "以此图新建工作流任务", 20),
+        "launch modal opens at 1024px"
+    );
 }
 
 #[test]

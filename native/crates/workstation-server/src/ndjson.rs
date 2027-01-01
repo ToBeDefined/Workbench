@@ -22,7 +22,7 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
         }
     }
 
-    pub(crate) async fn next_value(&mut self) -> anyhow::Result<Option<Value>> {
+    pub async fn next_value(&mut self) -> anyhow::Result<Option<Value>> {
         loop {
             self.buf.clear();
             loop {
@@ -68,7 +68,7 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
     }
 }
 
-pub(crate) async fn write_json_line<W>(writer: &mut W, value: &Value) -> anyhow::Result<()>
+pub async fn write_json_line<W>(writer: &mut W, value: &Value) -> anyhow::Result<()>
 where
     W: AsyncWrite + Unpin,
 {
