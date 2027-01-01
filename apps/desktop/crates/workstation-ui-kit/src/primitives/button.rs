@@ -11,7 +11,7 @@ pub enum BtnKind {
     Ok,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BtnSize {
     Regular,
     Small,
@@ -26,12 +26,117 @@ impl BtnSize {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct BtnColors {
     base_bg: AdaptiveColor,
     hover_bg: AdaptiveColor,
     fg: AdaptiveColor,
     border: AdaptiveColor,
     weight: FontWeight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BtnLoadingState {
+    disabled: bool,
+    opacity: f32,
+    allows_hover: bool,
+    allows_active: bool,
+    allows_press: bool,
+    accessibility: AccessibilityState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TabColors {
+    border: AdaptiveColor,
+    text: AdaptiveColor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ToggleColors {
+    bg: AdaptiveColor,
+    border: AdaptiveColor,
+    text: AdaptiveColor,
+}
+
+fn resolve_test_id(test_id: &str) -> Option<&str> {
+    if test_id.is_empty() {
+        None
+    } else {
+        Some(test_id)
+    }
+}
+
+fn btn_loading_state(busy: bool) -> BtnLoadingState {
+    BtnLoadingState {
+        disabled: busy,
+        opacity: if busy { 0.60_f32 } else { 1.0_f32 },
+        allows_hover: !busy,
+        allows_active: !busy,
+        allows_press: !busy,
+        accessibility: AccessibilityState {
+            busy,
+            disabled: busy,
+            ..Default::default()
+        },
+    }
+}
+
+fn btn_loading_label(busy: bool, label: &SharedString, busy_label: &SharedString) -> SharedString {
+    if busy {
+        busy_label.clone()
+    } else {
+        label.clone()
+    }
+}
+
+fn tab_btn_role() -> AccessibilityRole {
+    AccessibilityRole::Tab
+}
+
+fn tab_btn_colors(active: bool) -> TabColors {
+    TabColors {
+        border: if active {
+            t::accent()
+        } else {
+            t::hover_tint(0.0)
+        },
+        text: if active {
+            t::accent_soft()
+        } else {
+            t::text_sec()
+        },
+    }
+}
+
+fn toggle_btn_a11y_state(active: bool) -> AccessibilityState {
+    AccessibilityState {
+        pressed: Some(if active {
+            Checked::True
+        } else {
+            Checked::False
+        }),
+        ..Default::default()
+    }
+}
+
+fn toggle_btn_colors(active: bool) -> ToggleColors {
+    ToggleColors {
+        bg: if active {
+            t::seg_active()
+        } else {
+            t::btn_sec()
+        },
+        border: if active {
+            t::accent_soft()
+        } else {
+            t::border()
+        },
+        text: if active {
+            t::accent_soft()
+        } else {
+            t::text_sec()
+        },
+    }
 }
 
 fn btn_colors(kind: BtnKind) -> BtnColors {
@@ -169,31 +274,33 @@ where
         .border(px(1.0))
         .border_color(colors.border)
         .cursor_pointer()
-        .disabled(move || busy.get())
-        .opacity(move || if busy.get() { 0.60_f32 } else { 1.0_f32 })
-        .accessibility_state(move || AccessibilityState {
-            busy: busy.get(),
-            disabled: busy.get(),
-            ..Default::default()
-        })
+        .disabled(move || btn_loading_state(busy.get()).disabled)
+        .opacity(move || btn_loading_state(busy.get()).opacity)
+        .accessibility_state(move || btn_loading_state(busy.get()).accessibility)
         .transition_all()
         .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
-        .hover(move |s| if busy.get() { s } else { s.bg(colors.hover_bg) })
+        .hover(move |s| {
+            if btn_loading_state(busy.get()).allows_hover {
+                s.bg(colors.hover_bg)
+            } else {
+                s
+            }
+        })
         .focus_visible(|s| {
             s.ring(px(t::FOCUS_RING_WIDTH_PX))
                 .ring_color(t::focus_ring())
                 .border_color(t::focus_ring())
         })
         .active(move |s| {
-            if busy.get() {
-                s
-            } else {
+            if btn_loading_state(busy.get()).allows_active {
                 s.scale(0.97).opacity(0.92)
+            } else {
+                s
             }
         })
         .on_press(move || {
-            if !busy.get() {
+            if btn_loading_state(busy.get()).allows_press {
                 on_press();
             }
         })
@@ -210,22 +317,15 @@ where
             },
         ))
         .child(
-            text(move || {
-                if busy.get() {
-                    busy_s.clone()
-                } else {
-                    label_s.clone()
-                }
-            })
-            .text_size(px(font_size))
-            .font_weight(colors.weight)
-            .text_color(colors.fg)
-            .number_of_lines(1),
+            text(move || btn_loading_label(busy.get(), &label_s, &busy_s))
+                .text_size(px(font_size))
+                .font_weight(colors.weight)
+                .text_color(colors.fg)
+                .number_of_lines(1),
         );
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -274,10 +374,9 @@ where
                 .text_color(colors.fg)
                 .number_of_lines(1),
         );
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -290,10 +389,9 @@ pub fn interactive_row(test_id: &str, on_press: impl Fn() + 'static) -> nsh_base
                 .border_color(t::focus_ring())
         })
         .on_press(on_press);
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -346,10 +444,9 @@ where
                 .number_of_lines(1),
         );
     }
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -367,10 +464,9 @@ pub fn icon_btn(
                 .border_color(t::focus_ring())
         })
         .on_press(on_press);
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -385,19 +481,13 @@ pub fn tab_btn(
     let active_bd = active.clone();
     let active_tx = active;
     let b = nsh_base::button()
-        .role(Some(AccessibilityRole::Tab))
+        .role(Some(tab_btn_role()))
         .selected(move || active_sel())
         .px(px(10.0))
         .py(px(9.0))
         .cursor_pointer()
         .border_b(px(2.0))
-        .border_color(move || {
-            if active_bd() {
-                t::accent()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
+        .border_color(move || tab_btn_colors(active_bd()).border)
         .transition_all()
         .duration(160.0)
         .hover(|s| s.opacity(0.86))
@@ -411,18 +501,11 @@ pub fn tab_btn(
             text(label.into())
                 .text_size(px(t::typography::SIZE_CONTROL))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if active_tx() {
-                        t::accent_soft()
-                    } else {
-                        t::text_sec()
-                    }
-                }),
+                .text_color(move || tab_btn_colors(active_tx()).text),
         );
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
     }
 }
 
@@ -445,29 +528,10 @@ pub fn toggle_btn(
         .py(px(5.0))
         .rounded(px(t::radii::CONTROL))
         .cursor_pointer()
-        .accessibility_state(move || AccessibilityState {
-            pressed: Some(if active_a11y() {
-                Checked::True
-            } else {
-                Checked::False
-            }),
-            ..Default::default()
-        })
-        .bg(move || {
-            if active_bg() {
-                t::seg_active()
-            } else {
-                t::btn_sec()
-            }
-        })
+        .accessibility_state(move || toggle_btn_a11y_state(active_a11y()))
+        .bg(move || toggle_btn_colors(active_bg()).bg)
         .border(px(1.0))
-        .border_color(move || {
-            if active_bd() {
-                t::accent_soft()
-            } else {
-                t::border()
-            }
-        })
+        .border_color(move || toggle_btn_colors(active_bd()).border)
         .transition_all()
         .duration(150.0)
         .hover(|s| s.opacity(0.88))
@@ -481,17 +545,122 @@ pub fn toggle_btn(
             text(label)
                 .text_size(px(t::typography::SIZE_SM))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if active_tx() {
-                        t::accent_soft()
-                    } else {
-                        t::text_sec()
-                    }
-                }),
+                .text_color(move || toggle_btn_colors(active_tx()).text),
         );
-    if test_id.is_empty() {
-        b
-    } else {
-        b.test_id(test_id)
+    match resolve_test_id(test_id) {
+        Some(tid) => b.test_id(tid),
+        None => b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn btn_size_metrics_match_regular_and_small_presets() {
+        let (reg_font, reg_px, reg_py) = BtnSize::Regular.metrics();
+        assert_eq!(reg_font, t::typography::SIZE_CONTROL);
+        assert_eq!(reg_px, px(13.0));
+        assert_eq!(reg_py, px(7.0));
+
+        let (sm_font, sm_px, sm_py) = BtnSize::Small.metrics();
+        assert_eq!(sm_font, t::typography::SIZE_SM);
+        assert_eq!(sm_px, px(10.0));
+        assert_eq!(sm_py, px(5.0));
+    }
+
+    #[test]
+    fn btn_colors_cover_all_button_kinds_and_weights() {
+        let primary = btn_colors(BtnKind::Primary);
+        let secondary = btn_colors(BtnKind::Secondary);
+        let ghost = btn_colors(BtnKind::Ghost);
+        let danger = btn_colors(BtnKind::Danger);
+        let ok = btn_colors(BtnKind::Ok);
+
+        assert_eq!(primary.weight, FontWeight::SEMIBOLD);
+        assert_eq!(secondary.weight, FontWeight::MEDIUM);
+        assert_eq!(ghost.weight, FontWeight::MEDIUM);
+        assert_eq!(danger.weight, FontWeight::MEDIUM);
+        assert_eq!(ok.weight, FontWeight::MEDIUM);
+
+        assert_ne!(primary.base_bg, primary.hover_bg);
+        assert_ne!(secondary.base_bg, secondary.hover_bg);
+        assert_ne!(ghost.base_bg, ghost.hover_bg);
+        let transparent_light = t::ac(0x162235).opacity(0.0);
+        let transparent_dark = t::ac(0xFFFFFF).opacity(0.0);
+        assert!(ghost.base_bg == transparent_light || ghost.base_bg == transparent_dark);
+        assert_eq!(ghost.base_bg, ghost.border);
+        assert_ne!(danger.base_bg, danger.hover_bg);
+        assert_ne!(ok.base_bg, ok.hover_bg);
+        assert_ne!(danger.fg, ok.fg);
+    }
+
+    #[test]
+    fn resolve_test_id_omits_empty_and_preserves_non_empty() {
+        assert_eq!(resolve_test_id(""), None);
+        assert_eq!(resolve_test_id("save-btn"), Some("save-btn"));
+    }
+
+    #[test]
+    fn btn_loading_state_gates_press_hover_active_and_a11y_when_busy() {
+        let idle = btn_loading_state(false);
+        assert!(!idle.disabled);
+        assert_eq!(idle.opacity, 1.0_f32);
+        assert!(idle.allows_hover);
+        assert!(idle.allows_active);
+        assert!(idle.allows_press);
+        assert!(!idle.accessibility.busy);
+        assert!(!idle.accessibility.disabled);
+
+        let busy = btn_loading_state(true);
+        assert!(busy.disabled);
+        assert_eq!(busy.opacity, 0.60_f32);
+        assert!(!busy.allows_hover);
+        assert!(!busy.allows_active);
+        assert!(!busy.allows_press);
+        assert!(busy.accessibility.busy);
+        assert!(busy.accessibility.disabled);
+    }
+
+    #[test]
+    fn btn_loading_label_switches_between_idle_and_busy_text() {
+        let idle_label = SharedString::from("Save");
+        let busy_label = SharedString::from("Saving...");
+        assert_eq!(
+            btn_loading_label(false, &idle_label, &busy_label),
+            idle_label
+        );
+        assert_eq!(
+            btn_loading_label(true, &idle_label, &busy_label),
+            busy_label
+        );
+    }
+
+    #[test]
+    fn tab_btn_role_and_colors_reflect_selection_state() {
+        assert_eq!(tab_btn_role(), AccessibilityRole::Tab);
+
+        let active = tab_btn_colors(true);
+        let inactive = tab_btn_colors(false);
+        assert_ne!(active.border, inactive.border);
+        assert_ne!(active.text, inactive.text);
+        let transparent_light = t::ac(0x162235).opacity(0.0);
+        let transparent_dark = t::ac(0xFFFFFF).opacity(0.0);
+        assert!(inactive.border == transparent_light || inactive.border == transparent_dark);
+    }
+
+    #[test]
+    fn toggle_btn_a11y_state_and_colors_reflect_pressed_state() {
+        let active_a11y = toggle_btn_a11y_state(true);
+        let inactive_a11y = toggle_btn_a11y_state(false);
+        assert_eq!(active_a11y.pressed, Some(Checked::True));
+        assert_eq!(inactive_a11y.pressed, Some(Checked::False));
+
+        let active = toggle_btn_colors(true);
+        let inactive = toggle_btn_colors(false);
+        assert_ne!(active.bg, inactive.bg);
+        assert_ne!(active.border, inactive.border);
+        assert_ne!(active.text, inactive.text);
     }
 }

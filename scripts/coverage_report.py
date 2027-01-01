@@ -11,13 +11,19 @@ from collections import defaultdict
 from pathlib import Path
 
 # Baseline-ratcheted line-coverage floors (%).
-# Recorded from clean `main` (b3b3f91) using cargo-llvm-cov 0.9.4:
-#   workstation-domain:       77.55% (1641 / 2116)
-#   workstation-protocol:     89.16% ( 181 /  203)
-#   workstation-application:  79.43% ( 336 /  423)
-#   workstation-desktop-core: 79.22% (1601 / 2021)
-#   workstation-server:       72.88% (17066 / 23417)
-# Floors are set ~2-3 percentage points below the initial baseline to allow minor
+# Initial 5 crates recorded from clean `main` (b3b3f91) using cargo-llvm-cov 0.9.4:
+#   workstation-domain:         77.55% ( 1641 /  2116)
+#   workstation-protocol:       89.16% (  181 /   203)
+#   workstation-application:    79.43% (  336 /   423)
+#   workstation-desktop-core:   79.22% ( 1601 /  2021)
+#   workstation-server:         72.88% (17066 / 23417)
+# Remaining 5 Linux-compatible crates recorded on Linux using cargo-llvm-cov 0.9.4:
+#   workstation-infrastructure: 96.01% ( 2696 /  2808)
+#   workstation-tree-hash:      90.92% ( 1632 /  1795)
+#   workstation-log-digest:     85.27% (  874 /  1025)
+#   workstation-cmd-guard:      85.10% ( 1188 /  1396)
+#   workstation-ui-kit:         42.47% (  880 /  2072)
+# Floors are set ~2-3 percentage points below the recorded baseline to allow minor
 # compiler/LLVM instrumentation drift while blocking coverage regressions.
 DEFAULT_LINE_FLOORS: dict[str, float] = {
     "workstation-domain": 75.0,
@@ -25,6 +31,11 @@ DEFAULT_LINE_FLOORS: dict[str, float] = {
     "workstation-application": 77.0,
     "workstation-desktop-core": 77.0,
     "workstation-server": 70.0,
+    "workstation-infrastructure": 93.0,
+    "workstation-tree-hash": 88.0,
+    "workstation-log-digest": 83.0,
+    "workstation-cmd-guard": 83.0,
+    "workstation-ui-kit": 40.0,
 }
 
 # Directory name -> Cargo package name overrides for native/crates/*.
@@ -130,7 +141,12 @@ def build_report(
             pct = (covered / total * 100.0) if total > 0 else 0.0
             if floor is None:
                 floor_str = "—"
-                status = "INFO"
+                status = "FAIL (ungated)"
+                failures.append(
+                    f"{crate}: {pct:.2f}% ({covered}/{total}) has no configured floor in "
+                    "DEFAULT_LINE_FLOORS; add a baseline-ratcheted floor in "
+                    "scripts/coverage_report.py"
+                )
             elif pct + 1e-9 < floor:
                 floor_str = f"{floor:.1f}%"
                 status = "FAIL"
