@@ -157,6 +157,18 @@ pub enum AgentEvent {
         tokens: i64,
         cost_usd: f64,
     },
+    Usage {
+        input_tokens: i64,
+        output_tokens: i64,
+        reasoning_tokens: i64,
+        cache_read_tokens: i64,
+        cache_write_tokens: i64,
+        total_tokens: i64,
+        cost_usd: Option<f64>,
+        cost_known: bool,
+        context_used: Option<i64>,
+        context_size: Option<i64>,
+    },
     ToolStart {
         id: String,
         name: String,
@@ -634,6 +646,238 @@ impl ChunkReassembler {
     }
 }
 
+const OMP_SESSION_STATS_TIMEOUT_MS: u64 = 400;
+
+#[derive(Debug, Default)]
+struct OmpStatsBaseline {
+    input_tokens: i64,
+    output_tokens: i64,
+    reasoning_tokens: i64,
+    cache_read_tokens: i64,
+    cache_write_tokens: i64,
+    total_tokens: i64,
+    cost_usd: f64,
+}
+
+#[derive(Debug, Default)]
+struct AcpUsageBaseline {
+    cost_usd: f64,
+    context_used: i64,
+}
+
+fn json_i64_field(obj: &Value, keys: &[&str]) -> i64 {
+    for k in keys {
+        if let Some(v) = obj.get(*k).and_then(Value::as_i64) {
+            return v.max(0);
+        }
+    }
+    0
+}
+
+fn parse_omp_session_stats(resp: &Value, baseline: &mut OmpStatsBaseline) -> Option<AgentEvent> {
+    if resp.get("success").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let d = resp.get("data").unwrap_or(resp);
+    if !d.is_object() {
+        return None;
+    }
+
+    let tok_obj = d.get("tokens");
+    let cum_in = tok_obj
+        .map(|t| json_i64_field(t, &["input", "inputTokens"]))
+        .unwrap_or(0);
+    let cum_out = tok_obj
+        .map(|t| json_i64_field(t, &["output", "outputTokens"]))
+        .unwrap_or(0);
+    let cum_reason = tok_obj
+        .map(|t| json_i64_field(t, &["reasoning", "reasoningTokens"]))
+        .unwrap_or(0);
+    let cum_cache_r = tok_obj
+        .map(|t| json_i64_field(t, &["cacheRead", "cacheReadTokens"]))
+        .unwrap_or(0);
+    let cum_cache_w = tok_obj
+        .map(|t| json_i64_field(t, &["cacheWrite", "cacheWriteTokens"]))
+        .unwrap_or(0);
+    let raw_total = tok_obj
+        .map(|t| json_i64_field(t, &["total", "totalTokens"]))
+        .unwrap_or(0);
+    let sum_parts = cum_in
+        .saturating_add(cum_out)
+        .saturating_add(cum_reason)
+        .saturating_add(cum_cache_r)
+        .saturating_add(cum_cache_w);
+    let cum_total = raw_total.max(sum_parts);
+
+    let input_tokens = (cum_in - baseline.input_tokens).max(0);
+    let output_tokens = (cum_out - baseline.output_tokens).max(0);
+    let reasoning_tokens = (cum_reason - baseline.reasoning_tokens).max(0);
+    let cache_read_tokens = (cum_cache_r - baseline.cache_read_tokens).max(0);
+    let cache_write_tokens = (cum_cache_w - baseline.cache_write_tokens).max(0);
+    let total_tokens = (cum_total - baseline.total_tokens).max(0);
+
+    baseline.input_tokens = baseline.input_tokens.max(cum_in);
+    baseline.output_tokens = baseline.output_tokens.max(cum_out);
+    baseline.reasoning_tokens = baseline.reasoning_tokens.max(cum_reason);
+    baseline.cache_read_tokens = baseline.cache_read_tokens.max(cum_cache_r);
+    baseline.cache_write_tokens = baseline.cache_write_tokens.max(cum_cache_w);
+    baseline.total_tokens = baseline.total_tokens.max(cum_total);
+
+    let explicit_unknown = d.get("costKnown").and_then(Value::as_bool) == Some(false);
+    let raw_cost = if explicit_unknown {
+        None
+    } else {
+        d.get("cost")
+            .and_then(|c| {
+                c.as_f64().or_else(|| {
+                    c.get("total")
+                        .or_else(|| c.get("amount"))
+                        .and_then(Value::as_f64)
+                })
+            })
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    };
+    let (cost_usd, cost_known) = match raw_cost {
+        Some(cum_cost) => {
+            let delta = (cum_cost - baseline.cost_usd).max(0.0);
+            baseline.cost_usd = baseline.cost_usd.max(cum_cost);
+            (Some(delta), true)
+        }
+        None => (None, false),
+    };
+
+    let cu = d.get("contextUsage");
+    let context_used = cu
+        .and_then(|c| c.get("tokens").or_else(|| c.get("used")))
+        .and_then(Value::as_i64)
+        .filter(|v| *v >= 0);
+    let context_size = cu
+        .and_then(|c| {
+            c.get("contextWindow")
+                .or_else(|| c.get("size"))
+                .or_else(|| c.get("contextSize"))
+                .or_else(|| c.get("limit"))
+        })
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0);
+
+    if total_tokens == 0 && !cost_known && context_used.is_none() && context_size.is_none() {
+        return None;
+    }
+
+    Some(AgentEvent::Usage {
+        input_tokens,
+        output_tokens,
+        reasoning_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        total_tokens,
+        cost_usd,
+        cost_known,
+        context_used,
+        context_size,
+    })
+}
+
+async fn query_omp_session_stats<W: AsyncWrite + Unpin + Send + 'static>(
+    stdin: &StdinShared<W>,
+    pending: &PendingMap,
+    baseline: &Arc<Mutex<OmpStatsBaseline>>,
+) -> Option<AgentEvent> {
+    let resp = call_rpc(
+        stdin,
+        pending,
+        json!({ "type": "get_session_stats" }),
+        OMP_SESSION_STATS_TIMEOUT_MS,
+    )
+    .await
+    .ok()?;
+    let mut guard = baseline.lock().await;
+    parse_omp_session_stats(&resp, &mut guard)
+}
+
+fn parse_acp_usage_update(upd: &Value, baseline: &mut AcpUsageBaseline) -> Option<AgentEvent> {
+    let context_used = upd.get("used").and_then(Value::as_i64).filter(|v| *v >= 0);
+    let context_size = upd.get("size").and_then(Value::as_i64).filter(|v| *v > 0);
+
+    let raw_cost = upd
+        .get("cost")
+        .and_then(|c| {
+            if let Some(n) = c.as_f64() {
+                return Some(n);
+            }
+            let currency_ok = c
+                .get("currency")
+                .and_then(Value::as_str)
+                .map(|cur| cur.eq_ignore_ascii_case("USD"))
+                .unwrap_or(true);
+            if !currency_ok {
+                return None;
+            }
+            c.get("amount").and_then(Value::as_f64)
+        })
+        .filter(|v| v.is_finite() && *v >= 0.0);
+
+    let (cost_usd, cost_known) = match raw_cost {
+        Some(cum_cost) => {
+            let delta = (cum_cost - baseline.cost_usd).max(0.0);
+            baseline.cost_usd = baseline.cost_usd.max(cum_cost);
+            (Some(delta), true)
+        }
+        None => (None, false),
+    };
+
+    let tok_obj = upd.get("usage").or_else(|| upd.get("tokens"));
+    let input_tokens = tok_obj
+        .map(|t| json_i64_field(t, &["inputTokens", "input"]))
+        .unwrap_or(0);
+    let output_tokens = tok_obj
+        .map(|t| json_i64_field(t, &["outputTokens", "output"]))
+        .unwrap_or(0);
+    let reasoning_tokens = tok_obj
+        .map(|t| json_i64_field(t, &["reasoningTokens", "reasoning"]))
+        .unwrap_or(0);
+    let cache_read_tokens = tok_obj
+        .map(|t| json_i64_field(t, &["cacheReadTokens", "cacheRead"]))
+        .unwrap_or(0);
+    let cache_write_tokens = tok_obj
+        .map(|t| json_i64_field(t, &["cacheWriteTokens", "cacheWrite"]))
+        .unwrap_or(0);
+    let explicit_total = tok_obj
+        .map(|t| json_i64_field(t, &["totalTokens", "total"]))
+        .unwrap_or(0);
+    let parts_sum = input_tokens
+        .saturating_add(output_tokens)
+        .saturating_add(reasoning_tokens)
+        .saturating_add(cache_read_tokens)
+        .saturating_add(cache_write_tokens);
+    let mut total_tokens = explicit_total.max(parts_sum);
+    if let Some(used) = context_used {
+        let delta_used = (used - baseline.context_used).max(0);
+        baseline.context_used = used;
+        if total_tokens == 0 {
+            total_tokens = delta_used;
+        }
+    }
+
+    if total_tokens == 0 && !cost_known && context_used.is_none() && context_size.is_none() {
+        return None;
+    }
+
+    Some(AgentEvent::Usage {
+        input_tokens,
+        output_tokens,
+        reasoning_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        total_tokens,
+        cost_usd,
+        cost_known,
+        context_used,
+        context_size,
+    })
+}
+
 fn extract_assistant_text(msg: &Value) -> (String, i64) {
     workstation_application::driver_policy::extract_assistant_text(msg)
 }
@@ -897,6 +1141,8 @@ where
     let closing = Arc::new(AtomicBool::new(false));
     let closing_w = closing.clone();
     let closing_h = closing.clone();
+    let last_settled_epoch = Arc::new(AtomicU64::new(0));
+    let stats_baseline = Arc::new(Mutex::new(OmpStatsBaseline::default()));
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -1118,7 +1364,7 @@ where
                     });
                 }
                 "prompt_result" => {
-                    turn_epoch.fetch_add(1, Ordering::SeqCst);
+                    let settled_epoch = turn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
                     let st = f
                         .get("status")
                         .and_then(Value::as_str)
@@ -1144,11 +1390,30 @@ where
                             .and_then(Value::as_bool)
                             .unwrap_or(false)
                     {
+                        last_settled_epoch.store(settled_epoch, Ordering::SeqCst);
                         let pid = f.get("id").and_then(Value::as_str).map(|s| s.to_string());
-                        let _ = ev_tx.send(AgentEvent::TurnSettled {
-                            status: st,
-                            error: err,
-                            prompt_id: pid,
+                        let stdin_c = stdin_shared.clone();
+                        let pending_c = pending.clone();
+                        let ev_tx_c = ev_tx.clone();
+                        let epoch_c = turn_epoch.clone();
+                        let closing_c = closing.clone();
+                        let baseline_c = stats_baseline.clone();
+                        tokio::spawn(async move {
+                            if let Some(usage_ev) =
+                                query_omp_session_stats(&stdin_c, &pending_c, &baseline_c).await
+                                && !closing_c.load(Ordering::SeqCst)
+                            {
+                                let _ = ev_tx_c.send(usage_ev);
+                            }
+                            if !closing_c.load(Ordering::SeqCst)
+                                && epoch_c.load(Ordering::SeqCst) == settled_epoch
+                            {
+                                let _ = ev_tx_c.send(AgentEvent::TurnSettled {
+                                    status: st,
+                                    error: err,
+                                    prompt_id: pid,
+                                });
+                            }
                         });
                     }
                 }
@@ -1158,6 +1423,13 @@ where
                             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                             .is_ok() =>
                 {
+                    let expected_epoch = turn_epoch.load(Ordering::SeqCst);
+                    if expected_epoch > 0
+                        && last_settled_epoch.load(Ordering::SeqCst) == expected_epoch
+                    {
+                        settle_check_in_flight.store(false, Ordering::SeqCst);
+                        continue;
+                    }
                     let stdin_c = stdin_shared.clone();
                     let pending_c = pending.clone();
                     let ev_tx_c = ev_tx.clone();
@@ -1165,7 +1437,8 @@ where
                     let flag_c = settle_check_in_flight.clone();
                     let epoch_c = turn_epoch.clone();
                     let closing_c = closing.clone();
-                    let expected_epoch = turn_epoch.load(Ordering::SeqCst);
+                    let settled_epoch_c = last_settled_epoch.clone();
+                    let baseline_c = stats_baseline.clone();
                     tokio::spawn(async move {
                         struct ResetFlag(Arc<AtomicBool>);
                         impl Drop for ResetFlag {
@@ -1202,13 +1475,26 @@ where
                         if confirmed
                             && !closing_c.load(Ordering::SeqCst)
                             && epoch_c.load(Ordering::SeqCst) == expected_epoch
+                            && (expected_epoch == 0
+                                || settled_epoch_c.swap(expected_epoch, Ordering::SeqCst)
+                                    != expected_epoch)
                         {
-                            let (st, err) = outcome_c.lock().await.clone();
-                            let _ = ev_tx_c.send(AgentEvent::TurnSettled {
-                                status: st,
-                                error: err,
-                                prompt_id: None,
-                            });
+                            if let Some(usage_ev) =
+                                query_omp_session_stats(&stdin_c, &pending_c, &baseline_c).await
+                                && !closing_c.load(Ordering::SeqCst)
+                            {
+                                let _ = ev_tx_c.send(usage_ev);
+                            }
+                            if !closing_c.load(Ordering::SeqCst)
+                                && epoch_c.load(Ordering::SeqCst) == expected_epoch
+                            {
+                                let (st, err) = outcome_c.lock().await.clone();
+                                let _ = ev_tx_c.send(AgentEvent::TurnSettled {
+                                    status: st,
+                                    error: err,
+                                    prompt_id: None,
+                                });
+                            }
                         }
                     });
                 }
@@ -1319,6 +1605,8 @@ where
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DriverCmd>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let active_prompt: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let parent_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let acp_usage_baseline = Arc::new(Mutex::new(AcpUsageBaseline::default()));
 
     // Reader
     let cwd_for_fs = cwd.clone();
@@ -1326,6 +1614,8 @@ where
     let stdin_for_r = stdin_shared.clone();
     let stderr_for_r = stderr_tail.clone();
     let active_prompt_r = active_prompt.clone();
+    let parent_session_r = parent_session_id.clone();
+    let acp_usage_r = acp_usage_baseline.clone();
     tokio::spawn(async move {
         loop {
             let mut line = Vec::new();
@@ -1459,6 +1749,29 @@ where
                                 items: upd.get("entries").cloned().unwrap_or(Value::Null),
                             });
                         }
+                        "usage_update" => {
+                            let update_sid = f
+                                .get("params")
+                                .and_then(|p| p.get("sessionId"))
+                                .and_then(Value::as_str);
+                            let is_subagent = upd
+                                .get("isSubagent")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
+                                || upd.get("parentSessionId").is_some();
+                            let parent_sid = parent_session_r.lock().await.clone();
+                            let foreign_session = matches!(
+                                (parent_sid.as_deref(), update_sid),
+                                (Some(parent), Some(sid)) if !sid.is_empty() && sid != parent
+                            );
+                            if !is_subagent && !foreign_session {
+                                let mut baseline = acp_usage_r.lock().await;
+                                if let Some(usage_ev) = parse_acp_usage_update(&upd, &mut baseline)
+                                {
+                                    let _ = ev_tx.send(usage_ev);
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1545,6 +1858,7 @@ where
             Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
         }
     }.await?;
+    *parent_session_id.lock().await = Some(thread_id.clone());
 
     // Writer + prompt forwarder
     {
