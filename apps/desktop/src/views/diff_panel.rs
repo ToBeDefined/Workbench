@@ -203,19 +203,34 @@ pub fn diff_panel(
         );
     }
 
+    let st_single = st.clone();
+    let st_all_btn = st.clone();
+    let st_all_row = st.clone();
     right_tools.extend([
         k::toggle_btn(
             "单文件",
             move || !all_sig.get(),
             &format!("{prefix}diff-single"),
-            move || all_sig.set(false),
+            move || {
+                if interactive {
+                    st_single.set_diff_all_files(false);
+                } else {
+                    all_sig.set(false);
+                }
+            },
         )
         .into_element(),
         k::toggle_btn(
             "全量 Patch",
             move || all_sig.get(),
             &format!("{prefix}diff-all"),
-            move || all_sig.set(true),
+            move || {
+                if interactive {
+                    st_all_btn.set_diff_all_files(true);
+                } else {
+                    all_sig.set(true);
+                }
+            },
         )
         .into_element(),
         k::toggle_btn(
@@ -331,20 +346,26 @@ pub fn diff_panel(
             .gap(px(3.0))
             .p(px(6.0))
             .child(
-                k::interactive_row("", move || all_sig.set(true))
-                    .w_full()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(8.0))
-                    .selected(move || all_sig.get())
-                    .bg(move || {
-                        if all_sig.get() {
-                            t::seg_active()
-                        } else {
-                            t::hover_tint(0.0)
-                        }
-                    })
-                    .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
+                k::interactive_row("", move || {
+                    if interactive {
+                        st_all_row.set_diff_all_files(true);
+                    } else {
+                        all_sig.set(true);
+                    }
+                })
+                .w_full()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .selected(move || all_sig.get())
+                .bg(move || {
+                    if all_sig.get() {
+                        t::seg_active()
+                    } else {
+                        t::hover_tint(0.0)
+                    }
+                })
+                .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
                 move || files_sig.get().as_ref().clone(),
@@ -558,9 +579,14 @@ fn file_row(
     let st_disc = st.clone();
     let st_disc_op = st.clone();
 
+    let st_select = st.clone();
     let header_area = k::interactive_row("", move || {
-        all_sig.set(false);
-        sel_sig.set(idx.get());
+        if interactive {
+            st_select.select_diff_file(idx.get());
+        } else {
+            all_sig.set(false);
+            sel_sig.set(idx.get());
+        }
     })
     .w_full()
     .flex_col()
@@ -1048,12 +1074,21 @@ fn review_drawer(
                                         .flex_1()
                                         .number_of_lines(1),
                                     )
-                                    .child(k::btn_small(
-                                        "✕",
-                                        k::BtnKind::Ghost,
-                                        &rem_tid,
-                                        move || st_r.remove_diff_review_comment(&cid),
-                                    )),
+                                    .child(
+                                        k::icon_button(
+                                            Some(
+                                                k::icon_glyph("✕", t::text_sec(), 11.5)
+                                                    .into_element(),
+                                            ),
+                                            "",
+                                            "移除该条评审意见",
+                                            k::BtnKind::Ghost,
+                                            &rem_tid,
+                                            move || st_r.remove_diff_review_comment(&cid),
+                                        )
+                                        .px(px(6.0))
+                                        .py(px(3.0)),
+                                    ),
                             )
                             .child(
                                 text(move || k::sh(item.get().body))
