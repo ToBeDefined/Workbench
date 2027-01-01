@@ -1,5 +1,40 @@
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum DraftStepStatus {
+    #[default]
+    Idle,
+    InProgress(String),
+    Succeeded(String),
+    Failed(String),
+}
+
+impl DraftStepStatus {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Idle => "",
+            Self::InProgress(msg) | Self::Succeeded(msg) | Self::Failed(msg) => msg.as_str(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum DraftMrResult {
+    #[default]
+    Idle,
+    Succeeded(String),
+    Failed(String),
+}
+
+impl DraftMrResult {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Idle => "",
+            Self::Succeeded(msg) | Self::Failed(msg) => msg.as_str(),
+        }
+    }
+}
+
 impl Store {
     pub fn load_gitlab_config_and_mrs(&self) {
         self.load_gitlab_settings();
@@ -194,8 +229,8 @@ impl Store {
     }
 
     pub fn open_draft_pr_modal_from_local(&self) {
-        self.mr_draft_result.set(String::new());
-        self.mr_draft_step_status.set(String::new());
+        self.mr_draft_result.set(DraftMrResult::Idle);
+        self.mr_draft_step_status.set(DraftStepStatus::Idle);
         self.mr_draft_url.set(String::new());
         let task_title = self.ledger.get().task.title.trim().to_string();
         if self.mr_draft_title.get().trim().is_empty() && !task_title.is_empty() {
@@ -209,8 +244,8 @@ impl Store {
     }
 
     pub fn open_draft_mr(&self) {
-        self.mr_draft_result.set(String::new());
-        self.mr_draft_step_status.set(String::new());
+        self.mr_draft_result.set(DraftMrResult::Idle);
+        self.mr_draft_step_status.set(DraftStepStatus::Idle);
         self.mr_draft_url.set(String::new());
         self.mr_draft_provider.set("gitlab".to_string());
         if self.mr_draft_source.get().is_empty()
@@ -276,8 +311,9 @@ impl Store {
                         .set(info.dirty_count > 0 || info.ahead > 0 || info.detached);
                 }
                 Err(e) => {
-                    st.mr_draft_step_status
-                        .set(format!("分支检测失败（可手动填写）: {e}"));
+                    st.mr_draft_step_status.set(DraftStepStatus::Failed(format!(
+                        "分支检测失败（可手动填写）: {e}"
+                    )));
                 }
             }
         });
@@ -299,8 +335,9 @@ impl Store {
         let need_push = self.mr_draft_do_push.get();
 
         if sb.is_empty() {
-            self.mr_draft_result
-                .set("创建失败: 源分支不能为空".to_string());
+            self.mr_draft_result.set(DraftMrResult::Failed(
+                "创建失败: 源分支不能为空".to_string(),
+            ));
             return;
         }
         let target = if tb.is_empty() {
@@ -318,25 +355,28 @@ impl Store {
             title_raw
         };
         if need_commit && commit_msg.is_empty() {
-            self.mr_draft_result
-                .set("创建失败: 请填写提交信息 Commit Message".to_string());
+            self.mr_draft_result.set(DraftMrResult::Failed(
+                "创建失败: 请填写提交信息 Commit Message".to_string(),
+            ));
             return;
         }
         let pid = self.mr_project_id.get().trim().to_string();
         if provider == "gitlab" && pid.is_empty() {
-            self.mr_draft_result
-                .set("创建失败: GitLab 项目 ID 不能为空".to_string());
+            self.mr_draft_result.set(DraftMrResult::Failed(
+                "创建失败: GitLab 项目 ID 不能为空".to_string(),
+            ));
             return;
         }
         let repo_target = self.draft_repo_target_params();
         if (need_commit || need_push || provider == "github") && repo_target.is_none() {
-            self.mr_draft_result
-                .set("创建失败: 请先选择任务或设置本地工程目录".to_string());
+            self.mr_draft_result.set(DraftMrResult::Failed(
+                "创建失败: 请先选择任务或设置本地工程目录".to_string(),
+            ));
             return;
         }
 
         self.mr_draft_busy.set(true);
-        self.mr_draft_result.set(String::new());
+        self.mr_draft_result.set(DraftMrResult::Idle);
         self.mr_draft_url.set(String::new());
 
         if need_commit {
@@ -346,8 +386,9 @@ impl Store {
             if detached {
                 p["branch"] = json!(sb);
             }
-            self.mr_draft_step_status
-                .set("步骤 1/3：正在提交本地改动…".to_string());
+            self.mr_draft_step_status.set(DraftStepStatus::InProgress(
+                "步骤 1/3：正在提交本地改动…".to_string(),
+            ));
             let sb_next = sb.clone();
             let target_next = target.clone();
             let title_next = title.clone();
@@ -380,9 +421,11 @@ impl Store {
                 }
                 Err(e) => {
                     st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status
-                        .set("步骤 1/3 失败（提交改动）".to_string());
-                    st.mr_draft_result.set(format!("创建失败: 提交失败: {e}"));
+                    st.mr_draft_step_status.set(DraftStepStatus::Failed(
+                        "步骤 1/3 失败（提交改动）".to_string(),
+                    ));
+                    st.mr_draft_result
+                        .set(DraftMrResult::Failed(format!("创建失败: 提交失败: {e}")));
                 }
             });
         } else {
@@ -416,7 +459,9 @@ impl Store {
             p["remote"] = json!("origin");
             p["branch"] = json!(sb);
             self.mr_draft_step_status
-                .set(format!("步骤 2/3：正在推送分支 {sb} 到 origin…"));
+                .set(DraftStepStatus::InProgress(format!(
+                    "步骤 2/3：正在推送分支 {sb} 到 origin…"
+                )));
             let repo_next = repo_target.clone();
             let sb_next = sb.clone();
             self.rpc_silent::<Value, _>("repo.push", p, 65, move |st, res| match res {
@@ -427,9 +472,11 @@ impl Store {
                 }
                 Err(e) => {
                     st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status
-                        .set("步骤 2/3 失败（推送分支）".to_string());
-                    st.mr_draft_result.set(format!("创建失败: 推送失败: {e}"));
+                    st.mr_draft_step_status.set(DraftStepStatus::Failed(
+                        "步骤 2/3 失败（推送分支）".to_string(),
+                    ));
+                    st.mr_draft_result
+                        .set(DraftMrResult::Failed(format!("创建失败: 推送失败: {e}")));
                 }
             });
         } else {
@@ -454,8 +501,9 @@ impl Store {
             p["targetBranch"] = json!(target);
             p["title"] = json!(title);
             p["body"] = json!(desc);
-            self.mr_draft_step_status
-                .set("步骤 3/3：正在通过 gh CLI 创建 GitHub Draft PR…".to_string());
+            self.mr_draft_step_status.set(DraftStepStatus::InProgress(
+                "步骤 3/3：正在通过 gh CLI 创建 GitHub Draft PR…".to_string(),
+            ));
             self.rpc_silent::<Value, _>("github.createDraftPr", p, 65, |st, res| {
                 st.mr_draft_busy.set(false);
                 match res {
@@ -463,19 +511,23 @@ impl Store {
                         let num = v.get("number").and_then(Value::as_i64);
                         let url = v.get("url").and_then(Value::as_str).unwrap_or("");
                         st.mr_draft_url.set(url.to_string());
-                        st.mr_draft_step_status
-                            .set("✓ 已完成：GitHub Draft PR 创建成功".to_string());
+                        st.mr_draft_step_status.set(DraftStepStatus::Succeeded(
+                            "✓ 已完成：GitHub Draft PR 创建成功".to_string(),
+                        ));
                         let label = match num {
                             Some(n) => format!("已创建 GitHub Draft PR #{n}  {url}"),
                             None => format!("已创建 GitHub Draft PR  {url}"),
                         };
-                        st.mr_draft_result.set(label.clone());
+                        st.mr_draft_result
+                            .set(DraftMrResult::Succeeded(label.clone()));
                         st.set_notice(label, "ok");
                     }
                     Err(e) => {
-                        st.mr_draft_step_status
-                            .set("步骤 3/3 失败（创建 GitHub Draft PR）".to_string());
-                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                        st.mr_draft_step_status.set(DraftStepStatus::Failed(
+                            "步骤 3/3 失败（创建 GitHub Draft PR）".to_string(),
+                        ));
+                        st.mr_draft_result
+                            .set(DraftMrResult::Failed(format!("创建失败: {e}")));
                     }
                 }
             });
@@ -487,8 +539,9 @@ impl Store {
                 "title": title,
                 "description": desc,
             });
-            self.mr_draft_step_status
-                .set("步骤 3/3：正在创建 GitLab Draft MR…".to_string());
+            self.mr_draft_step_status.set(DraftStepStatus::InProgress(
+                "步骤 3/3：正在创建 GitLab Draft MR…".to_string(),
+            ));
             self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 45, |st, res| {
                 st.mr_draft_busy.set(false);
                 match res {
@@ -496,17 +549,21 @@ impl Store {
                         let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
                         let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
                         st.mr_draft_url.set(url.to_string());
-                        st.mr_draft_step_status
-                            .set("✓ 已完成：GitLab Draft MR 创建成功".to_string());
+                        st.mr_draft_step_status.set(DraftStepStatus::Succeeded(
+                            "✓ 已完成：GitLab Draft MR 创建成功".to_string(),
+                        ));
                         let label = format!("已创建 Draft MR !{iid}  {url}");
-                        st.mr_draft_result.set(label.clone());
+                        st.mr_draft_result
+                            .set(DraftMrResult::Succeeded(label.clone()));
                         st.set_notice(label, "ok");
                         st.load_gitlab_mrs();
                     }
                     Err(e) => {
-                        st.mr_draft_step_status
-                            .set("步骤 3/3 失败（创建 GitLab Draft MR）".to_string());
-                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                        st.mr_draft_step_status.set(DraftStepStatus::Failed(
+                            "步骤 3/3 失败（创建 GitLab Draft MR）".to_string(),
+                        ));
+                        st.mr_draft_result
+                            .set(DraftMrResult::Failed(format!("创建失败: {e}")));
                     }
                 }
             });

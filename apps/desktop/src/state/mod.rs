@@ -27,20 +27,25 @@ mod diff_code;
 mod engine;
 mod gates;
 mod gitlab;
+mod intents;
 mod launch;
 mod mobile_pool;
 mod rpc;
 mod settings;
 pub mod studio_bridge;
 mod task;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod workflow_edit;
 pub mod workflow_studio;
 
 pub use connection::default_local_socket;
+pub use gitlab::{DraftMrResult, DraftStepStatus};
+pub use intents::{DesktopIntent, DiffTarget};
 pub(crate) use rpc::rpc_spawn;
 pub use rpc::{now_ms, pty_spawn};
+pub use terminal::{TerminalService, TerminalStatus};
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
 pub use workstation_desktop_core::{
     EventDedup, FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS,
@@ -145,227 +150,462 @@ pub struct StoreInfra {
 pub struct Store {
     pub infra: Arc<StoreInfra>,
 
-    pub connected: Signal<bool>,
-    pub conn_mode: Signal<String>,
-    pub conn_endpoint: Signal<String>,
-    pub active_scopes: Signal<String>,
-    pub capabilities: Signal<workstation_desktop_core::CapabilityState>,
-    pub last_conn_error: Signal<String>,
-    pub notice: Signal<String>,
-    pub notice_tone: Signal<String>,
-    pub notice_seq: Signal<u64>,
-    pub toast_visible: Signal<bool>,
-    pub theme_epoch: Signal<u64>,
-    pub theme_modal_open: Signal<bool>,
-    pub theme_id: Signal<String>,
+    connected: Signal<bool>,
+    conn_mode: Signal<String>,
+    conn_endpoint: Signal<String>,
+    active_scopes: Signal<String>,
+    capabilities: Signal<workstation_desktop_core::CapabilityState>,
+    last_conn_error: Signal<String>,
+    notice: Signal<String>,
+    notice_tone: Signal<String>,
+    notice_seq: Signal<u64>,
+    toast_visible: Signal<bool>,
+    theme_epoch: Signal<u64>,
+    theme_modal_open: Signal<bool>,
+    theme_id: Signal<String>,
 
-    pub active_tab: Signal<String>,
-    pub sidebar_open: Signal<bool>,
-    pub selected_id: Signal<String>,
-    pub overview: Signal<Arc<Overview>>,
-    pub overview_state: Signal<LoadState<()>>,
+    active_tab: Signal<String>,
+    sidebar_open: Signal<bool>,
+    selected_id: Signal<String>,
+    overview: Signal<Arc<Overview>>,
+    overview_state: Signal<LoadState<()>>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub task_search: Signal<String>,
-    pub task_filter: Signal<String>,
-    pub board_filter: Signal<String>,
-    pub utility_open: Signal<bool>,
+    task_filter: Signal<String>,
+    board_filter: Signal<String>,
+    utility_open: Signal<bool>,
 
-    pub ledger: Signal<Arc<Mission>>,
-    pub ledger_state: Signal<LoadState<()>>,
-    pub detail_tab: Signal<String>,
-    pub timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
-    pub timeline_state: Signal<LoadState<()>>,
-    pub timeline_has_more: Signal<bool>,
-    pub timeline_oldest_seq: Signal<i64>,
-    pub timeline_loading_older: Signal<bool>,
-    pub stream_text: Signal<String>,
+    ledger: Signal<Arc<Mission>>,
+    ledger_state: Signal<LoadState<()>>,
+    detail_tab: Signal<String>,
+    timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
+    timeline_state: Signal<LoadState<()>>,
+    timeline_has_more: Signal<bool>,
+    timeline_oldest_seq: Signal<i64>,
+    timeline_loading_older: Signal<bool>,
+    stream_text: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub steer_text: Signal<String>,
-    pub steer_mode: Signal<String>,
-    pub cancel_confirm_task_id: Signal<String>,
+    steer_mode: Signal<String>,
+    cancel_confirm_task_id: Signal<String>,
 
-    pub busy_gate: Signal<String>,
-    pub focused_gate_id: Signal<String>,
-    pub gate_input_error_id: Signal<String>,
-    pub gate_input_error: Signal<String>,
-    pub cancel_modal_open: Signal<bool>,
-    pub cancel_target_id: Signal<String>,
-    pub cancel_target_title: Signal<String>,
-    pub rewind_modal_open: Signal<bool>,
-    pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
-    pub rewind_busy: Signal<bool>,
+    busy_gate: Signal<String>,
+    focused_gate_id: Signal<String>,
+    gate_input_error_id: Signal<String>,
+    gate_input_error: Signal<String>,
+    cancel_modal_open: Signal<bool>,
+    cancel_target_id: Signal<String>,
+    cancel_target_title: Signal<String>,
+    rewind_modal_open: Signal<bool>,
+    rewind_target_checkpoint: Signal<Option<Checkpoint>>,
+    rewind_busy: Signal<bool>,
 
-    pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
-    pub wf_graph_version: Signal<i64>,
-    pub wf_max_parallel: Signal<String>,
-    pub wf_graph_supported: Signal<bool>,
-    pub wf_graph_error: Signal<String>,
-    pub wf_node_modal_open: Signal<bool>,
-    pub wf_edit_target_id: Signal<String>,
+    wf_graph_nodes: Signal<Vec<WorkflowNode>>,
+    wf_graph_version: Signal<i64>,
+    wf_max_parallel: Signal<String>,
+    wf_graph_supported: Signal<bool>,
+    wf_graph_error: Signal<String>,
+    wf_node_modal_open: Signal<bool>,
+    wf_edit_target_id: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub wf_node_id: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub wf_node_title: Signal<String>,
-    pub wf_node_kind: Signal<String>,
+    wf_node_kind: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub wf_node_goal: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub wf_node_command: Signal<String>,
-    pub wf_node_deps: Signal<String>,
-    pub wf_node_reset_rerun: Signal<bool>,
-    pub wf_remove_open: Signal<bool>,
-    pub wf_remove_target_id: Signal<String>,
-    pub wf_remove_preview: Signal<String>,
-    pub wf_busy: Signal<bool>,
+    wf_node_deps: Signal<String>,
+    wf_node_reset_rerun: Signal<bool>,
+    wf_remove_open: Signal<bool>,
+    wf_remove_target_id: Signal<String>,
+    wf_remove_preview: Signal<String>,
+    wf_busy: Signal<bool>,
     pub wf_studio: workflow_studio::WorkflowStudioState,
 
-    pub diff_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    pub diff_patch: Signal<Arc<String>>,
-    pub diff_summary: Signal<String>,
-    pub diff_sel: Signal<usize>,
-    pub diff_all_files: Signal<bool>,
-    pub diff_layout: Signal<String>,
-    pub diff_loading: Signal<bool>,
-    pub diff_state: Signal<LoadState<()>>,
-    pub diff_mutating: Signal<bool>,
-    pub diff_discard_target: Signal<String>,
-    pub diff_discard_untracked: Signal<bool>,
-    pub diff_review_open: Signal<bool>,
+    diff_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    diff_patch: Signal<Arc<String>>,
+    diff_summary: Signal<String>,
+    diff_sel: Signal<usize>,
+    diff_all_files: Signal<bool>,
+    diff_layout: Signal<String>,
+    diff_loading: Signal<bool>,
+    diff_state: Signal<LoadState<()>>,
+    diff_mutating: Signal<bool>,
+    diff_discard_target: Signal<String>,
+    diff_discard_untracked: Signal<bool>,
+    diff_review_open: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub diff_review_line_range: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub diff_review_input: Signal<String>,
-    pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
-    pub diff_review_sending: Signal<bool>,
+    diff_review_queue: Signal<Vec<DiffReviewComment>>,
+    diff_review_sending: Signal<bool>,
 
-    pub resources: Signal<Resources>,
-    pub resources_state: Signal<LoadState<()>>,
+    resources: Signal<Resources>,
+    resources_state: Signal<LoadState<()>>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub pool_path: Signal<String>,
-    pub pool_subtab: Signal<String>,
+    pool_subtab: Signal<String>,
 
-    pub mobile_devices: Signal<Vec<MobileDevice>>,
-    pub mobile_platform_filter: Signal<String>,
-    pub mobile_runs: Signal<Vec<MobileRun>>,
-    pub mobile_all_runs: Signal<Vec<MobileRun>>,
-    pub mobile_sel_run: Signal<usize>,
-    pub mobile_sel_shot: Signal<usize>,
-    pub mobile_sel_from_all: Signal<bool>,
-    pub mobile_shot_uri: Signal<String>,
-    pub shot_zoom_open: Signal<bool>,
+    mobile_devices: Signal<Vec<MobileDevice>>,
+    mobile_platform_filter: Signal<String>,
+    mobile_runs: Signal<Vec<MobileRun>>,
+    mobile_all_runs: Signal<Vec<MobileRun>>,
+    mobile_sel_run: Signal<usize>,
+    mobile_sel_shot: Signal<usize>,
+    mobile_sel_from_all: Signal<bool>,
+    mobile_shot_uri: Signal<String>,
+    shot_zoom_open: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mobile_adhoc_cwd: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mobile_adhoc_assert: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mobile_adhoc_steps: Signal<String>,
-    pub mobile_busy: Signal<bool>,
-    pub mobile_runs_state: Signal<LoadState<()>>,
+    mobile_busy: Signal<bool>,
+    mobile_runs_state: Signal<LoadState<()>>,
 
-    pub ctx_subtab: Signal<String>,
-    pub capsule_driver: Signal<String>,
-    pub capsule_md: Signal<String>,
-    pub capsule_meta: Signal<String>,
-    pub capsule_loading: Signal<bool>,
-    pub capsule_state: Signal<LoadState<()>>,
+    ctx_subtab: Signal<String>,
+    capsule_driver: Signal<String>,
+    capsule_md: Signal<String>,
+    capsule_meta: Signal<String>,
+    capsule_loading: Signal<bool>,
+    capsule_state: Signal<LoadState<()>>,
 
-    pub composer_open: Signal<bool>,
-    pub composer_advanced_open: Signal<bool>,
+    composer_open: Signal<bool>,
+    composer_advanced_open: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_goal: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_cwd: Signal<String>,
-    pub recent_repos: Signal<Vec<String>>,
+    recent_repos: Signal<Vec<String>>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_verify: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_protected: Signal<String>,
-    pub launch_mode: Signal<String>,
-    pub launch_tpl_choice: Signal<String>,
-    pub launch_iso: Signal<String>,
-    pub launch_auto: Signal<String>,
-    pub launch_driver: Signal<String>,
+    launch_mode: Signal<String>,
+    launch_tpl_choice: Signal<String>,
+    launch_iso: Signal<String>,
+    launch_auto: Signal<String>,
+    launch_driver: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_acp_cmd: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_max_attempts: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_budget: Signal<String>,
-    pub launch_mobile_on: Signal<bool>,
-    pub launch_mobile_plat: Signal<String>,
+    launch_mobile_on: Signal<bool>,
+    launch_mobile_plat: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_mobile_assert: Signal<String>,
-    pub launch_busy: Signal<bool>,
+    launch_busy: Signal<bool>,
 
-    pub omni_open: Signal<bool>,
+    omni_open: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub omni_goal: Signal<String>,
-    pub omni_mode: Signal<String>,
-    pub omni_warroom: Signal<bool>,
+    omni_mode: Signal<String>,
+    omni_warroom: Signal<bool>,
 
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_project_id: Signal<String>,
-    pub mr_state_filter: Signal<String>,
+    mr_state_filter: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_search: Signal<String>,
-    pub mr_list: Signal<Vec<MRItem>>,
-    pub mr_projects: Signal<Vec<GitLabProject>>,
-    pub mr_sel: Signal<i64>,
-    pub mr_detail: Signal<MRItem>,
-    pub mr_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    pub mr_patch: Signal<Arc<String>>,
-    pub mr_summary: Signal<String>,
-    pub mr_all_files: Signal<bool>,
-    pub mr_diff_sel: Signal<usize>,
-    pub mr_diff_layout: Signal<String>,
-    pub mr_loading: Signal<bool>,
-    pub mr_state: Signal<LoadState<()>>,
-    pub gitlab_config: Signal<GitLabConfig>,
-    pub mr_draft_open: Signal<bool>,
-    pub mr_draft_provider: Signal<String>,
-    pub mr_draft_branch_loading: Signal<bool>,
-    pub mr_draft_detached: Signal<bool>,
-    pub mr_draft_dirty_count: Signal<i64>,
-    pub mr_draft_ahead: Signal<i64>,
-    pub mr_draft_behind: Signal<i64>,
-    pub mr_draft_remote_url: Signal<String>,
+    mr_list: Signal<Vec<MRItem>>,
+    mr_projects: Signal<Vec<GitLabProject>>,
+    mr_sel: Signal<i64>,
+    mr_detail: Signal<MRItem>,
+    mr_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    mr_patch: Signal<Arc<String>>,
+    mr_summary: Signal<String>,
+    mr_all_files: Signal<bool>,
+    mr_diff_sel: Signal<usize>,
+    mr_diff_layout: Signal<String>,
+    mr_loading: Signal<bool>,
+    mr_state: Signal<LoadState<()>>,
+    gitlab_config: Signal<GitLabConfig>,
+    mr_draft_open: Signal<bool>,
+    mr_draft_provider: Signal<String>,
+    mr_draft_branch_loading: Signal<bool>,
+    mr_draft_detached: Signal<bool>,
+    mr_draft_dirty_count: Signal<i64>,
+    mr_draft_ahead: Signal<i64>,
+    mr_draft_behind: Signal<i64>,
+    mr_draft_remote_url: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_draft_source: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_draft_target: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_draft_commit_msg: Signal<String>,
-    pub mr_draft_do_commit: Signal<bool>,
-    pub mr_draft_do_push: Signal<bool>,
+    mr_draft_do_commit: Signal<bool>,
+    mr_draft_do_push: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_draft_title: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub mr_draft_desc: Signal<String>,
-    pub mr_draft_busy: Signal<bool>,
-    pub mr_draft_step_status: Signal<String>,
-    pub mr_draft_url: Signal<String>,
-    pub mr_draft_result: Signal<String>,
+    mr_draft_busy: Signal<bool>,
+    mr_draft_step_status: Signal<DraftStepStatus>,
+    mr_draft_url: Signal<String>,
+    mr_draft_result: Signal<DraftMrResult>,
 
-    pub code_root: Signal<String>,
+    code_root: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub code_root_input: Signal<String>,
-    pub code_subdir: Signal<String>,
-    pub code_parent: Signal<String>,
-    pub code_entries: Signal<Vec<RepoEntry>>,
-    pub code_sel_path: Signal<String>,
-    pub code_file_content: Signal<String>,
-    pub code_file_info: Signal<String>,
-    pub code_err: Signal<String>,
-    pub code_loading: Signal<bool>,
-    pub code_state: Signal<LoadState<()>>,
+    code_subdir: Signal<String>,
+    code_parent: Signal<String>,
+    code_entries: Signal<Vec<RepoEntry>>,
+    code_sel_path: Signal<String>,
+    code_file_content: Signal<String>,
+    code_file_info: Signal<String>,
+    code_err: Signal<String>,
+    code_loading: Signal<bool>,
+    code_state: Signal<LoadState<()>>,
 
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub local_socket_input: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub remote_url: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub remote_token: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub remote_ca_path: Signal<String>,
-    pub remote_insecure: Signal<bool>,
-    pub doctor_report: Signal<Option<DoctorReport>>,
-    pub doctor_health: Signal<Option<SystemHealth>>,
-    pub doctor_error: Signal<String>,
-    pub doctor_busy: Signal<bool>,
-    pub dpop_jwk: Signal<String>,
-    pub dpop_jkt: Signal<String>,
-    pub mint_preset: Signal<String>,
-    pub minted_token: Signal<String>,
-    pub mint_status: Signal<String>,
-    pub mint_busy: Signal<bool>,
+    remote_insecure: Signal<bool>,
+    doctor_report: Signal<Option<DoctorReport>>,
+    doctor_health: Signal<Option<SystemHealth>>,
+    doctor_error: Signal<String>,
+    doctor_busy: Signal<bool>,
+    dpop_jwk: Signal<String>,
+    dpop_jkt: Signal<String>,
+    mint_preset: Signal<String>,
+    minted_token: Signal<String>,
+    mint_status: Signal<String>,
+    mint_busy: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub gl_base_url: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub gl_token: Signal<String>,
-    pub gl_status: Signal<String>,
-    pub gl_busy: Signal<bool>,
-    pub policy_rules: Signal<Vec<PolicyRule>>,
-    pub policy_rule_scope: Signal<String>,
+    gl_status: Signal<String>,
+    gl_busy: Signal<bool>,
+    policy_rules: Signal<Vec<PolicyRule>>,
+    policy_rule_scope: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub policy_rule_workspace: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub policy_rule_command: Signal<String>,
-    pub policy_rule_status: Signal<String>,
-    pub policy_rule_busy: Signal<bool>,
-    pub step_up_open: Signal<bool>,
+    policy_rule_status: Signal<String>,
+    policy_rule_busy: Signal<bool>,
+    step_up_open: Signal<bool>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub step_up_code: Signal<String>,
-    pub step_up_error: Signal<String>,
-    pub step_up_busy: Signal<bool>,
-    pub dev_diagnostics: Signal<bool>,
+    step_up_error: Signal<String>,
+    step_up_busy: Signal<bool>,
+    dev_diagnostics: Signal<bool>,
 
-    pub diff_window_open: Signal<bool>,
-    pub board_window_open: Signal<bool>,
-    pub term_window_open: Signal<bool>,
-    pub terminal_cwd: Signal<String>,
-    pub terminal_session: Signal<u64>,
+    diff_window_open: Signal<bool>,
+    board_window_open: Signal<bool>,
+    term_window_open: Signal<bool>,
+    terminal_cwd: Signal<String>,
+    terminal_session: Signal<u64>,
+}
+
+macro_rules! readonly_signal_getters {
+    ($($name:ident : $ty:ty),* $(,)?) => {
+        impl Store {
+            $(
+                pub fn $name(&self) -> ReadSignal<$ty> {
+                    self.$name.read_only()
+                }
+            )*
+        }
+    };
+}
+
+readonly_signal_getters! {
+    connected: bool,
+    conn_mode: String,
+    conn_endpoint: String,
+    active_scopes: String,
+    capabilities: workstation_desktop_core::CapabilityState,
+    last_conn_error: String,
+    notice: String,
+    notice_tone: String,
+    notice_seq: u64,
+    toast_visible: bool,
+    theme_epoch: u64,
+    theme_modal_open: bool,
+    theme_id: String,
+
+    active_tab: String,
+    sidebar_open: bool,
+    selected_id: String,
+    overview: Arc<Overview>,
+    overview_state: LoadState<()>,
+    task_filter: String,
+    board_filter: String,
+    utility_open: bool,
+
+    ledger: Arc<Mission>,
+    ledger_state: LoadState<()>,
+    detail_tab: String,
+    timeline: Arc<Vec<Arc<TimelineItem>>>,
+    timeline_state: LoadState<()>,
+    timeline_has_more: bool,
+    timeline_oldest_seq: i64,
+    timeline_loading_older: bool,
+    stream_text: String,
+    steer_mode: String,
+    cancel_confirm_task_id: String,
+
+    busy_gate: String,
+    focused_gate_id: String,
+    gate_input_error_id: String,
+    gate_input_error: String,
+    cancel_modal_open: bool,
+    cancel_target_id: String,
+    cancel_target_title: String,
+    rewind_modal_open: bool,
+    rewind_target_checkpoint: Option<Checkpoint>,
+    rewind_busy: bool,
+
+    wf_graph_nodes: Vec<WorkflowNode>,
+    wf_graph_version: i64,
+    wf_max_parallel: String,
+    wf_graph_supported: bool,
+    wf_graph_error: String,
+    wf_node_modal_open: bool,
+    wf_edit_target_id: String,
+    wf_node_kind: String,
+    wf_node_deps: String,
+    wf_node_reset_rerun: bool,
+    wf_remove_open: bool,
+    wf_remove_target_id: String,
+    wf_remove_preview: String,
+    wf_busy: bool,
+
+    diff_files: Arc<Vec<Arc<DiffFile>>>,
+    diff_patch: Arc<String>,
+    diff_summary: String,
+    diff_sel: usize,
+    diff_all_files: bool,
+    diff_layout: String,
+    diff_loading: bool,
+    diff_state: LoadState<()>,
+    diff_mutating: bool,
+    diff_discard_target: String,
+    diff_discard_untracked: bool,
+    diff_review_open: bool,
+    diff_review_queue: Vec<DiffReviewComment>,
+    diff_review_sending: bool,
+
+    resources: Resources,
+    resources_state: LoadState<()>,
+    pool_subtab: String,
+
+    mobile_devices: Vec<MobileDevice>,
+    mobile_platform_filter: String,
+    mobile_runs: Vec<MobileRun>,
+    mobile_all_runs: Vec<MobileRun>,
+    mobile_sel_run: usize,
+    mobile_sel_shot: usize,
+    mobile_sel_from_all: bool,
+    mobile_shot_uri: String,
+    shot_zoom_open: bool,
+    mobile_busy: bool,
+    mobile_runs_state: LoadState<()>,
+
+    ctx_subtab: String,
+    capsule_driver: String,
+    capsule_md: String,
+    capsule_meta: String,
+    capsule_loading: bool,
+    capsule_state: LoadState<()>,
+
+    composer_open: bool,
+    composer_advanced_open: bool,
+    recent_repos: Vec<String>,
+    launch_mode: String,
+    launch_tpl_choice: String,
+    launch_iso: String,
+    launch_auto: String,
+    launch_driver: String,
+    launch_mobile_on: bool,
+    launch_mobile_plat: String,
+    launch_busy: bool,
+
+    omni_open: bool,
+    omni_mode: String,
+    omni_warroom: bool,
+
+    mr_state_filter: String,
+    mr_list: Vec<MRItem>,
+    mr_projects: Vec<GitLabProject>,
+    mr_sel: i64,
+    mr_detail: MRItem,
+    mr_files: Arc<Vec<Arc<DiffFile>>>,
+    mr_patch: Arc<String>,
+    mr_summary: String,
+    mr_all_files: bool,
+    mr_diff_sel: usize,
+    mr_diff_layout: String,
+    mr_loading: bool,
+    mr_state: LoadState<()>,
+    gitlab_config: GitLabConfig,
+    mr_draft_open: bool,
+    mr_draft_provider: String,
+    mr_draft_branch_loading: bool,
+    mr_draft_detached: bool,
+    mr_draft_dirty_count: i64,
+    mr_draft_ahead: i64,
+    mr_draft_behind: i64,
+    mr_draft_remote_url: String,
+    mr_draft_do_commit: bool,
+    mr_draft_do_push: bool,
+    mr_draft_busy: bool,
+    mr_draft_step_status: DraftStepStatus,
+    mr_draft_url: String,
+    mr_draft_result: DraftMrResult,
+
+    code_root: String,
+    code_subdir: String,
+    code_parent: String,
+    code_entries: Vec<RepoEntry>,
+    code_sel_path: String,
+    code_file_content: String,
+    code_file_info: String,
+    code_err: String,
+    code_loading: bool,
+    code_state: LoadState<()>,
+
+    remote_insecure: bool,
+    doctor_report: Option<DoctorReport>,
+    doctor_health: Option<SystemHealth>,
+    doctor_error: String,
+    doctor_busy: bool,
+    dpop_jwk: String,
+    dpop_jkt: String,
+    mint_preset: String,
+    minted_token: String,
+    mint_status: String,
+    mint_busy: bool,
+    gl_status: String,
+    gl_busy: bool,
+    policy_rules: Vec<PolicyRule>,
+    policy_rule_scope: String,
+    policy_rule_status: String,
+    policy_rule_busy: bool,
+    step_up_open: bool,
+    step_up_error: String,
+    step_up_busy: bool,
+    dev_diagnostics: bool,
+
+    diff_window_open: bool,
+    board_window_open: bool,
+    term_window_open: bool,
+    terminal_cwd: String,
+    terminal_session: u64,
 }
 
 impl Store {
@@ -424,5 +664,48 @@ impl Store {
                 .first_dirty_ms
                 .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
         self.infra.last_dirty_ms.store(now, Ordering::SeqCst);
+    }
+
+    #[doc(hidden)]
+    pub fn set_dev_diagnostics_for_test(&self, enabled: bool) {
+        self.dev_diagnostics.set(enabled);
+    }
+
+    #[doc(hidden)]
+    pub fn set_connection_for_test(
+        &self,
+        conn_mode: Option<&str>,
+        connected: Option<bool>,
+        last_conn_error: Option<&str>,
+    ) {
+        if let Some(mode) = conn_mode {
+            self.conn_mode.set(mode.to_string());
+        }
+        if let Some(c) = connected {
+            self.connected.set(c);
+        }
+        if let Some(err) = last_conn_error {
+            self.last_conn_error.set(err.to_string());
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_mobile_shot_uri_for_test(&self, uri: &str) {
+        self.mobile_shot_uri.set(uri.to_string());
+    }
+
+    #[doc(hidden)]
+    pub fn set_modal_open_for_test(&self, modal: &str, open: bool) {
+        match modal {
+            "mr_draft" => self.mr_draft_open.set(open),
+            "step_up" => self.step_up_open.set(open),
+            "shot_zoom" => self.shot_zoom_open.set(open),
+            _ => {}
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_selected_id_for_test(&self, id: &str) {
+        self.selected_id.set(id.to_string());
     }
 }

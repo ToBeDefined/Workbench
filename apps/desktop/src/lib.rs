@@ -104,7 +104,7 @@ pub fn App() -> impl IntoElement {
         let st_for_shell = st.clone();
         let st_for_epoch = st.clone();
         view().w_full().h_full().child(each(
-            move || vec![st_for_epoch.theme_epoch.get()],
+            move || vec![st_for_epoch.theme_epoch().get()],
             |e: &u64| e.to_string(),
             move |_e: ReadSignal<u64>, _i: ReadSignal<usize>| -> AnyElement {
                 let st_app = st_for_shell.clone();

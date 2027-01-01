@@ -48,7 +48,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                 )
                 .child(view().flex_none().child(k::select_pills(
                     &[("template", "模板工坊"), ("instance", "实例编排")],
-                    sw.mode,
+                    sw.mode.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_request_switch_mode(&v)

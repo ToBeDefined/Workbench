@@ -1,27 +1,9 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
-
-fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
-    crate::store_logic::ShellModalState {
-        cancel_modal_open: st.cancel_modal_open.get(),
-        theme_modal_open: st.theme_modal_open.get(),
-        omni_open: st.omni_open.get(),
-        composer_open: st.composer_open.get(),
-        step_up_open: st.step_up_open.get(),
-        mr_draft_open: st.mr_draft_open.get(),
-        shot_zoom_open: st.shot_zoom_open.get(),
-        wf_node_modal_open: st.wf_node_modal_open.get(),
-        wf_remove_open: st.wf_remove_open.get(),
-        rewind_modal_open: st.rewind_modal_open.get(),
-        diff_discard_open: !st.diff_discard_target.get().is_empty(),
-        workflow_studio_active: st.active_tab.get() == "workflow_studio",
-        studio_blocking_modal: st.studio_has_blocking_modal_in_window("main"),
-    }
-}
 
 pub fn app_shell(st: Store) -> AnyElement {
     let st_k = st.clone();
@@ -37,37 +19,15 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            use crate::store_logic::EnterAction;
-            let action = crate::store_logic::resolve_mod_enter_action(
-                st_enter.omni_open.get(),
-                st_enter.composer_open.get(),
-                &st_enter.active_tab.get(),
-                !st_enter.selected_id.get().is_empty(),
-            );
-            match action {
-                EnterAction::OmniLaunch => st_enter.launch_omni(),
-                EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
-                EnterAction::SteerSubmit => {
-                    let other_modal_open = shell_modal_state(&st_enter).has_blocking_modal();
-                    if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
-                        st_enter.submit_steer();
-                    }
-                }
-                EnterAction::None => {}
-            }
+            st_enter.dispatch(DesktopIntent::HandleShellModEnter);
         },
     );
 
     on_key("mod+k", move |_| {
-        let open = !st_k.omni_open.get();
-        st_k.omni_open.set(open);
-        if open {
-            st_k.close_composer();
-        }
+        st_k.dispatch(DesktopIntent::ToggleOmni);
     });
     on_key("mod+b", move |_| {
-        let open = !st_b.sidebar_open.get();
-        st_b.sidebar_open.set(open);
+        st_b.dispatch(DesktopIntent::ToggleSidebar);
     });
     on_key("mod+n", move |_| {
         st_n.open_composer();
@@ -79,24 +39,7 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            use crate::store_logic::EscapeAction;
-            match crate::store_logic::resolve_escape_action(shell_modal_state(&st_esc)) {
-                EscapeAction::DismissCancelModal => st_esc.dismiss_cancel_modal(),
-                EscapeAction::CloseThemeModal => st_esc.theme_modal_open.set(false),
-                EscapeAction::CloseOmni => st_esc.omni_open.set(false),
-                EscapeAction::CloseComposer => st_esc.close_composer(),
-                EscapeAction::CloseStepUp => st_esc.step_up_open.set(false),
-                EscapeAction::CloseMrDraft => st_esc.mr_draft_open.set(false),
-                EscapeAction::CloseShotZoom => st_esc.shot_zoom_open.set(false),
-                EscapeAction::CloseWfNodeModal => st_esc.wf_node_modal_open.set(false),
-                EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
-                EscapeAction::CancelRewind => st_esc.cancel_rewind(),
-                EscapeAction::CancelDiscardDiffFile => st_esc.cancel_discard_diff_file(),
-                EscapeAction::WorkflowStudio => {
-                    st_esc.studio_escape_action_in_window("main");
-                }
-                EscapeAction::None => {}
-            }
+            st_esc.dispatch(DesktopIntent::HandleShellEscape);
         },
     );
 
@@ -107,7 +50,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         };
         let st_k = st.clone();
         on_key_with("mod+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
+            if st_k.active_tab().get() == "workflow_studio"
                 && !st_k.studio_has_blocking_modal_in_window("main")
             {
                 st_k.studio_undo();
@@ -115,7 +58,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         });
         let st_k = st.clone();
         on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio"
+            if st_k.active_tab().get() == "workflow_studio"
                 && !st_k.studio_has_blocking_modal_in_window("main")
             {
                 st_k.studio_redo();
@@ -123,13 +66,13 @@ pub fn app_shell(st: Store) -> AnyElement {
         });
         let st_k = st.clone();
         on_key_with("backspace", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
+            if st_k.active_tab().get() == "workflow_studio" {
                 st_k.studio_shortcut_delete_in_window("main");
             }
         });
         let st_k = st.clone();
         on_key_with("delete", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" {
+            if st_k.active_tab().get() == "workflow_studio" {
                 st_k.studio_shortcut_delete_in_window("main");
             }
         });
@@ -159,8 +102,8 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .overflow_hidden()
                 .child(when(
                     move || {
-                        st_sb_cond.sidebar_open.get()
-                            && st_sb_cond.active_tab.get() != "workflow_studio"
+                        st_sb_cond.sidebar_open().get()
+                            && st_sb_cond.active_tab().get() != "workflow_studio"
                     },
                     move || {
                         let m = motion().entering(MotionPreset::FadeInLeft);
@@ -289,7 +232,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
     let st_cond = st.clone();
     let st_body = st.clone();
     when(
-        move || !st_cond.connected.get(),
+        move || !st_cond.connected().get(),
         move || {
             let st_ep = st_body.clone();
             let st_err_cond = st_body.clone();
@@ -344,8 +287,8 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             text(move || {
                                                 k::sh(format!(
                                                     "{} · {}",
-                                                    st_ep.conn_mode.get().to_uppercase(),
-                                                    st_ep.conn_endpoint.get()
+                                                    st_ep.conn_mode().get().to_uppercase(),
+                                                    st_ep.conn_endpoint().get()
                                                 ))
                                             })
                                             .text_size(px(11.5))
@@ -404,13 +347,13 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                 .justify_between()
                                 .gap(px(12.0))
                                 .child(view().flex_1().child(when(
-                                    move || !st_err_cond.last_conn_error.get().is_empty(),
+                                    move || !st_err_cond.last_conn_error().get().is_empty(),
                                     move || {
                                         let st_et = st_err_txt.clone();
                                         text(move || {
                                             k::sh(format!(
                                                 "错误详情：{}",
-                                                st_et.last_conn_error.get()
+                                                st_et.last_conn_error().get()
                                             ))
                                         })
                                         .text_size(px(11.2))
@@ -464,17 +407,16 @@ fn status_strip(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .child(view().size(px(6.0)).rounded_full().bg(move || {
-                            if st_col.connected.get() {
-                                t::ok()
-                            } else {
-                                t::warn()
+                        .child(view().size(px(6.0)).rounded_full().bg({
+                            let connected = st_col.connected();
+                            move || {
+                                if connected.get() { t::ok() } else { t::warn() }
                             }
                         }))
                         .child(
                             text(move || {
-                                if st_txt.connected.get() {
-                                    if st_txt.conn_mode.get() == "wss" {
+                                if st_txt.connected().get() {
+                                    if st_txt.conn_mode().get() == "wss" {
                                         k::sh(crate::ui_copy::STATUS_REMOTE_CONNECTED)
                                     } else {
                                         k::sh(crate::ui_copy::STATUS_LOCAL_CONNECTED)
@@ -484,11 +426,14 @@ fn status_strip(st: Store) -> View {
                                 }
                             })
                             .text_size(px(10.8))
-                            .text_color(move || {
-                                if st_col.connected.get() {
-                                    t::text_sec()
-                                } else {
-                                    t::warn()
+                            .text_color({
+                                let connected = st_col.connected();
+                                move || {
+                                    if connected.get() {
+                                        t::text_sec()
+                                    } else {
+                                        t::warn()
+                                    }
                                 }
                             }),
                         ),
@@ -500,14 +445,14 @@ fn status_strip(st: Store) -> View {
                 )),
         )
         .child(when(
-            move || st_diag_cond.dev_diagnostics.get(),
+            move || st_diag_cond.dev_diagnostics().get(),
             move || {
                 let s = st_diag_body.clone();
                 text(move || {
                     k::sh(format!(
                         "{} · {}",
-                        s.conn_mode.get().to_uppercase(),
-                        s.conn_endpoint.get()
+                        s.conn_mode().get().to_uppercase(),
+                        s.conn_endpoint().get()
                     ))
                 })
                 .text_size(px(10.2))
@@ -525,7 +470,7 @@ fn toast_overlay(st: Store) -> AnyElement {
     let st_close = st.clone();
     let st_col = st.clone();
     when(
-        move || st_cond.toast_visible.get(),
+        move || st_cond.toast_visible().get(),
         move || {
             let st_t = st_txt.clone();
             let st_c = st_close.clone();
@@ -539,7 +484,7 @@ fn toast_overlay(st: Store) -> AnyElement {
             view()
                 .absolute()
                 .top(move || {
-                    if !st_top.connected.get() {
+                    if !st_top.connected().get() {
                         px(148.0)
                     } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task")
                     {
@@ -561,7 +506,9 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .px(px(14.0))
                         .py(px(9.0))
                         .bg(t::modal_bg())
-                        .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
+                        .border_color(move || {
+                            t::tone_color(&st_d.notice_tone().get()).opacity(0.45)
+                        })
                         .shadow_lg()
                         .child(
                             view()
@@ -570,28 +517,28 @@ fn toast_overlay(st: Store) -> AnyElement {
                                 .px(px(7.0))
                                 .py(px(2.0))
                                 .rounded_full()
-                                .bg(move || t::tone_bg(&st_badge_bg.notice_tone.get()))
+                                .bg(move || t::tone_bg(&st_badge_bg.notice_tone().get()))
                                 .border(px(1.0))
                                 .border_color(move || {
-                                    t::tone_color(&st_badge_bd.notice_tone.get()).opacity(0.28)
+                                    t::tone_color(&st_badge_bd.notice_tone().get()).opacity(0.28)
                                 })
                                 .flex_none()
                                 .child(
                                     text(move || {
                                         k::sh(k::notice_tone_prefix(
-                                            &st_badge_txt.notice_tone.get(),
+                                            &st_badge_txt.notice_tone().get(),
                                         ))
                                     })
                                     .text_size(px(10.8))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(move || {
-                                        t::tone_color(&st_badge_col.notice_tone.get())
+                                        t::tone_color(&st_badge_col.notice_tone().get())
                                     })
                                     .number_of_lines(1),
                                 ),
                         )
                         .child(
-                            text(move || k::sh(st_t.notice.get()))
+                            text(move || k::sh(st_t.notice().get()))
                                 .text_size(px(12.0))
                                 .text_color(t::text())
                                 .max_w(px(400.0)),
@@ -633,7 +580,7 @@ fn detached_windows(st: Store) -> AnyElement {
 
     view()
         .child(when(
-            move || st_d_c.diff_window_open.get(),
+            move || st_d_c.diff_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-diff")
@@ -642,7 +589,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_d_sync.clone();
-                        move |e| s.diff_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetDiffWindowOpen(e.open))
                     })
                     .content({
                         let st_ref_cb = st_d_ref.clone();
@@ -656,12 +603,13 @@ fn detached_windows(st: Store) -> AnyElement {
                                 .bg(t::bg())
                                 .p(px(12.0))
                                 .child(super::diff_panel::diff_panel(
-                                    st_s.diff_files,
-                                    st_s.diff_patch,
-                                    st_s.diff_summary,
-                                    st_s.diff_sel,
-                                    st_s.diff_all_files,
-                                    st_s.diff_layout,
+                                    st_s.diff_files(),
+                                    st_s.diff_patch(),
+                                    st_s.diff_summary(),
+                                    st_s.diff_sel(),
+                                    st_s.diff_all_files(),
+                                    st_s.diff_layout(),
+                                    DiffTarget::Task,
                                     move || st_cb.load_diff(),
                                     None,
                                     st_arg,
@@ -675,7 +623,7 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_t_c.term_window_open.get(),
+            move || st_t_c.term_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-term")
@@ -684,7 +632,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_t_sync.clone();
-                        move |e| s.term_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetTermWindowOpen(e.open))
                     })
                     .content({
                         let st_b = st_t_b.clone();
@@ -705,7 +653,7 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_b_c.board_window_open.get(),
+            move || st_b_c.board_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-board")
@@ -714,7 +662,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_b_sync.clone();
-                        move |e| s.board_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetBoardWindowOpen(e.open))
                     })
                     .content({
                         let st_bb = st_b_b.clone();
@@ -746,7 +694,7 @@ fn detached_windows(st: Store) -> AnyElement {
                         .open(true)
                         .on_open_change({
                             let s = c_sync.clone();
-                            move |e| s.wf_studio.window_open.set(e.open)
+                            move |e| s.dispatch(DesktopIntent::SetStudioWindowOpen(e.open))
                         })
                         .content({
                             let sb = c_b.clone();

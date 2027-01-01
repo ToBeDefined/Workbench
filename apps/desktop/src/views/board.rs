@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{AttentionItem, TaskSummary, status_label_zh};
 use crate::ui_kit as k;
@@ -32,7 +32,7 @@ pub fn board_view(st: Store) -> View {
                         .items_center()
                         .gap(px(8.0))
                         .child(k::btn_small("打开独立看板窗口 ↗", k::BtnKind::Secondary, "btn-board-window", move || {
-                            st_win.board_window_open.set(true);
+                            st_win.dispatch(DesktopIntent::SetBoardWindowOpen(true));
                         }))
                         .child(k::btn_small("刷新看板", k::BtnKind::Secondary, "btn-refresh-board", move || {
                             st_ref.refresh_overview();
@@ -49,8 +49,8 @@ pub fn board_view(st: Store) -> View {
                 .child(k::heading("任务列表", 13.5))
                 .child(k::select_pills(
                     &[("all", "全部"), ("active", "进行中"), ("gates", "待审批"), ("done", "已完成"), ("failed", "失败")],
-                    st.board_filter,
-                    move |v| st_bf.board_filter.set(v),
+                    st.board_filter(),
+                    move |v| st_bf.dispatch(DesktopIntent::SetBoardFilter(v)),
                     "board-filter-",
                 )),
         )
@@ -85,7 +85,7 @@ fn stat_cards_row(st: Store) -> View {
                 .gap(px(6.0))
                 .child(k::text_label(title.to_string(), 11.5, t::text_muted()))
                 .child(
-                    text(move || k::sh(getter(&st_s.overview.get().stats).to_string()))
+                    text(move || k::sh(getter(&st_s.overview().get().stats).to_string()))
                         .text_size(px(24.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::ac(col_sel(&t::current()))),
@@ -102,7 +102,7 @@ fn attention_section(st: Store) -> AnyElement {
     let st_list = st.clone();
     let st_cnt = st.clone();
     when(
-        move || !st_cond.overview.get().attention.items.is_empty(),
+        move || !st_cond.overview().get().attention.items.is_empty(),
         move || {
             let st_cnt_inner = st_cnt.clone();
             card()
@@ -125,7 +125,7 @@ fn attention_section(st: Store) -> AnyElement {
                             text(move || {
                                 k::sh(format!(
                                     "{} 项待处理",
-                                    st_cnt_inner.overview.get().attention.items.len()
+                                    st_cnt_inner.overview().get().attention.items.len()
                                 ))
                             })
                             .text_size(px(11.0))
@@ -133,7 +133,10 @@ fn attention_section(st: Store) -> AnyElement {
                         ),
                 )
                 .child(each(
-                    move || st_list.overview.get().attention.items.clone(),
+                    {
+                        let ov = st_list.overview();
+                        move || ov.get().attention.items.clone()
+                    },
                     |a: &AttentionItem| a.id.clone(),
                     {
                         let st_row = st.clone();
@@ -302,19 +305,19 @@ fn board_task_list(st: Store) -> View {
                 .p(px(12.0))
                 .child(when(
                     move || {
-                        st_load.overview_state.get().is_loading()
-                            && st_load.overview.get().missions.is_empty()
+                        st_load.overview_state().get().is_loading()
+                            && st_load.overview().get().missions.is_empty()
                     },
                     || k::loading_state("正在加载任务列表…", "board-loading-state").into_element(),
                 ))
                 .child(when(
                     move || {
-                        st_err_c.overview_state.get().is_error()
-                            && st_err_c.overview.get().missions.is_empty()
+                        st_err_c.overview_state().get().is_error()
+                            && st_err_c.overview().get().missions.is_empty()
                     },
                     move || {
                         let msg = st_err_b
-                            .overview_state
+                            .overview_state()
                             .get()
                             .error_message()
                             .unwrap_or("加载失败")
@@ -332,9 +335,9 @@ fn board_task_list(st: Store) -> View {
                 ))
                 .child(when(
                     move || {
-                        !st_zero_c.overview_state.get().is_loading()
-                            && !st_zero_c.overview_state.get().is_error()
-                            && st_zero_c.overview.get().missions.is_empty()
+                        !st_zero_c.overview_state().get().is_loading()
+                            && !st_zero_c.overview_state().get().is_error()
+                            && st_zero_c.overview().get().missions.is_empty()
                     },
                     move || {
                         let st_open = st_zero_b.clone();
@@ -352,7 +355,7 @@ fn board_task_list(st: Store) -> View {
                 ))
                 .child(when(
                     move || {
-                        !st_filt_c.overview.get().missions.is_empty()
+                        !st_filt_c.overview().get().missions.is_empty()
                             && filter_board_tasks(&st_filt_c).is_empty()
                     },
                     move || {
@@ -364,7 +367,9 @@ fn board_task_list(st: Store) -> View {
                             "重置筛选",
                             k::BtnKind::Secondary,
                             "btn-board-reset-filter",
-                            move || st_reset.board_filter.set("all".to_string()),
+                            move || {
+                                st_reset.dispatch(DesktopIntent::SetBoardFilter("all".to_string()))
+                            },
                         )
                         .into_element()
                     },
@@ -381,8 +386,8 @@ fn board_task_list(st: Store) -> View {
 }
 
 fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
-    let f = st.board_filter.get();
-    st.overview
+    let f = st.board_filter().get();
+    st.overview()
         .get()
         .missions
         .iter()

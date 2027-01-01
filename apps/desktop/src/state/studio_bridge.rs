@@ -11,7 +11,9 @@ use workstation_desktop_core::{
     StudioSessionState, WireFailure, build_merge_rows, spec_value_from_snapshot, studio_nodes_vec,
     to_view_model,
 };
-pub use workstation_desktop_core::{StudioMergeRowVm, from_domain_node, to_domain_node};
+pub use workstation_desktop_core::{
+    MergeConflictKind, StudioMergeRowVm, from_domain_node, to_domain_node,
+};
 use workstation_domain::{MergeResolution, WorkflowNodeSpec};
 
 struct ApplyEffectArgs<'a> {

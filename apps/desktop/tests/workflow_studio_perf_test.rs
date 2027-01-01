@@ -100,7 +100,7 @@ fn PerfStudioRoot() -> impl IntoElement {
     });
     let st = Store::with_transport(tr);
     st.wf_studio.window_open.set(false);
-    st.active_tab.set("workflow_studio".into());
+    st.set_tab("workflow_studio");
     st.wf_studio.mode.set("template".into());
     st.wf_studio.current_tpl_id.set("tpl-perf".into());
     st.wf_studio.current_tpl_builtin.set(false);

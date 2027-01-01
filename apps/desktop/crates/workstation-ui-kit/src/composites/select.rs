@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub fn select_pills(
     options: &[(&str, &str)],
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -83,7 +83,7 @@ pub fn select_pills(
 
 pub fn select_pills_dynamic(
     options_fn: impl Fn() -> Vec<(String, String)> + 'static,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {

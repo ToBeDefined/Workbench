@@ -87,7 +87,7 @@ fn save_as_body(st: Store, win: String) -> View {
                                 .child(field_label("分类 category"))
                                 .child(k::select_pills(
                                     &[("custom", "自定义"), ("delivery", "交付"), ("ios", "iOS"), ("android", "Android"), ("fullstack", "多仓"), ("review", "审查")],
-                                    s.save_as_cat,
+                                    s.save_as_cat.read_only(),
                                     {
                                         let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::SaveAsCat, &v.to_string())
                                     },
@@ -340,7 +340,7 @@ fn launch_body(st: Store, win: String) -> View {
                                 .child(field_label("父工作区隔离模式（子节点默认 in-place 共享父集成目录以传递代码成果）"))
                                 .child(k::select_pills(
                                     &[("in-place", "原地/共享"), ("auto", "自动"), ("worktree", "独立 worktree"), ("pool", "目录池")],
-                                    s.launch_iso,
+                                    s.launch_iso.read_only(),
                                     { let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::LaunchIso, &v.to_string()) },
                                     "studio-liso-",
                                 )),
@@ -351,7 +351,7 @@ fn launch_body(st: Store, win: String) -> View {
                                     .child(field_label("自治档位"))
                                     .child(k::select_pills(
                                         &[("A1", "A1"), ("A2", "A2"), ("A3", "A3")],
-                                        s.launch_auto,
+                                        s.launch_auto.read_only(),
                                         { let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::LaunchAuto, &v.to_string()) },
                                         "studio-lauto-",
                                     )))
@@ -359,7 +359,7 @@ fn launch_body(st: Store, win: String) -> View {
                                     .child(field_label("父级 Harness"))
                                     .child(k::select_pills_dynamic(
                                         { let c = st.clone(); move || c.studio_driver_options(false) },
-                                        s.launch_driver,
+                                        s.launch_driver.read_only(),
                                         { let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::LaunchDriver, &v.to_string()) },
                                         "studio-ldrv-",
                                     ))),
@@ -597,8 +597,7 @@ fn merge_conflict_body(st: Store) -> View {
                 let key_r = r.key.clone();
                 let key_k = r.key.clone();
                 let key_d = r.key.clone();
-                let is_field = r.is_field;
-                let is_del = r.kind_label.contains("删除");
+                let conflict_kind = r.kind;
                 let card_body = view()
                     .w_full()
                     .p(px(12.0))
@@ -627,8 +626,8 @@ fn merge_conflict_body(st: Store) -> View {
                             .text_color(t::text_sec())
                             .w_full(),
                     );
-                let buttons = if is_field {
-                    view()
+                let buttons = match conflict_kind {
+                    crate::state::studio_bridge::MergeConflictKind::Field => view()
                         .flex_row()
                         .gap(px(8.0))
                         .mt(px(4.0))
@@ -649,9 +648,8 @@ fn merge_conflict_body(st: Store) -> View {
                                 let c = c.clone();
                                 move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
                             },
-                        ))
-                } else if is_del {
-                    view()
+                        )),
+                    crate::state::studio_bridge::MergeConflictKind::DeleteEdit => view()
                         .flex_row()
                         .gap(px(8.0))
                         .mt(px(4.0))
@@ -672,9 +670,8 @@ fn merge_conflict_body(st: Store) -> View {
                                 let c = c.clone();
                                 move || c.studio_resolve_merge(&key_d, MergeResolution::DeleteNode)
                             },
-                        ))
-                } else {
-                    view()
+                        )),
+                    crate::state::studio_bridge::MergeConflictKind::GraphValidation => view()
                         .flex_row()
                         .gap(px(8.0))
                         .mt(px(4.0))
@@ -695,7 +692,7 @@ fn merge_conflict_body(st: Store) -> View {
                                 let c = c.clone();
                                 move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
                             },
-                        ))
+                        )),
                 };
                 card_body.child(buttons).into_element()
             }
@@ -761,7 +758,7 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 } else {
                     t.name.clone()
                 };
-                let sig_choice = cb.launch_tpl_choice;
+                let sig_choice = cb.launch_tpl_choice();
                 let tid_sel = t.id.clone();
                 let tid_press = tid.clone();
                 k::interactive_row(&format!("studio-composer-tpl-{}", tid), {
@@ -831,7 +828,7 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 .child(k::toggle_btn(
                     "标准双阶段默认",
                     {
-                        let sig = st.launch_tpl_choice;
+                        let sig = st.launch_tpl_choice();
                         move || sig.get().is_empty()
                     },
                     "studio-composer-tpl-default",

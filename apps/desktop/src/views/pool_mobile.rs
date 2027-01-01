@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{MobileDevice, MobileRun, PoolSlot, status_label_zh, status_tone};
 use crate::ui_kit as k;
@@ -40,23 +40,25 @@ pub fn task_verify_tab(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "iOS 验证",
                             "验证中…",
-                            st.mobile_busy,
+                            st.mobile_busy(),
                             k::BtnKind::Secondary,
                             "btn-verify-ios",
                             move || {
-                                st_ios.mobile_platform_filter.set("ios".to_string());
-                                st_ios.run_mobile_for_task();
+                                st_ios.dispatch(DesktopIntent::RunMobileVerifyForPlatform(
+                                    "ios".to_string(),
+                                ));
                             },
                         ))
                         .child(k::btn_small_loading(
                             "Android 验证",
                             "验证中…",
-                            st.mobile_busy,
+                            st.mobile_busy(),
                             k::BtnKind::Secondary,
                             "btn-verify-android",
                             move || {
-                                st_and.mobile_platform_filter.set("android".to_string());
-                                st_and.run_mobile_for_task();
+                                st_and.dispatch(DesktopIntent::RunMobileVerifyForPlatform(
+                                    "android".to_string(),
+                                ));
                             },
                         ))
                         .child(k::btn_small(
@@ -90,8 +92,8 @@ pub fn pool_view(st: Store) -> View {
                         ("pool", "并行目录池与工作区"),
                         ("devices", "移动模拟器与验证"),
                     ],
-                    st.pool_subtab,
-                    move |v| st_sub.pool_subtab.set(v),
+                    st.pool_subtab(),
+                    move |v| st_sub.dispatch(DesktopIntent::SetPoolSubtab(v)),
                     "pool-sub-",
                 )),
         )
@@ -99,17 +101,18 @@ pub fn pool_view(st: Store) -> View {
 }
 
 fn pool_router(st: Store) -> AnyElement {
+    let subtab = st.pool_subtab();
     let s1 = st.clone();
     let s2 = st.clone();
     view()
         .flex_1()
         .h_full()
         .child(when(
-            move || s1.pool_subtab.get() == "pool",
+            move || subtab.get() == "pool",
             move || pool_slots_section(s1.clone()).into_element(),
         ))
         .child(when(
-            move || s2.pool_subtab.get() == "devices",
+            move || subtab.get() == "devices",
             move || devices_section(s2.clone()).into_element(),
         ))
         .into_element()
@@ -164,7 +167,7 @@ fn pool_slots_section(st: Store) -> View {
                         .gap(px(8.0))
                         .p(px(12.0))
                         .child(when(
-                            move || st_empty.resources.get().pool_slots.is_empty(),
+                            move || st_empty.resources().get().pool_slots.is_empty(),
                             || {
                                 k::empty_state(
                                     "",
@@ -175,7 +178,7 @@ fn pool_slots_section(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_list.resources.get().pool_slots,
+                            move || st_list.resources().get().pool_slots,
                             |p: &PoolSlot| p.id.clone(),
                             |item: ReadSignal<PoolSlot>, _| -> AnyElement {
                                 pool_slot_row(&item.get()).into_element()
@@ -258,7 +261,7 @@ fn devices_section(st: Store) -> View {
                         .gap(px(10.0))
                         .child(k::select_pills(
                             &[("ios", "iOS"), ("android", "Android"), ("all", "全部")],
-                            st.mobile_platform_filter,
+                            st.mobile_platform_filter(),
                             move |v| st_pf.set_mobile_platform_filter(&v),
                             "mob-pf-",
                         ))
@@ -293,7 +296,7 @@ fn devices_section(st: Store) -> View {
                                 .flex_col()
                                 .gap(px(6.0))
                                 .child(when(
-                                    move || st_dev_empty.mobile_devices.get().is_empty(),
+                                    move || st_dev_empty.mobile_devices().get().is_empty(),
                                     || {
                                         k::empty_state(
                                             "",
@@ -304,7 +307,7 @@ fn devices_section(st: Store) -> View {
                                     },
                                 ))
                                 .child(each(
-                                    move || st_dev_ref.mobile_devices.get(),
+                                    move || st_dev_ref.mobile_devices().get(),
                                     |d: &MobileDevice| device_key(d),
                                     {
                                         let st_row = st.clone();
@@ -399,9 +402,9 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                             .child(when(
                                 move || {
                                     if from_all {
-                                        st_runs_empty.mobile_all_runs.get().is_empty()
+                                        st_runs_empty.mobile_all_runs().get().is_empty()
                                     } else {
-                                        st_runs_empty.mobile_runs.get().is_empty()
+                                        st_runs_empty.mobile_runs().get().is_empty()
                                     }
                                 },
                                 || {
@@ -416,9 +419,9 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                             .child(each(
                                 move || {
                                     if from_all {
-                                        st_runs.mobile_all_runs.get()
+                                        st_runs.mobile_all_runs().get()
                                     } else {
-                                        st_runs.mobile_runs.get()
+                                        st_runs.mobile_runs().get()
                                     }
                                 },
                                 |r: &MobileRun| r.id.clone(),
@@ -454,9 +457,9 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                                     .w_full()
                                     .p(px(10.0))
                                     .rounded(px(10.0))
-                                    .selected(move || st_sel.mobile_sel_run.get() == idx_sel)
+                                    .selected(move || st_sel.mobile_sel_run().get() == idx_sel)
                                     .bg(move || {
-                                        if st_bg.mobile_sel_run.get() == idx_bg {
+                                        if st_bg.mobile_sel_run().get() == idx_bg {
                                             t::chip_bg()
                                         } else {
                                             t::card_alt()
@@ -496,9 +499,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                             k::BtnKind::Secondary,
                             "btn-zoom-shot",
                             move || {
-                                if !st_zoom.mobile_shot_uri.get().is_empty() {
-                                    st_zoom.shot_zoom_open.set(true);
-                                }
+                                st_zoom.dispatch(DesktopIntent::OpenShotZoom);
                             },
                         )),
                 )
@@ -511,7 +512,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                         .bg(t::well())
                         .overflow_hidden()
                         .child(when(
-                            move || st_shot_cond.mobile_shot_uri.get().is_empty(),
+                            move || st_shot_cond.mobile_shot_uri().get().is_empty(),
                             move || {
                                 k::text_label(
                                     "暂无截图证据（运行移动验证后自动加载）",
@@ -522,7 +523,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                             },
                         ))
                         .child(when(
-                            move || !st_shot_uri_cond.mobile_shot_uri.get().is_empty(),
+                            move || !st_shot_uri_cond.mobile_shot_uri().get().is_empty(),
                             move || {
                                 captioned_screenshot(
                                     st_shot_uri.clone(),
@@ -565,26 +566,26 @@ pub fn format_screenshot_caption(run: Option<&MobileRun>, shot_idx: usize) -> St
 }
 
 fn current_mobile_run(st: &Store, from_all: Option<bool>) -> Option<MobileRun> {
-    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all.get());
-    let idx = st.mobile_sel_run.get();
+    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all().get());
+    let idx = st.mobile_sel_run().get();
     let primary = if use_all {
-        st.mobile_all_runs.get()
+        st.mobile_all_runs().get()
     } else {
-        st.mobile_runs.get()
+        st.mobile_runs().get()
     };
     if let Some(run) = primary.get(idx).cloned() {
         return Some(run);
     }
     let fallback = if use_all {
-        st.mobile_runs.get()
+        st.mobile_runs().get()
     } else {
-        st.mobile_all_runs.get()
+        st.mobile_all_runs().get()
     };
     fallback.get(idx).cloned()
 }
 
 fn captioned_screenshot(st: Store, from_all: Option<bool>, caption_test_id: &str) -> View {
-    let st_uri = st.mobile_shot_uri;
+    let st_uri = st.mobile_shot_uri();
     let st_alt = st.clone();
     let st_cap = st;
     view()
@@ -607,7 +608,7 @@ fn captioned_screenshot(st: Store, from_all: Option<bool>, caption_test_id: &str
                             let run = current_mobile_run(&st_alt, from_all);
                             k::sh(format_screenshot_caption(
                                 run.as_ref(),
-                                st_alt.mobile_sel_shot.get(),
+                                st_alt.mobile_sel_shot().get(),
                             ))
                         })
                         .max_w_full()
@@ -628,7 +629,7 @@ fn captioned_screenshot(st: Store, from_all: Option<bool>, caption_test_id: &str
                         let run = current_mobile_run(&st_cap, from_all);
                         k::sh(format_screenshot_caption(
                             run.as_ref(),
-                            st_cap.mobile_sel_shot.get(),
+                            st_cap.mobile_sel_shot().get(),
                         ))
                     })
                     .text_size(px(11.2))
@@ -662,11 +663,11 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
                     .child(each(
                         move || {
                             let runs = if from_all {
-                                st_list.mobile_all_runs.get()
+                                st_list.mobile_all_runs().get()
                             } else {
-                                st_list.mobile_runs.get()
+                                st_list.mobile_runs().get()
                             };
-                            let idx = st_list.mobile_sel_run.get();
+                            let idx = st_list.mobile_sel_run().get();
                             runs.get(idx)
                                 .map(|r| r.screenshots.clone())
                                 .unwrap_or_default()
@@ -698,7 +699,7 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
 }
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {
-    let st_open = st.shot_zoom_open;
+    let st_open = st.shot_zoom_open();
     let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_shot = st.clone();
@@ -707,7 +708,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
         "modal-shot-zoom",
         820.0,
         620.0,
-        move || st_dismiss.shot_zoom_open.set(false),
+        move || st_dismiss.dispatch(DesktopIntent::CloseShotZoom),
         move || {
             let st_close_in = st_close.clone();
             let st_shot_in = st_shot.clone();
@@ -717,7 +718,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
                     "验证截图放大",
                     "Server 原始 PNG 证据",
                     move || {
-                        st_close_in.shot_zoom_open.set(false);
+                        st_close_in.dispatch(DesktopIntent::CloseShotZoom);
                     },
                     "btn-close-shot-zoom",
                 ))

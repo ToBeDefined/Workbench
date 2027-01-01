@@ -168,7 +168,7 @@ impl RpcTransport for MockGateTransport {
 fn MockGateRoot() -> impl IntoElement {
     theme::apply_active_theme();
     let st = Store::with_transport(Arc::new(MockGateTransport));
-    st.dev_diagnostics.set(false);
+    st.set_dev_diagnostics_for_test(false);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)

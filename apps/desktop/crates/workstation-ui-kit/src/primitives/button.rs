@@ -98,7 +98,7 @@ where
 pub fn btn_loading<F>(
     label: impl Into<SharedString>,
     busy_label: impl Into<SharedString>,
-    busy: Signal<bool>,
+    busy: ReadSignal<bool>,
     kind: BtnKind,
     test_id: &str,
     on_press: F,
@@ -120,7 +120,7 @@ where
 pub fn btn_small_loading<F>(
     label: impl Into<SharedString>,
     busy_label: impl Into<SharedString>,
-    busy: Signal<bool>,
+    busy: ReadSignal<bool>,
     kind: BtnKind,
     test_id: &str,
     on_press: F,
@@ -142,7 +142,7 @@ where
 fn btn_sized_loading<F>(
     label: impl Into<SharedString>,
     busy_label: impl Into<SharedString>,
-    busy: Signal<bool>,
+    busy: ReadSignal<bool>,
     kind: BtnKind,
     test_id: &str,
     size: BtnSize,

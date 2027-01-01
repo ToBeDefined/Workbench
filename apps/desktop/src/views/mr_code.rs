@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::types::{GitLabProject, MRItem, RepoEntry};
 use crate::ui_kit as k;
@@ -34,7 +34,7 @@ fn mr_header(st: Store) -> View {
                 .child(k::heading("GitLab Merge Requests", 15.0))
                 .child(k::text_label_dyn(
                     move || {
-                        let c = st_cfg.gitlab_config.get();
+                        let c = st_cfg.gitlab_config().get();
                         k::sh(format!(
                             "{} · Token: {}（{}）",
                             c.base_url,
@@ -67,19 +67,16 @@ fn mr_header(st: Store) -> View {
                 )
                 .child(k::select_pills(
                     crate::ui_copy::MR_STATE_FILTERS,
-                    st.mr_state_filter,
+                    st.mr_state_filter(),
                     move |v| {
-                        st_state.mr_state_filter.set(v);
-                        if !st_state.mr_project_id.get().trim().is_empty() {
-                            st_state.load_gitlab_mrs();
-                        }
+                        st_state.dispatch(DesktopIntent::SetMrStateFilter(v));
                     },
                     "mr-state-",
                 ))
                 .child(k::btn_loading(
                     "加载 MR",
                     "加载中…",
-                    st.mr_loading,
+                    st.mr_loading(),
                     k::BtnKind::Primary,
                     "btn-load-mrs",
                     move || st_load.load_gitlab_mrs(),
@@ -113,7 +110,7 @@ fn mr_search_projects_row(st: Store) -> View {
         .child(k::btn_small_loading(
             "搜索项目",
             "搜索中…",
-            st.mr_loading,
+            st.mr_loading(),
             k::BtnKind::Secondary,
             "btn-search-projects",
             move || {
@@ -126,7 +123,7 @@ fn mr_search_projects_row(st: Store) -> View {
 fn each_project_chips(st: Store) -> AnyElement {
     let st_items = st.clone();
     each(
-        move || st_items.mr_projects.get(),
+        move || st_items.mr_projects().get(),
         |p: &GitLabProject| p.id.to_string(),
         move |item: ReadSignal<GitLabProject>, _| -> AnyElement {
             let st_press = st.clone();
@@ -134,8 +131,7 @@ fn each_project_chips(st: Store) -> AnyElement {
             let pid = p.id.to_string();
             let label = format!("{} ({})", p.path_with_namespace, p.id);
             k::interactive_row("", move || {
-                st_press.mr_project_id.set(pid.clone());
-                st_press.load_gitlab_mrs();
+                st_press.dispatch(DesktopIntent::SelectMrProject(pid.clone()));
             })
             .flex_row()
             .items_center()
@@ -170,7 +166,9 @@ fn mr_body(st: Store) -> View {
                         .gap(px(6.0))
                         .p(px(8.0))
                         .child(when(
-                            move || !st_empty.mr_loading.get() && st_empty.mr_list.get().is_empty(),
+                            move || {
+                                !st_empty.mr_loading().get() && st_empty.mr_list().get().is_empty()
+                            },
                             || {
                                 k::empty_state(
                                     "",
@@ -181,7 +179,7 @@ fn mr_body(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_list.mr_list.get(),
+                            move || st_list.mr_list().get(),
                             |m: &MRItem| m.iid.to_string(),
                             move |item: ReadSignal<MRItem>, _| -> AnyElement {
                                 mr_list_row(st_rows.clone(), &item.get()).into_element()
@@ -201,9 +199,9 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
         .w_full()
         .p(px(10.0))
         .rounded(px(10.0))
-        .selected(move || st_sel.mr_sel.get() == iid)
+        .selected(move || st_sel.mr_sel().get() == iid)
         .bg(move || {
-            if st_bg.mr_sel.get() == iid {
+            if st_bg.mr_sel().get() == iid {
                 t::seg_active()
             } else {
                 t::hover_tint(0.0)
@@ -249,7 +247,7 @@ fn mr_detail_diff(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .child(
-                    text(move || k::sh(st_title.mr_detail.get().title))
+                    text(move || k::sh(st_title.mr_detail().get().title))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::text())
@@ -261,7 +259,7 @@ fn mr_detail_diff(st: Store) -> View {
                     k::BtnKind::Secondary,
                     "btn-open-mr-url",
                     move || {
-                        let u = st_open_url.mr_detail.get().web_url;
+                        let u = st_open_url.mr_detail().get().web_url;
                         if !u.is_empty() {
                             spawn(async move {
                                 let _ = open_url(u).await;
@@ -274,7 +272,7 @@ fn mr_detail_diff(st: Store) -> View {
             scroll().max_h(px(90.0)).child(
                 text_view()
                     .w_full()
-                    .markdown(move || k::some_sh(st_desc.mr_detail.get().description))
+                    .markdown(move || k::some_sh(st_desc.mr_detail().get().description))
                     .options(MarkdownOptions {
                         streaming: false,
                         math: false,
@@ -294,14 +292,15 @@ fn mr_detail_diff(st: Store) -> View {
                 .flex_1()
                 .h_full()
                 .child(super::diff_panel::diff_panel(
-                    st.mr_files,
-                    st.mr_patch,
-                    st.mr_summary,
-                    st.mr_diff_sel,
-                    st.mr_all_files,
-                    st.mr_diff_layout,
+                    st.mr_files(),
+                    st.mr_patch(),
+                    st.mr_summary(),
+                    st.mr_diff_sel(),
+                    st.mr_all_files(),
+                    st.mr_diff_layout(),
+                    DiffTarget::Mr,
                     move || {
-                        let iid = st_ref.mr_sel.get();
+                        let iid = st_ref.mr_sel().get();
                         if iid != 0 {
                             st_ref.select_mr(iid);
                         } else {
@@ -337,7 +336,7 @@ pub fn code_view(st: Store) -> View {
                 .child(k::btn_small_loading(
                     "打开当前任务目录",
                     "加载中…",
-                    st.code_loading,
+                    st.code_loading(),
                     k::BtnKind::Secondary,
                     "btn-code-task-cwd",
                     move || {
@@ -363,7 +362,7 @@ pub fn code_view(st: Store) -> View {
                 .child(k::btn_loading(
                     "打开工程",
                     "加载中…",
-                    st.code_loading,
+                    st.code_loading(),
                     k::BtnKind::Primary,
                     "btn-code-open-root",
                     move || {
@@ -396,7 +395,7 @@ fn code_breadcrumb(st: Store) -> View {
             k::BtnKind::Secondary,
             "btn-code-up",
             move || {
-                let sub = st_up.code_subdir.get();
+                let sub = st_up.code_subdir().get();
                 if sub.is_empty() {
                     return;
                 }
@@ -409,7 +408,7 @@ fn code_breadcrumb(st: Store) -> View {
         ))
         .child(
             text(move || {
-                let sub = st_crumb.code_subdir.get();
+                let sub = st_crumb.code_subdir().get();
                 k::sh(if sub.is_empty() {
                     "/ (仓库根目录)".to_string()
                 } else {
@@ -432,7 +431,9 @@ fn code_tree_pane(st: Store) -> View {
                 .gap(px(2.0))
                 .p(px(8.0))
                 .child(when(
-                    move || !st_empty.code_loading.get() && st_empty.code_entries.get().is_empty(),
+                    move || {
+                        !st_empty.code_loading().get() && st_empty.code_entries().get().is_empty()
+                    },
                     || {
                         k::empty_state(
                             "",
@@ -443,7 +444,7 @@ fn code_tree_pane(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_list.code_entries.get(),
+                    move || st_list.code_entries().get(),
                     |e: &RepoEntry| e.path.clone(),
                     {
                         let st_row = st.clone();
@@ -486,12 +487,12 @@ fn code_tree_pane(st: Store) -> View {
 }
 
 fn code_file_pane(st: Store) -> View {
-    let st_path = st.code_sel_path;
-    let st_content = st.code_file_content;
-    let st_lang = st.code_sel_path;
-    let st_info = st.code_file_info;
-    let st_err = st.code_err;
-    let st_err_txt = st.code_err;
+    let st_path = st.code_sel_path();
+    let st_content = st.code_file_content();
+    let st_lang = st.code_sel_path();
+    let st_info = st.code_file_info();
+    let st_err = st.code_err();
+    let st_err_txt = st.code_err();
 
     view()
         .flex_1()

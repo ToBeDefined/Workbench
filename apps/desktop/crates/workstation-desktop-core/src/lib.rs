@@ -70,6 +70,7 @@ pub use workflow_apply::{
     analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
     ApplyModifiedNode, ApplyPrecheckError,
 };
+pub use workstation_domain::MergeConflictKind;
 
 #[cfg(test)]
 mod tests {

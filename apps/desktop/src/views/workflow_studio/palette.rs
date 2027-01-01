@@ -84,7 +84,7 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
         )
         .child(view().px(px(10.0)).pb(px(8.0)).child(k::select_pills(
             &[("templates", "模板库"), ("patterns", "积木片段")],
-            st.wf_studio.left_tab,
+            st.wf_studio.left_tab.read_only(),
             {
                 let c = st.clone();
                 move |val| c.studio_set_left_tab(&val.to_string())

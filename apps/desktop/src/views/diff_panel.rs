@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::types::{DiffFile, DiffReviewComment};
 use crate::ui_kit as k;
@@ -19,8 +19,8 @@ pub(crate) fn select_diff_file_from_arc(
 }
 
 pub(crate) fn selected_diff_file(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    sel_sig: Signal<usize>,
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFile>>>>,
+    sel_sig: ReadSignal<usize>,
 ) -> Option<Arc<DiffFile>> {
     let files = files_sig.get();
     select_diff_file_from_arc(&files, sel_sig.get())
@@ -28,12 +28,13 @@ pub(crate) fn selected_diff_file(
 
 #[allow(clippy::too_many_arguments)]
 pub fn diff_panel(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    patch_sig: Signal<Arc<String>>,
-    summary_sig: Signal<String>,
-    sel_sig: Signal<usize>,
-    all_sig: Signal<bool>,
-    layout_sig: Signal<String>,
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFile>>>>,
+    patch_sig: ReadSignal<Arc<String>>,
+    summary_sig: ReadSignal<String>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
+    layout_sig: ReadSignal<String>,
+    target: DiffTarget,
     on_refresh: impl Fn() + 'static,
     on_open_window: Option<fn(Store)>,
     st: Store,
@@ -90,7 +91,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff_mutating().get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -126,7 +127,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff_mutating().get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -159,7 +160,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff_mutating().get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -177,14 +178,14 @@ pub fn diff_panel(
         right_tools.push(
             k::toggle_btn(
                 move || {
-                    let n = st_rev_lbl.diff_review_queue.get().len();
+                    let n = st_rev_lbl.diff_review_queue().get().len();
                     if n == 0 {
                         k::sh("评审批注")
                     } else {
                         k::sh(format!("评审批注 ({n})"))
                     }
                 },
-                move || st_rev_act.diff_review_open.get(),
+                move || st_rev_act.diff_review_open().get(),
                 &format!("{prefix}btn-toggle-review"),
                 move || st_rev_tog.toggle_diff_review(),
             )
@@ -203,33 +204,57 @@ pub fn diff_panel(
         );
     }
 
+    let st_single = st.clone();
+    let st_all = st.clone();
+    let st_split = st.clone();
+    let st_uni = st.clone();
     right_tools.extend([
         k::toggle_btn(
             "单文件",
             move || !all_sig.get(),
             &format!("{prefix}diff-single"),
-            move || all_sig.set(false),
+            move || {
+                st_single.dispatch(DesktopIntent::SetDiffShowAll {
+                    target,
+                    show_all: false,
+                });
+            },
         )
         .into_element(),
         k::toggle_btn(
             "全量 Patch",
             move || all_sig.get(),
             &format!("{prefix}diff-all"),
-            move || all_sig.set(true),
+            move || {
+                st_all.dispatch(DesktopIntent::SetDiffShowAll {
+                    target,
+                    show_all: true,
+                });
+            },
         )
         .into_element(),
         k::toggle_btn(
             "Split",
             move || layout_sig.get() == "split",
             &format!("{prefix}diff-split"),
-            move || layout_sig.set("split".to_string()),
+            move || {
+                st_split.dispatch(DesktopIntent::SetDiffLayout {
+                    target,
+                    layout: "split".to_string(),
+                });
+            },
         )
         .into_element(),
         k::toggle_btn(
             "Unified",
             move || layout_sig.get() == "unified",
             &format!("{prefix}diff-unified"),
-            move || layout_sig.set("unified".to_string()),
+            move || {
+                st_uni.dispatch(DesktopIntent::SetDiffLayout {
+                    target,
+                    layout: "unified".to_string(),
+                });
+            },
         )
         .into_element(),
         k::btn_small(
@@ -262,7 +287,7 @@ pub fn diff_panel(
             k::btn_small_loading(
                 "刷新",
                 "刷新中…",
-                st.diff_loading,
+                st.diff_loading(),
                 k::BtnKind::Secondary,
                 &format!("{prefix}btn-refresh-diff"),
                 move || {
@@ -324,6 +349,7 @@ pub fn diff_panel(
         );
 
     let st_rows = st.clone();
+    let st_all_row = st.clone();
     let prefix_rows = prefix.clone();
     let file_list = scroll().w_full().h_full().child(
         view()
@@ -331,20 +357,25 @@ pub fn diff_panel(
             .gap(px(3.0))
             .p(px(6.0))
             .child(
-                k::interactive_row("", move || all_sig.set(true))
-                    .w_full()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(8.0))
-                    .selected(move || all_sig.get())
-                    .bg(move || {
-                        if all_sig.get() {
-                            t::seg_active()
-                        } else {
-                            t::hover_tint(0.0)
-                        }
-                    })
-                    .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
+                k::interactive_row("", move || {
+                    st_all_row.dispatch(DesktopIntent::SetDiffShowAll {
+                        target,
+                        show_all: true,
+                    });
+                })
+                .w_full()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .selected(move || all_sig.get())
+                .bg(move || {
+                    if all_sig.get() {
+                        t::seg_active()
+                    } else {
+                        t::hover_tint(0.0)
+                    }
+                })
+                .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
                 move || files_sig.get().as_ref().clone(),
@@ -355,6 +386,7 @@ pub fn diff_panel(
                         idx,
                         sel_sig,
                         all_sig,
+                        target,
                         st_rows.clone(),
                         &prefix_rows,
                         interactive,
@@ -422,7 +454,7 @@ pub fn diff_panel(
         .h_full()
         .flex_col()
         .child(when(
-            move || files_sig.get().is_empty() && !st_empty.diff_loading.get(),
+            move || files_sig.get().is_empty() && !st_empty.diff_loading().get(),
             || {
                 k::empty_state(
                     "",
@@ -459,6 +491,7 @@ pub fn diff_panel(
                     move || file_list_open.get(),
                     move || {
                         let st_rows2 = st_list.clone();
+                        let st_all_row2 = st_list.clone();
                         let prefix_rows2 = prefix_list.clone();
                         let fl = file_list_slot.borrow_mut().take().unwrap_or_else(|| {
                             scroll().w_full().h_full().child(
@@ -467,7 +500,12 @@ pub fn diff_panel(
                                     .gap(px(3.0))
                                     .p(px(6.0))
                                     .child(
-                                        k::interactive_row("", move || all_sig.set(true))
+                                        k::interactive_row("", move || {
+                                            st_all_row2.dispatch(DesktopIntent::SetDiffShowAll {
+                                                target,
+                                                show_all: true,
+                                            });
+                                        })
                                             .w_full()
                                             .px(px(8.0))
                                             .py(px(6.0))
@@ -497,6 +535,7 @@ pub fn diff_panel(
                                                 idx,
                                                 sel_sig,
                                                 all_sig,
+                                                target,
                                                 st_rows2.clone(),
                                                 &prefix_rows2,
                                                 interactive,
@@ -526,7 +565,7 @@ pub fn diff_panel(
                 )
                 .when(interactive, move |v| {
                     v.child(when(
-                        move || st_drawer_open.diff_review_open.get(),
+                        move || st_drawer_open.diff_review_open().get(),
                         move || {
                             review_drawer(st_drawer.clone(), files_sig, sel_sig, &prefix_drawer)
                                 .into_element()
@@ -541,16 +580,19 @@ pub fn diff_panel(
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 fn file_row(
     item: ReadSignal<Arc<DiffFile>>,
     idx: ReadSignal<usize>,
-    sel_sig: Signal<usize>,
-    all_sig: Signal<bool>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
+    target: DiffTarget,
     st: Store,
     prefix: &str,
     interactive: bool,
 ) -> View {
     let prefix_s = prefix.to_string();
+    let st_sel = st.clone();
     let st_stage = st.clone();
     let st_stage_op = st.clone();
     let st_unstage = st.clone();
@@ -559,8 +601,10 @@ fn file_row(
     let st_disc_op = st.clone();
 
     let header_area = k::interactive_row("", move || {
-        all_sig.set(false);
-        sel_sig.set(idx.get());
+        st_sel.dispatch(DesktopIntent::SelectDiffFile {
+            target,
+            index: idx.get(),
+        });
     })
     .w_full()
     .flex_col()
@@ -691,7 +735,7 @@ fn file_row(
                             st_c.stage_diff_file(&item.get().path);
                         })
                         .opacity(move || {
-                            if st_op.diff_mutating.get() {
+                            if st_op.diff_mutating().get() {
                                 0.45_f32
                             } else {
                                 1.0_f32
@@ -710,7 +754,7 @@ fn file_row(
                             st_c.unstage_diff_file(&item.get().path);
                         })
                         .opacity(move || {
-                            if st_op.diff_mutating.get() {
+                            if st_op.diff_mutating().get() {
                                 0.45_f32
                             } else {
                                 1.0_f32
@@ -729,7 +773,7 @@ fn file_row(
                         st_c.request_discard_diff_file(&f.path, untracked);
                     })
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff_mutating().get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -797,7 +841,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_body = st.clone();
     let prefix_s = prefix.to_string();
     k::modal_card(
-        move || !st_open.diff_discard_target.get().is_empty(),
+        move || !st_open.diff_discard_target().get().is_empty(),
         &format!("{prefix_s}discard-confirm-modal"),
         440.0,
         260.0,
@@ -827,7 +871,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                         .py(px(16.0))
                         .child(
                             k::well().px(px(10.0)).py(px(8.0)).child(
-                                text(move || k::sh(st_path.diff_discard_target.get()))
+                                text(move || k::sh(st_path.diff_discard_target().get()))
                                     .text_size(px(12.0))
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text()),
@@ -835,7 +879,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                         )
                         .child(k::text_label_dyn(
                             move || {
-                                if st_untr.diff_discard_untracked.get() {
+                                if st_untr.diff_discard_untracked().get() {
                                     k::sh("该文件为未跟踪新文件，确认后将从磁盘永久删除。")
                                 } else {
                                     k::sh("确认后将恢复为 HEAD 版本内容，未提交改动将丢失。")
@@ -872,8 +916,8 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
 
 fn review_drawer(
     st: Store,
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    sel_sig: Signal<usize>,
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFile>>>>,
+    sel_sig: ReadSignal<usize>,
     prefix: &str,
 ) -> View {
     let prefix_s = prefix.to_string();
@@ -910,7 +954,9 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(k::heading("Diff 评审批注", 13.0))
                         .child(k::pill(
-                            move || k::sh(format!("{} 条", st_count.diff_review_queue.get().len())),
+                            move || {
+                                k::sh(format!("{} 条", st_count.diff_review_queue().get().len()))
+                            },
                             "accent",
                         )),
                 )
@@ -920,7 +966,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.dispatch(DesktopIntent::CloseDiffReview),
                 )),
         )
         .child(
@@ -998,8 +1044,8 @@ fn review_drawer(
                                 },
                             )
                             .opacity(move || {
-                                if st_send_op.diff_review_sending.get()
-                                    || (st_send_lbl.diff_review_queue.get().is_empty()
+                                if st_send_op.diff_review_sending().get()
+                                    || (st_send_lbl.diff_review_queue().get().is_empty()
                                         && st_send_lbl.diff_review_input.get().trim().is_empty())
                                 {
                                     0.55_f32
@@ -1015,7 +1061,7 @@ fn review_drawer(
                 .flex_1()
                 .w_full()
                 .child(view().flex_col().gap(px(6.0)).child(each(
-                    move || st_list.diff_review_queue.get(),
+                    move || st_list.diff_review_queue().get(),
                     |c: &DiffReviewComment| c.id.clone(),
                     move |item: ReadSignal<DiffReviewComment>,
                           idx: ReadSignal<usize>|
