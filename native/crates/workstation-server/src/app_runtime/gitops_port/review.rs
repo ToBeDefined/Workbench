@@ -27,6 +27,8 @@ pub(super) fn github_create_draft_pr<'a>(
                     body: req.body.unwrap_or_default(),
                     base: req.target_branch,
                     head: Some(req.source_branch),
+                    draft: req.draft,
+                    auto_merge: req.auto_merge,
                 },
             )
             .await?;

@@ -105,8 +105,8 @@ impl CodeHostPort for GithubCodeHost {
                 target_branch: req.base,
                 title: req.title,
                 body: Some(req.body),
-                draft: Some(true),
-                auto_merge: Some(false),
+                draft: req.draft,
+                auto_merge: req.auto_merge,
             };
             let resp = crate::gitops::github_create_draft_pr(cwd, &gh_req)
                 .await

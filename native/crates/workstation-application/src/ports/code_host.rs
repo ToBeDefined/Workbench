@@ -19,6 +19,8 @@ pub struct CreateDraftReviewRequest {
     pub body: String,
     pub base: Option<String>,
     pub head: Option<String>,
+    pub draft: Option<bool>,
+    pub auto_merge: Option<bool>,
 }
 
 /// Static capability metadata describing a registered code-host provider (`SRV-06`).
