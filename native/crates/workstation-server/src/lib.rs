@@ -160,7 +160,8 @@ impl AppState {
             .await
             .expect("open test db");
         let hub = Arc::new(hub::Hub::new());
-        let store = store::Store::new(db, hub.clone());
+        let store = store::Store::new(db, hub.clone())
+            .with_pool_reset_runner(store::verify_pool_reset_runner());
         let auth = auth::AuthManager::load_or_init(store.clone(), dir.path());
         let supervisor = Arc::new(supervisor::Supervisor::new(dir.path().to_path_buf(), None));
         let config = ServerConfig {

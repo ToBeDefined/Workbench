@@ -82,15 +82,12 @@ impl Store {
         if !quarantine && let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
             match workstation_application::policy::validate_pool_reset_command(&cmd, &root_path) {
                 Ok(policy_profile) => {
-                    let r = crate::verify::run_shell_capture_with_policy(
-                        &cmd,
-                        &std::path::PathBuf::from(&root_path),
-                        60_000,
-                        None,
-                        policy_profile,
-                    )
-                    .await;
-                    if r.exit_code != 0 || r.timed_out {
+                    let ok = self
+                        .pool_reset
+                        .run(&cmd, std::path::Path::new(&root_path), policy_profile)
+                        .await
+                        .unwrap_or(false);
+                    if !ok {
                         final_state = "quarantined";
                     }
                 }
@@ -338,7 +335,14 @@ mod tests {
 
     #[tokio::test]
     async fn release_pool_slot_rejects_idle_missing_and_wrong_holder_without_running_reset() {
-        let (tmp, store) = test_store().await;
+        // 本用例需要真实执行 reset_cmd（删除 marker），因此接入 verify runner。
+        let (tmp, store) = {
+            let (dir, store) = test_store().await;
+            (
+                dir,
+                store.with_pool_reset_runner(crate::store::verify_pool_reset_runner()),
+            )
+        };
         let slot_dir = tmp.path().join("slot_a");
         std::fs::create_dir_all(&slot_dir).unwrap();
         let marker = slot_dir.join("dirty.txt");

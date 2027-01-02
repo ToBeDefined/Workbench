@@ -3,9 +3,14 @@ mod events;
 mod gates;
 mod leases;
 mod policy_rules;
+mod pool_reset;
 mod task_patch;
 mod tasks;
 mod workflows;
+
+pub use pool_reset::{
+    PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,
+};
 
 pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
@@ -31,6 +36,8 @@ pub struct Store {
     pub(crate) repos: Arc<SqliteRepositories>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
     pool_roots_generation: Arc<AtomicU64>,
+    /// 池槽位 reset 命令执行器（生产为 verify；测试默认 noop）。
+    pub(crate) pool_reset: SharedPoolResetRunner,
 }
 
 impl Store {
@@ -42,7 +49,14 @@ impl Store {
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
             pool_roots_generation: Arc::new(AtomicU64::new(0)),
+            pool_reset: noop_pool_reset_runner(),
         }
+    }
+
+    /// 覆盖池槽位 reset 执行器（服务端启动时接入 verify 实现）。
+    pub fn with_pool_reset_runner(mut self, runner: SharedPoolResetRunner) -> Self {
+        self.pool_reset = runner;
+        self
     }
 
     pub fn pool_roots_generation(&self) -> u64 {

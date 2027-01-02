@@ -75,7 +75,8 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     let hub = Arc::new(Hub::new());
     let db = crate::db::Db::open(&config.home.join("workstation-server.db")).await?;
-    let store = Store::new(db, hub.clone());
+    let store = Store::new(db, hub.clone())
+        .with_pool_reset_runner(crate::store::verify_pool_reset_runner());
     store.reconcile_leases().await.ok();
     if let Err(e) = store.recover_after_restart().await {
         eprintln!(
