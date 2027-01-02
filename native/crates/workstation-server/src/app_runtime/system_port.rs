@@ -1,8 +1,12 @@
 use super::launch_ops::{
-    build_capability_manifest, doctor_payload, execute_workstation_launch, execute_worktree_prune,
-    execute_worktree_remove, list_drivers_payload, resolve_pool_import_paths,
+    build_capability_manifest, doctor_payload, execute_workstation_launch, list_drivers_payload,
+    resolve_pool_import_paths,
 };
+use super::worktree_ops::{execute_worktree_prune, execute_worktree_remove};
 use super::{app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app};
+
+mod mcp;
+mod policy;
 
 use crate::drivers;
 use crate::read_model;
@@ -260,26 +264,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         cwd: &str,
         autonomy_profile: &str,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let cmd = command.to_string();
-        let cwd = cwd.to_string();
-        let prof = autonomy_profile.to_string();
-        Box::pin(async move {
-            let rules = state
-                .store
-                .list_active_policy_rules_for_workspace(&cwd)
-                .await;
-            let (dec, _, matched_rule) = workstation_application::policy::evaluate_shell_with_rules(
-                &cmd, &cwd, &prof, &rules,
-            );
-            Ok(json!({
-                "allowedWithoutGate": dec.allowed_without_gate,
-                "riskClass": dec.risk_class,
-                "reason": dec.reason,
-                "actionDigest": dec.action_digest,
-                "matchedRule": matched_rule,
-            }))
-        })
+        policy::analyze_command(self.state, command, cwd, autonomy_profile)
     }
 
     fn list_policy_rules(
@@ -287,96 +272,15 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         scope: Option<String>,
         workspace_root: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let rules = state
-                .store
-                .list_policy_rules(scope, workspace_root)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "rules": rules }))
-        })
+        policy::list_policy_rules(self.state, scope, workspace_root)
     }
 
     fn add_policy_rule(&self, params: Value, created_by: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let created_by = created_by.to_string();
-        Box::pin(async move {
-            let workspace_root = params
-                .get("workspaceRoot")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let scope = params.get("scope").and_then(Value::as_str).unwrap_or(
-                if workspace_root.is_some() {
-                    "workspace"
-                } else {
-                    "global"
-                },
-            );
-            let max_risk_class = params
-                .get("maxRiskClass")
-                .and_then(Value::as_str)
-                .unwrap_or("medium");
-            let (program, prefix_tokens) = if let Some(cmd_prefix) = params
-                .get("commandPrefix")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                workstation_application::policy::parse_command_prefix_rule_detailed(cmd_prefix)
-                    .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
-            } else {
-                let prog = params
-                    .get("program")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| {
-                        AppError::invalid_with_reason(
-                            "commandPrefix or program is required",
-                            "policy_prefix_empty",
-                        )
-                    })?;
-                let tokens: Vec<String> = params
-                    .get("prefixTokens")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                workstation_application::policy::validate_policy_rule_spec_detailed(prog, &tokens)
-                    .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
-            };
-            let rule = state
-                .store
-                .add_policy_rule(
-                    scope,
-                    workspace_root,
-                    &program,
-                    prefix_tokens,
-                    max_risk_class,
-                    &created_by,
-                )
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "rule": rule }))
-        })
+        policy::add_policy_rule(self.state, params, created_by)
     }
 
     fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, ()> {
-        let state = self.state;
-        let id = id.to_string();
-        Box::pin(async move {
-            state
-                .store
-                .delete_policy_rule(&id)
-                .await
-                .map(|_| ())
-                .map_err(app_err_from_rpc)
-        })
+        policy::delete_policy_rule(self.state, id)
     }
 
     fn list_drivers(&self, include_binary_path: bool) -> Value {
@@ -511,151 +415,14 @@ impl SystemOpsPort for super::RequestPorts<'_> {
     }
 
     fn mcp_list(&self, params: Value) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let ws_filter = params
-                .get("workspaceRoot")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let enabled_only = params
-                .get("enabledOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let raw = state.store.list_mcp_servers_raw().await;
-            let servers: Vec<crate::mcp::McpServerView> = raw
-                .iter()
-                .filter(|r| !enabled_only || r.enabled)
-                .filter(|r| ws_filter.map(|ws| r.matches_workspace(ws)).unwrap_or(true))
-                .map(|r| r.redacted_view())
-                .collect();
-            Ok(json!({ "servers": servers }))
-        })
+        mcp::mcp_list(self.state, params)
     }
 
     fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let actor = actor.clone();
-        Box::pin(async move {
-            let raw_input = params.get("server").unwrap_or(&params);
-            let input: crate::mcp::McpServerUpsertInput = serde_json::from_value(raw_input.clone())
-                .map_err(|e| AppError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
-
-            workstation_application::security_policy::reject_remote_mcp_stdio(
-                &actor,
-                &input.transport,
-                input.command.as_deref(),
-            )?;
-
-            let mut servers = state.store.list_mcp_servers_raw().await;
-            let existing_idx = input
-                .id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(|id| servers.iter().position(|s| s.id == id))
-                .or_else(|| {
-                    let trimmed_name = input.name.trim();
-                    servers
-                        .iter()
-                        .position(|s| s.name.eq_ignore_ascii_case(trimmed_name))
-                });
-
-            if let Some(idx) = existing_idx {
-                let existing = &servers[idx];
-                workstation_application::security_policy::reject_remote_mcp_stdio(
-                    &actor,
-                    &existing.transport,
-                    existing.command.as_deref(),
-                )?;
-            }
-
-            if !actor.has_scope("local:control") {
-                return Err(AppError::forbidden_with_reason(
-                    "missing required scope 'local:control'",
-                    "scope_missing",
-                ));
-            }
-
-            let existing_ref = existing_idx.map(|i| &servers[i]);
-            let record = crate::mcp::validate_and_build_record(input, existing_ref)
-                .map_err(app_err_from_rpc)?;
-
-            if servers
-                .iter()
-                .enumerate()
-                .any(|(i, s)| Some(i) != existing_idx && s.name.eq_ignore_ascii_case(&record.name))
-            {
-                return Err(app_err_from_rpc(RpcError::conflict(
-                    "MCP_NAME_CONFLICT",
-                    format!("MCP server named '{}' already exists", record.name),
-                )));
-            }
-
-            let view = record.redacted_view();
-            if let Some(idx) = existing_idx {
-                servers[idx] = record;
-            } else {
-                servers.push(record);
-            }
-            state
-                .store
-                .save_mcp_servers_raw(&servers)
-                .await
-                .map_err(app_err_from_rpc)?;
-            state
-                .hub
-                .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
-
-            let views: Vec<crate::mcp::McpServerView> =
-                servers.iter().map(|s| s.redacted_view()).collect();
-            Ok(json!({ "server": view, "servers": views }))
-        })
+        mcp::mcp_upsert(self.state, params, actor)
     }
 
     fn mcp_delete(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let actor = actor.clone();
-        Box::pin(async move {
-            let target = params
-                .get("id")
-                .or_else(|| params.get("serverId"))
-                .or_else(|| params.get("name"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| AppError::invalid("id or name is required"))?;
-
-            let mut servers = state.store.list_mcp_servers_raw().await;
-            let idx = servers
-                .iter()
-                .position(|s| s.id == target || s.name.eq_ignore_ascii_case(target))
-                .ok_or_else(|| AppError::not_found(format!("MCP server '{}' not found", target)))?;
-
-            workstation_application::security_policy::reject_remote_mcp_stdio(
-                &actor,
-                &servers[idx].transport,
-                servers[idx].command.as_deref(),
-            )?;
-
-            if !actor.has_scope("local:control") {
-                return Err(AppError::forbidden_with_reason(
-                    "missing required scope 'local:control'",
-                    "scope_missing",
-                ));
-            }
-
-            let removed = servers.remove(idx);
-            state
-                .store
-                .save_mcp_servers_raw(&servers)
-                .await
-                .map_err(app_err_from_rpc)?;
-            state
-                .hub
-                .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
-
-            Ok(json!({ "ok": true, "deleted": true, "id": removed.id, "name": removed.name }))
-        })
+        mcp::mcp_delete(self.state, params, actor)
     }
 }

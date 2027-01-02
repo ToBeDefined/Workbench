@@ -1,45 +1,15 @@
 use super::app_err_from_rpc;
-use crate::AppState;
 use crate::read_model;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Arc;
 use workstation_application::{
     AppError, BoxFuture, ForkTaskInput, GateInfo, GateResolveInput, TaskGatePort,
     WorktreeCleanupInput,
 };
 
-async fn resolve_task_for_context_ids(
-    state: &Arc<AppState>,
-    task_id: Option<&str>,
-    thread_id: Option<&str>,
-) -> Result<TaskRecord, AppError> {
-    if let Some(tid) = task_id {
-        return state
-            .store
-            .get_task(tid)
-            .await
-            .map_err(app_err_from_rpc)?
-            .ok_or_else(|| AppError::not_found("task not found"));
-    }
-    if let Some(th) = thread_id {
-        if let Some(t) = state
-            .store
-            .get_task_by_thread(th)
-            .await
-            .map_err(app_err_from_rpc)?
-        {
-            return Ok(t);
-        }
-        if let Some(t) = state.store.get_task(th).await.map_err(app_err_from_rpc)? {
-            return Ok(t);
-        }
-    }
-    Err(AppError::not_found(
-        "task/thread not found for context operation",
-    ))
-}
+mod context;
+mod events;
 
 impl TaskGatePort for super::RequestPorts<'_> {
     fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value> {
@@ -419,26 +389,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         thread_id: Option<String>,
         target_driver: &str,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let target = target_driver.to_string();
-        Box::pin(async move {
-            let task =
-                resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref())
-                    .await?;
-            let cap = crate::capsule::build_capsule(&state.store, &task, &target).await;
-            Ok(json!({
-                "threadId": task.thread_id.unwrap_or_else(|| task.id.clone()),
-                "taskId": task.id,
-                "fromDriver": task.driver_kind,
-                "targetDriverKind": target,
-                "estimatedTokens": cap.estimated_tokens,
-                "estimated_tokens": cap.estimated_tokens,
-                "omittedCount": cap.omitted_count,
-                "omitted_count": cap.omitted_count,
-                "summaryMarkdown": cap.summary_markdown,
-                "capsule": cap.capsule,
-            }))
-        })
+        context::preview_context(self.state, task_id, thread_id, target_driver)
     }
 
     fn context_instructions(
@@ -446,44 +397,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let task =
-                resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref())
-                    .await?;
-            let cwd = task.effective_cwd.clone();
-            let files =
-                tokio::task::spawn_blocking(move || crate::mcp::discover_instructions(&cwd))
-                    .await
-                    .map_err(|e| AppError::internal(e.to_string()))?;
-            let registry = state.store.list_mcp_servers_raw().await;
-            let overrides = state.store.get_task_mcp_servers(&task.id).await;
-            let allow_custom = state.supervisor.is_local_trusted(&task.id);
-
-            let mut mcp_servers: Vec<crate::mcp::McpServerSummary> = registry
-                .iter()
-                .filter(|r| r.enabled && r.matches_workspace(&task.effective_cwd))
-                .map(|r| r.summary("registry"))
-                .collect();
-            for (idx, entry) in overrides.iter().enumerate() {
-                if !allow_custom && crate::mcp::is_stdio_acp_entry(entry) {
-                    continue;
-                }
-                let summary = crate::mcp::summarize_acp_entry(entry, idx, "session");
-                if let Some(existing) = mcp_servers.iter_mut().find(|s| s.name == summary.name) {
-                    *existing = summary;
-                } else {
-                    mcp_servers.push(summary);
-                }
-            }
-
-            Ok(json!({
-                "taskId": task.id,
-                "effectiveCwd": task.effective_cwd,
-                "files": files,
-                "mcpServers": mcp_servers,
-            }))
-        })
+        context::context_instructions(self.state, task_id, thread_id)
     }
 
     fn context_commands(
@@ -491,25 +405,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let task =
-                resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref())
-                    .await?;
-            let cwd = task.effective_cwd.clone();
-            let driver_kind = task.driver_kind.clone();
-            let commands = tokio::task::spawn_blocking(move || {
-                crate::mcp::discover_commands(&cwd, &driver_kind)
-            })
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
-            Ok(json!({
-                "taskId": task.id,
-                "effectiveCwd": task.effective_cwd,
-                "driverKind": task.driver_kind,
-                "commands": commands,
-            }))
-        })
+        context::context_commands(self.state, task_id, thread_id)
     }
 
     fn resolve_task_id_by_thread(&self, thread_id: &str) -> BoxFuture<'_, Option<String>> {
@@ -532,8 +428,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         before: Option<i64>,
         limit: i64,
     ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
-        let state = self.state;
-        Box::pin(async move { Ok(state.store.recent_events_page(task_id, before, limit).await) })
+        events::recent_events_page(self.state, task_id, before, limit)
     }
 
     fn events_after_page(
@@ -542,14 +437,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         after: i64,
         limit: i64,
     ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
-        let state = self.state;
-        Box::pin(async move {
-            state
-                .store
-                .events_after_page(task_id, after, limit)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        events::events_after_page(self.state, task_id, after, limit)
     }
 
     fn events_after(
@@ -558,14 +446,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         after: i64,
         limit: i64,
     ) -> BoxFuture<'_, Vec<EventEnvelope>> {
-        let state = self.state;
-        Box::pin(async move {
-            state
-                .store
-                .events_after(task_id, after, limit)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        events::events_after(self.state, task_id, after, limit)
     }
 
     fn switch_driver(
@@ -576,17 +457,13 @@ impl TaskGatePort for super::RequestPorts<'_> {
         driver_command: Option<String>,
         allow_full: bool,
     ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let target = target_driver.to_string();
-        Box::pin(async move {
-            let task =
-                resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref())
-                    .await?;
-            state
-                .supervisor
-                .switch_driver(state, &task.id, &target, driver_command, allow_full)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        context::switch_driver(
+            self.state,
+            task_id,
+            thread_id,
+            target_driver,
+            driver_command,
+            allow_full,
+        )
     }
 }

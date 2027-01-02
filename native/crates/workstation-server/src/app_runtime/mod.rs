@@ -26,6 +26,7 @@ mod mobile_port;
 mod system_port;
 mod task_gate_port;
 mod workflow_port;
+mod worktree_ops;
 
 pub use mobile_adapters::*;
 pub use workstation_infrastructure::mobile::{
