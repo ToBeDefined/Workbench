@@ -4,7 +4,11 @@ use crate::ui_kit::BtnKind;
 
 pub const STATUS_LOCAL_CONNECTED: &str = "本地服务已连接";
 pub const STATUS_REMOTE_CONNECTED: &str = "远程服务已连接";
-pub const STATUS_CONNECTING: &str = "正在连接本地服务…";
+pub const STATUS_LOCAL_CONNECTING: &str = "正在连接本地服务…";
+pub const STATUS_REMOTE_CONNECTING: &str = "正在连接远程服务…";
+pub const STATUS_LOCAL_DISCONNECTED: &str = "本地服务未连接";
+pub const STATUS_REMOTE_DISCONNECTED: &str = "远程服务连接已断开";
+pub const STATUS_CONNECTING: &str = STATUS_LOCAL_CONNECTING;
 pub const STATUS_SHORTCUTS: &str = "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务";
 
 pub const STEER_INPUT_PLACEHOLDER: &str = "给 Agent 输入补充指令或纠偏…";
@@ -158,6 +162,42 @@ pub fn mr_state_tone(state: &str) -> &'static str {
         "closed" => "bad",
         "locked" => "warn",
         _ => "muted",
+    }
+}
+
+pub fn policy_add_rule_error_message(reason_code: &str, raw_message: &str) -> String {
+    match reason_code.trim() {
+        "policy_prefix_bare_program" => {
+            "命令前缀需包含子命令，例如 cargo test 或 pnpm lint".to_string()
+        }
+        "policy_prefix_flag_only" => {
+            "命令前缀不能仅包含参数标志，需包含子命令，例如 git status 或 cargo test".to_string()
+        }
+        "policy_prefix_empty" => "请输入命令前缀，例如 cargo test 或 pnpm lint".to_string(),
+        "policy_prefix_compound" => {
+            "单条规则仅支持单条命令前缀，不支持 &&、|、; 等组合语法".to_string()
+        }
+        "policy_prefix_unsafe_signal" => {
+            "该命令包含高风险或危险参数，无法加入自动放行白名单".to_string()
+        }
+        _ => {
+            let trimmed = raw_message.trim();
+            if trimmed.is_empty() {
+                "添加规则失败，请检查命令前缀格式".to_string()
+            } else {
+                format!("添加规则失败: {trimmed}")
+            }
+        }
+    }
+}
+
+pub fn gitlab_token_source_label(source: &str) -> String {
+    match source.trim().to_ascii_lowercase().as_str() {
+        "db" | "database" | "sqlite" | "store" | "config" => "本机已保存配置".to_string(),
+        "env" | "environment" => "环境变量".to_string(),
+        "keychain" => "系统钥匙串".to_string(),
+        "none" | "" => "未配置".to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -348,6 +388,7 @@ pub struct GateChoiceAction {
     pub label: String,
     pub kind: BtnKind,
     pub scope_hint: Option<&'static str>,
+    pub rule_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,10 +408,12 @@ pub fn partition_gate_choices(
             GateChoice {
                 id: "allow_once".into(),
                 label: "批准一次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "deny".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ];
     }
@@ -407,6 +450,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Danger,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else if is_broad_auto_allow(&ch.id, &label) {
                 let hint = gate_choice_scope_hint(&ch.id);
@@ -415,6 +459,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Secondary,
                     scope_hint: Some(hint),
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else if is_single_use_allow(&ch.id, &label) && single_allow.is_none() {
                 single_allow = Some(GateChoiceAction {
@@ -422,6 +467,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Primary,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else {
                 others.push(GateChoiceAction {
@@ -429,6 +475,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Secondary,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             }
         }
@@ -472,6 +519,21 @@ pub fn partition_gate_choices(
 
         for ch in choices {
             let label = gate_choice_label(&ch.id, Some(&ch.label));
+            let id_low = ch.id.trim().to_ascii_lowercase();
+            let is_workspace_rule_choice =
+                matches!(id_low.as_str(), "allow_workspace" | "allow_project")
+                    || !ch.rule_prefixes.is_empty();
+            if is_workspace_rule_choice && !is_deny_choice(&ch.id, &label) {
+                let hint = gate_choice_scope_hint(&ch.id);
+                disclosure.push(GateChoiceAction {
+                    id: ch.id,
+                    label,
+                    kind: BtnKind::Secondary,
+                    scope_hint: Some(hint),
+                    rule_prefixes: ch.rule_prefixes,
+                });
+                continue;
+            }
             let kind = if is_deny_choice(&ch.id, &label) {
                 BtnKind::Danger
             } else if is_broad_auto_allow(&ch.id, &label) {
@@ -487,6 +549,7 @@ pub fn partition_gate_choices(
                 label,
                 kind,
                 scope_hint: None,
+                rule_prefixes: ch.rule_prefixes,
             });
         }
     }
@@ -597,6 +660,7 @@ mod tests {
         GateChoice {
             id: id.into(),
             label: label.into(),
+            rule_prefixes: Vec::new(),
         }
     }
 
@@ -782,6 +846,39 @@ mod tests {
             format_connection_error("UDS_CONNECT_FAILED (/tmp/a.sock): refused"),
             "UDS 连接失败 (/tmp/a.sock): refused"
         );
+    }
+
+    #[test]
+    fn policy_error_and_gitlab_token_source_map_to_localized_chinese() {
+        assert_eq!(
+            policy_add_rule_error_message("policy_prefix_bare_program", "raw"),
+            "命令前缀需包含子命令，例如 cargo test 或 pnpm lint"
+        );
+        assert!(
+            policy_add_rule_error_message("policy_prefix_flag_only", "raw").contains("参数标志")
+        );
+        assert!(policy_add_rule_error_message("policy_prefix_compound", "raw").contains("组合"));
+        assert_eq!(gitlab_token_source_label("db"), "本机已保存配置");
+        assert_eq!(gitlab_token_source_label("env"), "环境变量");
+        assert_eq!(gitlab_token_source_label("none"), "未配置");
+    }
+
+    #[test]
+    fn allow_workspace_choice_routes_to_disclosure_with_rule_prefixes() {
+        let choices = vec![
+            choice("allow_once", "批准一次"),
+            GateChoice {
+                id: "allow_workspace".into(),
+                label: "当前工程内自动允许".into(),
+                rule_prefixes: vec!["cargo test".into()],
+            },
+            choice("deny", "拒绝"),
+        ];
+        let groups = partition_gate_choices("medium", &choices, None);
+        assert_eq!(groups.immediate.len(), 2);
+        assert_eq!(groups.disclosure.len(), 1);
+        assert_eq!(groups.disclosure[0].id, "allow_workspace");
+        assert_eq!(groups.disclosure[0].rule_prefixes, vec!["cargo test"]);
     }
 
     #[test]

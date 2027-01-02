@@ -122,6 +122,7 @@ impl Store {
             infra,
             conn: ConnectionThemeStore {
                 connected: signal(false),
+                conn_state: signal(workstation_desktop_core::ConnectionState::Connecting),
                 conn_mode: signal("uds".to_string()),
                 conn_endpoint: signal(local_socket.clone()),
                 active_scopes: signal("本机全权 (local UDS)".to_string()),
@@ -361,7 +362,10 @@ impl Store {
                 policy_rule_workspace: signal(String::new()),
                 policy_rule_command: signal(String::new()),
                 policy_rule_status: signal(String::new()),
+                policy_rule_status_tone: signal("muted".to_string()),
                 policy_rule_busy: signal(false),
+                settings_section: signal("connection".to_string()),
+                settings_advanced_protocol_open: signal(false),
                 mcp_servers: signal(Vec::new()),
                 mcp_edit_id: signal(String::new()),
                 mcp_name: signal(String::new()),

@@ -242,6 +242,25 @@ impl Store {
         &self.windows
     }
 
+    pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {
+        self.conn.conn_state.set(state);
+        self.conn
+            .connected
+            .set(state == workstation_desktop_core::ConnectionState::Connected);
+    }
+
+    pub fn effective_connection_state(&self) -> workstation_desktop_core::ConnectionState {
+        if self.conn.connected.get() {
+            workstation_desktop_core::ConnectionState::Connected
+        } else if self.conn.conn_state.get()
+            == workstation_desktop_core::ConnectionState::Connecting
+        {
+            workstation_desktop_core::ConnectionState::Connecting
+        } else {
+            workstation_desktop_core::ConnectionState::Disconnected
+        }
+    }
+
     pub fn is_connected(&self) -> bool {
         self.conn.connected.get()
     }

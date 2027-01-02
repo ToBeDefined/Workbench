@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ConnectionThemeStore {
     pub connected: Signal<bool>,
+    pub conn_state: Signal<workstation_desktop_core::ConnectionState>,
     pub conn_mode: Signal<String>,
     pub conn_endpoint: Signal<String>,
     pub active_scopes: Signal<String>,
@@ -271,7 +272,10 @@ pub struct SettingsAuthStore {
     pub policy_rule_workspace: Signal<String>,
     pub policy_rule_command: Signal<String>,
     pub policy_rule_status: Signal<String>,
+    pub policy_rule_status_tone: Signal<String>,
     pub policy_rule_busy: Signal<bool>,
+    pub settings_section: Signal<String>,
+    pub settings_advanced_protocol_open: Signal<bool>,
     pub mcp_servers: Signal<Vec<McpServerEntry>>,
     pub mcp_edit_id: Signal<String>,
     pub mcp_name: Signal<String>,

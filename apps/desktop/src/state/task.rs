@@ -16,11 +16,21 @@ impl Store {
         match self.nav.active_tab.get().as_str() {
             "pool" => {
                 self.refresh_resources();
-                self.load_mobile_devices();
-                self.load_recent_mobile_runs();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                    self.load_recent_mobile_runs();
+                }
             }
-            "mr" => self.load_gitlab_config_and_mrs(),
-            "code" => self.ensure_code_loaded(),
+            "mr" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Mr) {
+                    self.load_gitlab_config_and_mrs();
+                }
+            }
+            "code" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Code) {
+                    self.ensure_code_loaded();
+                }
+            }
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
@@ -49,7 +59,9 @@ impl Store {
             match res {
                 Ok(ov) => {
                     if !st.conn.connected.get_untracked() {
-                        st.conn.connected.set(true);
+                        st.set_connection_state(
+                            workstation_desktop_core::ConnectionState::Connected,
+                        );
                     }
                     if !st.conn.last_conn_error.get_untracked().is_empty() {
                         st.conn.last_conn_error.set(String::new());
@@ -88,7 +100,9 @@ impl Store {
                     }
                 }
                 Err(e) => {
-                    st.conn.connected.set(false);
+                    st.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
                     st.set_dock_badge(0);
                     let existing_err = st.conn.last_conn_error.get_untracked();
                     let transport_err = st
@@ -588,7 +602,11 @@ impl Store {
             self.dismiss_toast();
         }
         if tab == "workflow_studio" {
-            self.studio_open_template_mode();
+            if self.supports_feature(workstation_desktop_core::DesktopFeature::WorkflowStudio) {
+                self.studio_open_template_mode();
+            } else {
+                self.nav.active_tab.set(tab.to_string());
+            }
             return;
         }
         self.nav.active_tab.set(tab.to_string());
@@ -606,11 +624,21 @@ impl Store {
             "board" => self.refresh_overview(),
             "pool" => {
                 self.refresh_resources();
-                self.load_mobile_devices();
-                self.load_recent_mobile_runs();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                    self.load_recent_mobile_runs();
+                }
             }
-            "mr" => self.load_gitlab_config_and_mrs(),
-            "code" => self.ensure_code_loaded(),
+            "mr" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Mr) {
+                    self.load_gitlab_config_and_mrs();
+                }
+            }
+            "code" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Code) {
+                    self.ensure_code_loaded();
+                }
+            }
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
@@ -629,8 +657,10 @@ impl Store {
         match tab {
             "changes" => self.load_diff(),
             "verify" => {
-                self.load_mobile_runs_task();
-                self.load_mobile_devices();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_runs_task();
+                    self.load_mobile_devices();
+                }
             }
             "session" => {
                 self.refresh_ledger();

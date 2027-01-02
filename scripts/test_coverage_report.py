@@ -98,6 +98,13 @@ class CoverageReportTests(unittest.TestCase):
         )
         self.assertEqual(
             coverage_report.classify_crate(
+                f"{repo_root}/native/crates/git-cmd/src/lib.rs",
+                repo_root,
+            ),
+            "workstation-git-cmd",
+        )
+        self.assertEqual(
+            coverage_report.classify_crate(
                 f"{repo_root}/native/crates/workstation-infrastructure/src/lib.rs",
                 repo_root,
             ),

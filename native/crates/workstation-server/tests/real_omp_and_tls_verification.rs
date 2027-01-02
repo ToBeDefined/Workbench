@@ -406,6 +406,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
             vec![GateChoice {
                 id: "allow_once".into(),
                 label: "ok".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("allow_once".into()),
             json!({}),
