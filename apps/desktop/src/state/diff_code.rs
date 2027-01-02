@@ -575,10 +575,15 @@ impl Store {
         );
     }
 
+    fn detect_editors(&self) -> Vec<crate::editor::DetectedEditor> {
+        self.infra
+            .detected_editors_override
+            .clone()
+            .unwrap_or_else(crate::editor::detect_installed_editors)
+    }
+
     pub fn refresh_detected_editors(&self) {
-        self.diff
-            .detected_editors
-            .set(crate::editor::detect_installed_editors());
+        self.diff.detected_editors.set(self.detect_editors());
     }
 
     pub fn toggle_workspace_path_menu(&self) {
@@ -654,7 +659,7 @@ impl Store {
         let editors = {
             let cur = self.diff.detected_editors.get();
             if cur.is_empty() {
-                let fresh = crate::editor::detect_installed_editors();
+                let fresh = self.detect_editors();
                 self.diff.detected_editors.set(fresh.clone());
                 fresh
             } else {

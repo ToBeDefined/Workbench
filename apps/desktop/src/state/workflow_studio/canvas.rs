@@ -1,74 +1,43 @@
 use super::StudioDragState;
 use crate::state::*;
 use crate::studio_model as m;
-use workstation_desktop_core::ModalKind;
+use workstation_desktop_core::{
+    ModalKind, RevealOutcome, compute_reveal_node_outcome, desired_pos_for_new_node,
+};
 
 impl Store {
     pub(super) fn studio_desired_pos_for_new(&self, anchor_ids: &[String]) -> (f64, f64) {
         let s = &self.wf_studio;
-        let pos = s.positions.get();
-        let anchor_pts: Vec<(f64, f64)> = anchor_ids
-            .iter()
-            .filter_map(|a| pos.get(a).copied())
-            .collect();
-        if anchor_pts.is_empty() {
-            if pos.is_empty() {
-                let vp = s.viewport.get();
-                let z = vp.zoom.max(0.2);
-                return (
-                    m::snap_grid((s.viewport_w.get() * 0.35 - vp.pan_x) / z),
-                    m::snap_grid((s.viewport_h.get() * 0.35 - vp.pan_y) / z),
-                );
-            }
-            let max_x = pos.values().map(|p| p.0).fold(0.0f64, f64::max);
-            let min_y = pos.values().map(|p| p.1).fold(f64::INFINITY, f64::min);
-            return (max_x + m::LAYER_GAP_X, min_y.max(48.0));
-        }
-        let max_x = anchor_pts
-            .iter()
-            .map(|p| p.0)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let avg_y = anchor_pts.iter().map(|p| p.1).sum::<f64>() / anchor_pts.len() as f64;
-        (max_x + m::LAYER_GAP_X, avg_y)
+        let vp = s.viewport.get();
+        desired_pos_for_new_node(
+            &s.positions.get(),
+            anchor_ids,
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
+            s.viewport_w.get(),
+            s.viewport_h.get(),
+        )
     }
 
     pub(super) fn reveal_node_on_canvas(&self, gx: f64, gy: f64) {
         let s = &self.wf_studio;
         let vp = s.viewport.get();
-        let z = vp.zoom.max(0.2);
-        let vw = s.viewport_w.get();
-        let vh = s.viewport_h.get();
-        let pan_x = vp.pan_x;
-        let pan_y = vp.pan_y;
-        let mut npx = pan_x;
-        let mut npy = pan_y;
-        let sx = pan_x + gx * z;
-        let sy = pan_y + gy * z;
-        if sx + m::NODE_W * z > vw - 28.0 {
-            npx = vw - (gx + m::NODE_W) * z - 36.0;
-        }
-        if gx * z + npx < 24.0 {
-            npx = 24.0 - gx * z;
-        }
-        if sy + m::NODE_H * z > vh - 24.0 {
-            npy = vh - (gy + m::NODE_H) * z - 32.0;
-        }
-        if gy * z + npy < 16.0 {
-            npy = 16.0 - gy * z;
-        }
-        let min_gx = s
-            .positions
-            .get()
-            .values()
-            .map(|p| p.0)
-            .fold(f64::INFINITY, f64::min);
-        if min_gx.is_finite() && npx + min_gx * z < 16.0 {
-            // Whole graph is wider than current viewport at this zoom: fit all nodes instead of cutting off leftmost cards/ports.
-            self.studio_fit_canvas();
-            return;
-        }
-        if (npx - pan_x).abs() > 0.5 || (npy - pan_y).abs() > 0.5 {
-            self.studio_set_viewport_canonical(npx, npy, vp.zoom);
+        match compute_reveal_node_outcome(
+            gx,
+            gy,
+            &s.positions.get(),
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
+            s.viewport_w.get(),
+            s.viewport_h.get(),
+        ) {
+            RevealOutcome::FitCanvas => self.studio_fit_canvas(),
+            RevealOutcome::Pan { pan_x, pan_y } => {
+                self.studio_set_viewport_canonical(pan_x, pan_y, vp.zoom);
+            }
+            RevealOutcome::NoChange => {}
         }
     }
 

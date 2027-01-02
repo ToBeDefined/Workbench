@@ -1,5 +1,55 @@
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopPaths {
+    pub config_dir: std::path::PathBuf,
+    pub default_socket: String,
+    pub socket_override: Option<String>,
+    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
+}
+
+impl DesktopPaths {
+    pub fn from_env() -> Self {
+        let socket_override = std::env::var("WORKSTATION_CORE_SOCKET")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        let detected_editors_override = std::env::var("WORKSTATION_DETECTED_EDITORS")
+            .ok()
+            .map(|raw| crate::editor::parse_detected_editors_override(&raw));
+        Self {
+            config_dir: default_dpop_dir(),
+            default_socket: default_local_socket(),
+            socket_override,
+            detected_editors_override,
+        }
+    }
+
+    pub fn new(
+        config_dir: impl Into<std::path::PathBuf>,
+        default_socket: impl Into<String>,
+    ) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            default_socket: default_socket.into(),
+            socket_override: None,
+            detected_editors_override: None,
+        }
+    }
+
+    pub fn with_socket_override(mut self, socket: impl Into<String>) -> Self {
+        let s = socket.into();
+        if !s.trim().is_empty() {
+            self.socket_override = Some(s);
+        }
+        self
+    }
+
+    pub fn with_detected_editors_csv(mut self, csv: &str) -> Self {
+        self.detected_editors_override = Some(crate::editor::parse_detected_editors_override(csv));
+        self
+    }
+}
+
 impl Store {
     pub fn local_socket_path(&self) -> String {
         self.infra.local_socket.lock().unwrap().clone()
@@ -17,7 +67,7 @@ impl Store {
     }
 
     pub fn persist_connection_config(&self, mode: &str) {
-        let mut cfg = DesktopConfig::load_default();
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
         cfg.transport_mode = if mode == "wss" {
             "wss".to_string()
         } else {
@@ -29,7 +79,7 @@ impl Store {
         cfg.remote_insecure = self.settings.remote_insecure.get();
         cfg.recent_repos = self.launch.recent_repos.get();
         cfg.dev_diagnostics = self.settings.dev_diagnostics.get();
-        let _ = cfg.save_default();
+        let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 
     pub fn set_dev_diagnostics(&self, enabled: bool) {
@@ -37,9 +87,9 @@ impl Store {
         if !enabled {
             set_fps_enabled(false);
         }
-        let mut cfg = DesktopConfig::load_default();
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
         cfg.dev_diagnostics = enabled;
-        let _ = cfg.save_default();
+        let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 
     pub fn most_recent_valid_repo(&self) -> Option<String> {
@@ -55,11 +105,11 @@ impl Store {
         if trimmed.is_empty() {
             return;
         }
-        let mut cfg = DesktopConfig::load_default();
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
         cfg.recent_repos = self.launch.recent_repos.get();
         cfg.record_recent_repo(trimmed);
         self.launch.recent_repos.set(cfg.recent_repos.clone());
-        let _ = cfg.save_default();
+        let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 
     pub fn select_recent_repo(&self, path: &str) {
@@ -128,7 +178,7 @@ impl Store {
 
     pub(super) fn connect_local_with_persist(&self, socket_path: &str, persist: bool) {
         let path = if socket_path.trim().is_empty() {
-            default_local_socket()
+            self.infra.default_socket.clone()
         } else {
             socket_path.trim().to_string()
         };

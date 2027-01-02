@@ -1,4 +1,6 @@
 use nsh_core::MountItem;
+mod common;
+
 use nsh_core::canvas::CanvasOp;
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
@@ -7,11 +9,11 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
 use workstation_desktop::state::workflow_studio::StudioViewport;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::studio_model as sm;
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
@@ -59,46 +61,60 @@ struct PerfHarnessGlobals {
     save_layout_calls: Arc<AtomicUsize>,
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+impl PerfHarnessGlobals {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            hook: Mutex::new(None),
+            pos_notifications: Arc::new(AtomicUsize::new(0)),
+            vp_notifications: Arc::new(AtomicUsize::new(0)),
+            save_draft_calls: Arc::new(AtomicUsize::new(0)),
+            save_layout_calls: Arc::new(AtomicUsize::new(0)),
+        })
+    }
 }
 
-static HARNESS: OnceLock<PerfHarnessGlobals> = OnceLock::new();
+struct PerfApp {
+    app: Headless,
+    harness: Arc<PerfHarnessGlobals>,
+    _guard: common::TestPathsGuard,
+}
 
-fn harness() -> &'static PerfHarnessGlobals {
-    HARNESS.get_or_init(|| PerfHarnessGlobals {
-        hook: Mutex::new(None),
-        pos_notifications: Arc::new(AtomicUsize::new(0)),
-        vp_notifications: Arc::new(AtomicUsize::new(0)),
-        save_draft_calls: Arc::new(AtomicUsize::new(0)),
-        save_layout_calls: Arc::new(AtomicUsize::new(0)),
-    })
+impl std::ops::Deref for PerfApp {
+    type Target = Headless;
+    fn deref(&self) -> &Headless {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for PerfApp {
+    fn deref_mut(&mut self) -> &mut Headless {
+        &mut self.app
+    }
 }
 
 fn on_engine<R: Send + 'static>(
-    app: &mut Headless,
+    app: &mut PerfApp,
     f: impl FnOnce(&Store) -> R + Send + 'static,
 ) -> R {
     let out: Arc<Mutex<Option<R>>> = Arc::new(Mutex::new(None));
     let out_c = out.clone();
-    *harness().hook.lock().unwrap() = Some(Box::new(move |st: &Store| {
+    *app.harness.hook.lock().unwrap() = Some(Box::new(move |st: &Store| {
         *out_c.lock().unwrap() = Some(f(st));
     }));
-    app.press("id:perf-engine-hook").expect("press hook");
-    app.settle();
+    app.app.press("id:perf-engine-hook").expect("press hook");
+    app.app.settle();
     out.lock().unwrap().take().expect("hook ran")
 }
 
 #[component]
 fn PerfStudioRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let h = harness();
+    let (h, paths): (Arc<PerfHarnessGlobals>, DesktopPaths) = common::take_fixture();
     let tr = Arc::new(CountingTransport {
         save_draft_calls: h.save_draft_calls.clone(),
         save_layout_calls: h.save_layout_calls.clone(),
     });
-    let st = Store::with_transport(tr);
+    let st = Store::with_transport_and_paths(tr, paths);
     st.wf_studio.window_open.set(false);
     st.nav.active_tab.set("workflow_studio".into());
     st.wf_studio.mode.set("template".into());
@@ -157,6 +173,7 @@ fn PerfStudioRoot() -> impl IntoElement {
     });
 
     let st_hook = st.clone();
+    let h_hook = h.clone();
     view()
         .w_full()
         .h_full()
@@ -167,7 +184,7 @@ fn PerfStudioRoot() -> impl IntoElement {
                 .h(px(2.0))
                 .test_id("perf-engine-hook")
                 .on_press(move || {
-                    if let Some(f) = harness().hook.lock().unwrap().take() {
+                    if let Some(f) = h_hook.hook.lock().unwrap().take() {
                         f(&st_hook);
                     }
                 }),
@@ -175,14 +192,19 @@ fn PerfStudioRoot() -> impl IntoElement {
         .into_element()
 }
 
-fn start_perf_app() -> Headless {
+fn start_perf_app(tag: &str) -> PerfApp {
+    let guard = common::TestPathsGuard::new(tag);
+    let harness = PerfHarnessGlobals::new();
     let mut cfg = EngineConfig::new(Root::of::<PerfStudioRoot>());
     cfg.viewport = Size::new(px(1920.0), px(1080.0));
     cfg.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(cfg).expect("start headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(cfg, (harness.clone(), guard.paths()));
     app.settle();
-    app
+    PerfApp {
+        app,
+        harness,
+        _guard: guard,
+    }
 }
 
 fn percentile_ms(samples: &mut [u128], pct: f64) -> f64 {
@@ -201,9 +223,8 @@ fn is_grid_drawing(ops: &[CanvasOp]) -> bool {
 
 #[test]
 fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-drag");
+    let h = app.harness.clone();
 
     // Reset node n00 to exact grid-aligned origin (48.0, 48.0) (multiple of GRID_SNAP=12.0).
     let (orig_pos, rev_start, modal_epoch_start) = on_engine(&mut app, |st| {
@@ -338,9 +359,8 @@ fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
 
 #[test]
 fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-pan-zoom");
+    let h = app.harness.clone();
 
     let created_or_styled_cards = Arc::new(AtomicUsize::new(0));
     let text_updates = Arc::new(AtomicUsize::new(0));
@@ -435,9 +455,8 @@ fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds(
 
 #[test]
 fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-benchmark");
+    let h = app.harness.clone();
 
     let grid_paints = Arc::new(AtomicUsize::new(0));
     let edges_paints = Arc::new(AtomicUsize::new(0));
@@ -626,8 +645,7 @@ fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
 
 #[test]
 fn studio_inspector_typing_50_nodes_decouples_canvas_and_debounces_validation() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
+    let mut app = start_perf_app("perf-inspector-typing");
 
     let edges_paints = Arc::new(AtomicUsize::new(0));
     let minimap_paints = Arc::new(AtomicUsize::new(0));

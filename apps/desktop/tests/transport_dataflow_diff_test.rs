@@ -1,13 +1,16 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::timeline::build_timeline;
 
 type StoreAction = Box<dyn FnOnce(&Store) + Send + 'static>;
@@ -19,26 +22,13 @@ struct HarnessState {
     after_events: Vec<Value>,
 }
 
-fn harness_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+struct RecordingTransport {
+    state: Arc<Mutex<HarnessState>>,
 }
-
-fn harness_state() -> &'static Mutex<HarnessState> {
-    static STATE: OnceLock<Mutex<HarnessState>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(HarnessState::default()))
-}
-
-fn pending_action() -> &'static Mutex<Option<StoreAction>> {
-    static ACTION: OnceLock<Mutex<Option<StoreAction>>> = OnceLock::new();
-    ACTION.get_or_init(|| Mutex::new(None))
-}
-
-struct RecordingTransport;
 
 impl RpcTransport for RecordingTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let mut s = harness_state().lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.calls.push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(json!({
@@ -227,17 +217,30 @@ impl RpcTransport for RecordingTransport {
     fn close(&self) {}
 }
 
+struct MinimalStoreFixture {
+    state: Arc<Mutex<HarnessState>>,
+    action: Arc<Mutex<Option<StoreAction>>>,
+    paths: DesktopPaths,
+}
+
 #[component]
 fn MinimalStoreRoot() -> impl IntoElement {
-    let st = Store::with_transport(Arc::new(RecordingTransport));
+    let fixture = common::take_fixture::<MinimalStoreFixture>();
+    let st = Store::with_transport_and_paths(
+        Arc::new(RecordingTransport {
+            state: fixture.state,
+        }),
+        fixture.paths,
+    );
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     let st_act = st.clone();
+    let action = fixture.action;
     view().w_full().h_full().child(
         nsh_base::button()
             .test_id("btn-run-action")
             .on_press(move || {
-                if let Some(act) = pending_action().lock().unwrap().take() {
+                if let Some(act) = action.lock().unwrap().take() {
                     act(&st_act);
                 }
             })
@@ -245,31 +248,74 @@ fn MinimalStoreRoot() -> impl IntoElement {
     )
 }
 
-fn start_store_harness() -> Headless {
-    {
-        let mut s = harness_state().lock().unwrap();
-        s.calls.clear();
-        s.tail_events = vec![json!({
+struct StoreHarness {
+    app: Headless,
+    state: Arc<Mutex<HarnessState>>,
+    action: Arc<Mutex<Option<StoreAction>>>,
+    paths: common::TestPathsGuard,
+}
+
+impl Deref for StoreHarness {
+    type Target = Headless;
+    fn deref(&self) -> &Self::Target {
+        &self.app
+    }
+}
+
+impl DerefMut for StoreHarness {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.app
+    }
+}
+
+impl StoreHarness {
+    fn count_calls(&self, method: &str) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(m, _)| m == method)
+            .count()
+    }
+}
+
+fn start_store_harness() -> StoreHarness {
+    let paths = common::TestPathsGuard::new("transport-dataflow-diff");
+    let state = Arc::new(Mutex::new(HarnessState {
+        calls: Vec::new(),
+        tail_events: vec![json!({
             "type": "tool_started",
             "seq": 10,
             "ts": 1000,
             "payload": {"id": "call_1", "toolName": "bash", "args": {"command": "cargo test"}}
-        })];
-        s.after_events.clear();
-    }
-    *pending_action().lock().unwrap() = None;
+        })],
+        after_events: Vec::new(),
+    }));
+    let action: Arc<Mutex<Option<StoreAction>>> = Arc::new(Mutex::new(None));
 
     let mut config = EngineConfig::new(Root::of::<MinimalStoreRoot>());
     config.viewport = Size::new(px(800.0), px(600.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        MinimalStoreFixture {
+            state: Arc::clone(&state),
+            action: Arc::clone(&action),
+            paths: paths.paths(),
+        },
+    );
     pump(&mut app, 4, 80);
-    app
+    StoreHarness {
+        app,
+        state,
+        action,
+        paths,
+    }
 }
 
-fn run_on_store(app: &mut Headless, f: impl FnOnce(&Store) + Send + 'static) {
-    *pending_action().lock().unwrap() = Some(Box::new(f));
+fn run_on_store(app: &mut StoreHarness, f: impl FnOnce(&Store) + Send + 'static) {
+    *app.action.lock().unwrap() = Some(Box::new(f));
     app.press("id:btn-run-action").expect("press action button");
     app.settle();
 }
@@ -282,19 +328,8 @@ fn pump(app: &mut Headless, steps: usize, step_ms: u64) {
     }
 }
 
-fn count_calls(method: &str) -> usize {
-    harness_state()
-        .lock()
-        .unwrap()
-        .calls
-        .iter()
-        .filter(|(m, _)| m == method)
-        .count()
-}
-
 #[test]
 fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
     run_on_store(&mut app, |st| {
         st.select_task("task_1");
@@ -364,20 +399,8 @@ fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
 
 #[test]
 fn local_uds_switch_to_missing_socket_shows_connecting_then_failure_never_ok() {
-    let _g = harness_lock().lock().unwrap();
-    let tmp_home = std::env::temp_dir().join(format!(
-        "workstation-missing-uds-home-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&tmp_home);
-    std::fs::create_dir_all(&tmp_home).unwrap();
-    let orig_home = std::env::var("HOME").ok();
-    unsafe {
-        std::env::set_var("HOME", &tmp_home);
-    }
-
     let mut app = start_store_harness();
-    let missing_sock = format!("/tmp/workstation-missing-uds-{}.sock", std::process::id());
+    let missing_sock = app.paths.socket_path().to_string();
     let _ = std::fs::remove_file(&missing_sock);
 
     let sock_c = missing_sock.clone();
@@ -422,23 +445,15 @@ fn local_uds_switch_to_missing_socket_shows_connecting_then_failure_never_ok() {
             tr.close();
         }
     });
-
-    unsafe {
-        if let Some(h) = orig_home {
-            std::env::set_var("HOME", h);
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_home);
 }
 
 #[test]
 fn hundred_stream_deltas_trigger_zero_snapshot_rpcs() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 5, 80);
 
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
     run_on_store(&mut app, |st| {
         let tgen = st.infra.transport_gen.load(Ordering::SeqCst);
         for i in 0..100 {
@@ -473,20 +488,19 @@ fn hundred_stream_deltas_trigger_zero_snapshot_rpcs() {
             "text_delta chunks should accumulate in stream_text"
         );
     });
-    assert_eq!(count_calls("workstation.overview"), 0);
-    assert_eq!(count_calls("gate.list"), 0);
-    assert_eq!(count_calls("workstation.mission"), 0);
-    assert_eq!(count_calls("context.events"), 0);
+    assert_eq!(app.count_calls("workstation.overview"), 0);
+    assert_eq!(app.count_calls("gate.list"), 0);
+    assert_eq!(app.count_calls("workstation.mission"), 0);
+    assert_eq!(app.count_calls("context.events"), 0);
 }
 
 #[test]
 fn unselected_task_domain_events_trigger_zero_selected_task_rpcs() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 5, 80);
 
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
     run_on_store(&mut app, |st| {
         let tgen = st.infra.transport_gen.load(Ordering::SeqCst);
         for (seq, ev_type) in [
@@ -511,30 +525,29 @@ fn unselected_task_domain_events_trigger_zero_selected_task_rpcs() {
     pump(&mut app, 5, 80);
 
     assert_eq!(
-        count_calls("workstation.mission"),
+        app.count_calls("workstation.mission"),
         0,
         "unselected task events must never trigger workstation.mission"
     );
     assert_eq!(
-        count_calls("context.events"),
+        app.count_calls("context.events"),
         0,
         "unselected task events must never trigger context.events"
     );
     assert!(
-        count_calls("workstation.overview") >= 1,
+        app.count_calls("workstation.overview") >= 1,
         "status change on background task should still refresh overview"
     );
 }
 
 #[test]
 fn incremental_timeline_uses_after_seq_and_pairs_tools() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 5, 80);
 
     {
-        let calls = &harness_state().lock().unwrap().calls;
+        let calls = &app.state.lock().unwrap().calls;
         let first_ev_call = calls
             .iter()
             .find(|(m, _)| m == "context.events")
@@ -552,14 +565,14 @@ fn incremental_timeline_uses_after_seq_and_pairs_tools() {
         "ts": 1100,
         "payload": {"id": "call_1", "toolName": "bash", "isError": false, "preview": "ok: 42 passed"}
     });
-    harness_state().lock().unwrap().after_events = vec![finished_ev.clone()];
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().after_events = vec![finished_ev.clone()];
+    app.state.lock().unwrap().calls.clear();
 
     run_on_store(&mut app, |st| st.load_timeline());
     pump(&mut app, 5, 80);
 
     {
-        let calls = &harness_state().lock().unwrap().calls;
+        let calls = &app.state.lock().unwrap().calls;
         let second_ev_call = calls
             .iter()
             .find(|(m, _)| m == "context.events")
@@ -592,9 +605,8 @@ fn incremental_timeline_uses_after_seq_and_pairs_tools() {
 
 #[test]
 fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
 
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 6, 80);
@@ -603,17 +615,17 @@ fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush()
     pump(&mut app, 4, 80);
 
     assert_eq!(
-        count_calls("gate.list"),
+        app.count_calls("gate.list"),
         0,
         "select_task must not call gate.list"
     );
     assert_eq!(
-        count_calls("mobile.runs"),
+        app.count_calls("mobile.runs"),
         0,
         "select_task must hydrate mobile_runs from Mission instead of calling mobile.runs"
     );
     assert_eq!(
-        count_calls("workstation.overview"),
+        app.count_calls("workstation.overview"),
         0,
         "select_task must not schedule a trailing overview flush"
     );
@@ -626,7 +638,7 @@ fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush()
         assert_eq!(st.mobile.mobile_runs.get()[0].id, "mrun_task_1");
     });
 
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
     run_on_store(&mut app, |st| {
         st.resolve_gate("gate_1", "allow_once", "sha256:abc", 1);
     });
@@ -636,13 +648,13 @@ fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush()
     pump(&mut app, 4, 80);
 
     assert_eq!(
-        count_calls("gate.list"),
+        app.count_calls("gate.list"),
         0,
         "resolve_gate must not call gate.list"
     );
-    assert_eq!(count_calls("gate.resolve"), 1);
+    assert_eq!(app.count_calls("gate.resolve"), 1);
     assert_eq!(
-        count_calls("workstation.overview"),
+        app.count_calls("workstation.overview"),
         1,
         "resolve_gate should trigger a single coalesced overview refresh"
     );
@@ -650,9 +662,8 @@ fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush()
 
 #[test]
 fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
 
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 5, 80);
@@ -660,18 +671,18 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
         assert_eq!(st.mission.detail_tab.get(), "session");
         assert!(!st.windows.diff_window_open.get());
     });
-    assert_eq!(count_calls("repo.diff"), 0);
+    assert_eq!(app.count_calls("repo.diff"), 0);
 
     run_on_store(&mut app, |st| {
         st.set_tab("task");
         st.refresh_all();
     });
     pump(&mut app, 5, 80);
-    assert_eq!(count_calls("repo.diff"), 0);
+    assert_eq!(app.count_calls("repo.diff"), 0);
 
     run_on_store(&mut app, |st| st.set_detail_tab("changes"));
     pump(&mut app, 5, 80);
-    assert_eq!(count_calls("repo.diff"), 1);
+    assert_eq!(app.count_calls("repo.diff"), 1);
     run_on_store(&mut app, |st| {
         assert_eq!(st.diff.diff_files.get().len(), 1);
         assert_eq!(st.diff.diff_files.get()[0].path, "src/task_1.rs");
@@ -686,14 +697,14 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
     });
     pump(&mut app, 5, 80);
     assert_eq!(
-        count_calls("repo.diff"),
+        app.count_calls("repo.diff"),
         1,
         "select_task(task_2) must not eagerly fetch repo.diff"
     );
 
     run_on_store(&mut app, |st| st.open_diff_window());
     pump(&mut app, 5, 80);
-    assert_eq!(count_calls("repo.diff"), 2);
+    assert_eq!(app.count_calls("repo.diff"), 2);
     run_on_store(&mut app, |st| {
         assert!(st.windows.diff_window_open.get());
         assert_eq!(st.diff.diff_files.get().len(), 1);
@@ -702,14 +713,13 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
 
     run_on_store(&mut app, |st| st.refresh_all());
     pump(&mut app, 5, 80);
-    assert_eq!(count_calls("repo.diff"), 3);
+    assert_eq!(app.count_calls("repo.diff"), 3);
 }
 
 #[test]
 fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage() {
-    let _g = harness_lock().lock().unwrap();
     let mut app = start_store_harness();
-    harness_state().lock().unwrap().calls.clear();
+    app.state.lock().unwrap().calls.clear();
 
     // 1) Initial load uses mode="summary" and fetches selected file lazily via repo.diffFile.
     run_on_store(&mut app, |st| {
@@ -719,7 +729,8 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     });
     pump(&mut app, 6, 80);
 
-    let first_diff_params = harness_state()
+    let first_diff_params = app
+        .state
         .lock()
         .unwrap()
         .calls
@@ -729,7 +740,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
         .expect("expected repo.diff call");
     assert_eq!(first_diff_params["mode"], "summary");
     assert_eq!(
-        count_calls("repo.diffFile"),
+        app.count_calls("repo.diffFile"),
         1,
         "initial summary load with unloaded first file should call repo.diffFile once"
     );
@@ -746,7 +757,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     // 2) Selecting second file calls repo.diffFile for src/b.rs.
     run_on_store(&mut app, |st| st.select_diff_file(1));
     pump(&mut app, 5, 80);
-    assert_eq!(count_calls("repo.diffFile"), 2);
+    assert_eq!(app.count_calls("repo.diffFile"), 2);
     run_on_store(&mut app, |st| {
         assert_eq!(st.diff.diff_files.get()[1].new_content, "new:src/b.rs\n");
     });
@@ -754,14 +765,14 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     // Re-selecting already loaded file 0 does NOT call repo.diffFile again.
     run_on_store(&mut app, |st| st.select_diff_file(0));
     pump(&mut app, 3, 50);
-    assert_eq!(count_calls("repo.diffFile"), 2);
+    assert_eq!(app.count_calls("repo.diffFile"), 2);
 
     // 3) Staging refreshes via summary mode and preserves cached file content without extra repo.diffFile.
     run_on_store(&mut app, |st| st.stage_diff_file("src/a.rs"));
     pump(&mut app, 6, 80);
-    assert_eq!(count_calls("repo.stage"), 1);
+    assert_eq!(app.count_calls("repo.stage"), 1);
     assert_eq!(
-        count_calls("repo.diffFile"),
+        app.count_calls("repo.diffFile"),
         2,
         "staging must preserve cached file contents without re-fetching repo.diffFile"
     );
@@ -773,7 +784,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     run_on_store(&mut app, |st| st.set_diff_all_files(true));
     pump(&mut app, 5, 80);
     let saw_patch_mode =
-        harness_state().lock().unwrap().calls.iter().any(|(m, p)| {
+        app.state.lock().unwrap().calls.iter().any(|(m, p)| {
             m == "repo.diff" && p.get("mode").and_then(Value::as_str) == Some("patch")
         });
     assert!(
@@ -785,11 +796,11 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     });
 
     // 5) Non-interactive MR signals do not trigger repo.diffFile.
-    let diff_file_before_mr = count_calls("repo.diffFile");
+    let diff_file_before_mr = app.count_calls("repo.diffFile");
     run_on_store(&mut app, |st| {
         st.mr.mr_all_files.set(false);
         st.mr.mr_diff_sel.set(0);
     });
     pump(&mut app, 3, 50);
-    assert_eq!(count_calls("repo.diffFile"), diff_file_before_mr);
+    assert_eq!(app.count_calls("repo.diffFile"), diff_file_before_mr);
 }
