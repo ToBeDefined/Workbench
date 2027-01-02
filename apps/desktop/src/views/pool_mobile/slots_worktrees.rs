@@ -2,6 +2,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::types::{PoolSlot, WorktreeEntry, status_label_zh, status_tone};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -13,18 +14,18 @@ pub(super) fn pool_slots_section(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             card()
-                .p(px(14.0))
+                .p(Metric::InsetSection.points())
                 .flex_col()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::heading(crate::ui_copy::POOL_IMPORT_HEADING, 12.5))
                 .child(
                     view()
                         .flex_row()
                         .items_end()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(
                             k::labeled_text_field(
                                 "工程目录路径",
@@ -51,8 +52,8 @@ pub(super) fn pool_slots_section(st: Store) -> View {
                 scroll().w_full().h_full().child(
                     view()
                         .flex_col()
-                        .gap(px(8.0))
-                        .p(px(12.0))
+                        .gap(k::Space::Md.to_points())
+                        .p(k::Space::Lg.to_points())
                         .child(when(
                             move || st_empty.resources().get().pool_slots.is_empty(),
                             || {
@@ -85,19 +86,19 @@ fn pool_slot_row(slot: &PoolSlot) -> View {
         .unwrap_or_default();
     let has_lease = !lease.is_empty();
     card()
-        .p(px(12.0))
+        .p(k::Space::Lg.to_points())
         .flex_row()
         .items_center()
         .justify_between()
         .child(
             view()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::text_label(
                             if s.label.is_empty() {
                                 s.id.clone()
@@ -134,17 +135,17 @@ pub(super) fn worktrees_section(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             card()
-                .p(px(14.0))
+                .p(Metric::InsetSection.points())
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(k::Space::Xs.to_points())
                         .child(k::heading("Git Worktrees · 独立任务工作树与清理", 12.8))
                         .child(k::text_label(
                             "管理单仓任务自动创建的隔离工作树；存在未提交或领先提交的目录受脏状态保护，需显式强制移除",
@@ -156,7 +157,7 @@ pub(super) fn worktrees_section(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::btn_small(
                             "Prune 清理元数据",
                             k::BtnKind::Secondary,
@@ -180,8 +181,8 @@ pub(super) fn worktrees_section(st: Store) -> View {
                 scroll().w_full().h_full().child(
                     view()
                         .flex_col()
-                        .gap(px(8.0))
-                        .p(px(12.0))
+                        .gap(k::Space::Md.to_points())
+                        .p(k::Space::Lg.to_points())
                         .child(when(
                             move || st_empty.resources().get().worktrees.is_empty(),
                             || {
@@ -251,21 +252,21 @@ fn worktree_row(wt: &WorktreeEntry, st: Store) -> View {
     let st_rm = st.clone();
 
     card()
-        .p(px(12.0))
+        .p(k::Space::Lg.to_points())
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             view()
                 .flex_1()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::text_label(title, 12.6, t::text()))
                         .child(k::pill(state_label, state_tone))
                         .when(w.orphan, |v| v.child(k::pill("孤立", "bad"))),
@@ -280,7 +281,7 @@ fn worktree_row(wt: &WorktreeEntry, st: Store) -> View {
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .when(can_open, move |v| {
                     let p = open_path.clone();
                     let s = st_open.clone();

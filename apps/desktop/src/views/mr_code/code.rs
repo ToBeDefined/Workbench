@@ -2,6 +2,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::types::RepoEntry;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_base::editor;
 use nsh_core::prelude::*;
@@ -17,13 +18,13 @@ pub fn code_view(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(k::heading(
                     "代码浏览（语法高亮编辑器 · LSP 只读视图）",
                     15.0,
@@ -32,7 +33,7 @@ pub fn code_view(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(crate::views::task_workspace::path_launcher_control(
                             st_path,
                             st.code_path_menu_open(),
@@ -57,7 +58,7 @@ pub fn code_view(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(
                     k::labeled_text_field_inline(
                         "工程根目录",
@@ -86,7 +87,7 @@ pub fn code_view(st: Store) -> View {
                 .flex_1()
                 .h_full()
                 .flex_row()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(code_tree_pane(st.clone()))
                 .child(code_file_pane(st)),
         )
@@ -98,7 +99,7 @@ fn code_breadcrumb(st: Store) -> View {
     view()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(k::btn_small(
             "↑ 上一级",
             k::BtnKind::Secondary,
@@ -124,7 +125,7 @@ fn code_breadcrumb(st: Store) -> View {
                     format!("/ {sub}")
                 })
             })
-            .text_size(px(12.0))
+            .text_size(Metric::TypeLabel.points())
             .font_family("Menlo, monospace")
             .text_color(t::accent_soft()),
         )
@@ -137,8 +138,8 @@ fn code_tree_pane(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(2.0))
-                .p(px(8.0))
+                .gap(k::Space::Xxs.to_points())
+                .p(k::Space::Md.to_points())
                 .child(when(
                     move || {
                         !st_empty.code_loading().get() && st_empty.code_entries().get().is_empty()
@@ -168,10 +169,10 @@ fn code_tree_pane(st: Store) -> View {
                             .w_full()
                             .flex_row()
                             .items_center()
-                            .gap(px(7.0))
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
+                            .gap(Metric::InsetRowPlus.points())
+                            .px(k::Space::Md.to_points())
+                            .py(Metric::InsetDense.points())
+                            .rounded(Metric::CornerButton.points())
                             .hover(|s| s.bg(t::hover_tint(0.05)))
                             .child(k::text_label(
                                 icon.to_string(),
@@ -207,11 +208,11 @@ fn code_file_pane(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(
             card()
-                .px(px(12.0))
-                .py(px(8.0))
+                .px(k::Space::Lg.to_points())
+                .py(k::Space::Md.to_points())
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -224,13 +225,13 @@ fn code_file_pane(st: Store) -> View {
                             p
                         })
                     })
-                    .text_size(px(12.0))
+                    .text_size(Metric::TypeLabel.points())
                     .font_family("Menlo, monospace")
                     .text_color(t::text()),
                 )
                 .child(
                     text(move || k::sh(st_info.get()))
-                        .text_size(px(11.0))
+                        .text_size(Metric::TypeCaption.points())
                         .text_color(t::text_muted()),
                 ),
         )
@@ -257,8 +258,8 @@ fn code_file_pane(st: Store) -> View {
                         .read_only(true)
                         .line_numbers(true)
                         .soft_wrap(false)
-                        .font_size(px(12.0))
-                        .line_height(px(18.0))
+                        .font_size(Metric::TypeLabel.points())
+                        .line_height(Metric::LineReading.points())
                         .test_id("code-file-editor"),
                 ),
         )

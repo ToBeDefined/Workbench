@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -13,9 +14,9 @@ pub(super) fn model_defaults_card(st: Store) -> View {
     let st_status = st.clone();
 
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(11.0))
+        .gap(Metric::InsetPanel.points())
         .test_id("card-model-defaults")
         .child(k::heading("默认模型与推理强度", 14.0))
         .child(k::text_label(
@@ -26,7 +27,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::text_label("目标驱动", 11.5, t::text_sec()))
                 .child(k::select_pills(
                     &[
@@ -43,7 +44,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::text_label("模型预设", 11.5, t::text_sec()))
                 .child(k::select_pills_dynamic(
                     move || {
@@ -66,7 +67,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::text_label("默认推理强度", 11.5, t::text_sec()))
                 .child(k::select_pills(
                     &[
@@ -84,7 +85,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(k::btn(
                     "保存默认配置",
                     k::BtnKind::Primary,
@@ -115,9 +116,9 @@ pub(super) fn connection_card(st: Store) -> View {
     let st_doc = st.clone();
 
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(11.0))
+        .gap(Metric::InsetPanel.points())
         .child(
             view()
                 .flex_row()
@@ -169,18 +170,18 @@ pub(super) fn connection_card(st: Store) -> View {
                 let st_et = st_err_body.clone();
                 view()
                     .w_full()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
+                    .px(Metric::InsetField.points())
+                    .py(k::Space::Md.to_points())
+                    .rounded(Metric::CornerControl.points())
                     .bg(t::bad().opacity(0.11))
-                    .border(px(1.0))
+                    .border(Metric::StrokeOutline.points())
                     .border_color(t::bad().opacity(0.35))
                     .test_id("settings-conn-error")
                     .child(
                         text(move || {
                             k::sh(format!("最近连接错误：{}", st_et.last_conn_error().get()))
                         })
-                        .text_size(px(11.5))
+                        .text_size(Metric::TypeSmall.points())
                         .text_color(t::bad())
                         .select_text(),
                     )
@@ -197,7 +198,7 @@ pub(super) fn connection_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_end()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(
                     k::labeled_text_field(
                         "本地服务路径",
@@ -246,7 +247,7 @@ pub(super) fn connection_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_end()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(
                     k::labeled_text_field(
                         "自定义根证书路径（可选）",
@@ -288,7 +289,7 @@ pub(super) fn connection_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::btn(
                     "连接远程服务",
                     k::BtnKind::Primary,
@@ -326,7 +327,7 @@ pub(super) fn doctor_section(st: Store) -> View {
     view()
         .w_full()
         .flex_col()
-        .gap(px(9.0))
+        .gap(Metric::InsetRelaxed.points())
         .child(
             view()
                 .flex_row()
@@ -337,7 +338,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(when(
                             move || st_busy.doctor_busy().get(),
                             || {
@@ -368,12 +369,12 @@ pub(super) fn doctor_section(st: Store) -> View {
         .child(
             k::well()
                 .w_full()
-                .px(px(10.0))
-                .py(px(7.0))
+                .px(Metric::InsetField.points())
+                .py(Metric::InsetRowPlus.points())
                 .test_id("capability-discovery-status")
                 .child(
                     text(move || k::sh(st_cap_summary.capabilities().get().summary_line()))
-                        .text_size(px(11.2))
+                        .text_size(Metric::TypeAnnotation.points())
                         .font_family("SF Mono, Menlo, monospace")
                         .text_color(t::text_sec()),
                 ),
@@ -383,7 +384,7 @@ pub(super) fn doctor_section(st: Store) -> View {
             move || {
                 let s = st_err_b.clone();
                 text(move || k::sh(s.doctor_error().get()))
-                    .text_size(px(11.3))
+                    .text_size(Metric::TypeHint.points())
                     .text_color(t::bad())
                     .test_id("doctor-error")
                     .into_element()
@@ -395,8 +396,8 @@ pub(super) fn doctor_section(st: Store) -> View {
                 let s = st_health_b.clone();
                 k::well()
                     .w_full()
-                    .px(px(10.0))
-                    .py(px(7.0))
+                    .px(Metric::InsetField.points())
+                    .py(Metric::InsetRowPlus.points())
                     .test_id("doctor-health")
                     .child(
                         text(move || {
@@ -409,7 +410,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                                 k::sh(String::new())
                             }
                         })
-                        .text_size(px(11.2))
+                        .text_size(Metric::TypeAnnotation.points())
                         .font_family("SF Mono, Menlo, monospace")
                         .text_color(t::text_sec()),
                     )
@@ -424,7 +425,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                     .w_full()
                     .flex_row()
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .test_id("doctor-checks")
                     .child(each(
                         move || {
@@ -448,18 +449,23 @@ pub(super) fn doctor_section(st: Store) -> View {
                             view()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
-                                .px(px(9.0))
-                                .py(px(5.0))
-                                .rounded(px(8.0))
+                                .gap(k::Space::Sm.to_points())
+                                .px(Metric::InsetRelaxed.points())
+                                .py(Metric::InsetDense.points())
+                                .rounded(Metric::CornerControl.points())
                                 .bg(t::tone_bg(tone))
-                                .border(px(1.0))
+                                .border(Metric::StrokeOutline.points())
                                 .border_color(t::tone_color(tone).opacity(0.35))
                                 .test_id(&tid)
-                                .child(view().size(px(6.5)).rounded_full().bg(t::tone_color(tone)))
+                                .child(
+                                    view()
+                                        .size(Metric::InsetRow.points())
+                                        .rounded_full()
+                                        .bg(t::tone_color(tone)),
+                                )
                                 .child(
                                     text(detail)
-                                        .text_size(px(11.2))
+                                        .text_size(Metric::TypeAnnotation.points())
                                         .font_family("SF Mono, Menlo, monospace")
                                         .text_color(t::tone_color(tone)),
                                 )

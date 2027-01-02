@@ -13,6 +13,7 @@ pub mod types;
 pub mod ui_copy;
 pub mod ui_kit;
 pub mod views;
+pub mod widgets;
 
 #[cfg(test)]
 pub(crate) mod test_alloc {

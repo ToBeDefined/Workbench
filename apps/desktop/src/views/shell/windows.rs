@@ -2,6 +2,8 @@ use super::capability_unavailable_card;
 use super::chrome::toast_overlay;
 use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
+use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
@@ -46,7 +48,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                             view()
                                 .flex_1()
                                 .bg(t::bg())
-                                .p(px(12.0))
+                                .p(k::Space::Lg.to_points())
                                 .child(crate::views::diff_panel::diff_panel(
                                     st_s.diff_files(),
                                     st_s.diff_patch(),
@@ -89,7 +91,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                             view()
                                 .flex_1()
                                 .bg(t::bg())
-                                .p(px(10.0))
+                                .p(Metric::InsetField.points())
                                 .child(crate::views::terminal_view::terminal_panel(
                                     st_b.clone(),
                                     None,
@@ -119,7 +121,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                             view()
                                 .flex_1()
                                 .bg(t::bg())
-                                .p(px(14.0))
+                                .p(Metric::InsetSection.points())
                                 .child(crate::views::board::board_view(st_bb.clone()))
                                 .into_element()
                         }

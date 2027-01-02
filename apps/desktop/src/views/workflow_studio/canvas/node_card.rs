@@ -3,6 +3,7 @@ use crate::state::Store;
 use crate::studio_model as m;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
@@ -111,7 +112,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     .child(
         view()
             .w_full()
-            .min_w(px(0.0))
+            .min_w(k::Space::None.to_points())
             .flex_col()
             .pl(move || {
                 let z = vp_sig.get().zoom;
@@ -166,11 +167,11 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .child(
                 view()
                     .w_full()
-                    .min_w(px(0.0))
+                    .min_w(k::Space::None.to_points())
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(4.0))
+                    .gap(k::Space::Xs.to_points())
                     .child(when(
                         {
                             let s = st.wf_studio.clone();
@@ -180,7 +181,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                             let it = item;
                             move || {
                                 view()
-                                    .min_w(px(0.0))
+                                    .min_w(k::Space::None.to_points())
                                     .overflow_hidden()
                                     .child(k::pill(
                                         move || k::sh(it.get().kind_label.clone()),
@@ -195,7 +196,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                             .flex_none()
                             .flex_row()
                             .items_center()
-                            .gap(px(5.0))
+                            .gap(Metric::InsetDense.points())
                             .child(when(
                                 {
                                     let it = item;
@@ -221,21 +222,23 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                             .flex_none()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(4.0))
+                                            .gap(k::Space::Xs.to_points())
                                             .child(
-                                                view().size(px(6.5)).rounded_full().flex_none().bg(
-                                                    {
+                                                view()
+                                                    .size(Metric::InsetRow.points())
+                                                    .rounded_full()
+                                                    .flex_none()
+                                                    .bg({
                                                         let it = item;
                                                         move || t::tone_color(&it.get().status_tone)
-                                                    },
-                                                ),
+                                                    }),
                                             )
                                             .child(
                                                 text({
                                                     let it = item;
                                                     move || k::sh(it.get().status_text.clone())
                                                 })
-                                                .text_size(px(10.0))
+                                                .text_size(Metric::TypeMicro.points())
                                                 .text_color({
                                                     let it = item;
                                                     move || t::tone_color(&it.get().status_tone)
@@ -251,7 +254,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             )
             .child(
                 text(move || k::sh(item.get().title.clone()))
-                    .text_size(px(12.5))
+                    .text_size(Metric::TypeControl.points())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t::text())
                     .truncate()
@@ -272,7 +275,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                 move || vp_sig.get().zoom >= 0.8,
                 move || {
                     text(move || k::sh(item.get().subline.clone()))
-                        .text_size(px(10.8))
+                        .text_size(Metric::TypeTimestamp.points())
                         .font_family(if item.get().kind == "command" {
                             "SF Mono, Menlo, monospace"
                         } else {
@@ -291,13 +294,13 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .child(
                 view()
                     .w_full()
-                    .min_w(px(0.0))
+                    .min_w(k::Space::None.to_points())
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .child(
                         text(move || k::sh(item.get().meta_line.clone()))
-                            .text_size(px(10.0))
+                            .text_size(Metric::TypeMicro.points())
                             .text_color(t::text_muted())
                             .number_of_lines(1),
                     )
@@ -310,7 +313,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                 k::sh(format!("依赖 {}", c))
                             }
                         })
-                        .text_size(px(10.0))
+                        .text_size(Metric::TypeMicro.points())
                         .text_color(t::text_muted())
                         .number_of_lines(1),
                     ),
@@ -334,7 +337,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     .justify_center()
     .child(
         view()
-            .size(px(11.0))
+            .size(Metric::InsetPanel.points())
             .rounded_full()
             .bg(move || {
                 if item.get().depends_count > 0 {
@@ -343,7 +346,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     t::card_alt()
                 }
             })
-            .border(px(2.0))
+            .border(Metric::StrokeFocus.points())
             .border_color(t::accent()),
     );
 
@@ -372,7 +375,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     t::accent()
                 }
             })
-            .border(px(2.0))
+            .border(Metric::StrokeFocus.points())
             .border_color(t::card()),
     );
 

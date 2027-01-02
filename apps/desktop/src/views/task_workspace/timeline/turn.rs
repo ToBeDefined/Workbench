@@ -10,32 +10,12 @@ pub(super) fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> An
             .flex_row()
             .justify_end()
             .bind_motion(&m)
-            .child(
-                view()
-                    .max_w(Metric::WidthDialog.points())
-                    .bg(Paint::ActionTint.color())
-                    .border(Metric::StrokeOutline.points())
-                    .border_color(Paint::Action.color().opacity(0.24))
-                    .rounded(Metric::CornerModal.points())
-                    .border_curve(BorderCurve::Continuous)
-                    .px(Metric::InsetSection.points())
-                    .py(Metric::InsetField.points())
-                    .flex_col()
-                    .gap(Metric::InsetDense.points())
-                    .child(
-                        text(move || k::sh(item.get().title.as_str()))
-                            .text_size(Metric::TypeCaption.points())
-                            .text_color(Paint::ActionSurface.color())
-                            .line_height(Metric::LineCompact.points()),
-                    )
-                    .child(
-                        text(move || k::sh(item.get().text.as_str()))
-                            .text_size(Metric::TypeBody.points())
-                            .line_height(Metric::LineHeading.points())
-                            .text_color(Paint::Body.color())
-                            .select_text(),
-                    ),
-            )
+            .child(crate::widgets::timeline_user_card(
+                crate::widgets::TimelineUserCardProps {
+                    title: move || k::sh(item.get().title.as_str()),
+                    body: move || k::sh(item.get().text.as_str()),
+                },
+            ))
             .into_element(),
         "agent" => {
             let st_copy = st.clone();

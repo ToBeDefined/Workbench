@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -184,7 +185,7 @@ fn main_router(st: Store) -> AnyElement {
                 view()
                     .flex_1()
                     .h_full()
-                    .p(px(14.0))
+                    .p(Metric::InsetSection.points())
                     .child(super::board::board_view(st_board_body.clone()))
                     .into_element()
             },
@@ -195,7 +196,7 @@ fn main_router(st: Store) -> AnyElement {
                 view()
                     .flex_1()
                     .h_full()
-                    .p(px(14.0))
+                    .p(Metric::InsetSection.points())
                     .child(super::pool_mobile::pool_view(st_pool.clone()))
                     .into_element()
             },
@@ -209,7 +210,7 @@ fn main_router(st: Store) -> AnyElement {
                 view()
                     .flex_1()
                     .h_full()
-                    .p(px(14.0))
+                    .p(Metric::InsetSection.points())
                     .child(when(
                         move || {
                             st_cap_c.supports_feature(workstation_desktop_core::DesktopFeature::Mr)
@@ -243,7 +244,7 @@ fn main_router(st: Store) -> AnyElement {
                 view()
                     .flex_1()
                     .h_full()
-                    .p(px(14.0))
+                    .p(Metric::InsetSection.points())
                     .child(when(
                         move || {
                             st_cap_c
@@ -275,7 +276,7 @@ fn main_router(st: Store) -> AnyElement {
                 view()
                     .flex_1()
                     .h_full()
-                    .p(px(14.0))
+                    .p(Metric::InsetSection.points())
                     .child(super::settings::settings_view(st_settings.clone()))
                     .into_element()
             },
@@ -311,7 +312,7 @@ fn main_router(st: Store) -> AnyElement {
                             view()
                                 .flex_1()
                                 .h_full()
-                                .p(px(14.0))
+                                .p(Metric::InsetSection.points())
                                 .child(capability_unavailable_card(
                                     st_unavail.clone(),
                                     workstation_desktop_core::DesktopFeature::WorkflowStudio,
@@ -336,31 +337,37 @@ pub(crate) fn capability_unavailable_card(
         .h_full()
         .items_center()
         .justify_center()
-        .p(px(24.0))
+        .p(k::Space::Xxxl.to_points())
         .child(
             card()
                 .test_id("capability-unavailable-card")
                 .max_w(px(520.0))
                 .w_full()
-                .p(px(24.0))
+                .p(k::Space::Xxxl.to_points())
                 .flex_col()
-                .gap(px(12.0))
+                .gap(k::Space::Lg.to_points())
                 .child(k::pill("当前服务未启用此能力", "warn"))
                 .child(k::heading(format!("{} 暂不可用", feature.title_zh()), 16.0))
                 .child(
                     text(feature.unavailable_description_zh())
-                        .text_size(px(12.5))
+                        .text_size(Metric::TypeControl.points())
                         .text_color(t::text_sec())
                         .line_height(px(19.0)),
                 )
-                .child(view().pt(px(4.0)).flex_row().gap(px(8.0)).child(k::btn(
-                    "前往连接与设置",
-                    k::BtnKind::Primary,
-                    "btn-capability-open-settings",
-                    move || {
-                        st_btn.open_settings_section("connection");
-                    },
-                ))),
+                .child(
+                    view()
+                        .pt(k::Space::Xs.to_points())
+                        .flex_row()
+                        .gap(k::Space::Md.to_points())
+                        .child(k::btn(
+                            "前往连接与设置",
+                            k::BtnKind::Primary,
+                            "btn-capability-open-settings",
+                            move || {
+                                st_btn.open_settings_section("connection");
+                            },
+                        )),
+                ),
         )
 }
 
@@ -380,7 +387,7 @@ pub(crate) fn driver_picker(
 
     view()
         .flex_col()
-        .gap(px(6.0))
+        .gap(k::Space::Sm.to_points())
         .child(k::select_pills_dynamic_rich(
             move || {
                 opts_for_pills()
@@ -410,7 +417,7 @@ pub(crate) fn driver_picker(
                     .flex_row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .child(
                         text(move || {
                             let reasons: Vec<String> = opts_t()
@@ -426,7 +433,7 @@ pub(crate) fn driver_picker(
                                 reasons.join("；")
                             ))
                         })
-                        .text_size(px(11.0))
+                        .text_size(Metric::TypeCaption.points())
                         .text_color(t::text_muted()),
                     )
                     .child(k::btn_small(

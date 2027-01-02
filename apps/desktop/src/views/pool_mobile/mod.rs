@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -22,17 +23,17 @@ pub fn task_verify_tab(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             card()
-                .p(px(12.0))
+                .p(k::Space::Lg.to_points())
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(3.0))
+                        .gap(Metric::InsetCompact.points())
                         .child(k::heading("当前任务的移动端构建 / 安装 / UI 验证", 13.0))
                         .child(k::text_label(
                             "Server 自动申请设备租约（互斥防冲突），执行验证步骤并留存截图证据",
@@ -44,7 +45,7 @@ pub fn task_verify_tab(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::btn_small_loading(
                             "iOS 验证",
                             "验证中…",
@@ -88,7 +89,7 @@ pub fn pool_view(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             view()
                 .flex_row()
@@ -139,16 +140,16 @@ pub(super) fn inline_error_strip(
 ) -> View {
     view()
         .w_full()
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
+        .px(Metric::InsetField.points())
+        .py(k::Space::Sm.to_points())
+        .rounded(Metric::CornerControl.points())
         .bg(t::bad().opacity(0.08))
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(t::bad().opacity(0.28))
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(
             k::text_label(format!("刷新失败：{detail}"), 11.0, t::tone_color("bad"))
                 .flex_1()

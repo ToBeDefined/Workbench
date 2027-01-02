@@ -2,6 +2,7 @@ use super::composer::option_row;
 use crate::state::{DesktopIntent, DraftMrResult, DraftStepStatus, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
@@ -48,13 +49,13 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
 
             let fields = view()
                 .flex_col()
-                .gap(px(11.0))
-                .p(px(20.0))
+                .gap(Metric::InsetPanel.points())
+                .p(k::Space::Xxl.to_points())
                 .child(
                     k::well()
                         .w_full()
-                        .px(px(12.0))
-                        .py(px(9.0))
+                        .px(k::Space::Lg.to_points())
+                        .py(Metric::InsetRelaxed.points())
                         .child(
                             text(move || {
                                 if st_info.mr_draft_branch_loading().get() {
@@ -79,7 +80,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                                     "{head_txt} · 未提交 {dirty} 文件 · ↑{ahead} ↓{behind} · {rem_txt}"
                                 ))
                             })
-                            .text_size(px(11.0))
+                            .text_size(Metric::TypeCaption.points())
                             .font_family("SF Mono, Menlo, monospace")
                             .text_color(t::text_sec())
                             .number_of_lines(2),
@@ -88,7 +89,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                 .child(
                     view()
                         .flex_row()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(
                             view().flex_1().child(k::labeled_text_field_with(
                                 "源分支 Source Branch",
@@ -128,7 +129,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::select_pills(
                             &[("github", "GitHub (gh CLI)"), ("gitlab", "GitLab")],
                             st.mr_draft_provider(),
@@ -160,7 +161,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::toggle_btn(
                             move || {
                                 let dirty = st_cmt_lbl.mr_draft_dirty_count().get();
@@ -237,7 +238,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         let st_s = st_step.clone();
                         let st_sc = st_step_col.clone();
                         text(move || k::sh(st_s.mr_draft_step_status().get().message()))
-                            .text_size(px(11.2))
+                            .text_size(Metric::TypeAnnotation.points())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || match st_sc.mr_draft_step_status().get() {
                                 DraftStepStatus::Failed(_) => t::bad(),
@@ -258,7 +259,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         let st_r = st_res.clone();
                         let st_c2 = st_col.clone();
                         text(move || k::sh(st_r.mr_draft_result().get().message()))
-                            .text_size(px(11.5))
+                            .text_size(Metric::TypeSmall.points())
                             .text_color(move || match st_c2.mr_draft_result().get() {
                                 DraftMrResult::Failed(_) => t::bad(),
                                 DraftMrResult::Idle | DraftMrResult::Succeeded(_) => t::ok(),
@@ -276,28 +277,28 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                     let st_o = st_url_open.clone();
                     let st_cp = st_url_copy.clone();
                     view()
-                        .px(px(20.0))
-                        .pb(px(10.0))
+                        .px(k::Space::Xxl.to_points())
+                        .pb(Metric::InsetField.points())
                         .child(
                             view()
                                 .w_full()
-                                .px(px(12.0))
-                                .py(px(10.0))
-                                .rounded(px(10.0))
+                                .px(k::Space::Lg.to_points())
+                                .py(Metric::InsetField.points())
+                                .rounded(Metric::CornerPanel.points())
                                 .bg(t::ok().opacity(0.10))
-                                .border(px(1.0))
+                                .border(Metric::StrokeOutline.points())
                                 .border_color(t::ok().opacity(0.45))
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(Metric::InsetField.points())
                                 .test_id("draft-pr-success-banner")
                                 .child(
                                     view()
                                         .flex_1()
-                                        .min_w(px(0.0))
+                                        .min_w(k::Space::None.to_points())
                                         .flex_col()
-                                        .gap(px(3.0))
+                                        .gap(Metric::InsetCompact.points())
                                         .child(
                                             text(move || {
                                                 let s = st_s.mr_draft_step_status().get();
@@ -307,14 +308,14 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                                                     k::sh(s.message())
                                                 }
                                             })
-                                            .text_size(px(11.8))
+                                            .text_size(Metric::TypeDetail.points())
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(t::ok())
                                             .number_of_lines(1),
                                         )
                                         .child(
                                             text(move || k::sh(st_u.mr_draft_url().get()))
-                                                .text_size(px(11.0))
+                                                .text_size(Metric::TypeCaption.points())
                                                 .font_family("SF Mono, Menlo, monospace")
                                                 .text_color(t::text_sec())
                                                 .number_of_lines(1)
@@ -326,7 +327,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                                         .flex_none()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(k::Space::Sm.to_points())
                                         .child(k::btn_small(
                                             "在浏览器打开",
                                             k::BtnKind::Secondary,
@@ -362,7 +363,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(580.0))
+                .h(Metric::HeightTallDialog.points())
                 .child(k::modal_header(
                     "交付变更 · 创建 Draft PR / MR",
                     "安全提交、无强推推送分支，并仅创建 Draft PR/MR（绝不自动合并）",
@@ -383,10 +384,10 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_end()
-                        .gap(px(8.0))
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .gap(k::Space::Md.to_points())
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .child(
                             k::btn_small(

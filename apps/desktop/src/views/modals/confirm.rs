@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
@@ -28,8 +29,8 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
             .child(
                 view()
                     .flex_col()
-                    .gap(px(10.0))
-                    .p(px(20.0))
+                    .gap(Metric::InsetField.points())
+                    .p(k::Space::Xxl.to_points())
                     .child(
                         text(move || {
                             let Some(cp) = st_info.rewind_target_checkpoint().get() else {
@@ -43,7 +44,7 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
                                 if short_th.is_empty() { "—" } else { &short_th }
                             ))
                         })
-                        .text_size(px(13.0))
+                        .text_size(Metric::TypeBody.points())
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::text()),
                     )
@@ -63,9 +64,9 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(20.0))
-                    .py(px(14.0))
-                    .border_t(px(1.0))
+                    .px(k::Space::Xxl.to_points())
+                    .py(Metric::InsetSection.points())
+                    .border_t(Metric::StrokeOutline.points())
                     .border_color(t::border())
                     .child(when(
                         move || st_busy.rewind_busy().get(),
@@ -74,7 +75,7 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
                     .child(
                         view()
                             .flex_row()
-                            .gap(px(8.0))
+                            .gap(k::Space::Md.to_points())
                             .child(k::btn("取消", k::BtnKind::Secondary, "btn-cancel-rewind", move || {
                                 st_cancel.cancel_rewind();
                             }))
@@ -114,8 +115,8 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(10.0))
-                        .p(px(20.0))
+                        .gap(Metric::InsetField.points())
+                        .p(k::Space::Xxl.to_points())
                         .child(
                             text(move || {
                                 let Some(cp) = st_info.fork_target_checkpoint().get() else {
@@ -129,7 +130,7 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                                     if short_th.is_empty() { "—" } else { &short_th }
                                 ))
                             })
-                            .text_size(px(13.0))
+                            .text_size(Metric::TypeBody.points())
                             .font_weight(FontWeight::BOLD)
                             .text_color(t::text()),
                         )
@@ -161,9 +162,9 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .child(when(
                             move || st_busy.fork_busy().get(),
@@ -179,7 +180,7 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                         .child(
                             view()
                                 .flex_row()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn(
                                     "取消",
                                     k::BtnKind::Secondary,
@@ -227,14 +228,14 @@ pub(super) fn cancel_confirm_modal(st: Store) -> AnyElement {
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(10.0))
-                        .p(px(20.0))
+                        .gap(Metric::InsetField.points())
+                        .p(k::Space::Xxl.to_points())
                         .child(
                             text(move || {
                                 let title = st_title.cancel_target_title().get();
                                 k::sh(format!("目标任务：{}", if title.is_empty() { "当前任务" } else { &title }))
                             })
-                            .text_size(px(13.0))
+                            .text_size(Metric::TypeBody.points())
                             .font_weight(FontWeight::BOLD)
                             .text_color(t::text()),
                         )
@@ -254,10 +255,10 @@ pub(super) fn cancel_confirm_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_end()
-                        .gap(px(8.0))
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .gap(k::Space::Md.to_points())
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .child(k::btn(
                             "返回",

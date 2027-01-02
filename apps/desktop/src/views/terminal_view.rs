@@ -2,6 +2,7 @@ use crate::state::{DesktopIntent, Store, TerminalService};
 pub use crate::state::{TerminalCwdState, resolve_terminal_cwd_from_parts};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_base::{Terminal, TerminalApi, TerminalEvent, terminal};
 use nsh_core::prelude::*;
@@ -87,20 +88,20 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(
             card()
-                .px(px(12.0))
-                .py(px(8.0))
+                .px(k::Space::Lg.to_points())
+                .py(k::Space::Md.to_points())
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .flex_shrink(1.0)
                         .child(
                             k::status_badge_dynamic(
@@ -139,7 +140,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                 };
                                 k::sh(label)
                             })
-                            .text_size(px(10.8))
+                            .text_size(Metric::TypeTimestamp.points())
                             .font_family("SF Mono, Menlo, monospace")
                             .text_color(t::text_muted())
                             .number_of_lines(1)
@@ -150,7 +151,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .flex_none()
                         .children(tools),
                 ),
@@ -162,7 +163,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 .flex_col()
                 .overflow_hidden()
                 .bg(t::well())
-                .p(px(4.0))
+                .p(k::Space::Xs.to_points())
                 .child(when(
                     move || {
                         matches!(
@@ -193,26 +194,26 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                             .min_h(px(160.0))
                             .items_center()
                             .justify_center()
-                            .p(px(20.0))
+                            .p(k::Space::Xxl.to_points())
                             .test_id("term-cwd-error")
                             .child(
                                 view()
                                     .max_w(px(480.0))
-                                    .p(px(16.0))
-                                    .rounded(px(12.0))
+                                    .p(k::Space::Xl.to_points())
+                                    .rounded(Metric::CornerCard.points())
                                     .bg(t::bad().opacity(0.08))
-                                    .border(px(1.0))
+                                    .border(Metric::StrokeOutline.points())
                                     .border_color(t::bad().opacity(0.32))
                                     .flex_col()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(k::Space::Md.to_points())
                                     .child(k::text_label("无法加载任务工作目录", 13.0, t::bad()))
                                     .child(k::text_label(msg, 11.5, t::text_sec()).text_center())
                                     .child(
                                         view()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(k::Space::Md.to_points())
                                             .child(k::btn_small(
                                                 "重试加载",
                                                 k::BtnKind::Secondary,
@@ -266,23 +267,23 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                             move || {
                                 view()
                                     .w_full()
-                                    .px(px(12.0))
-                                    .py(px(8.0))
-                                    .mt(px(4.0))
-                                    .rounded(px(8.0))
+                                    .px(k::Space::Lg.to_points())
+                                    .py(k::Space::Md.to_points())
+                                    .mt(k::Space::Xs.to_points())
+                                    .rounded(Metric::CornerControl.points())
                                     .bg(move || t::tone_bg(term_status.get().tone()))
-                                    .border(px(1.0))
+                                    .border(Metric::StrokeOutline.points())
                                     .border_color(move || {
                                         t::tone_color(term_status.get().tone()).opacity(0.28)
                                     })
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(10.0))
+                                    .gap(Metric::InsetField.points())
                                     .test_id("term-exit-banner")
                                     .child(
                                         text(move || k::sh(term_status.get().banner_message()))
-                                            .text_size(px(11.5))
+                                            .text_size(Metric::TypeSmall.points())
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || {
                                                 t::tone_color(term_status.get().tone())
@@ -321,8 +322,8 @@ fn build_pty_view(term_svc: TerminalService, cwd: String) -> AnyElement {
         .w_full()
         .h_full()
         .font_family(TERMINAL_FONT_FAMILY)
-        .font_size(px(12.0))
-        .line_height(px(17.0))
+        .font_size(Metric::TypeLabel.points())
+        .line_height(Metric::LineBody.points())
         .component_ref(&cref)
         .on_resize(move |e: &TerminalEvent| {
             if let TerminalEvent::Resize(cols, rows) = e {

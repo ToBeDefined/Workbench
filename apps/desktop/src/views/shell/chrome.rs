@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -33,33 +34,33 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                 view()
                     .w_full()
                     .flex_none()
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .px(Metric::InsetSection.points())
+                    .py(Metric::InsetRelaxed.points())
                     .bg(t::bad().opacity(0.11))
-                    .border_b(px(1.0))
+                    .border_b(Metric::StrokeOutline.points())
                     .border_color(t::bad().opacity(0.35))
                     .test_id("banner-disconnected")
                     .child(
                         view()
                             .w_full()
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(k::Space::Sm.to_points())
                             .child(
                                 view()
                                     .w_full()
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(12.0))
+                                    .gap(k::Space::Lg.to_points())
                                     .child(
                                         view()
                                             .flex_1()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(k::Space::Md.to_points())
                                             .child(
                                                 view()
-                                                    .size(px(8.0))
+                                                    .size(k::Space::Md.to_points())
                                                     .rounded_full()
                                                     .bg(t::bad())
                                                     .flex_none(),
@@ -72,7 +73,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                         k::sh(crate::ui_copy::STATUS_LOCAL_DISCONNECTED)
                                                     }
                                                 })
-                                                .text_size(px(12.0))
+                                                .text_size(Metric::TypeLabel.points())
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(t::bad())
                                                 .flex_none(),
@@ -89,7 +90,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                         st_ep.conn_endpoint().get()
                                                     ))
                                                 })
-                                                .text_size(px(11.5))
+                                                .text_size(Metric::TypeSmall.points())
                                                 .font_family("SF Mono, Menlo, monospace")
                                                 .text_color(t::text_sec())
                                                 .number_of_lines(1),
@@ -100,7 +101,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                             .flex_none()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(6.0))
+                                            .gap(k::Space::Sm.to_points())
                                             .child(when(
                                                 move || st_local_btn_cond.conn_mode().get() != "wss",
                                                 move || {
@@ -166,7 +167,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(12.0))
+                                    .gap(k::Space::Lg.to_points())
                                     .child(view().flex_1().child(when(
                                         move || !st_err_cond.last_conn_error().get().is_empty(),
                                         move || {
@@ -177,7 +178,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                     st_et.last_conn_error().get()
                                                 ))
                                             })
-                                            .text_size(px(11.2))
+                                            .text_size(Metric::TypeAnnotation.points())
                                             .text_color(t::bad())
                                             .test_id("banner-conn-error")
                                             .into_element()
@@ -193,7 +194,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                     "启动命令：workstation-server serve --socket {sock}"
                                                 ))
                                             })
-                                            .text_size(px(10.8))
+                                            .text_size(Metric::TypeTimestamp.points())
                                             .font_family("SF Mono, Menlo, monospace")
                                             .text_color(t::text_muted())
                                             .flex_none()
@@ -220,27 +221,34 @@ pub(super) fn status_strip(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(14.0))
+        .px(Metric::InsetSection.points())
         .bg(t::bg_side())
-        .border_t(px(1.0))
+        .border_t(Metric::StrokeOutline.points())
         .border_color(t::hairline())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(14.0))
+                .gap(Metric::InsetSection.points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .child(view().size(px(6.0)).rounded_full().bg(move || {
-                            match st_col_dot.effective_connection_state() {
-                                workstation_desktop_core::ConnectionState::Connected => t::ok(),
-                                workstation_desktop_core::ConnectionState::Connecting => t::warn(),
-                                workstation_desktop_core::ConnectionState::Disconnected => t::bad(),
-                            }
-                        }))
+                        .gap(k::Space::Sm.to_points())
+                        .child(
+                            view()
+                                .size(k::Space::Sm.to_points())
+                                .rounded_full()
+                                .bg(move || match st_col_dot.effective_connection_state() {
+                                    workstation_desktop_core::ConnectionState::Connected => t::ok(),
+                                    workstation_desktop_core::ConnectionState::Connecting => {
+                                        t::warn()
+                                    }
+                                    workstation_desktop_core::ConnectionState::Disconnected => {
+                                        t::bad()
+                                    }
+                                }),
+                        )
                         .child(
                             text(move || {
                                 let is_remote = st_txt.conn_mode().get() == "wss";
@@ -269,7 +277,7 @@ pub(super) fn status_strip(st: Store) -> View {
                                 }
                             })
                             .test_id("status-connection-label")
-                            .text_size(px(10.8))
+                            .text_size(Metric::TypeTimestamp.points())
                             .text_color(move || {
                                 match st_col_txt.effective_connection_state() {
                                     workstation_desktop_core::ConnectionState::Connected => {
@@ -354,9 +362,9 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                         card()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
-                            .px(px(14.0))
-                            .py(px(9.0))
+                            .gap(Metric::InsetField.points())
+                            .px(Metric::InsetSection.points())
+                            .py(Metric::InsetRelaxed.points())
                             .bg(t::modal_bg())
                             .border_color(move || {
                                 t::tone_color(&st_d.notice_tone().get()).opacity(0.45)
@@ -366,11 +374,11 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                                 view()
                                     .flex_row()
                                     .items_center()
-                                    .px(px(7.0))
-                                    .py(px(2.0))
+                                    .px(Metric::InsetRowPlus.points())
+                                    .py(k::Space::Xxs.to_points())
                                     .rounded_full()
                                     .bg(move || t::tone_bg(&st_badge_bg.notice_tone().get()))
-                                    .border(px(1.0))
+                                    .border(Metric::StrokeOutline.points())
                                     .border_color(move || {
                                         t::tone_color(&st_badge_bd.notice_tone().get())
                                             .opacity(0.28)
@@ -382,7 +390,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                                                 &st_badge_txt.notice_tone().get(),
                                             ))
                                         })
-                                        .text_size(px(10.8))
+                                        .text_size(Metric::TypeTimestamp.points())
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             t::tone_color(&st_badge_col.notice_tone().get())
@@ -392,7 +400,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                             )
                             .child(
                                 text(move || k::sh(st_t.notice().get()))
-                                    .text_size(px(12.0))
+                                    .text_size(Metric::TypeLabel.points())
                                     .text_color(t::text())
                                     .max_w(px(400.0)),
                             )

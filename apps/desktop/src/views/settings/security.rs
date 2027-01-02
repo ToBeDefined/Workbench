@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -17,9 +18,9 @@ pub(super) fn dpop_card(st: Store) -> View {
     let st_adv_cond = st.clone();
 
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(k::heading("远程访问令牌签发", 14.0))
         .child(k::text_label(
             "为远程连接签发与本机设备绑定的访问令牌，仅需在本机连接下操作。",
@@ -30,7 +31,7 @@ pub(super) fn dpop_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(k::select_pills(
                     &[
                         ("operator", "操作员（读+任务+审批）"),
@@ -64,7 +65,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .child(k::mono_label(
                         "访问令牌已生成并填入上方输入框（点击复制）",
                         11.0,
@@ -115,9 +116,9 @@ pub(super) fn dpop_card(st: Store) -> View {
                 k::well()
                     .test_id("settings-protocol-details")
                     .w_full()
-                    .p(px(10.0))
+                    .p(Metric::InsetField.points())
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .child(k::text_label(
                         crate::ui_copy::DPOP_DESCRIPTION,
                         11.2,
@@ -188,8 +189,8 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(12.0))
-                        .p(px(20.0))
+                        .gap(k::Space::Lg.to_points())
+                        .p(k::Space::Xxl.to_points())
                         .child(k::labeled_text_field_with(
                             "6 位 TOTP 验证码",
                             st_cd.settings.step_up_code,
@@ -211,7 +212,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             view()
                                 .flex_row()
                                 .justify_end()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn_small(
                                     "取消",
                                     k::BtnKind::Secondary,

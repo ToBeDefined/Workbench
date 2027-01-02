@@ -655,13 +655,36 @@ def check_guard3_views(
     if ratchet_errors:
         raise SystemExit("\n".join(ratchet_errors))
 
+    # 裸 px(数字…) 视觉耦合棘轮：只减不增，逼业务视图改用 Space / Metric。
+    raw_px_re = re.compile(r"px\(\d")
+    raw_px_counts: dict[str, int] = {}
+    for f in all_view_files:
+        rel = str(f.relative_to(views))
+        txt = f.read_text(encoding="utf-8")
+        count = len(raw_px_re.findall(txt))
+        if count > 0:
+            raw_px_counts[rel] = count
+
+    raw_px_errors = evaluate_ratchet(
+        raw_px_counts,
+        baseline.get("guard3_view_raw_px", {}),
+        section="guard3_view_raw_px",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="raw px(digit) literals",
+    )
+    if raw_px_errors:
+        raise SystemExit("\n".join(raw_px_errors))
+
     non_studio_total = sum(non_studio_counts.values())
     non_studio_files_count = len(all_view_files) - len(pure_view_files)
+    raw_px_total = sum(raw_px_counts.values())
     print(
         f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs pure MVI; "
         f"all {len(all_view_files)} desktop views clean of raw nsh_base::input, unlabeled glyph buttons, "
         f"and RPC/IO/domain/business-Signal mutations ({non_studio_files_count} non-studio views "
-        f"ratcheted at {non_studio_total} Signal mutations)"
+        f"ratcheted at {non_studio_total} Signal mutations); "
+        f"raw px(digit) ratcheted at {raw_px_total} across {len(raw_px_counts)} files"
     )
 
 

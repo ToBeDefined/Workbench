@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn wf_node_modal(st: Store) -> AnyElement {
@@ -68,8 +69,8 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
 
             let fields = view()
                 .flex_col()
-                .gap(px(10.0))
-                .p(px(20.0))
+                .gap(Metric::InsetField.points())
+                .p(k::Space::Xxl.to_points())
                 .child(when(
                     move || st_add_id_cond.wf_edit_target_id().get().is_empty(),
                     move || {
@@ -91,7 +92,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         view()
                             .child(
                                 text(move || k::sh(format!("正在编辑节点：{}", target_id.get())))
-                                    .text_size(px(11.5))
+                                    .text_size(Metric::TypeSmall.points())
                                     .text_color(t::accent_soft()),
                             )
                             .into_element()
@@ -137,7 +138,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .child(
                             view()
                                 .flex_row()
-                                .gap(px(6.0))
+                                .gap(k::Space::Sm.to_points())
                                 .child(k::btn_small(
                                     "接在末端之后",
                                     k::BtnKind::Ghost,
@@ -168,10 +169,10 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .w_full()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(8.0))
+                        .gap(k::Space::Md.to_points())
+                        .px(Metric::InsetField.points())
+                        .py(k::Space::Md.to_points())
+                        .rounded(Metric::CornerControl.points())
                         .bg(move || {
                             if rerun_sig.get() {
                                 t::accent().opacity(0.16)
@@ -179,7 +180,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                                 t::card_alt()
                             }
                         })
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(move || {
                             if rerun_sig.get() {
                                 t::accent().opacity(0.5)
@@ -198,7 +199,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                                     k::sh("○ 保存后立即重跑此节点".to_string())
                                 }
                             })
-                            .text_size(px(11.5))
+                            .text_size(Metric::TypeSmall.points())
                             .text_color(t::text()),
                         )
                         .into_element()
@@ -207,7 +208,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(580.0))
+                .h(Metric::HeightTallDialog.points())
                 .child(k::modal_header(
                     "动态工作流节点编辑",
                     "版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留",
@@ -225,9 +226,9 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .child(when(
                             move || st_busy_ind.wf_busy().get(),
@@ -239,7 +240,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .child(
                             view()
                                 .flex_row()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn(
                                     "取消",
                                     k::BtnKind::Secondary,
@@ -288,8 +289,8 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(12.0))
-                        .p(px(20.0))
+                        .gap(k::Space::Lg.to_points())
+                        .p(k::Space::Xxl.to_points())
                         .child(
                             text(move || {
                                 k::sh(format!("目标节点：{}", st_t1.wf_remove_target_id().get()))
@@ -306,9 +307,9 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                         .child(
                             view().w_full().h(px(170.0)).child(
                                 scroll().w_full().h_full().child(
-                                    k::well().w_full().p(px(12.0)).child(
+                                    k::well().w_full().p(k::Space::Lg.to_points()).child(
                                         text(move || k::sh(st_p.wf_remove_preview().get()))
-                                            .text_size(px(12.0))
+                                            .text_size(Metric::TypeLabel.points())
                                             .text_color(t::text())
                                             .select_text(),
                                     ),
@@ -326,15 +327,20 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
-                        .child(view().flex_row().items_center().gap(px(6.0)))
                         .child(
                             view()
                                 .flex_row()
-                                .gap(px(8.0))
+                                .items_center()
+                                .gap(k::Space::Sm.to_points()),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn(
                                     "取消",
                                     k::BtnKind::Secondary,
