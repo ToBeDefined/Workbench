@@ -224,14 +224,17 @@ impl Supervisor {
                             GateChoice {
                                 id: "provide_and_retry".into(),
                                 label: "补充命令后重验（备注填写命令）".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "accept_unverified".into(),
                                 label: "接受未验证交付（明确知情确认）".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "abort".into(),
                                 label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         Some("provide_and_retry".into()),

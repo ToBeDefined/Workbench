@@ -211,13 +211,19 @@ impl Supervisor {
         }
 
         let is_high_or_critical = matches!(dec.risk_class.as_str(), "high" | "critical");
-        let can_allow_workspace = !is_high_or_critical
-            && !best_cmd.trim().is_empty()
-            && !policy::extract_rule_specs_from_command(&best_cmd).is_empty();
+        let allow_workspace_prefixes: Vec<String> =
+            if !is_high_or_critical && !best_cmd.trim().is_empty() {
+                policy::extract_rule_specs_from_command(&best_cmd)
+                    .into_iter()
+                    .map(|(prog, toks)| policy::format_rule_prefix(&prog, &toks))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let g_choices = supervisor_policy::build_omp_permission_choices(
             dlg.method,
             &dec.risk_class,
-            can_allow_workspace,
+            &allow_workspace_prefixes,
         );
         let mut gctx = dlg.params.clone();
         if let Some(m) = gctx.as_object_mut() {
@@ -373,10 +379,12 @@ impl Supervisor {
             GateChoice {
                 id: "submit".into(),
                 label: "提交输入".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "cancel".into(),
                 label: "取消".into(),
+                rule_prefixes: Vec::new(),
             },
         ];
         if let Ok((g, _)) = state
@@ -490,6 +498,7 @@ impl Supervisor {
             .map(|o| GateChoice {
                 id: o.clone(),
                 label: o.clone(),
+                rule_prefixes: Vec::new(),
             })
             .collect();
         if let Ok((g, _)) = state
