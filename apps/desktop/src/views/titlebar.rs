@@ -1,7 +1,6 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub fn unified_titlebar(st: Store) -> impl IntoElement {
@@ -48,12 +47,12 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                     text("Workstation")
                         .text_size(Metric::TypeBody.points())
                         .font_weight(FontWeight::BOLD)
-                        .text_color(t::text()),
+                        .text_color(Paint::Body.color()),
                 )
                 .child(
                     text("›")
                         .text_size(Metric::TypeLabel.points())
-                        .text_color(t::text_muted())
+                        .text_color(Paint::Hint.color())
                         .flex_none(),
                 )
                 .child(current_crumb(st.clone())),
@@ -75,10 +74,10 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .px(Metric::InsetRelaxed.points())
                         .py(Metric::InsetChip.points())
                         .rounded_full()
-                        .bg(t::chip_bg())
+                        .bg(Paint::Chip.color())
                         .border(Metric::StrokeOutline.points())
-                        .border_color(t::hairline())
-                        .hover(|s| s.bg(t::btn_sec_hover()))
+                        .border_color(Paint::Divider.color())
+                        .hover(|s| s.bg(Paint::ButtonHover.color()))
                         .child(
                             text(move || {
                                 k::sh(if st_dot_sym.connected().get() {
@@ -90,11 +89,11 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                             .text_size(Metric::TypeMicro.points())
                             .text_color(move || {
                                 if !st_dot.connected().get() {
-                                    t::bad()
+                                    Paint::Error.color()
                                 } else if st_dot.conn_mode().get() == "wss" {
-                                    t::cyan()
+                                    Paint::Status("cyan").color()
                                 } else {
-                                    t::ok()
+                                    Paint::Success.color()
                                 }
                             })
                             .flex_none(),
@@ -113,7 +112,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                                 k::sh(format!("{mode} · {status}"))
                             })
                             .text_size(Metric::TypeCaption.points())
-                            .text_color(t::text_sec())
+                            .text_color(Paint::Secondary.color())
                             .number_of_lines(1),
                         ),
                 )
@@ -126,34 +125,34 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .px(Metric::InsetRelaxed.points())
                         .py(Metric::InsetDensePlus.points())
                         .rounded(Metric::CornerInput.points())
-                        .bg(t::chip_bg())
+                        .bg(Paint::Chip.color())
                         .border(Metric::StrokeOutline.points())
-                        .border_color(t::hairline())
+                        .border_color(Paint::Divider.color())
                         .transition_all()
                         .duration(150.0)
-                        .hover(|s| s.bg(t::btn_sec_hover()))
+                        .hover(|s| s.bg(Paint::ButtonHover.color()))
                         .child(
                             view()
                                 .size(Metric::InsetRowPlus.points())
                                 .rounded_full()
-                                .bg(t::accent()),
+                                .bg(Paint::Action.color()),
                         )
                         .child(
                             view()
                                 .size(Metric::InsetRowPlus.points())
                                 .rounded_full()
-                                .bg(t::warn()),
+                                .bg(Paint::Warning.color()),
                         )
                         .child(
                             view()
                                 .size(Metric::InsetRowPlus.points())
                                 .rounded_full()
-                                .bg(t::ok()),
+                                .bg(Paint::Success.color()),
                         )
                         .child(
                             text("主题")
                                 .text_size(Metric::TypeSmall.points())
-                                .text_color(t::text_sec()),
+                                .text_color(Paint::Secondary.color()),
                         ),
                 )
                 .child(k::btn(
@@ -171,9 +170,9 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         .w_full()
         .flex_row()
         .items_center()
-        .bg(t::bg_side())
+        .bg(Paint::Sidebar.color())
         .border_b(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .child(inner)
 }
 
@@ -193,14 +192,14 @@ fn pending_gates_pill(st: Store) -> AnyElement {
             .px(Metric::InsetLabel.points())
             .py(Metric::InsetChip.points())
             .rounded_full()
-            .bg(t::warn().opacity(0.14))
+            .bg(Paint::Warning.color().opacity(0.14))
             .border(Metric::StrokeOutline.points())
-            .border_color(t::warn().opacity(0.36))
+            .border_color(Paint::Warning.color().opacity(0.36))
             .transition_colors()
             .duration(150.0)
             .hover(|s| {
-                s.bg(t::warn().opacity(0.22))
-                    .border_color(t::warn().opacity(0.55))
+                s.bg(Paint::Warning.color().opacity(0.22))
+                    .border_color(Paint::Warning.color().opacity(0.55))
             })
             .child(
                 text(move || {
@@ -209,7 +208,7 @@ fn pending_gates_pill(st: Store) -> AnyElement {
                 })
                 .text_size(Metric::TypeCaption.points())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t::warn())
+                .text_color(Paint::Warning.color())
                 .number_of_lines(1),
             )
             .into_element()
@@ -230,17 +229,20 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     .px(Metric::InsetField.points())
     .py(Metric::InsetDensePlus.points())
     .rounded(Metric::CornerInput.points())
-    .bg(t::track_bg())
+    .bg(Paint::Track.color())
     .border(Metric::StrokeOutline.points())
-    .border_color(t::border())
+    .border_color(Paint::Outline.color())
     .transition_all()
     .duration(150.0)
-    .hover(|s| s.bg(t::btn_sec()).border_color(t::accent().opacity(0.4)))
+    .hover(|s| {
+        s.bg(Paint::Button.color())
+            .border_color(Paint::Action.color().opacity(0.4))
+    })
     .child(k::themed_svg_icon("search", 13.0))
     .child(
         text("搜索或派发任务…")
             .text_size(Metric::TypeSmall.points())
-            .text_color(t::text_muted())
+            .text_color(Paint::Hint.color())
             .flex_1(),
     )
     .child(k::kbd_hint("⌘K"))
@@ -274,7 +276,7 @@ fn current_crumb(st: Store) -> Text {
         }
     })
     .text_size(Metric::TypeLabel.points())
-    .text_color(t::text_muted())
+    .text_color(Paint::Hint.color())
     .number_of_lines(1)
     .flex_shrink(1.0)
 }

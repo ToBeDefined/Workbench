@@ -1,8 +1,7 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use crate::views::attachments;
 use nsh_core::prelude::*;
 
@@ -19,8 +18,8 @@ pub(super) fn steer_composer(st: Store) -> View {
     card()
         .w_full()
         .p(Metric::InsetPanel.points())
-        .bg(t::modal_bg())
-        .border_color(t::modal_border())
+        .bg(Paint::Dialog.color())
+        .border_color(Paint::DialogEdge.color())
         .rounded(Metric::CornerModal.points())
         .shadow_lg()
         .flex_col()
@@ -35,7 +34,11 @@ pub(super) fn steer_composer(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(Metric::InsetField.points())
-                        .child(k::text_label("插话纠偏 / 追加需求", 11.5, t::text_sec()))
+                        .child(k::text_label(
+                            "插话纠偏 / 追加需求",
+                            11.5,
+                            Paint::Secondary.color(),
+                        ))
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
                             st.steer_mode(),
@@ -54,7 +57,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                     })
                     .text_size(Metric::TypeBadge.points())
                     .font_family("SF Mono, Menlo, monospace")
-                    .text_color(t::text_muted()),
+                    .text_color(Paint::Hint.color()),
                 ),
         )
         .child(attachments::composer_attachment_chips(
@@ -92,7 +95,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                         .child(k::text_label(
                             "Slash 命令（点击填充或直接执行）",
                             10.6,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                         .child(each(
                             move || {
@@ -129,7 +132,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                                     .px(k::Space::Md.to_points())
                                     .py(Metric::InsetDense.points())
                                     .rounded(Metric::CornerCompact.points())
-                                    .bg(t::border().opacity(0.16))
+                                    .bg(Paint::Outline.color().opacity(0.16))
                                     .test_id(&row_tid)
                                     .child(
                                         view()
@@ -143,13 +146,13 @@ pub(super) fn steer_composer(st: Store) -> View {
                                                     .text_size(Metric::TypeLabel.points())
                                                     .font_family("SF Mono, Menlo, monospace")
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(t::accent()),
+                                                    .text_color(Paint::Action.color()),
                                             )
-                                            .child(k::text_label(badge, 10.2, t::text_muted()))
+                                            .child(k::text_label(badge, 10.2, Paint::Hint.color()))
                                             .child(
                                                 text(cmd.description.clone())
                                                     .text_size(Metric::TypeHint.points())
-                                                    .text_color(t::text_sec())
+                                                    .text_color(Paint::Secondary.color())
                                                     .flex_1(),
                                             ),
                                     )

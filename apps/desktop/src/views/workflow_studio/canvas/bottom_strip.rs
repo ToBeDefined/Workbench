@@ -1,7 +1,6 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use crate::views::workflow_studio::format_min_sec;
 use nsh_core::prelude::*;
 
@@ -17,9 +16,9 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
         .gap(k::Space::Sm.to_points())
         .px(k::Space::Md.to_points())
         .test_id("studio-canvas-bottom-strip")
-        .bg(t::bg_side())
+        .bg(Paint::Sidebar.color())
         .border_t(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .child(
             view()
                 .flex_1()
@@ -68,7 +67,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                                 }
                                             })
                                             .text_size(Metric::TypeCaption.points())
-                                            .text_color(t::accent_soft())
+                                            .text_color(Paint::ActionSurface.color())
                                             .truncate()
                                             .whitespace_nowrap()
                                             .number_of_lines(1),
@@ -121,7 +120,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                                 }
                                             })
                                             .text_size(Metric::TypeCaption.points())
-                                            .text_color(t::text_sec())
+                                            .text_color(Paint::Secondary.color())
                                             .truncate()
                                             .whitespace_nowrap()
                                             .number_of_lines(1),
@@ -172,7 +171,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     })
                                     .text_size(Metric::TypeBadge.points())
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_muted())
+                                    .text_color(Paint::Hint.color())
                                     .truncate()
                                     .whitespace_nowrap()
                                     .number_of_lines(1),

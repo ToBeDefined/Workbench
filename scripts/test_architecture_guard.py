@@ -345,6 +345,29 @@ not-a-crate-line
                 ag.check_guard3_views(root, baseline)
             self.assertIn("stale baseline entry", str(ctx.exception))
 
+    def test_guard3_direct_palette_ratchet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            # baseline empty => any direct t::*() fails
+            _write(
+                root / "apps/desktop/src/views/mod.rs",
+                "pub fn v() { let _ = t::text(); }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+            self.assertIn("direct palette", str(ctx.exception))
+
+            baseline = {
+                "guard3_view_signal_mutations": {"modals.rs": 2},
+                "guard3_view_direct_palette": {"mod.rs": 1},
+            }
+            ag.check_guard3_views(root, baseline)
+            _write(root / "apps/desktop/src/views/mod.rs", "pub fn v() {}\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, baseline)
+            self.assertIn("stale baseline entry", str(ctx.exception))
+
     def test_studio_modal_children_inherit_presenter_checks(self) -> None:
 
         with tempfile.TemporaryDirectory() as tmp:

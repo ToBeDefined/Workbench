@@ -1,8 +1,7 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn model_defaults_card(st: Store) -> View {
@@ -22,13 +21,13 @@ pub(super) fn model_defaults_card(st: Store) -> View {
         .child(k::text_label(
             "按驱动配置新建任务时的默认模型与推理强度（仅保存非敏感偏好，留空则沿用驱动原生模型角色配置）。",
             11.5,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .child(
             view()
                 .flex_col()
                 .gap(Metric::InsetDense.points())
-                .child(k::text_label("目标驱动", 11.5, t::text_sec()))
+                .child(k::text_label("目标驱动", 11.5, Paint::Secondary.color()))
                 .child(k::select_pills(
                     &[
                         ("omp-rpc", "OMP RPC"),
@@ -45,7 +44,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(Metric::InsetDense.points())
-                .child(k::text_label("模型预设", 11.5, t::text_sec()))
+                .child(k::text_label("模型预设", 11.5, Paint::Secondary.color()))
                 .child(k::select_pills_dynamic(
                     move || {
                         let drv = st_presets.settings_model_driver().get();
@@ -68,7 +67,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(Metric::InsetDense.points())
-                .child(k::text_label("默认推理强度", 11.5, t::text_sec()))
+                .child(k::text_label("默认推理强度", 11.5, Paint::Secondary.color()))
                 .child(k::select_pills(
                     &[
                         ("", "默认"),
@@ -95,7 +94,7 @@ pub(super) fn model_defaults_card(st: Store) -> View {
                 .child(k::text_label_dyn(
                     move || k::sh(st_status.settings_model_status().get()),
                     11.3,
-                    t::text_sec(),
+                    Paint::Secondary.color(),
                 )),
         )
 }
@@ -173,16 +172,16 @@ pub(super) fn connection_card(st: Store) -> View {
                     .px(Metric::InsetField.points())
                     .py(k::Space::Md.to_points())
                     .rounded(Metric::CornerControl.points())
-                    .bg(t::bad().opacity(0.11))
+                    .bg(Paint::Error.color().opacity(0.11))
                     .border(Metric::StrokeOutline.points())
-                    .border_color(t::bad().opacity(0.35))
+                    .border_color(Paint::Error.color().opacity(0.35))
                     .test_id("settings-conn-error")
                     .child(
                         text(move || {
                             k::sh(format!("最近连接错误：{}", st_et.last_conn_error().get()))
                         })
                         .text_size(Metric::TypeSmall.points())
-                        .text_color(t::bad())
+                        .text_color(Paint::Error.color())
                         .select_text(),
                     )
                     .into_element()
@@ -192,7 +191,7 @@ pub(super) fn connection_card(st: Store) -> View {
         .child(k::text_label(
             "本地服务连接（仅本机可用，零网络暴露）",
             12.0,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
         .child(
             view()
@@ -224,7 +223,7 @@ pub(super) fn connection_card(st: Store) -> View {
         .child(k::text_label(
             "远程安全连接（加密通道 + 设备绑定访问令牌）",
             12.0,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
         .child(k::labeled_text_field(
             "远程服务地址",
@@ -280,7 +279,7 @@ pub(super) fn connection_card(st: Store) -> View {
                 k::text_label(
                     "警告：跳过证书校验仅用于临时自签联调，生产远程请配置根证书路径。",
                     11.0,
-                    t::warn(),
+                    Paint::Warning.color(),
                 )
                 .into_element()
             },
@@ -333,7 +332,11 @@ pub(super) fn doctor_section(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::text_label("连接与服务诊断", 12.0, t::text_sec()))
+                .child(k::text_label(
+                    "连接与服务诊断",
+                    12.0,
+                    Paint::Secondary.color(),
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -342,7 +345,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                         .child(when(
                             move || st_busy.doctor_busy().get(),
                             || {
-                                k::text_label("正在执行诊断…", 11.0, t::accent_soft())
+                                k::text_label("正在执行诊断…", 11.0, Paint::ActionSurface.color())
                                     .into_element()
                             },
                         ))
@@ -376,7 +379,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                     text(move || k::sh(st_cap_summary.capabilities().get().summary_line()))
                         .text_size(Metric::TypeAnnotation.points())
                         .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::text_sec()),
+                        .text_color(Paint::Secondary.color()),
                 ),
         )
         .child(when(
@@ -385,7 +388,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                 let s = st_err_b.clone();
                 text(move || k::sh(s.doctor_error().get()))
                     .text_size(Metric::TypeHint.points())
-                    .text_color(t::bad())
+                    .text_color(Paint::Error.color())
                     .test_id("doctor-error")
                     .into_element()
             },
@@ -412,7 +415,7 @@ pub(super) fn doctor_section(st: Store) -> View {
                         })
                         .text_size(Metric::TypeAnnotation.points())
                         .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::text_sec()),
+                        .text_color(Paint::Secondary.color()),
                     )
                     .into_element()
             },
@@ -453,21 +456,21 @@ pub(super) fn doctor_section(st: Store) -> View {
                                 .px(Metric::InsetRelaxed.points())
                                 .py(Metric::InsetDense.points())
                                 .rounded(Metric::CornerControl.points())
-                                .bg(t::tone_bg(tone))
+                                .bg(Paint::StatusSurface(tone).color())
                                 .border(Metric::StrokeOutline.points())
-                                .border_color(t::tone_color(tone).opacity(0.35))
+                                .border_color(Paint::Status(tone).color().opacity(0.35))
                                 .test_id(&tid)
                                 .child(
                                     view()
                                         .size(Metric::InsetRow.points())
                                         .rounded_full()
-                                        .bg(t::tone_color(tone)),
+                                        .bg(Paint::Status(tone).color()),
                                 )
                                 .child(
                                     text(detail)
                                         .text_size(Metric::TypeAnnotation.points())
                                         .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::tone_color(tone)),
+                                        .text_color(Paint::Status(tone).color()),
                                 )
                                 .into_element()
                         },

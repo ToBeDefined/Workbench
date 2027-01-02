@@ -1,10 +1,9 @@
 use super::file_list::row_action_btn;
 use super::selected_diff_file;
 use crate::state::Store;
-use crate::theme as t;
 use crate::types::DiffFileEntry;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_base::{DiffView, DiffViewApi};
 use nsh_core::prelude::*;
 use std::sync::Arc;
@@ -40,9 +39,9 @@ pub(super) fn hunk_action_bar(
         .px(Metric::InsetDense.points())
         .py(k::Space::Xxs.to_points())
         .rounded(Metric::CornerCompact.points())
-        .bg(t::seg_active())
+        .bg(Paint::ActiveSegment.color())
         .border_1()
-        .border_color(t::border())
+        .border_color(Paint::Outline.color())
         .test_id(&format!("{prefix}hunk-actions-{hunk_index}"));
 
     if !file.staged || file.unstaged {
@@ -156,7 +155,7 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                     view()
                         .flex_col()
                         .gap(Metric::InsetField.points())
-                        .px(px(22.0))
+                        .px(Metric::HeightChip.points())
                         .py(k::Space::Xl.to_points())
                         .child(
                             k::well()
@@ -168,7 +167,7 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                                     text(move || k::sh(st_path.diff_discard_target().get()))
                                         .text_size(Metric::TypeLabel.points())
                                         .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::text()),
+                                        .text_color(Paint::Body.color()),
                                 )
                                 .child(when(
                                     move || {
@@ -181,7 +180,7 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                                         })
                                         .text_size(Metric::TypeCaption.points())
                                         .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::accent_soft())
+                                        .text_color(Paint::ActionSurface.color())
                                         .into_element()
                                     },
                                 )),
@@ -197,7 +196,7 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                                 }
                             },
                             12.0,
-                            t::text_sec(),
+                            Paint::Secondary.color(),
                         ))
                         .child(
                             view()

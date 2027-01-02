@@ -1,11 +1,10 @@
 use super::inline_error_strip;
 use super::screenshots::mobile_runs_split;
 use crate::state::Store;
-use crate::theme as t;
 use crate::types::{MobileDevice, status_label_zh, status_tone};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,16 +221,16 @@ fn device_action_btn(
 ) -> nsh_base::ButtonElement {
     let (base_bg, hover_bg, fg, border) = match kind {
         k::BtnKind::Ok => (
-            t::ok().opacity(0.12),
-            t::ok().opacity(0.21),
-            t::tone_color("ok"),
-            t::ok().opacity(0.28),
+            Paint::Success.color().opacity(0.12),
+            Paint::Success.color().opacity(0.21),
+            Paint::Status("ok").color(),
+            Paint::Success.color().opacity(0.28),
         ),
         _ => (
-            t::hover_tint(0.0),
-            t::hover_tint(0.065),
-            t::text_sec(),
-            t::hover_tint(0.0),
+            Paint::Transparent.color(),
+            Paint::HoverSoft.color(),
+            Paint::Secondary.color(),
+            Paint::Transparent.color(),
         ),
     };
     let k_dis = key.clone();
@@ -287,9 +286,9 @@ fn device_action_btn(
             }
         })
         .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(t::focus_ring())
-                .border_color(t::focus_ring())
+            s.ring(Metric::StrokeFocus.points())
+                .ring_color(Paint::Focus.color())
+                .border_color(Paint::Focus.color())
         })
         .on_press(move || {
             if st_press.mobile_device_busy_action(&k_press).is_none() {
@@ -347,11 +346,11 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
             view()
                 .flex_col()
                 .gap(k::Space::Xxs.to_points())
-                .child(k::text_label(s.name, 12.2, t::text()))
+                .child(k::text_label(s.name, 12.2, Paint::Body.color()))
                 .child(k::text_label(
                     format!("{} · {} · 租约 {}", s.platform, s.runtime, lease_label),
                     10.8,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 )),
         )
         .child(

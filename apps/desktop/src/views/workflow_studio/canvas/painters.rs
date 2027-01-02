@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::studio_model as m;
 use crate::theme as t;
+use crate::ui_kit::{Metric, Space};
 use nsh_core::prelude::*;
 
 fn edge_color_for_node(pal: &t::Palette, from_status: &str, is_selected: bool) -> Hsla {
@@ -59,7 +60,7 @@ fn paint_one_edge(
         point(px(tx), px(ty)),
     );
     if dashed {
-        p = p.line_dash(&[px(7.0), px(5.0)]);
+        p = p.line_dash(&[Metric::InsetRowPlus.points(), Metric::InsetDense.points()]);
     }
     p = p
         .stroke_color(col)
@@ -114,7 +115,7 @@ pub(super) fn studio_grid_painter(st: Store) -> Painter {
             if pal.is_light { 0.85 } else { 0.9 },
         ))
         .line_width(2.0)
-        .line_dash(&[px(2.0), px(step - 2.0)]);
+        .line_dash(&[Metric::StrokeFocus.points(), px(step - 2.0)]);
 
     if ox < vw {
         let mut gy = oy;
@@ -187,7 +188,7 @@ pub(super) fn studio_edges_painter(st: Store) -> Painter {
                 point(px(c2.0 as f32), px(c2.1 as f32)),
                 point(px(ex), px(ey)),
             )
-            .line_dash(&[px(6.0), px(4.0)])
+            .line_dash(&[Space::Sm.to_points(), Space::Xs.to_points()])
             .stroke_color(t::hsla(pal.accent))
             .line_width(2.2)
             .stroke()

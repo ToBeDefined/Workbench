@@ -1,8 +1,7 @@
 use super::card_section;
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
@@ -89,13 +88,13 @@ pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
             text(info_text)
                 .text_size(Metric::TypeAnnotation.points())
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t::accent_soft()),
+                .text_color(Paint::ActionSurface.color()),
         )
         .child(
             text(summary_text)
                 .text_size(Metric::TypeTimestamp.points())
                 .line_height(px(15.0))
-                .text_color(t::text_sec())
+                .text_color(Paint::Secondary.color())
                 .number_of_lines(4),
         )
         .child(

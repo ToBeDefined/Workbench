@@ -1,7 +1,6 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn wf_node_modal(st: Store) -> AnyElement {
@@ -93,7 +92,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                             .child(
                                 text(move || k::sh(format!("正在编辑节点：{}", target_id.get())))
                                     .text_size(Metric::TypeSmall.points())
-                                    .text_color(t::accent_soft()),
+                                    .text_color(Paint::ActionSurface.color()),
                             )
                             .into_element()
                     },
@@ -175,17 +174,17 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .rounded(Metric::CornerControl.points())
                         .bg(move || {
                             if rerun_sig.get() {
-                                t::accent().opacity(0.16)
+                                Paint::Action.color().opacity(0.16)
                             } else {
-                                t::card_alt()
+                                Paint::AlternatePanel.color()
                             }
                         })
                         .border(Metric::StrokeOutline.points())
                         .border_color(move || {
                             if rerun_sig.get() {
-                                t::accent().opacity(0.5)
+                                Paint::Action.color().opacity(0.5)
                             } else {
-                                t::border()
+                                Paint::Outline.color()
                             }
                         })
                         .child(
@@ -200,7 +199,7 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                                 }
                             })
                             .text_size(Metric::TypeSmall.points())
-                            .text_color(t::text()),
+                            .text_color(Paint::Body.color()),
                         )
                         .into_element()
                     },
@@ -229,12 +228,16 @@ pub(super) fn wf_node_modal(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(when(
                             move || st_busy_ind.wf_busy().get(),
                             || {
-                                k::text_label("正在提交事务并唤醒调度器…", 11.5, t::accent_soft())
-                                    .into_element()
+                                k::text_label(
+                                    "正在提交事务并唤醒调度器…",
+                                    11.5,
+                                    Paint::ActionSurface.color(),
+                                )
+                                .into_element()
                             },
                         ))
                         .child(
@@ -297,20 +300,20 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                             })
                             .text_size(px(13.5))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(t::text()),
+                            .text_color(Paint::Body.color()),
                         )
                         .child(k::text_label(
                             "移除后的依赖接线影响（确认前预览）",
                             11.5,
-                            t::text_sec(),
+                            Paint::Secondary.color(),
                         ))
                         .child(
-                            view().w_full().h(px(170.0)).child(
+                            view().w_full().h(Metric::WidthLabel.points()).child(
                                 scroll().w_full().h_full().child(
                                     k::well().w_full().p(k::Space::Lg.to_points()).child(
                                         text(move || k::sh(st_p.wf_remove_preview().get()))
                                             .text_size(Metric::TypeLabel.points())
-                                            .text_color(t::text())
+                                            .text_color(Paint::Body.color())
                                             .select_text(),
                                     ),
                                 ),
@@ -319,7 +322,7 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                         .child(k::text_label(
                             "正在运行中的节点需先取消，不能直接移除。",
                             11.0,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(
@@ -330,7 +333,7 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(
                             view()
                                 .flex_row()

@@ -1,8 +1,7 @@
 use crate::state::{DesktopIntent, DiffTarget, Store};
-use crate::theme as t;
 use crate::types::{ApplyToBaseFeedback, DiffFileEntry};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
@@ -20,11 +19,11 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
         .px(k::Space::Lg.to_points())
         .py(Metric::InsetRowPlus.points())
         .rounded(Metric::CornerInput.points())
-        .bg(t::card_alt())
+        .bg(Paint::AlternatePanel.color())
         .border(Metric::StrokeOutline.points())
         .border_color(move || match st_tone_border.diff_apply_feedback().get() {
-            Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
-            _ => t::bad(),
+            Some(ApplyToBaseFeedback::Success { .. }) => Paint::Success.color(),
+            _ => Paint::Error.color(),
         })
         .flex_row()
         .items_center()
@@ -54,8 +53,8 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
             })
             .text_size(Metric::TypeDetail.points())
             .text_color(move || match st_tone_text.diff_apply_feedback().get() {
-                Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
-                _ => t::bad(),
+                Some(ApplyToBaseFeedback::Success { .. }) => Paint::Success.color(),
+                _ => Paint::Error.color(),
             })
             .flex_shrink(1.0),
         )
@@ -80,8 +79,8 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                     .px(k::Space::Md.to_points())
                     .py(Metric::InsetCompactPlus.points())
                     .rounded(Metric::CornerCompact.points())
-                    .bg(t::btn_sec())
-                    .hover(|s| s.bg(t::btn_sec_hover()))
+                    .bg(Paint::Button.color())
+                    .hover(|s| s.bg(Paint::ButtonHover.color()))
                     .child(
                         text(move || {
                             let ed = st_act_lbl.preferred_editor_label();
@@ -96,11 +95,11 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                             }
                         })
                         .text_size(Metric::TypeAnnotation.points())
-                        .text_color(t::accent_soft()),
+                        .text_color(Paint::ActionSurface.color()),
                     ),
                 )
                 .child(k::icon_button(
-                    Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                    Some(k::icon_glyph("×", Paint::Secondary.color(), 12.5).into_element()),
                     "关闭",
                     "关闭应用状态提示",
                     k::BtnKind::Ghost,
@@ -154,7 +153,7 @@ pub(super) fn file_row(
                 })
                 .text_size(Metric::TypeLabel.points())
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t::text())
+                .text_color(Paint::Body.color())
                 .flex_1()
                 .number_of_lines(1),
             )
@@ -202,7 +201,7 @@ pub(super) fn file_row(
                     k::sh(crate::timeline::truncate_chars(dir, 24))
                 })
                 .text_size(Metric::TypeMicro.points())
-                .text_color(t::text_muted())
+                .text_color(Paint::Hint.color())
                 .number_of_lines(1),
             )
             .child(
@@ -214,13 +213,13 @@ pub(super) fn file_row(
                         text(move || k::sh(format!("+{}", item.get().additions)))
                             .text_size(Metric::TypeMicro.points())
                             .font_family("Menlo, monospace")
-                            .text_color(t::ok()),
+                            .text_color(Paint::Success.color()),
                     )
                     .child(
                         text(move || k::sh(format!("-{}", item.get().deletions)))
                             .text_size(Metric::TypeMicro.points())
                             .font_family("Menlo, monospace")
-                            .text_color(t::bad()),
+                            .text_color(Paint::Error.color()),
                     ),
             ),
     );
@@ -233,12 +232,12 @@ pub(super) fn file_row(
         .rounded(Metric::CornerControl.points())
         .bg(move || {
             if !all_sig.get() && sel_sig.get() == idx.get() {
-                t::seg_active()
+                Paint::ActiveSegment.color()
             } else {
-                t::hover_tint(0.0)
+                Paint::Transparent.color()
             }
         })
-        .hover(|s| s.bg(t::hover_tint(0.04)))
+        .hover(|s| s.bg(Paint::HoverQuiet.color()))
         .transition_colors()
         .duration(150.0)
         .child(header_area);
@@ -318,15 +317,15 @@ fn mini_badge(label: &str, tone: &str) -> View {
     let tone_fg = tone.to_string();
     view()
         .px(Metric::InsetDense.points())
-        .py(px(1.0))
+        .py(Metric::StrokeOutline.points())
         .rounded_full()
-        .bg(move || t::tone_bg(&tone_bg))
+        .bg(move || Paint::StatusSurface(&tone_bg).color())
         .flex_none()
         .child(
             text(label.to_string())
                 .text_size(px(9.2))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || t::tone_color(&tone_fg))
+                .text_color(move || Paint::Status(&tone_fg).color())
                 .number_of_lines(1),
         )
 }
@@ -344,12 +343,12 @@ pub(super) fn row_action_btn(
         .py(k::Space::Xxs.to_points())
         .rounded(Metric::CornerChip.points())
         .cursor_pointer()
-        .bg(move || t::tone_bg(&tone_bg))
+        .bg(move || Paint::StatusSurface(&tone_bg).color())
         .hover(|s| s.opacity(0.85))
         .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(t::focus_ring())
-                .border_color(t::focus_ring())
+            s.ring(Metric::StrokeFocus.points())
+                .ring_color(Paint::Focus.color())
+                .border_color(Paint::Focus.color())
         })
         .on_press(on_press)
         .test_id(test_id)
@@ -357,7 +356,7 @@ pub(super) fn row_action_btn(
             text(label.to_string())
                 .text_size(px(9.8))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || t::tone_color(&tone_fg))
+                .text_color(move || Paint::Status(&tone_fg).color())
                 .number_of_lines(1),
         )
 }

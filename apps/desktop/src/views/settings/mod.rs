@@ -11,10 +11,9 @@ use mcp_rules::{allowlist_rules_card, mcp_servers_card};
 use security::dpop_card;
 
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub fn settings_view(st: Store) -> View {
@@ -49,21 +48,21 @@ pub fn settings_view(st: Store) -> View {
             .selected(move || st_sel.settings_section().get() == id_sel)
             .bg(move || {
                 if st_bg.settings_section().get() == id_bg {
-                    t::accent_tint(0.12)
+                    Paint::ActionTint.color()
                 } else {
-                    t::hover_tint(0.0)
+                    Paint::Transparent.color()
                 }
             })
-            .hover(|s| s.bg(t::hover_tint(0.05)))
+            .hover(|s| s.bg(Paint::HoverQuiet.color()))
             .child(
                 text(label)
                     .text_size(Metric::TypeControl.points())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if st_tx.settings_section().get() == id_tx {
-                            t::accent_soft()
+                            Paint::ActionSurface.color()
                         } else {
-                            t::text_sec()
+                            Paint::Secondary.color()
                         }
                     }),
             )

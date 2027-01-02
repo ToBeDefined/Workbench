@@ -1,8 +1,7 @@
 use super::card_section;
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn edge_props_view(st: Store) -> View {
@@ -11,11 +10,11 @@ pub(super) fn edge_props_view(st: Store) -> View {
         .gap(Metric::InsetField.points())
         .p(k::Space::Lg.to_points())
         .w_full()
-        .child(k::heading("连线依赖详情", t::typography::SIZE_MD))
+        .child(k::heading("连线依赖详情", k::Space::Lg.px_value()))
         .child(
             card_section()
-                .child(k::mono_label(text_edge_str(&st), 12.0, t::accent_soft()))
-                .child(k::text_label("箭头起点（源节点）完成或跳过后，目标节点才进入待调度集合。删除此连线仅解除前置依赖关系，不删除节点。", 11.0, t::text_muted())),
+                .child(k::mono_label(text_edge_str(&st), 12.0, Paint::ActionSurface.color()))
+                .child(k::text_label("箭头起点（源节点）完成或跳过后，目标节点才进入待调度集合。删除此连线仅解除前置依赖关系，不删除节点。", 11.0, Paint::Hint.color())),
         )
         .child(
             view()
@@ -144,7 +143,7 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                 let c = st.clone();
                 move || c.studio_all_edges().is_empty()
             },
-            || k::text_label("当前画布暂无连线。", 10.8, t::text_muted()).into_element(),
+            || k::text_label("当前画布暂无连线。", 10.8, Paint::Hint.color()).into_element(),
         ))
         .child(
             view()
@@ -168,17 +167,17 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                             .rounded(Metric::CornerCompact.points())
                             .bg(move || {
                                 if item.get().selected {
-                                    t::seg_active()
+                                    Paint::ActiveSegment.color()
                                 } else {
-                                    t::well()
+                                    Paint::Recessed.color()
                                 }
                             })
                             .border(Metric::StrokeOutline.points())
                             .border_color(move || {
                                 if item.get().selected {
-                                    t::accent_soft()
+                                    Paint::ActionSurface.color()
                                 } else {
-                                    t::hairline()
+                                    Paint::Divider.color()
                                 }
                             })
                             .selected(move || item.get().selected)
@@ -189,7 +188,7 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                                 text(move || k::sh(item.get().label.clone()))
                                     .text_size(Metric::TypeCaption.points())
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_sec())
+                                    .text_color(Paint::Secondary.color())
                                     .truncate()
                                     .whitespace_nowrap()
                                     .number_of_lines(1),

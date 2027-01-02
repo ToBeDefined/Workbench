@@ -1,8 +1,7 @@
 use super::composer::option_row;
 use crate::state::{DesktopIntent, DraftMrResult, DraftStepStatus, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
@@ -82,7 +81,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                             })
                             .text_size(Metric::TypeCaption.points())
                             .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::text_sec())
+                            .text_color(Paint::Secondary.color())
                             .number_of_lines(2),
                         ),
                 )
@@ -118,7 +117,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         k::text_label(
                             "当前处于 Detached Worktree，提交时将基于上方源分支名自动创建分支（绝不污染 worktree）",
                             11.0,
-                            t::warn(),
+                            Paint::Warning.color(),
                         )
                         .into_element()
                     },
@@ -241,10 +240,10 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                             .text_size(Metric::TypeAnnotation.points())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || match st_sc.mr_draft_step_status().get() {
-                                DraftStepStatus::Failed(_) => t::bad(),
-                                DraftStepStatus::Succeeded(_) => t::ok(),
+                                DraftStepStatus::Failed(_) => Paint::Error.color(),
+                                DraftStepStatus::Succeeded(_) => Paint::Success.color(),
                                 DraftStepStatus::Idle | DraftStepStatus::InProgress(_) => {
-                                    t::accent_soft()
+                                    Paint::ActionSurface.color()
                                 }
                             })
                             .into_element()
@@ -261,8 +260,8 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         text(move || k::sh(st_r.mr_draft_result().get().message()))
                             .text_size(Metric::TypeSmall.points())
                             .text_color(move || match st_c2.mr_draft_result().get() {
-                                DraftMrResult::Failed(_) => t::bad(),
-                                DraftMrResult::Idle | DraftMrResult::Succeeded(_) => t::ok(),
+                                DraftMrResult::Failed(_) => Paint::Error.color(),
+                                DraftMrResult::Idle | DraftMrResult::Succeeded(_) => Paint::Success.color(),
                             })
                             .select_text()
                             .into_element()
@@ -285,9 +284,9 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                                 .px(k::Space::Lg.to_points())
                                 .py(Metric::InsetField.points())
                                 .rounded(Metric::CornerPanel.points())
-                                .bg(t::ok().opacity(0.10))
+                                .bg(Paint::Success.color().opacity(0.10))
                                 .border(Metric::StrokeOutline.points())
-                                .border_color(t::ok().opacity(0.45))
+                                .border_color(Paint::Success.color().opacity(0.45))
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
@@ -310,14 +309,14 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                                             })
                                             .text_size(Metric::TypeDetail.points())
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(t::ok())
+                                            .text_color(Paint::Success.color())
                                             .number_of_lines(1),
                                         )
                                         .child(
                                             text(move || k::sh(st_u.mr_draft_url().get()))
                                                 .text_size(Metric::TypeCaption.points())
                                                 .font_family("SF Mono, Menlo, monospace")
-                                                .text_color(t::text_sec())
+                                                .text_color(Paint::Secondary.color())
                                                 .number_of_lines(1)
                                                 .select_text(),
                                         ),
@@ -388,7 +387,7 @@ pub(super) fn draft_mr_modal(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(
                             k::btn_small(
                                 "关闭",
