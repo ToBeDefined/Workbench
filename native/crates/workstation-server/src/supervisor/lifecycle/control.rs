@@ -103,8 +103,11 @@ impl Supervisor {
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
         let cp = store
+            .repos
+            .checkpoints
             .get_checkpoint(checkpoint_id)
-            .await?
+            .await
+            .map_err(RpcError::from)?
             .ok_or_else(|| RpcError::not_found("checkpoint not found"))?;
         if cp.task_id != task_id {
             return Err(
@@ -162,8 +165,11 @@ impl Supervisor {
                 .await?;
         let (restored_tree_hash, _) = verify::tree_hash_of(&eff_cwd).await;
         let updated_task = store
-            .record_workspace_rewound(task_id, &cp, &restored_tree_hash, &removed)
-            .await?;
+            .repos
+            .checkpoints
+            .record_workspace_rewound(task_id, cp.clone(), &restored_tree_hash, removed.clone())
+            .await
+            .map_err(RpcError::from)?;
         hub.publish_push(
             "overview",
             json!({ "reason": "workspace_rewound", "taskId": task_id, "checkpointId": cp.id }),

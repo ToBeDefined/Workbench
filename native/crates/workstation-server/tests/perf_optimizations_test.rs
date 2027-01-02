@@ -613,7 +613,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
                     ref_name: ref_name.clone(),
                     created_at: now_ms(),
                 };
-                store.insert_checkpoint(&cp).await.unwrap();
+                store.repos.checkpoints.insert_checkpoint(cp).await.unwrap();
             }
             let cp_dir = home.join("checkpoints").join(&task_id);
             std::fs::create_dir_all(&cp_dir).unwrap();
@@ -633,6 +633,8 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
             assert!(!cp_dir.exists(), "checkpoint dir should be removed");
             assert!(
                 store
+                    .repos
+                    .checkpoints
                     .list_checkpoints(&task_id, 100)
                     .await
                     .unwrap_or_default()

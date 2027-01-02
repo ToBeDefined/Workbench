@@ -7,8 +7,10 @@ impl Supervisor {
         task_id: &str,
         cwd_hint: Option<&str>,
     ) {
-        // 仅依赖 Store：Port / worktree 清理路径可直接注入细粒度句柄。
+        // 经 repos 直连 checkpoint 仓储，避免 Store 薄门面。
         let deleted = store
+            .repos
+            .checkpoints
             .delete_task_checkpoints(task_id)
             .await
             .unwrap_or_default();

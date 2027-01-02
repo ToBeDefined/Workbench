@@ -119,7 +119,9 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
     let cp1 = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_t1".into(),
             task_id: src_id.clone(),
             run_id: "run_t1".into(),
@@ -347,7 +349,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let plain_cp = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_plain".into(),
             task_id: plain_id.clone(),
             run_id: "r1".into(),
@@ -400,7 +404,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let bad_cp = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_bad".into(),
             task_id: git_id.clone(),
             run_id: "r_bad".into(),

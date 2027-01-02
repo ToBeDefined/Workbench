@@ -16,8 +16,11 @@ impl Supervisor {
             .ok_or_else(|| RpcError::not_found("task not found"))?;
         let cp = state
             .store
+            .repos
+            .checkpoints
             .get_checkpoint(checkpoint_id)
-            .await?
+            .await
+            .map_err(RpcError::from)?
             .ok_or_else(|| RpcError::not_found("checkpoint not found"))?;
         if cp.task_id != task_id {
             return Err(

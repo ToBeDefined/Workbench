@@ -135,9 +135,10 @@ pub(super) fn list_checkpoints(
             .map_err(app_err_from_rpc)?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         let checkpoints = store
+            .repos
+            .checkpoints
             .list_checkpoints(&task.id, limit)
-            .await
-            .map_err(app_err_from_rpc)?;
+            .await?;
         let is_git_repo = crate::gitops::is_git_repo(Path::new(&task.effective_cwd)).await;
         Ok(ListCheckpointsResponse {
             task_id: task.id,

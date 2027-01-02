@@ -287,6 +287,15 @@ pub fn record_workspace_rewound_tx(
 mod tests {
     use super::*;
     use crate::db::Db;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 测试用广播计数器，验证 insert/rewind 经 outbox 后会广播。
+    struct CountingBroadcaster(AtomicUsize);
+    impl EventBroadcaster for CountingBroadcaster {
+        fn broadcast(&self, _ev: &EventEnvelope) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 
     fn sample_cp(id: &str, created_at: i64) -> CheckpointRecord {
         CheckpointRecord {
@@ -341,5 +350,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_repo_crud_prune_delete_and_rewind_update_task() {
+        // 覆盖原 server store/checkpoints 门面测试：经 SqliteCheckpointRepo 全路径。
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("cp-repo.db")).await.unwrap();
+        db.run(|conn| {
+            conn.execute(
+                "INSERT INTO tasks(id, title, objective, status, mode, driver_kind, cwd, effective_cwd, workspace_mode, isolation_mode, autonomy_profile, repeat_fail_count, failure_sig, created_at, updated_at) \
+                 VALUES ('t1', 't', 'obj', 'stagnated', 'autonomy', 'omp-rpc', '/tmp', '/tmp', 'shared', 'none', 'A2', 3, 'sig-1', 100, 100)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let bus = Arc::new(CountingBroadcaster(AtomicUsize::new(0)));
+        let repo = SqliteCheckpointRepo::new(db.clone(), bus.clone());
+
+        let cp1 = sample_cp("cp-1", 1000);
+        let cp2 = sample_cp("cp-2", 2000);
+        let mut cp3 = sample_cp("cp-3", 3000);
+        cp3.attempt = 3;
+        repo.insert_checkpoint(cp1).await.unwrap();
+        repo.insert_checkpoint(cp2.clone()).await.unwrap();
+        repo.insert_checkpoint(cp3).await.unwrap();
+        assert_eq!(bus.0.load(Ordering::Relaxed), 3);
+
+        let fetched = repo.get_checkpoint("cp-2").await.unwrap().unwrap();
+        assert_eq!(fetched.tree_oid, "oid-cp-2");
+
+        let listed = repo.list_checkpoints("t1", 10).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["cp-3", "cp-2", "cp-1"]
+        );
+
+        let pruned = repo.prune_old_checkpoints("t1", 2).await.unwrap();
+        assert_eq!(pruned.len(), 1);
+        assert_eq!(pruned[0].id, "cp-1");
+        assert!(repo.get_checkpoint("cp-1").await.unwrap().is_none());
+
+        let rewound = repo
+            .record_workspace_rewound("t1", cp2, "restored-hash", vec!["extra.txt".into()])
+            .await
+            .unwrap();
+        assert_eq!(rewound.status, "ready");
+        assert_eq!(rewound.repeat_fail_count, 0);
+        assert!(rewound.failure_sig.is_empty());
+        assert_eq!(bus.0.load(Ordering::Relaxed), 4);
+
+        let deleted = repo.delete_task_checkpoints("t1").await.unwrap();
+        assert_eq!(deleted.len(), 2);
+        assert!(repo.list_checkpoints("t1", 10).await.unwrap().is_empty());
     }
 }

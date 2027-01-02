@@ -115,7 +115,13 @@ mod tests {
             ref_name: "refs/workstation/test".into(),
             created_at: 1_000,
         };
-        state.store.insert_checkpoint(&cp).await.unwrap();
+        state
+            .store
+            .repos
+            .checkpoints
+            .insert_checkpoint(cp.clone())
+            .await
+            .unwrap();
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.turn_in_flight.store(true, Ordering::SeqCst);

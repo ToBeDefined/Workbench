@@ -1,4 +1,3 @@
-mod checkpoints;
 mod events;
 mod gates;
 mod leases;
@@ -30,7 +29,7 @@ use workstation_infrastructure::SqliteRepositories;
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
-    /// 直连 infrastructure 仓储；只读/meta/维护类调用方应优先走 repos，避免再叠 Store 薄门面。
+    /// 直连 infrastructure 仓储；只读/meta/checkpoint/维护类调用方应优先走 repos，避免再叠 Store 薄门面。
     pub repos: Arc<SqliteRepositories>,
     /// 构造期注入的任务状态发布 Port（测试默认 noop）。
     status_publisher: Arc<dyn TaskStatusPublisher>,
