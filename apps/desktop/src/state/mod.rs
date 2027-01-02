@@ -39,7 +39,7 @@ mod tests;
 mod workflow_edit;
 pub mod workflow_studio;
 
-pub use connection::default_local_socket;
+pub use connection::{DesktopPaths, default_local_socket};
 pub(crate) use rpc::rpc_spawn;
 pub use rpc::{now_ms, pty_spawn};
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
@@ -87,6 +87,9 @@ impl<T> LoadState<T> {
 pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
 pub struct StoreInfra {
+    pub config_dir: std::path::PathBuf,
+    pub default_socket: String,
+    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
     pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
     pub local_client: Mutex<Option<Arc<UdsClient>>>,
     pub local_socket: Mutex<String>,
@@ -136,7 +139,6 @@ pub struct StoreInfra {
     pub diff_file_req_seq: AtomicU64,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
-    pub studio_coalesce: Mutex<(String, u64)>,
     pub studio_autosave_due_ms: AtomicU64,
     pub studio_layout_due_ms: AtomicU64,
     pub studio_local_val_due_ms: AtomicU64,
@@ -161,6 +163,7 @@ pub struct Store {
     pub infra: Arc<StoreInfra>,
 
     pub connected: Signal<bool>,
+    pub conn_state: Signal<workstation_desktop_core::ConnectionState>,
     pub conn_mode: Signal<String>,
     pub conn_endpoint: Signal<String>,
     pub active_scopes: Signal<String>,
@@ -392,7 +395,10 @@ pub struct Store {
     pub policy_rule_workspace: Signal<String>,
     pub policy_rule_command: Signal<String>,
     pub policy_rule_status: Signal<String>,
+    pub policy_rule_status_tone: Signal<String>,
     pub policy_rule_busy: Signal<bool>,
+    pub settings_section: Signal<String>,
+    pub settings_advanced_protocol_open: Signal<bool>,
     pub mcp_servers: Signal<Vec<McpServerEntry>>,
     pub mcp_edit_id: Signal<String>,
     pub mcp_name: Signal<String>,
@@ -422,6 +428,22 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {
+        self.conn_state.set(state);
+        self.connected
+            .set(state == workstation_desktop_core::ConnectionState::Connected);
+    }
+
+    pub fn effective_connection_state(&self) -> workstation_desktop_core::ConnectionState {
+        if self.connected.get() {
+            workstation_desktop_core::ConnectionState::Connected
+        } else if self.conn_state.get() == workstation_desktop_core::ConnectionState::Connecting {
+            workstation_desktop_core::ConnectionState::Connecting
+        } else {
+            workstation_desktop_core::ConnectionState::Disconnected
+        }
+    }
+
     pub fn effective_tab(&self) -> String {
         workstation_desktop_core::resolve_effective_tab(
             &self.active_tab.get(),

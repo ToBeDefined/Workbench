@@ -367,7 +367,8 @@ impl Store {
     }
 
     pub fn toggle_diff_review(&self) {
-        self.diff_review_open.set(!self.diff_review_open.get());
+        let next = !self.diff_review_open.get();
+        self.diff_review_open.set(next);
         self.diff_review_confirm_clear.set(false);
     }
 
@@ -386,7 +387,9 @@ impl Store {
     }
 
     pub fn close_diff_review(&self) {
+        self.diff_review_confirm_clear.set(false);
         self.diff_review_open.set(false);
+        self.diff_review_confirm_clear.set(false);
     }
 
     pub fn add_diff_review_comment(&self, path: &str) {
@@ -568,9 +571,15 @@ impl Store {
         );
     }
 
+    fn detect_editors(&self) -> Vec<crate::editor::DetectedEditor> {
+        self.infra
+            .detected_editors_override
+            .clone()
+            .unwrap_or_else(crate::editor::detect_installed_editors)
+    }
+
     pub fn refresh_detected_editors(&self) {
-        self.detected_editors
-            .set(crate::editor::detect_installed_editors());
+        self.detected_editors.set(self.detect_editors());
     }
 
     pub fn toggle_workspace_path_menu(&self) {
@@ -646,7 +655,7 @@ impl Store {
         let editors = {
             let cur = self.detected_editors.get();
             if cur.is_empty() {
-                let fresh = crate::editor::detect_installed_editors();
+                let fresh = self.detect_editors();
                 self.detected_editors.set(fresh.clone());
                 fresh
             } else {

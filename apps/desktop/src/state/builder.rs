@@ -2,29 +2,50 @@ use super::*;
 
 impl Store {
     pub fn new(default_socket: String) -> Self {
-        Self::build(Some(default_socket), None, default_notifier())
+        let mut paths = DesktopPaths::from_env();
+        if paths.socket_override.is_some() {
+            paths.socket_override = Some(default_socket.clone());
+        }
+        paths.default_socket = default_socket;
+        Self::from_paths(paths)
+    }
+
+    pub fn from_paths(paths: DesktopPaths) -> Self {
+        Self::build(paths, None, default_notifier())
     }
 
     pub fn with_transport(transport: Arc<dyn RpcTransport>) -> Self {
-        Self::build(None, Some(transport), default_notifier())
+        Self::with_transport_and_paths(transport, DesktopPaths::from_env())
+    }
+
+    pub fn with_transport_and_paths(transport: Arc<dyn RpcTransport>, paths: DesktopPaths) -> Self {
+        Self::build(paths, Some(transport), default_notifier())
     }
 
     pub fn with_transport_and_notifier(
         transport: Arc<dyn RpcTransport>,
         notifier: Arc<dyn Notifier>,
     ) -> Self {
-        Self::build(None, Some(transport), notifier)
+        Self::with_transport_notifier_and_paths(transport, notifier, DesktopPaths::from_env())
+    }
+
+    pub fn with_transport_notifier_and_paths(
+        transport: Arc<dyn RpcTransport>,
+        notifier: Arc<dyn Notifier>,
+        paths: DesktopPaths,
+    ) -> Self {
+        Self::build(paths, Some(transport), notifier)
     }
 
     fn build(
-        socket: Option<String>,
+        paths: DesktopPaths,
         preset_transport: Option<Arc<dyn RpcTransport>>,
         notifier: Arc<dyn Notifier>,
     ) -> Self {
         let (push_tx, push_rx) = mpsc::channel();
         let (tagged_push_tx, tagged_push_rx) = mpsc::channel();
-        let dpop_dir = default_dpop_dir();
-        let (dpop, dpop_ephemeral_warning) = match DPoPKey::load_or_create(&dpop_dir) {
+        let dpop_dir = &paths.config_dir;
+        let (dpop, dpop_ephemeral_warning) = match DPoPKey::load_or_create(dpop_dir) {
             Ok(key) => (Arc::new(key), None),
             Err(e) => {
                 log::warn!(
@@ -39,20 +60,25 @@ impl Store {
                 )
             }
         };
-        let persisted = DesktopConfig::load_default();
-        let env_socket_override = ["WORKSTATION_CORE_SOCKET"]
-            .iter()
-            .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
-        let local_socket = if env_socket_override.is_some() {
-            socket.unwrap_or_else(default_local_socket)
+        let persisted = DesktopConfig::load_from_dir(&paths.config_dir);
+        let local_socket = if let Some(ov) = paths
+            .socket_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            ov.to_string()
         } else if !persisted.local_socket_path.trim().is_empty() {
             persisted.local_socket_path.clone()
         } else {
-            socket.unwrap_or_else(default_local_socket)
+            paths.default_socket.clone()
         };
         let dpop_jwk = dpop.public_jwk_json();
         let dpop_jkt = dpop.thumbprint();
         let infra = Arc::new(StoreInfra {
+            config_dir: paths.config_dir,
+            default_socket: paths.default_socket,
+            detected_editors_override: paths.detected_editors_override,
             transport: Mutex::new(preset_transport),
             local_client: Mutex::new(None),
             local_socket: Mutex::new(local_socket.clone()),
@@ -102,7 +128,6 @@ impl Store {
             diff_file_req_seq: AtomicU64::new(0),
             studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
             studio_drag: Mutex::new(None),
-            studio_coalesce: Mutex::new((String::new(), 0)),
             studio_autosave_due_ms: AtomicU64::new(0),
             studio_layout_due_ms: AtomicU64::new(0),
             studio_local_val_due_ms: AtomicU64::new(0),
@@ -124,6 +149,7 @@ impl Store {
         let store = Self {
             infra,
             connected: signal(false),
+            conn_state: signal(workstation_desktop_core::ConnectionState::Connecting),
             conn_mode: signal("uds".to_string()),
             conn_endpoint: signal(local_socket.clone()),
             active_scopes: signal("本机全权 (local UDS)".to_string()),
@@ -355,7 +381,10 @@ impl Store {
             policy_rule_workspace: signal(String::new()),
             policy_rule_command: signal(String::new()),
             policy_rule_status: signal(String::new()),
+            policy_rule_status_tone: signal("muted".to_string()),
             policy_rule_busy: signal(false),
+            settings_section: signal("connection".to_string()),
+            settings_advanced_protocol_open: signal(false),
             mcp_servers: signal(Vec::new()),
             mcp_edit_id: signal(String::new()),
             mcp_name: signal(String::new()),

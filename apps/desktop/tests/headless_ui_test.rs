@@ -1,31 +1,32 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use workstation_desktop::notify::RecordingNotifier;
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
-struct MockTransport;
+/// Process-wide theme palette guard: tests asserting `theme::current().focus_ring`
+/// hold a shared read lock so they run concurrently, while the porcelain palette
+/// switching test takes an exclusive write lock while mutating the global palette.
+static THEME_LOCK: RwLock<()> = RwLock::new(());
 
-fn mock_root_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
+type CallLog = Arc<Mutex<Vec<(String, Value)>>>;
 
-fn shared_calls() -> &'static Mutex<Vec<(String, Value)>> {
-    static CALLS: OnceLock<Mutex<Vec<(String, Value)>>> = OnceLock::new();
-    CALLS.get_or_init(|| Mutex::new(Vec::new()))
+struct MockTransport {
+    calls: CallLog,
 }
 
 impl RpcTransport for MockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        shared_calls()
+        self.calls
             .lock()
             .unwrap()
             .push((method.to_string(), params.clone()));
@@ -151,11 +152,47 @@ impl RpcTransport for MockTransport {
     fn close(&self) {}
 }
 
+struct MockFixture {
+    calls: CallLog,
+    paths: DesktopPaths,
+}
+
+fn start_mock_root<C: nsh_core::prelude::Component>(
+    config: EngineConfig,
+    label: &str,
+) -> (Headless, CallLog, common::TestPathsGuard)
+where
+    C::Props: Default,
+{
+    let paths = common::TestPathsGuard::new(label);
+    let calls: CallLog = Arc::new(Mutex::new(Vec::new()));
+    let app = common::start_with_fixture(
+        config,
+        MockFixture {
+            calls: Arc::clone(&calls),
+            paths: paths.paths(),
+        },
+    );
+    (app, calls, paths)
+}
+
+#[component]
+fn PathsAppRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let paths = common::take_fixture::<DesktopPaths>();
+    let st = Store::from_paths(paths);
+    st.start_engine_loops();
+    app_shell(st)
+}
+
 #[component]
 fn MockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(MockTransport);
-    let st = Store::with_transport(mock);
+    let fixture = common::take_fixture::<MockFixture>();
+    let mock = Arc::new(MockTransport {
+        calls: fixture.calls,
+    });
+    let st = Store::with_transport_and_paths(mock, fixture.paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -197,20 +234,14 @@ fn advance(app: &mut Headless, ms: u64) {
 
 #[test]
 fn headless_offline_shell_modal_and_sidebar() {
-    unsafe {
-        std::env::set_var(
-            "WORKSTATION_CORE_SOCKET",
-            format!(
-                "/tmp/workstation-nsh-offline-nonexistent-{}.sock",
-                std::process::id()
-            ),
-        );
-    }
-    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
+    let paths = common::TestPathsGuard::new("headless-offline");
+    let mut config = EngineConfig::new(Root::of::<PathsAppRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start offline Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        paths.paths().with_socket_override(paths.socket_path()),
+    );
     advance(&mut app, 300);
 
     assert!(app.shows("Workstation"), "titlebar brand rendered");
@@ -262,13 +293,10 @@ fn headless_offline_shell_modal_and_sidebar() {
 
 #[test]
 fn headless_mock_gate_button_invokes_resolve_rpc() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
     let mut config = EngineConfig::new(Root::of::<MockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start MockRoot Headless");
-    app.first_render().expect("first render");
+    let (mut app, calls_log, _paths) = start_mock_root::<MockRoot>(config, "mock-gate-resolve");
 
     let mut gate_visible = false;
     for _ in 0..50 {
@@ -306,7 +334,7 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     let mut issued = false;
     for _ in 0..40 {
         advance(&mut app, 80);
-        if shared_calls()
+        if calls_log
             .lock()
             .unwrap()
             .iter()
@@ -318,7 +346,7 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     }
     assert!(issued, "gate.resolve RPC issued from UI button click");
 
-    let calls = shared_calls().lock().unwrap();
+    let calls = calls_log.lock().unwrap();
     let (_, params) = calls.iter().find(|(m, _)| m == "gate.resolve").unwrap();
     assert_eq!(params["gateId"], "gate_headless_1");
     assert_eq!(params["choice"], "allow_once");
@@ -377,9 +405,9 @@ fn tab_until_focused_has_ring(app: &mut Headless, selector: &str, max_tabs: usiz
 
 #[test]
 fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot Headless");
-    app.first_render().expect("first render");
+    let _theme = THEME_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _calls, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "keyboard-nav");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task rendered; texts: {:?}",
@@ -481,7 +509,7 @@ fn headless_light_palette_focus_ring_uses_porcelain_token() {
         }
     }
 
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _theme = THEME_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let _restore = PaletteRestore(theme::active_id());
     assert!(
         theme::select_by_id("porcelain"),
@@ -492,8 +520,8 @@ fn headless_light_palette_focus_ring_uses_porcelain_token() {
         theme::PALETTE_PORCELAIN.focus_ring
     );
 
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot Headless");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "porcelain-palette");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task rendered under porcelain; texts: {:?}",
@@ -508,8 +536,11 @@ fn headless_light_palette_focus_ring_uses_porcelain_token() {
 #[component]
 fn ModalLifecycleRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(MockTransport);
-    let st = Store::with_transport(mock);
+    let fixture = common::take_fixture::<MockFixture>();
+    let mock = Arc::new(MockTransport {
+        calls: fixture.calls,
+    });
+    let st = Store::with_transport_and_paths(mock, fixture.paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     // Seed a screenshot URI so shot_zoom_modal can be opened via keyboard.
@@ -552,10 +583,11 @@ fn ModalLifecycleRoot() -> impl IntoElement {
 
 #[test]
 fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app =
-        Headless::start(desktop_config::<ModalLifecycleRoot>()).expect("start ModalLifecycleRoot");
-    app.first_render().expect("first render");
+    let _theme = THEME_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _calls, _paths) = start_mock_root::<ModalLifecycleRoot>(
+        desktop_config::<ModalLifecycleRoot>(),
+        "modal-focus-lifecycle",
+    );
     advance(&mut app, 250);
 
     // --- 1. modal-omni: initial focus on input-omni-goal, Escape closes & restores focus to btn-omni ---
@@ -739,10 +771,8 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
 
 #[test]
 fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "modal-backdrop");
     advance(&mut app, 250);
 
     // 1. Open Command Palette modal
@@ -796,10 +826,8 @@ fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
 
 #[test]
 fn headless_composer_reset_omni_isolation_and_protected_paths() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, calls_log, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "composer-reset");
     advance(&mut app, 250);
 
     // 1. Launch from Task Composer with verify, comma-separated protected paths, and mobile checks
@@ -827,7 +855,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         .expect("submit composer launch");
     assert!(
         pump_until(&mut app, Duration::from_secs(5), |app| {
-            let launched = shared_calls()
+            let launched = calls_log
                 .lock()
                 .unwrap()
                 .iter()
@@ -842,7 +870,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         app.screen().texts()
     );
 
-    let launch_calls: Vec<Value> = shared_calls()
+    let launch_calls: Vec<Value> = calls_log
         .lock()
         .unwrap()
         .iter()
@@ -907,7 +935,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
     advance(&mut app, 250);
 
     // 2. Launch via Quick Dispatch mode inside Command Palette and verify it omits all hidden composer fields
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 300);
     app.press("id:btn-omni-switch-dispatch")
@@ -919,7 +947,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         .expect("submit omni via mod+enter");
     assert!(
         pump_until(&mut app, Duration::from_secs(5), |app| {
-            let launched = shared_calls()
+            let launched = calls_log
                 .lock()
                 .unwrap()
                 .iter()
@@ -934,7 +962,7 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         app.screen().texts()
     );
 
-    let omni_calls: Vec<Value> = shared_calls()
+    let omni_calls: Vec<Value> = calls_log
         .lock()
         .unwrap()
         .iter()
@@ -964,22 +992,20 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
 
 #[test]
 fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, calls_log, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "mod-enter-submit");
     assert!(
         pump_until_banner(&mut app, "无头门禁：允许执行 xcodebuild test？"),
         "wait for initial task selection"
     );
 
     // 1. Empty steer text + mod+enter must NOT submit prompt.submit
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press_key("mod+enter")
         .expect("press mod+enter with empty steer");
     advance(&mut app, 200);
     assert!(
-        !shared_calls()
+        !calls_log
             .lock()
             .unwrap()
             .iter()
@@ -996,7 +1022,7 @@ fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
     let mut steer_sent = false;
     for _ in 0..30 {
         advance(&mut app, 80);
-        if shared_calls()
+        if calls_log
             .lock()
             .unwrap()
             .iter()
@@ -1009,7 +1035,7 @@ fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
     assert!(steer_sent, "non-empty steer text must submit on mod+enter");
 
     // 3. Task Composer + mod+enter MUST submit workstation.launch
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-new-task").expect("open composer");
     advance(&mut app, 300);
     app.type_text("id:input-goal", "Shortcut composer launch")
@@ -1020,7 +1046,7 @@ fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
     let mut composer_sent = false;
     for _ in 0..30 {
         advance(&mut app, 80);
-        if shared_calls()
+        if calls_log
             .lock()
             .unwrap()
             .iter()
@@ -1066,23 +1092,16 @@ impl LaunchGate {
     }
 }
 
-fn slow_launch_gate() -> &'static LaunchGate {
-    static GATE: OnceLock<LaunchGate> = OnceLock::new();
-    GATE.get_or_init(LaunchGate::new)
+struct SlowLaunchTransport {
+    gate: Arc<LaunchGate>,
+    calls: Arc<Mutex<Vec<String>>>,
 }
-
-fn slow_launch_calls() -> &'static Mutex<Vec<String>> {
-    static CALLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-    CALLS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-struct SlowLaunchTransport;
 
 impl RpcTransport for SlowLaunchTransport {
     fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        slow_launch_calls().lock().unwrap().push(method.to_string());
+        self.calls.lock().unwrap().push(method.to_string());
         if method == "workstation.launch" {
-            slow_launch_gate().wait_until_released(Duration::from_secs(5));
+            self.gate.wait_until_released(Duration::from_secs(5));
             return Ok(json!({
                 "taskId": "task_slow_1",
                 "mode": "autonomy",
@@ -1106,21 +1125,37 @@ impl RpcTransport for SlowLaunchTransport {
     fn close(&self) {}
 }
 
+struct SlowLaunchFixture {
+    gate: Arc<LaunchGate>,
+    calls: Arc<Mutex<Vec<String>>>,
+    paths: DesktopPaths,
+}
+
 #[component]
 fn SlowLaunchRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let tr = Arc::new(SlowLaunchTransport);
-    let st = Store::with_transport(tr);
+    let fixture = common::take_fixture::<SlowLaunchFixture>();
+    let tr = Arc::new(SlowLaunchTransport {
+        gate: fixture.gate,
+        calls: fixture.calls,
+    });
+    let st = Store::with_transport_and_paths(tr, fixture.paths);
     app_shell(st)
 }
 
 #[test]
 fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
-    slow_launch_calls().lock().unwrap().clear();
-    slow_launch_gate().release();
-    let mut app =
-        Headless::start(desktop_config::<SlowLaunchRoot>()).expect("start SlowLaunchRoot");
-    app.first_render().expect("first render");
+    let paths = common::TestPathsGuard::new("slow-launch");
+    let gate = Arc::new(LaunchGate::new());
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut app = common::start_with_fixture(
+        desktop_config::<SlowLaunchRoot>(),
+        SlowLaunchFixture {
+            gate: Arc::clone(&gate),
+            calls: Arc::clone(&calls),
+            paths: paths.paths(),
+        },
+    );
     advance(&mut app, 200);
 
     // 1. Rapid double-click on Task Composer submit button
@@ -1128,7 +1163,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     advance(&mut app, 250);
     app.type_text("id:input-goal", "Double submit composer")
         .expect("type composer goal");
-    slow_launch_gate().arm();
+    gate.arm();
     app.press("id:btn-launch-submit")
         .expect("first composer submit");
     assert!(
@@ -1139,7 +1174,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         app.press("id:btn-launch-submit").is_err(),
         "composer submit button must be disabled while launch_busy is true"
     );
-    slow_launch_gate().release();
+    gate.release();
     assert!(
         pump_until(&mut app, Duration::from_secs(5), |app| {
             let backdrop_open = app
@@ -1151,7 +1186,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         "composer modal should close and clear busy state after launch; texts: {:?}",
         app.screen().texts()
     );
-    let composer_launches = slow_launch_calls()
+    let composer_launches = calls
         .lock()
         .unwrap()
         .iter()
@@ -1163,7 +1198,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     );
 
     // 2. Rapid double-click on Quick Dispatch submit button
-    slow_launch_calls().lock().unwrap().clear();
+    calls.lock().unwrap().clear();
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 250);
     app.press("id:btn-omni-switch-dispatch")
@@ -1171,7 +1206,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     advance(&mut app, 150);
     app.type_text("id:input-omni-goal", "Double submit omni")
         .expect("type omni goal");
-    slow_launch_gate().arm();
+    gate.arm();
     app.press("id:btn-launch-omni").expect("first omni submit");
     assert!(
         app.shows("派发中…"),
@@ -1181,7 +1216,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         app.press("id:btn-launch-omni").is_err(),
         "omni submit button must be disabled while launch_busy is true"
     );
-    slow_launch_gate().release();
+    gate.release();
     assert!(
         pump_until(&mut app, Duration::from_secs(5), |app| {
             let backdrop_open = app
@@ -1193,7 +1228,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         "omni modal should close and clear busy state after launch; texts: {:?}",
         app.screen().texts()
     );
-    let omni_launches = slow_launch_calls()
+    let omni_launches = calls
         .lock()
         .unwrap()
         .iter()
@@ -1342,29 +1377,25 @@ impl RpcTransport for DynamicGateTransport {
     fn close(&self) {}
 }
 
-type NotifyHarnessState = (
-    Arc<DynamicGateTransport>,
-    Arc<RecordingNotifier>,
-    std::sync::mpsc::Sender<(String, Value)>,
-    Signal<String>,
-);
+type PushTxSlot = Arc<Mutex<Option<std::sync::mpsc::Sender<(String, Value)>>>>;
 
-fn shared_notify_harness() -> &'static Mutex<Option<NotifyHarnessState>> {
-    static HARNESS: OnceLock<Mutex<Option<NotifyHarnessState>>> = OnceLock::new();
-    HARNESS.get_or_init(|| Mutex::new(None))
+struct NotifyFixture {
+    transport: Arc<DynamicGateTransport>,
+    notifier: Arc<RecordingNotifier>,
+    push_tx_slot: PushTxSlot,
+    paths: DesktopPaths,
 }
 
 #[component]
 fn NotifyHarnessRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let transport = Arc::new(DynamicGateTransport {
-        open_gates: std::sync::atomic::AtomicI64::new(2),
-    });
-    let notifier = RecordingNotifier::new();
-    let st = Store::with_transport_and_notifier(transport.clone(), notifier.clone());
-    let push_tx = st.infra.push_tx.clone();
-    let selected_id = st.selected_id;
-    *shared_notify_harness().lock().unwrap() = Some((transport, notifier, push_tx, selected_id));
+    let fixture = common::take_fixture::<NotifyFixture>();
+    let st = Store::with_transport_notifier_and_paths(
+        fixture.transport,
+        fixture.notifier,
+        fixture.paths,
+    );
+    *fixture.push_tx_slot.lock().unwrap() = Some(st.infra.push_tx.clone());
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -1372,12 +1403,25 @@ fn NotifyHarnessRoot() -> impl IntoElement {
 
 #[test]
 fn headless_notifications_dedup_dock_badges_and_gate_pills() {
-    *shared_notify_harness().lock().unwrap() = None;
+    let paths = common::TestPathsGuard::new("notify-harness");
+    let transport = Arc::new(DynamicGateTransport {
+        open_gates: std::sync::atomic::AtomicI64::new(2),
+    });
+    let notifier = RecordingNotifier::new();
+    let push_tx_slot: PushTxSlot = Arc::new(Mutex::new(None));
+
     let mut config = EngineConfig::new(Root::of::<NotifyHarnessRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start NotifyHarnessRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        NotifyFixture {
+            transport: Arc::clone(&transport),
+            notifier: Arc::clone(&notifier),
+            push_tx_slot: Arc::clone(&push_tx_slot),
+            paths: paths.paths(),
+        },
+    );
 
     // Wait for initial overview refresh with open_gates == 2.
     assert!(
@@ -1398,7 +1442,7 @@ fn headless_notifications_dedup_dock_badges_and_gate_pills() {
         "sidebar 待审批 filter pill should show pending gate count"
     );
 
-    let (transport, notifier, push_tx, _selected_id) = shared_notify_harness()
+    let push_tx = push_tx_slot
         .lock()
         .unwrap()
         .clone()
@@ -1542,8 +1586,11 @@ fn headless_notifications_dedup_dock_badges_and_gate_pills() {
 #[component]
 fn StatusCuesRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(MockTransport);
-    let st = Store::with_transport(mock);
+    let fixture = common::take_fixture::<MockFixture>();
+    let mock = Arc::new(MockTransport {
+        calls: fixture.calls,
+    });
+    let st = Store::with_transport_and_paths(mock, fixture.paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     let st_ok = st.clone();
@@ -1600,10 +1647,8 @@ fn StatusCuesRoot() -> impl IntoElement {
 
 #[test]
 fn headless_status_cues_and_toast_severity_badges() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app =
-        Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<StatusCuesRoot>(desktop_config::<StatusCuesRoot>(), "status-cues");
     advance(&mut app, 250);
 
     assert!(
@@ -1665,8 +1710,11 @@ fn headless_status_cues_and_toast_severity_badges() {
 #[component]
 fn A11yHelpersRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(MockTransport);
-    let st = Store::with_transport(mock);
+    let fixture = common::take_fixture::<MockFixture>();
+    let mock = Arc::new(MockTransport {
+        calls: fixture.calls,
+    });
+    let st = Store::with_transport_and_paths(mock, fixture.paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     st.set_notice("可访问性测试通知", "ok");
@@ -1675,10 +1723,8 @@ fn A11yHelpersRoot() -> impl IntoElement {
 
 #[test]
 fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app =
-        Headless::start(desktop_config::<A11yHelpersRoot>()).expect("start A11yHelpersRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<A11yHelpersRoot>(desktop_config::<A11yHelpersRoot>(), "a11y-helpers");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task rendered"
@@ -1714,17 +1760,15 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     advance(&mut app, 200);
     assert!(!app.shows("可访问性测试通知"), "toast dismissed");
 
-    // 3. Settings view renders visible labels for local socket, remote WSS, and GitLab inputs.
+    // 3. Settings view renders visible plain-Chinese labels across Connection and GitLab sections.
     app.press("id:nav-util-settings")
         .expect("switch to settings tab");
     advance(&mut app, 200);
     for expected_label in [
-        "本地 Socket 路径",
-        "远程 WSS 地址",
-        "远程访问 Token",
-        "自定义根 CA 证书路径（可选）",
-        "GitLab 地址",
-        "GitLab Personal Access Token",
+        "本地服务路径",
+        "远程服务地址",
+        "远程访问令牌",
+        "自定义根证书路径（可选）",
     ] {
         assert!(
             app.shows(expected_label),
@@ -1733,11 +1777,20 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     }
     app.type_text("id:input-remote-url", "wss://example.internal/ws")
         .expect("type remote url");
+    app.press("id:settings-nav-gitlab")
+        .expect("switch to GitLab section");
+    advance(&mut app, 150);
+    for expected_label in ["GitLab 服务地址", "GitLab 个人访问令牌"] {
+        assert!(
+            app.shows(expected_label),
+            "settings label `{expected_label}` must be visible"
+        );
+    }
     app.type_text("id:input-gl-token", "glpat-secret-value")
         .expect("type gitlab token");
     advance(&mut app, 100);
     assert!(
-        app.shows("GitLab Personal Access Token"),
+        app.shows("GitLab 个人访问令牌"),
         "masked GitLab token label remains visible while typing"
     );
 
@@ -1847,10 +1900,8 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
 
 #[test]
 fn headless_ux_filter_parity_single_cta_and_board_empty_reset() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "ux-filter-parity");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task loaded"
@@ -1899,10 +1950,8 @@ fn headless_ux_filter_parity_single_cta_and_board_empty_reset() {
 
 #[test]
 fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, calls_log, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "ux-workspace-pause");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task loaded"
@@ -1919,12 +1968,12 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
     );
 
     // 2. Pause button invokes task.pause RPC
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-pause-task").expect("press pause button");
     let mut pause_called = false;
     for _ in 0..25 {
         advance(&mut app, 60);
-        if shared_calls()
+        if calls_log
             .lock()
             .unwrap()
             .iter()
@@ -1937,7 +1986,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
     assert!(pause_called, "clicking 暂停 must issue task.pause RPC");
 
     // 3. Two-step cancel guard: first click opens confirmation modal without calling task.cancel
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-cancel-task")
         .expect("click cancel task first step");
     advance(&mut app, 150);
@@ -1948,7 +1997,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
         "cancel confirmation modal must appear on first click"
     );
     assert!(
-        !shared_calls()
+        !calls_log
             .lock()
             .unwrap()
             .iter()
@@ -1976,7 +2025,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
     let mut cancel_called = false;
     for _ in 0..25 {
         advance(&mut app, 60);
-        if shared_calls()
+        if calls_log
             .lock()
             .unwrap()
             .iter()
@@ -1994,10 +2043,8 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
 
 #[test]
 fn headless_ux_toast_non_overlapping_and_diff_file_list_toggle() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "ux-toast-diff");
     assert!(
         pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
         "mock task loaded"
@@ -2113,21 +2160,16 @@ impl RpcTransport for FlakyTimelineTransport {
     fn close(&self) {}
 }
 
-fn flaky_transport() -> &'static Arc<FlakyTimelineTransport> {
-    static TR: OnceLock<Arc<FlakyTimelineTransport>> = OnceLock::new();
-    TR.get_or_init(|| {
-        Arc::new(FlakyTimelineTransport {
-            fail_timeline: std::sync::atomic::AtomicBool::new(true),
-            fail_overview: std::sync::atomic::AtomicBool::new(false),
-        })
-    })
+struct FlakyFixture {
+    transport: Arc<FlakyTimelineTransport>,
+    paths: DesktopPaths,
 }
 
 #[component]
 fn FlakyRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let tr = flaky_transport().clone();
-    let st = Store::with_transport(tr);
+    let fixture = common::take_fixture::<FlakyFixture>();
+    let st = Store::with_transport_and_paths(fixture.transport, fixture.paths);
     let tr2 = st.transport().expect("transport");
     st.start_engine_loops_with(tr2);
     app_shell(st)
@@ -2135,14 +2177,18 @@ fn FlakyRoot() -> impl IntoElement {
 
 #[test]
 fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
-    flaky_transport()
-        .fail_timeline
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    flaky_transport()
-        .fail_overview
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    let mut app = Headless::start(desktop_config::<FlakyRoot>()).expect("start FlakyRoot");
-    app.first_render().expect("first render");
+    let paths = common::TestPathsGuard::new("flaky-timeline");
+    let transport = Arc::new(FlakyTimelineTransport {
+        fail_timeline: std::sync::atomic::AtomicBool::new(true),
+        fail_overview: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut app = common::start_with_fixture(
+        desktop_config::<FlakyRoot>(),
+        FlakyFixture {
+            transport: Arc::clone(&transport),
+            paths: paths.paths(),
+        },
+    );
 
     // 1. Initial timeline failure renders inline error state with retry button
     assert!(
@@ -2150,7 +2196,7 @@ fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
         "failed task.timeline must render inline error state; texts={:?}",
         app.screen().texts()
     );
-    flaky_transport()
+    transport
         .fail_timeline
         .store(false, std::sync::atomic::Ordering::SeqCst);
     app.press("id:btn-timeline-retry")
@@ -2161,7 +2207,7 @@ fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
     );
 
     // 2. Mid-session disconnect on overview refresh keeps cached mission visible while surfacing error
-    flaky_transport()
+    transport
         .fail_overview
         .store(true, std::sync::atomic::Ordering::SeqCst);
     app.press("id:nav-util-board").expect("switch to board");
@@ -2171,7 +2217,7 @@ fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
         "mid-session overview disconnect must preserve cached missions"
     );
     assert!(
-        app.shows("未连接到 workstation-server"),
+        app.shows("本地服务未连接"),
         "mid-session overview disconnect must surface reconnect banner"
     );
     assert!(
@@ -2324,30 +2370,26 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
         fn close(&self) {}
     }
 
-    type CallLog = Arc<Mutex<Vec<(String, Value)>>>;
-    static MR_CALLS: OnceLock<Mutex<CallLog>> = OnceLock::new();
+    struct MrMobileFixture {
+        calls: CallLog,
+        paths: DesktopPaths,
+    }
 
     #[component]
     fn MrMobileRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let calls_tr = MR_CALLS
-            .get()
-            .expect("MR_CALLS initialized")
-            .lock()
-            .unwrap()
-            .clone();
-        let tr = Arc::new(MrMobileTransport { calls: calls_tr });
-        let st = Store::with_transport(tr);
+        let fixture = common::take_fixture::<MrMobileFixture>();
+        let tr = Arc::new(MrMobileTransport {
+            calls: fixture.calls,
+        });
+        let st = Store::with_transport_and_paths(tr, fixture.paths);
         let t = st.transport().expect("transport");
         st.start_engine_loops_with(t);
         app_shell(st)
     }
 
-    let calls = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
-    *MR_CALLS
-        .get_or_init(|| Mutex::new(calls.clone()))
-        .lock()
-        .unwrap() = calls.clone();
+    let paths = common::TestPathsGuard::new("mr-mobile");
+    let calls: CallLog = Arc::new(Mutex::new(Vec::new()));
 
     let cfg = EngineConfig {
         viewport: Size::new(px(1440.0), px(900.0)),
@@ -2355,7 +2397,13 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
         ..EngineConfig::new(Root::new::<MrMobileRoot>(|| ()))
     };
 
-    let mut app = Headless::start(cfg).expect("start headless mr/mobile test");
+    let mut app = common::start_with_fixture(
+        cfg,
+        MrMobileFixture {
+            calls: Arc::clone(&calls),
+            paths: paths.paths(),
+        },
+    );
     advance(&mut app, 300);
 
     app.press("id:nav-util-mr").expect("switch to MR tab");
@@ -2525,28 +2573,24 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
 
 #[test]
 fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    static MISSING_CWD: OnceLock<Mutex<String>> = OnceLock::new();
+    struct TermPanelFixture {
+        cwd: String,
+        paths: DesktopPaths,
+    }
 
     #[component]
     fn TermPanelRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let mock = Arc::new(MockTransport);
-        let st = Store::with_transport(mock);
-        let cwd = MISSING_CWD
-            .get()
-            .expect("MISSING_CWD initialized")
-            .lock()
-            .unwrap()
-            .clone();
-        workstation_desktop::views::terminal_view::terminal_panel(st, Some(cwd), false)
+        let fixture = common::take_fixture::<TermPanelFixture>();
+        let mock = Arc::new(MockTransport {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        });
+        let st = Store::with_transport_and_paths(mock, fixture.paths);
+        workstation_desktop::views::terminal_view::terminal_panel(st, Some(fixture.cwd), false)
     }
 
+    let paths = common::TestPathsGuard::new("term-missing-cwd");
     let missing_cwd = format!("/tmp/workstation-missing-term-cwd-{}", std::process::id());
-    *MISSING_CWD
-        .get_or_init(|| Mutex::new(missing_cwd.clone()))
-        .lock()
-        .unwrap() = missing_cwd.clone();
 
     let cfg = EngineConfig {
         viewport: Size::new(px(1200.0), px(720.0)),
@@ -2554,7 +2598,13 @@ fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
         ..EngineConfig::new(Root::new::<TermPanelRoot>(|| ()))
     };
 
-    let mut app = Headless::start(cfg).expect("start headless terminal panel");
+    let mut app = common::start_with_fixture(
+        cfg,
+        TermPanelFixture {
+            cwd: missing_cwd.clone(),
+            paths: paths.paths(),
+        },
+    );
     advance(&mut app, 250);
 
     assert!(
@@ -2739,55 +2789,63 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
 
     type PollAction = Box<dyn FnOnce(&Store) + Send + 'static>;
 
-    static POLL_TRANSPORT: OnceLock<Arc<ConfigurablePollTransport>> = OnceLock::new();
-    static POLL_COUNTERS: OnceLock<PollCounters> = OnceLock::new();
-    static POLL_ACTION: OnceLock<Mutex<Option<PollAction>>> = OnceLock::new();
+    struct PollFixture {
+        transport: Arc<ConfigurablePollTransport>,
+        counters: Arc<PollCounters>,
+        action: Arc<Mutex<Option<PollAction>>>,
+        paths: DesktopPaths,
+    }
 
-    let transport = POLL_TRANSPORT
-        .get_or_init(|| Arc::new(ConfigurablePollTransport::new()))
-        .clone();
-    let counters = POLL_COUNTERS.get_or_init(PollCounters::default);
-    let _ = POLL_ACTION.get_or_init(|| Mutex::new(None));
+    let paths = common::TestPathsGuard::new("poll-regression");
+    let transport = Arc::new(ConfigurablePollTransport::new());
+    let counters = Arc::new(PollCounters::default());
+    let action_slot: Arc<Mutex<Option<PollAction>>> = Arc::new(Mutex::new(None));
 
     #[component]
     fn PollRegressionRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let tr = POLL_TRANSPORT.get().unwrap().clone();
-        let st = Store::with_transport(tr);
-        let c = POLL_COUNTERS.get().unwrap();
+        let fixture = common::take_fixture::<PollFixture>();
+        let st = Store::with_transport_and_paths(fixture.transport, fixture.paths);
+        let c1 = Arc::clone(&fixture.counters);
+        let c2 = Arc::clone(&fixture.counters);
+        let c3 = Arc::clone(&fixture.counters);
+        let c4 = Arc::clone(&fixture.counters);
+        let c5 = Arc::clone(&fixture.counters);
+        let c6 = Arc::clone(&fixture.counters);
 
         let s1 = st.clone();
         effect(move || {
             let _ = s1.overview.get();
-            c.ov_fires.fetch_add(1, Ordering::SeqCst);
+            c1.ov_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s2 = st.clone();
         effect(move || {
             let _ = s2.overview_state.get();
-            c.ov_state_fires.fetch_add(1, Ordering::SeqCst);
+            c2.ov_state_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s3 = st.clone();
         effect(move || {
             let _ = s3.ledger.get();
-            c.ledger_fires.fetch_add(1, Ordering::SeqCst);
+            c3.ledger_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s4 = st.clone();
         effect(move || {
             let _ = s4.ledger_state.get();
-            c.ledger_state_fires.fetch_add(1, Ordering::SeqCst);
+            c4.ledger_state_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s5 = st.clone();
         effect(move || {
             let _ = s5.mobile_runs.get();
-            c.mobile_fires.fetch_add(1, Ordering::SeqCst);
+            c5.mobile_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s6 = st.clone();
         effect(move || {
             let _ = s6.mobile_runs_state.get();
-            c.mobile_state_fires.fetch_add(1, Ordering::SeqCst);
+            c6.mobile_state_fires.fetch_add(1, Ordering::SeqCst);
         });
 
         let st_act = st.clone();
+        let action = fixture.action;
         view()
             .w_full()
             .h_full()
@@ -2796,7 +2854,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
                 nsh_base::button()
                     .test_id("btn-poll-reg-action")
                     .on_press(move || {
-                        if let Some(act) = POLL_ACTION.get().unwrap().lock().unwrap().take() {
+                        if let Some(act) = action.lock().unwrap().take() {
                             act(&st_act);
                         }
                     })
@@ -2805,8 +2863,9 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
             .child(app_shell(st))
     }
 
-    let run_on_poll = |app: &mut Headless, f: Box<dyn FnOnce(&Store) + Send + 'static>| {
-        *POLL_ACTION.get().unwrap().lock().unwrap() = Some(f);
+    let action_for_runner = Arc::clone(&action_slot);
+    let run_on_poll = move |app: &mut Headless, f: Box<dyn FnOnce(&Store) + Send + 'static>| {
+        *action_for_runner.lock().unwrap() = Some(f);
         app.press("id:btn-poll-reg-action")
             .expect("press poll regression action");
         app.settle();
@@ -2823,8 +2882,15 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     let mut cfg = EngineConfig::new(Root::of::<PollRegressionRoot>());
     cfg.viewport = Size::new(px(1200.0), px(760.0));
     cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
-    let mut app = Headless::start(cfg).expect("start headless poll regression app");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        cfg,
+        PollFixture {
+            transport: Arc::clone(&transport),
+            counters: Arc::clone(&counters),
+            action: Arc::clone(&action_slot),
+            paths: paths.paths(),
+        },
+    );
 
     // 1. Initial load & push subscription setup.
     run_on_poll(
@@ -3049,12 +3115,14 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
 
 #[test]
 fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     #[component]
     fn LiveTermPanelRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let mock = Arc::new(MockTransport);
-        let st = Store::with_transport(mock);
+        let fixture = common::take_fixture::<MockFixture>();
+        let mock = Arc::new(MockTransport {
+            calls: fixture.calls,
+        });
+        let st = Store::with_transport_and_paths(mock, fixture.paths);
         workstation_desktop::views::terminal_view::terminal_panel(
             st,
             Some("/tmp".to_string()),
@@ -3068,7 +3136,7 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
         ..EngineConfig::new(Root::new::<LiveTermPanelRoot>(|| ()))
     };
 
-    let mut app = Headless::start(cfg).expect("start headless live terminal panel");
+    let (mut app, _calls, _paths) = start_mock_root::<LiveTermPanelRoot>(cfg, "live-term-panel");
     advance(&mut app, 100);
 
     assert!(
@@ -3095,10 +3163,8 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
 
 #[test]
 fn headless_command_palette_shortcuts_and_cheatsheet() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, _calls_log, _paths) =
+        start_mock_root::<MockRoot>(desktop_config::<MockRoot>(), "command-palette-shortcuts");
     advance(&mut app, 300);
 
     // 1. Open Command Palette via mod+k, verify grouped sections (Actions, Views, Tasks)
@@ -3156,9 +3222,12 @@ fn headless_command_palette_shortcuts_and_cheatsheet() {
         "shortcuts cheatsheet closed on Escape"
     );
 
-    // 4. Open Settings via mod+, and verify the shortcuts button opens the cheatsheet
+    // 4. Open Settings via mod+, switch to Appearance & Shortcuts section, and verify the shortcuts button opens the cheatsheet
     app.press_key("mod+,").expect("open settings via mod+,");
     advance(&mut app, 250);
+    app.press("id:settings-nav-appearance")
+        .expect("select appearance settings section");
+    advance(&mut app, 200);
     assert!(
         app.shows("查看快捷键速查表 (?)"),
         "settings view exposes shortcuts cheatsheet trigger"
@@ -3176,21 +3245,27 @@ fn headless_command_palette_shortcuts_and_cheatsheet() {
 
 #[test]
 fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _theme_guard = THEME_LOCK.read().unwrap_or_else(|e| e.into_inner());
     use std::collections::HashMap;
     use workstation_desktop::state::workflow_studio::StudioViewport;
     use workstation_desktop::studio_model as sm;
 
     type Hook = Box<dyn FnOnce(&Store) + Send>;
-    static STUDIO_HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
-    let hook_slot = STUDIO_HOOK.get_or_init(|| Mutex::new(None));
-    *hook_slot.lock().unwrap() = None;
+    struct StudioA11yFixture {
+        paths: DesktopPaths,
+        hook: Arc<Mutex<Option<Hook>>>,
+    }
+    let paths = common::TestPathsGuard::new("studio-a11y");
+    let hook_slot: Arc<Mutex<Option<Hook>>> = Arc::new(Mutex::new(None));
 
     #[component]
     fn StudioA11yRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let mock = Arc::new(MockTransport);
-        let st = Store::with_transport(mock);
+        let fixture = common::take_fixture::<StudioA11yFixture>();
+        let mock = Arc::new(MockTransport {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        });
+        let st = Store::with_transport_and_paths(mock, fixture.paths);
         st.active_tab.set("workflow_studio".into());
         st.wf_studio.mode.set("template".into());
         st.wf_studio.current_tpl_id.set("tpl-a11y".into());
@@ -3237,6 +3312,7 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
         st.studio_reset_core_doc_from_signals(false);
 
         let st_h = st.clone();
+        let hook = fixture.hook;
         view()
             .w_full()
             .h_full()
@@ -3247,7 +3323,7 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
                     .h(px(2.0))
                     .test_id("studio-a11y-hook")
                     .on_press(move || {
-                        if let Some(f) = STUDIO_HOOK.get().unwrap().lock().unwrap().take() {
+                        if let Some(f) = hook.lock().unwrap().take() {
                             f(&st_h);
                         }
                     }),
@@ -3256,7 +3332,7 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
     }
 
     let on_store = |app: &mut Headless, f: Hook| {
-        *STUDIO_HOOK.get().unwrap().lock().unwrap() = Some(f);
+        *hook_slot.lock().unwrap() = Some(f);
         app.press("id:studio-a11y-hook")
             .expect("press studio-a11y-hook");
         app.settle();
@@ -3264,8 +3340,13 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
 
     let mut cfg = desktop_config::<StudioA11yRoot>();
     cfg.viewport = Size::new(px(1440.0), px(900.0));
-    let mut app = Headless::start(cfg).expect("start StudioA11yRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        cfg,
+        StudioA11yFixture {
+            paths: paths.paths(),
+            hook: Arc::clone(&hook_slot),
+        },
+    );
     advance(&mut app, 150);
 
     // 1. Verify accessible roles and non-empty labels on pan, edge-cycle, edge-list, and minimap controls.
@@ -3500,21 +3581,26 @@ fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
 
 #[test]
 fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
     use std::collections::HashMap;
     use workstation_desktop::state::workflow_studio::StudioViewport;
     use workstation_desktop::studio_model as sm;
 
     type Hook = Box<dyn FnOnce(&Store) + Send>;
-    static KEY_HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
-    let hook_slot = KEY_HOOK.get_or_init(|| Mutex::new(None));
-    *hook_slot.lock().unwrap() = None;
+    struct StudioKeyFixture {
+        paths: DesktopPaths,
+        hook: Arc<Mutex<Option<Hook>>>,
+    }
+    let paths = common::TestPathsGuard::new("studio-key");
+    let hook_slot: Arc<Mutex<Option<Hook>>> = Arc::new(Mutex::new(None));
 
     #[component]
     fn StudioKeyRoot() -> impl IntoElement {
         theme::apply_active_theme();
-        let mock = Arc::new(MockTransport);
-        let st = Store::with_transport(mock);
+        let fixture = common::take_fixture::<StudioKeyFixture>();
+        let mock = Arc::new(MockTransport {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        });
+        let st = Store::with_transport_and_paths(mock, fixture.paths);
         st.active_tab.set("workflow_studio".into());
         st.wf_studio.mode.set("template".into());
         st.wf_studio.current_tpl_id.set("tpl-keys".into());
@@ -3552,6 +3638,7 @@ fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
         st.studio_reset_core_doc_from_signals(false);
 
         let st_h = st.clone();
+        let hook = fixture.hook;
         view()
             .w_full()
             .h_full()
@@ -3562,7 +3649,7 @@ fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
                     .h(px(2.0))
                     .test_id("studio-key-hook")
                     .on_press(move || {
-                        if let Some(f) = KEY_HOOK.get().unwrap().lock().unwrap().take() {
+                        if let Some(f) = hook.lock().unwrap().take() {
                             f(&st_h);
                         }
                     }),
@@ -3571,7 +3658,7 @@ fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
     }
 
     let on_store = |app: &mut Headless, f: Hook| {
-        *KEY_HOOK.get().unwrap().lock().unwrap() = Some(f);
+        *hook_slot.lock().unwrap() = Some(f);
         app.press("id:studio-key-hook")
             .expect("press studio-key-hook");
         app.settle();
@@ -3579,8 +3666,13 @@ fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
 
     let mut cfg = desktop_config::<StudioKeyRoot>();
     cfg.viewport = Size::new(px(1440.0), px(900.0));
-    let mut app = Headless::start(cfg).expect("start StudioKeyRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        cfg,
+        StudioKeyFixture {
+            paths: paths.paths(),
+            hook: Arc::clone(&hook_slot),
+        },
+    );
     advance(&mut app, 120);
 
     // 1. Directional panning with arrows when no node is selected.

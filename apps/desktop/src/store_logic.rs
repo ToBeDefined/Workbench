@@ -54,6 +54,7 @@ pub struct PushBatchOutcome {
     pub dirty_timeline: bool,
     pub dirty_resources: bool,
     pub status_conn: Option<bool>,
+    pub conn_state: Option<workstation_desktop_core::ConnectionState>,
     pub conn_error: Option<String>,
     pub opened: bool,
     pub lifecycle_events: Vec<ConnectionEvent>,
@@ -310,9 +311,14 @@ pub fn reduce_push_batch(
             "workstation_nsh_lifecycle" => {
                 if let Some(ev) = parse_lifecycle_event(&data) {
                     match &ev {
-                        ConnectionEvent::Connecting => {}
+                        ConnectionEvent::Connecting => {
+                            out.conn_state =
+                                Some(workstation_desktop_core::ConnectionState::Connecting);
+                        }
                         ConnectionEvent::Connected { .. } => {
                             out.status_conn = Some(true);
+                            out.conn_state =
+                                Some(workstation_desktop_core::ConnectionState::Connected);
                             out.opened = true;
                             out.conn_error = Some(String::new());
                             out.dirty_overview = true;
@@ -320,20 +326,28 @@ pub fn reduce_push_batch(
                             out.dirty_timeline = true;
                         }
                         ConnectionEvent::Failed { error } => {
+                            out.conn_state =
+                                Some(workstation_desktop_core::ConnectionState::Disconnected);
                             out.conn_error = Some(error.clone());
                         }
                         ConnectionEvent::Disconnected { .. } => {
                             out.status_conn = Some(false);
+                            out.conn_state =
+                                Some(workstation_desktop_core::ConnectionState::Disconnected);
                         }
                     }
                     out.lifecycle_events.push(ev);
                 }
             }
             "workstation_nsh_status" => {
-                out.status_conn = data
-                    .get("connected")
-                    .and_then(Value::as_bool)
-                    .or(out.status_conn);
+                if let Some(conn) = data.get("connected").and_then(Value::as_bool) {
+                    out.status_conn = Some(conn);
+                    out.conn_state = Some(if conn {
+                        workstation_desktop_core::ConnectionState::Connected
+                    } else {
+                        workstation_desktop_core::ConnectionState::Disconnected
+                    });
+                }
             }
             "workstation_nsh_error" => {
                 if let Some(err) = data.get("error").and_then(Value::as_str) {
@@ -342,6 +356,7 @@ pub fn reduce_push_batch(
             }
             "workstation_nsh_open" => {
                 out.opened = true;
+                out.conn_state = Some(workstation_desktop_core::ConnectionState::Connected);
                 out.conn_error = Some(String::new());
                 out.dirty_overview = true;
                 out.dirty_mission = true;
