@@ -324,6 +324,14 @@ not-a-crate-line
             )
             ag.check_guard3_views(root, baseline)
 
+    def test_studio_modal_children_inherit_presenter_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            _write(root / "apps/desktop/src/views/studio_modals/child.rs", 'fn view() { banner.get().contains("x"); }')
+            with self.assertRaisesRegex(SystemExit, "branches banner visibility"):
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+
     def test_parse_rpc_arms_handles_single_and_multi_pattern_arms(self) -> None:
         sample = """
 fn dispatch(method: &str) {
@@ -467,6 +475,36 @@ fn dispatch(method: &str) {
                 with self.assertRaises(SystemExit) as ctx:
                     ag.check_guard2_pure_sources(root)
                 self.assertIn(token, str(ctx.exception))
+
+    def test_guard4_follows_split_modules_and_resumes_after_test_items(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            baseline = {
+                "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+                "guard4_non_server_append_event": {"workflow.rs": 2},
+            }
+            child = root / "native/crates/workstation-server/src/workflow/handlers/nested.rs"
+            prefix = """#[cfg(test)]
+mod tests {
+    fn probe() { libc::kill(1, 0); }
+}
+#[cfg(test)]
+fn helper() {}
+"""
+            _write(child, prefix)
+            ag.check_guard4_server(root, baseline)
+            for token, reason in [
+                ('"task_done"', "hardcodes literal"),
+                ("rusqlite::Connection", "rusqlite"),
+                ("libc::kill(1, 0)", "libc::kill"),
+                ('"simctl"', "simctl"),
+                ("std::sync::Weak<crate::AppState>", "reverse callback"),
+            ]:
+                with self.subTest(token=token):
+                    _write(child, prefix + "fn production() { let _ = " + token + "; }")
+                    with self.assertRaisesRegex(SystemExit, reason):
+                        ag.check_guard4_server(root, baseline)
 
     def test_guard4_enforces_mobile_and_policy_extraction_boundaries(self) -> None:
         baseline = {

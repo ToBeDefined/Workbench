@@ -551,7 +551,7 @@ def check_guard3_views(
     studio_view_files = sorted(studio_view_dir.rglob("*.rs"))
     if not studio_view_files:
         raise SystemExit(f"ARCH_GUARD_FAIL: no .rs files found in {studio_view_dir}")
-    pure_view_files = studio_view_files + [views / "studio_modals.rs"]
+    pure_view_files = studio_view_files + [views / "studio_modals.rs"] + sorted((views / "studio_modals").rglob("*.rs"))
     pure_view_set = set(pure_view_files)
 
     for f in pure_view_files:
@@ -745,6 +745,11 @@ def _rs_files(path: pathlib.Path) -> list[pathlib.Path]:
     return [path]
 
 
+def _without_test_modules(source: str) -> str:
+    """Skip only rustfmt-style test modules, never the rest of a mixed file."""
+    return re.sub(r"(?ms)^#\[cfg\(test\)\]\s*mod \w+ \{\n.*?^\}$", "", source)
+
+
 def check_guard4_server(
     repo: pathlib.Path,
     baseline: dict[str, dict[str, int]],
@@ -753,7 +758,11 @@ def check_guard4_server(
 ) -> None:
     srv = repo / "native/crates/workstation-server/src"
 
-    for rel in ("server", "workflow.rs", "supervisor", "store"):
+    workflow_sources = ["workflow.rs"]
+    if (srv / "workflow").is_dir():
+        workflow_sources.append("workflow")
+    guarded_sources = ("server", *workflow_sources, "supervisor", "store")
+    for rel in guarded_sources:
         for f in _rs_files(srv / rel):
             txt = f.read_text(encoding="utf-8")
             if '"task_done"' in txt:
@@ -782,6 +791,11 @@ def check_guard4_server(
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
         txt = f.read_text(encoding="utf-8")
+        if re.search(r"\bWeak\s*<\s*(?:\w+::)*AppState\s*>", txt):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} holds Weak<AppState> "
+                "(inject the required dependencies instead of a reverse callback)"
+            )
         if "workstation_infrastructure" in txt and rel not in allowed_infra_files:
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} imports workstation_infrastructure directly "
@@ -822,16 +836,16 @@ def check_guard4_server(
     allowed_libc_kill_files = {"drivers/mod.rs", "verify.rs"}
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
-        prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
         if "libc::kill" in prod_txt and rel not in allowed_libc_kill_files:
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code "
                 "(process-group teardown for mobile belongs in workstation-infrastructure)"
             )
 
-    for mobile_cli_rel in ("server", "supervisor", "workflow.rs", "store"):
+    for mobile_cli_rel in guarded_sources:
         for f in _rs_files(srv / mobile_cli_rel):
-            prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
             for forbidden in ("uiautomator", "baguette", "simctl"):
                 if forbidden in prod_txt:
                     raise SystemExit(
@@ -893,7 +907,7 @@ def check_guard4_server(
         raise SystemExit("\n".join(arm_ratchet_errors))
 
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
-    for pure_rel in ("supervisor", "workflow.rs", "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
+    for pure_rel in ("supervisor", *workflow_sources, "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
         for pure_file in _rs_files(srv / pure_rel):
             if "rusqlite" in pure_file.read_text(encoding="utf-8"):
                 raise SystemExit(
