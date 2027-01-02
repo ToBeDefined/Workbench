@@ -37,7 +37,7 @@ flowchart TD
     SRV -.-> LOG
 ```
 
-> 说明：`workstation-server` 仅在组装入口（`db.rs`、`store/mod.rs`、`app_runtime.rs`）允许接线 `workstation-infrastructure` 具体适配器；`server/`、`supervisor/`、`workflow.rs` 等业务/传输模块**严禁**直接引用 `workstation_infrastructure` 或 `rusqlite`。
+> 说明：`workstation-server` 仅在组装入口（`db.rs`、`store/mod.rs`、`app_runtime/mod.rs`）允许接线 `workstation-infrastructure` 具体适配器；`server/`、`supervisor/`、`workflow.rs` 等业务/传输模块**严禁**直接引用 `workstation_infrastructure` 或 `rusqlite`。
 
 ### 1.1 全部 9 个后端 Crate 强制边界矩阵
 
@@ -73,7 +73,7 @@ pub struct FeatureAppService<U: UnitOfWork> {
 }
 
 // workstation-infrastructure：实现真实 SQLite + Outbox 适配器
-// workstation-server/src/app_runtime.rs：仅装配依赖，不写业务逻辑
+// workstation-server/src/app_runtime/mod.rs：仅装配依赖，不写业务逻辑
 let feature = FeatureAppService::new(
     SqliteUnitOfWork::new(store.db.clone(), broadcaster),
     Arc::new(SystemClock),
@@ -82,7 +82,7 @@ let feature = FeatureAppService::new(
 
 ### 严禁新增的反模式
 
-**严禁**在 `workstation-server`（例如 `app_runtime.rs`）中继续新增持有 `Weak<AppState>` 并反向回调 `workstation_server::store::Store` 或 `state.*` 内部实现的 `Server*Port`：
+**严禁**在 `workstation-server`（例如 `app_runtime/mod.rs`）中继续新增持有 `Weak<AppState>` 并反向回调 `workstation_server::store::Store` 或 `state.*` 内部实现的 `Server*Port`：
 
 ```rust
 // 严禁新增：看似走 Port，实则反向耦合回上层巨石 AppState
@@ -96,7 +96,9 @@ impl NewFeaturePort for ServerNewFeaturePort {
 }
 ```
 
-对于存量此类过渡胶水层（如现存的 `ServerWorkflowPort`、`ServerTaskGatePort`、`ServerMobileVerifyPort`、`ServerSystemOpsPort`、`ServerGitOpsPort`），**必须**按 [04 · 存量巨石拆分路线](./04-refactoring-and-extension-playbooks.md) 逐步迁移至 `workstation-infrastructure`，**严禁**向其继续堆叠新方法。
+GitOps 和 Mobile 适配器通过构造参数接收所需依赖。工作流、任务审批和系统操作通过 `RequestPorts` 在请求期间借用服务端句柄。后者仍依赖服务端实现，**必须**继续按 [04 · 存量巨石拆分路线](./04-refactoring-and-extension-playbooks.md) 将持久化职责迁入 `workstation-infrastructure`，将编排迁入 `workstation-application`。**严禁**向过渡适配层继续堆叠新方法。
+
+`SqliteRepositories` 在基础设施层装配仓储和图事务管理器。服务端复用此集合中的模板仓储和 `SqliteUnitOfWork`。任务更新通过 `TaskPatch` 进入仓储，状态变更必须显式传入 `TaskStatus`。可清空字段的 `None` 表示保持原值，`Some(None)` 表示清空。
 
 ---
 
@@ -104,7 +106,7 @@ impl NewFeaturePort for ServerNewFeaturePort {
 
 1. **单一 SQLite 写入归属**：所有新增数据库表、DDL 迁移、索引、SQL 查询及仓储实现**必须**写入 `workstation-infrastructure`。**严禁**在 `workstation-server/src/store/` 新增表结构或复杂查询；**严禁**在 `workstation-infrastructure` 以外的任何 crate 中引入 `rusqlite` 或直接调用 `Db::run`。
 2. **原子 Outbox 事件提交**：任何变更持久状态且需对外广播的用例，**必须**在同一 `SqliteUnitOfWork` 事务中通过 `workstation_infrastructure::outbox::emit_event_tx`（或 `emit_event_tx_with_clock`）落盘事件，并在事务成功提交后由 `UnitOfWork` 统一调用 `EventBroadcaster` 广播。
-3. **清零散装 `append_event`**：业务层与编排层**严禁**新增对 `Store::append_event(...)` 的直接调用；存量 14 个文件 44 处调用受 `Guard 4` 棘轮约束，只减不增。
+3. **清零散装 `append_event`**：业务层与编排层**严禁**新增对 `Store::append_event(...)` 的直接调用；`Guard 4` 基线已清零。单个独立事件与批量事件共用事务写入路径。与状态变更相关的事件仍须在状态变更所在的事务内提交。
 4. **强类型事件载荷**：`"task_done"` 事件**必须**统一使用 `Store::append_task_done(TaskDonePayload)`（或对应的 Outbox 强类型事件构造方法）；`Guard 4` 强制拦截 `server/`、`workflow.rs`、`supervisor/`、`store/` 中的硬编码 `"task_done"` 字面量。
 
 ---

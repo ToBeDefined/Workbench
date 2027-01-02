@@ -71,7 +71,7 @@
 
 ### 4.2 治理规则
 
-- **`GOV-01`（棘轮基线单向收紧）**：[`scripts/architecture-guard-baseline.json`](../../scripts/architecture-guard-baseline.json) 仅记录历史存量技术债上限（当前状态：`guard3_view_signal_mutations` 共 2 文件 6 处；`guard4_oversized_rpc_arms` 为空 `{}`；`guard4_non_server_append_event` 共 14 文件 44 处）。**严禁**上调已有数值或新增豁免条目；每当重构使实际数量下降时，**必须**在同一提交中同步下调基线值或移除已清零键名以锁定收益。
+- **`GOV-01`（棘轮基线单向收紧）**：[`scripts/architecture-guard-baseline.json`](../../scripts/architecture-guard-baseline.json) 仅记录历史存量技术债上限（`guard3_view_signal_mutations`、`guard4_oversized_rpc_arms` 和 `guard4_non_server_append_event` 均已清零）。**严禁**上调已有数值或新增豁免条目；每当重构使实际数量下降时，**必须**在同一提交中同步下调基线值或移除已清零键名以锁定收益。
 - **`GOV-02`（新增 Crate 强制注册）**：在 `native/` 或 `apps/desktop/` 新增任何 workspace crate 时，**必须**在同一提交中：① 在 [`scripts/architecture_guard.py`](../../scripts/architecture_guard.py) 的 `CRATE_DEPENDENCY_POLICIES` 中注册依赖策略；② 若为纯核心/工具/UI 库 crate，在 `check_guard2_pure_sources` 注册源码禁用规则；③ 统一继承或对齐工作区 `rust-version`（MSRV）。
 - **`GOV-03`（严禁绕过与弱化门禁）**：**严禁**使用 `--no-verify` 跳过 `.githooks/pre-commit`，**严禁**以 `#[allow(...)]` 压制真实 Clippy 缺陷，**严禁**通过放宽 `architecture_guard.py`、`verify.sh` 或 CI 阈值来掩盖架构退化。
 

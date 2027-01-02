@@ -73,7 +73,7 @@ pub fn select_vm(state: &FeatureState) -> FeatureVm { /* ... */ }
 
 ### 3.1 严禁继续膨胀全局上帝对象
 
-- 现存 `StoreInfra` 已堆积 70+ 个锁与原子字段。**严禁**再为新功能向根 `Store` / `StoreInfra` 平铺散装 Signal 或手写 `*_req_seq` 字段。
+- `StoreInfra` 按会话装配运行时依赖。时间线、差异、工作流编辑器、全局搜索、截图与审批分别在 `state/feature_runtime.rs` 管理缓存和异步状态。**严禁**再为新功能向根 `Store` / `StoreInfra` 平铺散装 Signal 或手写 `*_req_seq` 字段。
 - 桌面端按垂直特性域组织，推荐切片边界：
   - `mission`（任务列表、时间线、生命周期控制、插话纠偏）
   - `gates`（门禁审批队列、风险确认、远程 TOTP 提权）

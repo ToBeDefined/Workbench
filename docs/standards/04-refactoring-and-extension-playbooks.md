@@ -33,7 +33,7 @@ flowchart LR
 
 > 行数基线源自本规范建立时的本地代码测量；依据 `BUDGET-02`，下表文件**只减不增**。
 
-| 存量文件（当前行数） | 目标拆解落点 | 预期收敛结果 |
+| 存量文件（重构前行数） | 目标拆解落点 | 预期收敛结果 |
 | --- | --- | --- |
 | `native/crates/workstation-server/src/gitops.rs`（6,591 行） | 本地 worktree/diff/index/rewind 下沉 `workstation-infrastructure::git`（基于 `workstation-git-cmd`）；远端托管抽离为 `CodeHostPort` 适配器 | 按 `repo_diff`、`worktree`、`checkpoint`、`commit_push` 拆分，单文件 `<= 500` 行 |
 | `native/crates/workstation-server/src/drivers.rs`（3,611 行） | 抽象统一 `AgentDriver` 接口与 `DriverRegistry`；将 OMP RPC、ACP stdio 及环境探测拆为独立驱动模块 | Supervisor 不再感知具体驱动私有协议，单文件 `<= 500` 行 |
