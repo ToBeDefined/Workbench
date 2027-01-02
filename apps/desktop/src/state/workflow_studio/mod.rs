@@ -11,35 +11,12 @@ pub use helpers::{
     parse_spec_nodes_from_spec_json, parse_tags_text, spec_max_parallel_str, spec_name_from_value,
     spec_nodes_from_value,
 };
+pub use workstation_desktop_core::{StudioRuntimeRow, StudioSnapshot, StudioUndoHistory};
 
 use super::*;
 use crate::studio_model as m;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct StudioRuntimeRow {
-    pub status: String,
-    pub attempt: i64,
-    pub summary: String,
-    pub child_task_id: String,
-    pub child_status: String,
-    pub child_open_gates: i64,
-    pub blocked_by_child_gate: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StudioSnapshot {
-    pub nodes: Vec<m::StudioNodeSpec>,
-    pub positions: HashMap<String, (f64, f64)>,
-    pub name: String,
-    pub max_parallel: String,
-}
-
-#[derive(Debug, Default)]
-pub struct StudioUndoHistory {
-    pub undo: Vec<StudioSnapshot>,
-    pub redo: Vec<StudioSnapshot>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StudioViewport {
@@ -110,6 +87,9 @@ pub struct WorkflowStudioState {
     pub instance_supported: Signal<bool>,
 
     pub nodes: Signal<Vec<m::StudioNodeSpec>>,
+    pub topology_epoch: Signal<u64>,
+    pub card_render_epoch: Signal<u64>,
+    pub validation_badges: Signal<(Vec<String>, Vec<String>)>,
     pub positions: Signal<HashMap<String, (f64, f64)>>,
     pub graph_name: Signal<String>,
     pub max_parallel: Signal<String>,
@@ -200,6 +180,12 @@ pub struct WorkflowStudioState {
     pub remove_node_id: Signal<String>,
     pub remove_node_preview: Signal<String>,
 
+    pub cancel_node_open: Signal<bool>,
+    pub cancel_node_id: Signal<String>,
+    pub cancel_node_title: Signal<String>,
+
+    pub inspector_advanced_open: Signal<bool>,
+
     pub discard_confirm_open: Signal<bool>,
     pub pending_action: Signal<String>,
 
@@ -253,6 +239,9 @@ impl WorkflowStudioState {
             instance_supported: signal(true),
 
             nodes: signal(Vec::new()),
+            topology_epoch: signal(0),
+            card_render_epoch: signal(0),
+            validation_badges: signal((Vec::new(), Vec::new())),
             positions: signal(HashMap::new()),
             graph_name: signal("未命名工作流".into()),
             max_parallel: signal("3".into()),
@@ -342,6 +331,12 @@ impl WorkflowStudioState {
             remove_node_open: signal(false),
             remove_node_id: signal(String::new()),
             remove_node_preview: signal(String::new()),
+
+            cancel_node_open: signal(false),
+            cancel_node_id: signal(String::new()),
+            cancel_node_title: signal(String::new()),
+
+            inspector_advanced_open: signal(false),
 
             discard_confirm_open: signal(false),
             pending_action: signal(String::new()),

@@ -11,6 +11,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `crates/workstation-infrastructure/` — SQLite persistence, git worktree/pool management, and external port implementations.
   - `crates/workstation-server/` — Daemon server (`workstation-server`), CLI (`workstation`), and native bridge (`workstation-stdio-bridge`).
   - `crates/cmd-guard/` — Shell command static risk analyzer (`workstation-cmd-guard`).
+  - `crates/git-cmd/` — Hardened repository-scoped Git subprocess command builder (`workstation-git-cmd`, std-only).
   - `crates/tree-hash/` — Git tree OID calculation (`workstation-tree-hash`).
   - `crates/log-digest/` — Streaming log root-cause fingerprinting (`workstation-log-digest`).
 - `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, edition 2024, zero WebView, zero QuickJS):
@@ -63,7 +64,7 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint-scripts   # Check .githooks/pre-commit and all tracked/untracked .sh/.py scripts via scripts/lint-scripts.sh (shellcheck/ruff when in PATH)
 make lint           # Check formatting, lint scripts (make lint-scripts), run clippy (-D warnings), and lint .github/workflows/ (SHA-pinning + optional actionlint)
-make preflight      # Fast local preflight (fmt-check, lint-scripts, workflow linting, build-app.sh signing-path regression test, architecture guards, desktop purity checks, scripts/check-tern-luau.sh [manifest + headless Luau specs + luau-lsp typecheck], Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
+make preflight      # Fast local preflight (fmt-check, lint-scripts, workflow linting, build-app.sh signing-path regression test, architecture guards, desktop purity checks, scripts/check-tern-luau.sh [manifest + headless Luau specs + luau-lsp typecheck], Linux-compatible clippy -D warnings, 10 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -101,9 +102,9 @@ All standard `Makefile` targets (`build`, `lint`, `test`, `preflight`, `coverage
 
 - `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping code verification jobs.
 - `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs in parallel with `native-and-desktop`, `coverage`, and `desktop-e2e` after `changes` when `changes.outputs.code == 'true'`).
-- `native-and-desktop` (`macos-26`): full macOS verification via `scripts/verify.sh --ci --skip-preflight-dups` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-latest`): full macOS verification via `scripts/verify.sh --ci --skip-preflight-dups` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
 - `coverage` (`ubuntu-latest`): `cargo-llvm-cov` line-coverage gates across `native/` and `workstation-desktop-core` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
-- `desktop-e2e` (`macos-26`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `desktop-e2e` (`macos-latest`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
 - `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
 
 The `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` jobs map directly to the local commands below:
@@ -121,7 +122,7 @@ cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 #    [manifest + headless Luau unit specs + luau-lsp typecheck; --strict in CI],
 #    clippy --all-targets --locked -D warnings on native/ workspace +
 #    workstation-desktop-core + workstation-ui-kit, cargo test --locked across the
-#    7 non-server native crates + workstation-desktop-core + workstation-ui-kit,
+#    8 non-server native crates + workstation-desktop-core + workstation-ui-kit,
 #    and workstation-server check + gitops unit tests)
 make preflight
 

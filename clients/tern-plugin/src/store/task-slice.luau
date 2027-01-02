@@ -76,9 +76,42 @@ function M.create(ctx)
 			return tern.process.run(argv, runOpts, cb)
 		end
 
-	local lastOverviewFetchAt = -100000
-	local overviewInFlight = false
-	local lastLedgerFetchAt = -100000
+	local overviewFetchByPane: { [any]: { lastFetchAt: number, inFlight: boolean } } = {}
+	local ledgerFetchAtByPane: { [any]: { [string]: number } } = {}
+
+	local function resolvePaneKey(state, inst): any
+		local targetInst = inst or (type(store.byState) == "table" and store.byState[state] or nil)
+		if type(targetInst) == "table" and targetInst.key ~= nil then
+			return targetInst.key
+		end
+		if state ~= nil then
+			return state
+		end
+		return "__default__"
+	end
+
+	local function getOverviewFetchState(paneKey): { lastFetchAt: number, inFlight: boolean }
+		local entry = overviewFetchByPane[paneKey]
+		if entry == nil then
+			entry = { lastFetchAt = -100000, inFlight = false }
+			overviewFetchByPane[paneKey] = entry
+		end
+		return entry
+	end
+
+	function slice.clearInstance(inst)
+		if type(inst) ~= "table" then
+			return
+		end
+		if inst.key ~= nil then
+			overviewFetchByPane[inst.key] = nil
+			ledgerFetchAtByPane[inst.key] = nil
+		end
+		if inst.state ~= nil then
+			overviewFetchByPane[inst.state] = nil
+			ledgerFetchAtByPane[inst.state] = nil
+		end
+	end
 
 	local function fetchTaskActivity(state, taskId, threadId, inst)
 		local tidStr = tostring(taskId)
@@ -149,18 +182,23 @@ function M.create(ctx)
 		end)
 	end
 
-	function slice.refreshOverviewAggregate(state, _inst, force)
-		if store.closed or overviewInFlight then
+	function slice.refreshOverviewAggregate(state, inst, force)
+		if store.closed then
+			return
+		end
+		local paneKey = resolvePaneKey(state, inst)
+		local fetchState = getOverviewFetchState(paneKey)
+		if fetchState.inFlight then
 			return
 		end
 		local now = ctx.nowFn()
-		if not force and now - lastOverviewFetchAt < 1500 then
+		if not force and now - fetchState.lastFetchAt < 1500 then
 			return
 		end
-		lastOverviewFetchAt = now
-		overviewInFlight = true
+		fetchState.lastFetchAt = now
+		fetchState.inFlight = true
 		ctx.bridgeRequest("workstation.overview", { limit = 100 }, function(res, _err)
-			overviewInFlight = false
+			fetchState.inFlight = false
 			if store.closed or type(res) ~= "table" then
 				return
 			end
@@ -187,12 +225,20 @@ function M.create(ctx)
 		if tid == nil or tostring(tid) == "" then
 			return
 		end
+		local paneKey = resolvePaneKey(state, inst)
+		local taskKey = tostring(tid)
+		local byTask = ledgerFetchAtByPane[paneKey]
+		if byTask == nil then
+			byTask = {}
+			ledgerFetchAtByPane[paneKey] = byTask
+		end
 		local now = ctx.nowFn()
+		local lastLedgerFetchAt = byTask[taskKey] or -100000
 		if not force and now - lastLedgerFetchAt < 800 then
 			return
 		end
-		lastLedgerFetchAt = now
-		ctx.bridgeRequest("workstation.mission", { taskId = tostring(tid) }, function(res, _err)
+		byTask[taskKey] = now
+		ctx.bridgeRequest("workstation.mission", { taskId = taskKey }, function(res, _err)
 			if type(res) ~= "table" then
 				return
 			end

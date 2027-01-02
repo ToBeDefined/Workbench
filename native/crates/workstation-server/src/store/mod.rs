@@ -6,153 +6,29 @@ mod policy_rules;
 mod tasks;
 mod workflows;
 
-pub use tasks::ArchiveFilter;
+pub use workstation_protocol::{
+    ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
+    OverviewSnapshot, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+};
 
+use crate::app_runtime::HubEventBroadcaster;
 use crate::db::Db;
 use crate::hub::Hub;
 use crate::types::*;
-use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-pub struct OverviewSnapshot {
-    pub tasks: Vec<TaskRecord>,
-    pub open_gates: Vec<GateRecord>,
-}
-
-pub struct MissionSnapshot {
-    pub task: TaskRecord,
-    pub hypotheses: Vec<HypothesisRecord>,
-    pub decisions: Vec<DecisionRecord>,
-    pub work_units: Vec<WorkUnitRecord>,
-    pub verifications: Vec<VerificationRecord>,
-    pub runs: Vec<RunRecord>,
-    pub open_gates: Vec<GateRecord>,
-    pub queued_steer_count: i64,
-    pub checkpoints: Vec<CheckpointRecord>,
-    pub child_open_gates: Vec<GateRecord>,
-    pub workflow_nodes: Vec<Value>,
-    pub mobile_runs: Vec<Value>,
-}
-
-pub struct WorkflowGraphSnapshot {
-    pub task: TaskRecord,
-    pub graph_version: i64,
-    pub workflow_spec: Option<Value>,
-    pub runtime_nodes: Vec<Value>,
-    pub child_runtime_map: std::collections::HashMap<String, (String, i64)>,
-    pub raw_layout: Value,
-    pub source_template_id: Option<String>,
-    pub source_template_version: Option<i64>,
-    pub has_parent_mobile: bool,
-}
-
-pub struct WorkflowNodesSnapshot {
-    pub nodes: Vec<Value>,
-    pub spec: Option<Value>,
-    pub graph_version: i64,
-}
-
-pub struct CapsuleInputs {
-    pub hypotheses: Vec<HypothesisRecord>,
-    pub decisions: Vec<DecisionRecord>,
-    pub work_units: Vec<WorkUnitRecord>,
-    pub verifications: Vec<VerificationRecord>,
-    pub runs: Vec<RunRecord>,
-    pub event_count: i64,
-}
-
-pub(super) use workstation_infrastructure::tasks::{TASK_COLS, task_from_row};
-pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
-
-pub(super) fn extract_input_gate_metadata(
-    kind: &str,
-    context_json: &str,
-) -> (Option<bool>, Option<String>, Option<bool>) {
-    if kind != "input_request" {
-        return (None, None, None);
-    }
-    let ctx: Value = serde_json::from_str(context_json).unwrap_or_else(|_| json!({}));
-    let is_secret = ctx
-        .get("isSecret")
-        .or_else(|| ctx.get("secret"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let multiline = ctx
-        .get("multiline")
-        .and_then(Value::as_bool)
-        .or_else(|| {
-            ctx.get("method")
-                .and_then(Value::as_str)
-                .map(|m| m == "editor")
-        })
-        .unwrap_or(false);
-    let prefill = if is_secret {
-        None
-    } else {
-        ctx.get("prefill")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-    };
-    (Some(is_secret), prefill, Some(multiline))
-}
-
-pub(super) fn gate_from_row(r: &Row) -> rusqlite::Result<GateRecord> {
-    let kind: String = r.get(2)?;
-    let cj: String = r.get(8)?;
-    let cx: String = r.get(14)?;
-    let (is_secret, prefill, multiline) = extract_input_gate_metadata(&kind, &cx);
-    Ok(GateRecord {
-        id: r.get(0)?,
-        task_id: r.get(1)?,
-        kind,
-        status: r.get(3)?,
-        title: r.get(4)?,
-        summary: r.get(5)?,
-        risk_class: r.get(6)?,
-        action_digest: r.get(7)?,
-        choices: serde_json::from_str(&cj).unwrap_or_default(),
-        recommended: r.get(9)?,
-        revision: r.get(10)?,
-        choice: r.get(11)?,
-        created_at: r.get(12)?,
-        resolved_at: r.get(13)?,
-        is_secret,
-        prefill,
-        multiline,
-    })
-}
-
-pub(super) fn pool_from_row(r: &Row) -> rusqlite::Result<PoolSlot> {
-    Ok(PoolSlot {
-        id: r.get(0)?,
-        root_path: r.get(1)?,
-        label: r.get(2)?,
-        state: r.get(3)?,
-        holder_task_id: r.get(4)?,
-        lease_expires_at: r.get(5)?,
-        project_mode: r.get(6)?,
-    })
-}
-
-pub(super) fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
-    Ok(DeviceLease {
-        device_id: r.get(0)?,
-        platform: r.get(1)?,
-        name: r.get(2)?,
-        state: r.get(3)?,
-        holder_task_id: r.get(4)?,
-        lease_expires_at: r.get(5)?,
-    })
-}
-
-pub use workstation_infrastructure::checkpoints as infra_checkpoints;
-pub use workstation_infrastructure::events as infra_events;
-pub use workstation_infrastructure::outbox::emit_event_tx;
-pub use workstation_infrastructure::policy_rules as infra_policy_rules;
-pub use workstation_infrastructure::tasks as infra_tasks;
+use std::sync::atomic::{AtomicU64, Ordering};
+use workstation_application::{
+    AuthRepository, CheckpointRepository, EventBroadcaster, EventRepository, GateRepository,
+    LeaseRepository, MaintenanceRepository, MetaRepository, PolicyRuleRepository, TaskRepository,
+    TemplateRepository, WorkflowRepository,
+};
+use workstation_infrastructure::{
+    SqliteAuthRepo, SqliteCheckpointRepo, SqliteEventRepo, SqliteGateRepo, SqliteLeaseRepo,
+    SqliteMaintenanceRepo, SqliteMetaRepo, SqlitePolicyRuleRepo, SqliteTaskRepo,
+    SqliteTemplateRepo, SqliteWorkflowRepo,
+};
 
 pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -160,16 +36,49 @@ pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub struct Store {
     pub db: Db,
     pub hub: Arc<Hub>,
+    pub(crate) tasks: Arc<dyn TaskRepository>,
+    pub(crate) gates: Arc<dyn GateRepository>,
+    pub(crate) leases: Arc<dyn LeaseRepository>,
+    pub(crate) workflows: Arc<dyn WorkflowRepository>,
+    pub(crate) checkpoints: Arc<dyn CheckpointRepository>,
+    pub(crate) events: Arc<dyn EventRepository>,
+    pub(crate) policy_rules: Arc<dyn PolicyRuleRepository>,
+    pub(crate) templates: Arc<dyn TemplateRepository>,
+    pub(crate) auth: Arc<dyn AuthRepository>,
+    pub(crate) meta: Arc<dyn MetaRepository>,
+    pub(crate) maintenance: Arc<dyn MaintenanceRepository>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
+    pool_roots_generation: Arc<AtomicU64>,
 }
 
 impl Store {
     pub fn new(db: Db, hub: Arc<Hub>) -> Self {
+        let broadcaster: Arc<dyn EventBroadcaster> = Arc::new(HubEventBroadcaster(hub.clone()));
         Self {
+            tasks: SqliteTaskRepo::new(db.clone(), broadcaster.clone()),
+            gates: SqliteGateRepo::new(db.clone(), broadcaster.clone()),
+            leases: SqliteLeaseRepo::new(db.clone()),
+            workflows: SqliteWorkflowRepo::new(db.clone(), broadcaster.clone()),
+            checkpoints: SqliteCheckpointRepo::new(db.clone(), broadcaster.clone()),
+            events: SqliteEventRepo::new(db.clone(), broadcaster),
+            policy_rules: SqlitePolicyRuleRepo::new(db.clone()),
+            templates: SqliteTemplateRepo::new(db.clone()),
+            auth: SqliteAuthRepo::new(db.clone()),
+            meta: SqliteMetaRepo::new(db.clone()),
+            maintenance: SqliteMaintenanceRepo::new(db.clone()),
             db,
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
+            pool_roots_generation: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn pool_roots_generation(&self) -> u64 {
+        self.pool_roots_generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn bump_pool_roots_generation(&self) {
+        self.pool_roots_generation.fetch_add(1, Ordering::Release);
     }
 
     pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
@@ -183,18 +92,6 @@ impl Store {
         }
     }
 
-    pub async fn tx<F, T>(&self, f: F) -> RpcResult<T>
-    where
-        F: FnOnce(&mut Connection, &Arc<Hub>) -> anyhow::Result<T> + Send + 'static,
-        T: Send + 'static,
-    {
-        let hub = self.hub.clone();
-        self.db
-            .run(move |conn| f(conn, &hub))
-            .await
-            .map_err(map_anyhow_err)
-    }
-
     pub async fn get_overview_snapshot(&self, limit: i64) -> RpcResult<OverviewSnapshot> {
         self.get_overview_snapshot_with_filter(limit, ArchiveFilter::ActiveOnly)
             .await
@@ -205,176 +102,55 @@ impl Store {
         limit: i64,
         archive_filter: ArchiveFilter,
     ) -> RpcResult<OverviewSnapshot> {
-        let lim = limit.clamp(1, 200);
-        self.db
-            .read(move |conn| -> anyhow::Result<OverviewSnapshot> {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                let tasks = tasks::list_tasks_conn(&tx, None, archive_filter, lim, None, None)?;
-                let open_gates = gates::list_gates_conn(&tx, Some("open"), None, 500)?;
-                tx.commit()?;
-                Ok(OverviewSnapshot { tasks, open_gates })
-            })
+        self.tasks
+            .get_overview_snapshot(limit, archive_filter)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn get_mission_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<Option<MissionSnapshot>> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<Option<MissionSnapshot>> {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                let Some(task) = tasks::get_task_conn(&tx, &tid)? else {
-                    tx.commit()?;
-                    return Ok(None);
-                };
-                let hypotheses = tasks::list_hypotheses_conn(&tx, &tid)?;
-                let decisions = tasks::list_decisions_conn(&tx, &tid)?;
-                let work_units = tasks::list_work_units_conn(&tx, &tid)?;
-                let verifications = tasks::list_verifications_conn(&tx, &tid, 20)?;
-                let runs = tasks::recent_runs_conn(&tx, &tid, 30)?;
-                let open_gates = gates::list_task_open_gates_conn(&tx, &tid, 100)?;
-                let queued_steer_count = gates::queued_steer_count_conn(&tx, &tid);
-                let checkpoints = infra_checkpoints::list_checkpoints_conn(&tx, &tid, 50)?;
-                let child_open_gates = workflows::list_child_open_gates_conn(&tx, &tid)?;
-                let workflow_nodes = workflows::list_wfn_conn(&tx, &tid);
-                let mobile_runs = workflows::list_mobile_runs_conn(&tx, Some(&tid), 20)?;
-                tx.commit()?;
-                Ok(Some(MissionSnapshot {
-                    task,
-                    hypotheses,
-                    decisions,
-                    work_units,
-                    verifications,
-                    runs,
-                    open_gates,
-                    queued_steer_count,
-                    checkpoints,
-                    child_open_gates,
-                    workflow_nodes,
-                    mobile_runs,
-                }))
-            })
+        self.tasks
+            .get_mission_snapshot(task_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn get_workflow_graph_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<Option<WorkflowGraphSnapshot>> {
-        let tid = task_id.to_string();
-        self.db
-            .read(
-                move |conn| -> anyhow::Result<Option<WorkflowGraphSnapshot>> {
-                    let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                    let Some((task, graph_version)) =
-                        tasks::get_task_with_graph_version_conn(&tx, &tid)?
-                    else {
-                        tx.commit()?;
-                        return Ok(None);
-                    };
-                    if task.mode != "workflow" {
-                        tx.commit()?;
-                        return Ok(Some(WorkflowGraphSnapshot {
-                            task,
-                            graph_version,
-                            workflow_spec: None,
-                            runtime_nodes: Vec::new(),
-                            child_runtime_map: std::collections::HashMap::new(),
-                            raw_layout: json!({}),
-                            source_template_id: None,
-                            source_template_version: None,
-                            has_parent_mobile: false,
-                        }));
-                    }
-                    let specs = workflows::get_workflow_task_specs_conn(&tx, &tid)?;
-                    let runtime_nodes = workflows::list_wfn_conn(&tx, &tid);
-                    let child_runtime_map = workflows::child_runtime_map_conn(&tx, &tid)?;
-                    tx.commit()?;
-                    Ok(Some(WorkflowGraphSnapshot {
-                        task,
-                        graph_version,
-                        workflow_spec: specs.workflow_spec,
-                        runtime_nodes,
-                        child_runtime_map,
-                        raw_layout: specs.raw_layout,
-                        source_template_id: specs.source_template_id,
-                        source_template_version: specs.source_template_version,
-                        has_parent_mobile: specs.has_parent_mobile,
-                    }))
-                },
-            )
+        self.tasks
+            .get_workflow_graph_snapshot(task_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn get_workflow_nodes_snapshot(
         &self,
         task_id: &str,
     ) -> RpcResult<WorkflowNodesSnapshot> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<WorkflowNodesSnapshot> {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                let graph_version = workflows::get_workflow_graph_version_conn(&tx, &tid)?;
-                let nodes = workflows::list_wfn_conn(&tx, &tid);
-                let spec = workflows::get_workflow_spec_conn(&tx, &tid)?;
-                tx.commit()?;
-                Ok(WorkflowNodesSnapshot {
-                    nodes,
-                    spec,
-                    graph_version,
-                })
-            })
+        self.tasks
+            .get_workflow_nodes_snapshot(task_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<CapsuleInputs> {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                let hypotheses = tasks::list_hypotheses_conn(&tx, &tid)?;
-                let decisions = tasks::list_decisions_conn(&tx, &tid)?;
-                let work_units = tasks::list_work_units_conn(&tx, &tid)?;
-                let verifications = tasks::list_verifications_conn(&tx, &tid, 10)?;
-                let runs = tasks::recent_runs_conn(&tx, &tid, 12)?;
-                let event_count: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE task_id=?1 AND seq > 0 ORDER BY seq ASC LIMIT 500)",
-                    params![tid],
-                    |r| r.get(0),
-                )?;
-                tx.commit()?;
-                Ok(CapsuleInputs {
-                    hypotheses,
-                    decisions,
-                    work_units,
-                    verifications,
-                    runs,
-                    event_count,
-                })
-            })
+        self.tasks
+            .get_capsule_inputs(task_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
-        let now = now_ms();
         let (total_deleted, screenshot_paths) = self
-            .db
-            .run(move |conn| {
-                workstation_infrastructure::maintenance::sweep_storage_conn(
-                    conn,
-                    max_events_per_task,
-                    now,
-                )
-            })
+            .maintenance
+            .sweep_storage(max_events_per_task)
             .await
-            .map_err(RpcError::internal)?;
+            .map_err(RpcError::from)?;
 
         if !screenshot_paths.is_empty() {
             let _ = tokio::task::spawn_blocking(move || {
@@ -388,107 +164,106 @@ impl Store {
     }
 
     pub async fn db_stats(&self) -> Value {
-        let path = self.db.path().to_path_buf();
-        self.db
-            .read(move |conn| {
-                Ok(workstation_infrastructure::maintenance::db_stats_conn(
-                    conn, &path,
-                ))
-            })
+        self.maintenance
+            .db_stats()
             .await
             .unwrap_or_else(|_| json!({}))
     }
 
     pub async fn recover_after_restart(&self) -> RpcResult<Value> {
-        let now = now_ms();
-        let interrupted: Vec<(String, String, bool)> = self.tx(move |conn, _hub| -> anyhow::Result<Vec<(String, String, bool)>> {
-            let tx = conn.transaction()?;
-            tx.execute("UPDATE pool_slots SET state='idle', holder_task_id=NULL, lease_expires_at=NULL WHERE state IN ('leased','releasing')", [])?;
-            tx.execute("DELETE FROM writer_leases", [])?;
-            tx.execute("UPDATE device_leases SET state='idle', holder_task_id=NULL, lease_expires_at=NULL WHERE state='leased'", [])?;
-
-            let mut evs = Vec::new();
-            let orphan_driver_gates: Vec<String> = {
-                let mut stmt = tx.prepare("SELECT id FROM gates WHERE status='open' AND kind IN ('permission','input_request','select_request')")?;
-                let rs = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                rs.flatten().collect()
-            };
-            for gid in orphan_driver_gates {
-                let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
-                if changed > 0
-                    && let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
-            }
-
-            let wf_reset = tx.execute("UPDATE workflow_nodes SET status='pending', summary='服务重启：中断节点已重置为待执行（已完成节点保留）', updated_at=? WHERE status='running'", params![now])?;
-            let _ = wf_reset;
-
-            let candidates: Vec<(String, String, String)> = {
-                let mut stmt = tx.prepare(
-                    "SELECT id, mode, status FROM tasks WHERE status IN ('running','verifying','repairing','queued_lease') \
-                     OR (status='waiting_gate' AND id NOT IN (SELECT task_id FROM gates WHERE status='open' AND task_id IS NOT NULL))"
-                )?;
-                let rs = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-                rs.flatten().collect()
-            };
-            let mut interrupted = Vec::new();
-            for (tid, mode, old_st) in candidates {
-                tx.execute("UPDATE tasks SET status='paused', active_run_id=NULL, updated_at=? WHERE id=?", params![now, tid])?;
-                if let Ok(ev) = emit_event_tx(&tx, Some(&tid), None, "task_interrupted", json!({ "reason": "server_restart", "previousStatus": old_st, "mode": mode })) { evs.push(ev); }
-                let open_cnt: i64 = tx.query_row("SELECT COUNT(*) FROM gates WHERE task_id=? AND status='open'", params![tid], |r| r.get(0)).unwrap_or(0);
-                interrupted.push((tid, mode, open_cnt == 0));
-            }
-            tx.commit()?;
-            for ev in evs { _hub.publish_event(ev); }
-            Ok(interrupted)
-        }).await?;
+        let interrupted = self
+            .tasks
+            .recover_after_restart_tx()
+            .await
+            .map_err(RpcError::from)?;
 
         let mut gates_created = 0usize;
         for (tid, _mode, needs_gate) in &interrupted {
             if *needs_gate
-                && let Ok((g, created)) = self.create_gate(
-                    Some(tid.clone()), "interrupted", "服务重启导致任务中断",
-                    "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
-                    "medium", &json!({ "kind": "interrupted", "reason": "server_restart" }),
-                    vec![
-                        GateChoice { id: "resume_interrupted".into(), label: "恢复继续执行".into() },
-                        GateChoice { id: "abort".into(), label: "终止任务".into() },
-                    ], Some("resume_interrupted".into()), json!({ "reason": "server_restart" }),
+                && let Ok((g, created)) = self
+                    .create_gate(
+                        Some(tid.clone()),
+                        "interrupted",
+                        "服务重启导致任务中断",
+                        "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
+                        "medium",
+                        &json!({ "kind": "interrupted", "reason": "server_restart" }),
+                        vec![
+                            GateChoice {
+                                id: "resume_interrupted".into(),
+                                label: "恢复继续执行".into(),
+                                rule_prefixes: Vec::new(),
+                            },
+                            GateChoice {
+                                id: "abort".into(),
+                                label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
+                            },
+                        ],
+                        Some("resume_interrupted".into()),
+                        json!({ "reason": "server_restart" }),
+                        None,
+                    )
+                    .await
+                && created
+            {
+                gates_created += 1;
+                self.transition_task_status(
+                    tid,
+                    workstation_domain::TaskStatus::WaitingGate,
                     None,
-                ).await
-                    && created {
-                        gates_created += 1;
-                        self.patch_task(tid, json!({ "status": "waiting_gate" })).await.ok();
-                        self.hub.publish_push("overview", json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }));
-                    }
+                )
+                .await
+                .ok();
+                self.hub.publish_push(
+                    "overview",
+                    json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }),
+                );
+            }
         }
         Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
     }
 
-    pub(crate) async fn meta_get(&self, key: &str) -> Option<String> {
-        let k = key.to_string();
-        self.db
-            .read(move |conn| Ok(workstation_infrastructure::meta::meta_get_conn(conn, &k)?))
-            .await
-            .ok()
-            .flatten()
+    pub async fn meta_get(&self, key: &str) -> Option<String> {
+        self.meta.meta_get(key).await.ok().flatten()
     }
 
     pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
-        let (k, v) = (key.to_string(), value.to_string());
-        self.db
-            .run(move |conn| {
-                workstation_infrastructure::meta::meta_set_conn(conn, &k, &v)?;
-                Ok(())
-            })
-            .await
-            .map_err(RpcError::internal)
+        self.meta.meta_set(key, value).await.map_err(RpcError::from)
+    }
+
+    pub async fn list_mcp_servers_raw(&self) -> Vec<crate::mcp::McpServerRecord> {
+        let Some(raw) = self.meta_get(crate::mcp::MCP_REGISTRY_META_KEY).await else {
+            return Vec::new();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    pub async fn save_mcp_servers_raw(
+        &self,
+        servers: &[crate::mcp::McpServerRecord],
+    ) -> RpcResult<()> {
+        let raw = serde_json::to_string(servers).map_err(internal_err)?;
+        self.meta_set(crate::mcp::MCP_REGISTRY_META_KEY, &raw).await
+    }
+
+    pub async fn set_task_mcp_servers(&self, task_id: &str, servers: &[Value]) -> RpcResult<()> {
+        let key = format!("{}{}", crate::mcp::TASK_MCP_META_PREFIX, task_id);
+        let raw = serde_json::to_string(servers).map_err(internal_err)?;
+        self.meta_set(&key, &raw).await
+    }
+
+    pub async fn get_task_mcp_servers(&self, task_id: &str) -> Vec<Value> {
+        let key = format!("{}{}", crate::mcp::TASK_MCP_META_PREFIX, task_id);
+        let Some(raw) = self.meta_get(&key).await else {
+            return Vec::new();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
     }
 
     pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
-        self.db
-            .read(|conn| {
-                Ok(workstation_infrastructure::meta::list_local_trusted_task_ids_conn(conn)?)
-            })
+        self.meta
+            .list_local_trusted_task_ids()
             .await
             .unwrap_or_default()
     }
@@ -502,6 +277,7 @@ impl Store {
     }
 }
 
+#[allow(dead_code)] // Retained for Guard 4 DomainError downcast contract verification.
 pub(crate) fn map_anyhow_err(e: anyhow::Error) -> RpcError {
     if let Some(d) = e.downcast_ref::<workstation_domain::DomainError>() {
         return RpcError::from_domain(d);
@@ -546,6 +322,7 @@ pub(crate) fn test_launch_req(goal: &str, cwd: &std::path::Path) -> LaunchReques
 #[cfg(test)]
 mod tests {
     use super::*;
+    use workstation_infrastructure::extract_input_gate_metadata;
 
     #[test]
     fn extract_input_gate_metadata_handles_secret_editor_and_non_input_kinds() {
@@ -661,6 +438,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow".into()),
                 json!({}),
@@ -708,7 +486,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
         let (perm_gate, _) = store
@@ -722,6 +500,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({}),

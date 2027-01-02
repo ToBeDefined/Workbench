@@ -1,6 +1,6 @@
 use super::StudioRuntimeRow;
 use crate::studio_model as m;
-use crate::types::WorkflowNode;
+use crate::types::NodeViewDto;
 use serde_json::Value;
 
 pub fn parse_tags_text(text: &str) -> Vec<String> {
@@ -68,7 +68,7 @@ pub fn parse_spec_nodes_from_spec_json(
     (nodes, name, mp)
 }
 
-pub(super) fn runtime_row_from_wf_node(n: &WorkflowNode) -> StudioRuntimeRow {
+pub(super) fn runtime_row_from_wf_node(n: &NodeViewDto) -> StudioRuntimeRow {
     StudioRuntimeRow {
         status: n.status.clone(),
         attempt: n.attempt,
@@ -80,6 +80,6 @@ pub(super) fn runtime_row_from_wf_node(n: &WorkflowNode) -> StudioRuntimeRow {
     }
 }
 
-pub(super) fn wf_nodes_to_studio_nodes(wn: &[WorkflowNode]) -> Vec<m::StudioNodeSpec> {
+pub(super) fn wf_nodes_to_studio_nodes(wn: &[NodeViewDto]) -> Vec<m::StudioNodeSpec> {
     wn.iter().map(m::studio_node_from_workflow_node).collect()
 }

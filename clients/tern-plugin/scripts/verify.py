@@ -21,6 +21,7 @@ EXPECTED_UI_MODULES = [
     "views/ui/ui-format.luau",
     "views/ui/ui-primitives.luau",
     "views/ui/ui-reconciler.luau",
+    "views/ui/ui-contract.luau",
     "views/shared.luau",
     "views/launch.luau",
     "views/attention.luau",
@@ -35,7 +36,7 @@ EXPECTED_UI_MODULES = [
 ]
 
 BAD_OUTPUT_MARKERS = ["plugin failed to load", "runtime error:", "WARN tern_plugins"]
-EXCLUDED_COPY_NAMES = {"node_modules", "dist", ".git", "shots", "tern.d.luau", ".workbench-local"}
+EXCLUDED_COPY_NAMES = {"node_modules", "dist", ".git", "shots", "tern.d.luau", ".workstation-local"}
 
 
 def resolve_tern_bin(explicit: str | None) -> Path:
@@ -62,10 +63,10 @@ def find_luau_lsp(explicit: str | None) -> Path | None:
             raise RuntimeError(f"luau-lsp specified not found: {p}")
         return p
     candidates = [
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/luau-lsp",
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/bin/luau-lsp",
-        REPO_ROOT / ".workbench-local/tools/luau-lsp/current/luau-lsp",
-        REPO_ROOT / ".workbench-local/bin/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/bin/luau-lsp",
+        REPO_ROOT / ".workstation-local/tools/luau-lsp/current/luau-lsp",
+        REPO_ROOT / ".workstation-local/bin/luau-lsp",
     ]
     for c in candidates:
         if c.is_file():
@@ -90,9 +91,9 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
         return ("luau", p)
 
     lune_candidates = [
-        REPO_ROOT / ".workbench-local/tools/lune/lune",
-        REPO_ROOT / ".workbench-local/tools/lune/bin/lune",
-        REPO_ROOT / ".workbench-local/bin/lune",
+        REPO_ROOT / ".workstation-local/tools/lune/lune",
+        REPO_ROOT / ".workstation-local/tools/lune/bin/lune",
+        REPO_ROOT / ".workstation-local/bin/lune",
     ]
     for c in lune_candidates:
         if c.is_file():
@@ -102,8 +103,8 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
         return ("lune", Path(on_path_lune))
 
     luau_candidates = [
-        REPO_ROOT / ".workbench-local/tools/luau/luau",
-        REPO_ROOT / ".workbench-local/bin/luau",
+        REPO_ROOT / ".workstation-local/tools/luau/luau",
+        REPO_ROOT / ".workstation-local/bin/luau",
     ]
     for c in luau_candidates:
         if c.is_file():
@@ -115,7 +116,7 @@ def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: 
 
     raise RuntimeError(
         "Headless Luau runtime not found (expected lune or luau on PATH, under "
-        f"{REPO_ROOT}/.workbench-local/tools/lune/lune, or set LUNE_BIN / LUAU_BIN)."
+        f"{REPO_ROOT}/.workstation-local/tools/lune/lune, or set LUNE_BIN / LUAU_BIN)."
     )
 
 
@@ -156,6 +157,73 @@ def read_manifest_modules(pkg_dir: Path) -> list[str]:
         if not m:
             raise RuntimeError("plugin.toml [ui.main] must declare a modules array") from err
         return re.findall(r'["\']([^"\']+\.luau)["\']', m.group(1))
+
+
+def read_all_ui_files(pkg_dir: Path) -> list[str]:
+    text = (pkg_dir / "plugin.toml").read_text(encoding="utf-8")
+    files: list[str] = []
+    seen: set[str] = set()
+    try:
+        import tomllib
+        data = tomllib.loads(text)
+        ui_table = data.get("ui", {})
+        if isinstance(ui_table, dict):
+            for cfg in ui_table.values():
+                if not isinstance(cfg, dict):
+                    continue
+                entry = cfg.get("entry")
+                if isinstance(entry, str) and entry not in seen:
+                    seen.add(entry)
+                    files.append(entry)
+                for mod in cfg.get("modules", []) or []:
+                    if isinstance(mod, str) and mod not in seen:
+                        seen.add(mod)
+                        files.append(mod)
+    except (ImportError, KeyError, TypeError, ValueError):
+        for rel in read_manifest_modules(pkg_dir):
+            if rel not in seen:
+                seen.add(rel)
+                files.append(rel)
+    return files
+
+
+def strip_luau_line_comments(text: str) -> str:
+    return "\n".join(re.sub(r"--.*$", "", line) for line in text.splitlines())
+
+
+def check_boundaries(pkg_dir: Path) -> list[str]:
+    errors: list[str] = []
+    for rel in read_all_ui_files(pkg_dir):
+        path = pkg_dir / rel
+        if not path.is_file():
+            continue
+        content = path.read_text(encoding="utf-8")
+        if re.search(r"\bcreateFakeUi\b", content):
+            errors.append(f"production UI bundle file '{rel}' must not reference or export test-only 'createFakeUi'")
+
+    window_dir = pkg_dir / "window"
+    if window_dir.is_dir():
+        for path in sorted(window_dir.glob("*.luau")):
+            if path.name == "process-adapter.luau":
+                continue
+            code_only = strip_luau_line_comments(path.read_text(encoding="utf-8"))
+            if re.search(r"\btern\s*\.\s*process\s*\.\s*run\b", code_only):
+                rel_win = path.relative_to(pkg_dir).as_posix()
+                errors.append(
+                    f"window module '{rel_win}' must not invoke 'tern.process.run' directly; use window/process-adapter.luau"
+                )
+    return errors
+
+
+def run_boundary(pkg_dir: Path) -> int:
+    errors = check_boundaries(pkg_dir)
+    if errors:
+        print(f"boundary check FAILED for {pkg_dir}:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+    print(f"boundary check OK for {pkg_dir}")
+    return 0
 
 
 def find_layout_files(out_dir: Path) -> list[Path]:
@@ -233,6 +301,7 @@ def run_smoke(args, pkg_dir: Path, tern_bin: Path) -> int:
     for req in EXPECTED_UI_MODULES:
         if req not in modules:
             reasons.append(f"manifest [ui.main].modules missing required module: {req}")
+    reasons.extend(check_boundaries(pkg_dir))
 
     if args.scenario:
         scenario_text = Path(args.scenario).read_text(encoding="utf-8")
@@ -626,13 +695,20 @@ def run_unit_headless(args, pkg_dir: Path) -> int:
 
 
 def run_typecheck(args, pkg_dir: Path) -> int:
+    boundary_errors = check_boundaries(pkg_dir)
+    if boundary_errors:
+        print(f"boundary check FAILED for {pkg_dir}:", file=sys.stderr)
+        for err in boundary_errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
     try:
         lsp_bin = find_luau_lsp(args.luau_lsp)
     except (RuntimeError, OSError) as e:
         print(str(e), file=sys.stderr)
         return 2
     if not lsp_bin:
-        print(f"luau-lsp not found; typecheck cannot run. Place at {REPO_ROOT}/.workbench-local/tools/luau-lsp/luau-lsp, on PATH, or set LUAU_LSP_PATH.", file=sys.stderr)
+        print(f"luau-lsp not found; typecheck cannot run. Place at {REPO_ROOT}/.workstation-local/tools/luau-lsp/luau-lsp, on PATH, or set LUAU_LSP_PATH.", file=sys.stderr)
         return 2
 
     tern_bin: Path | None = None
@@ -753,7 +829,7 @@ def run_custom_scenario(args, pkg_dir: Path, tern_bin: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Workstation Tern Luau plugin (zero Node)")
-    ap.add_argument("--mode", choices=["smoke", "typecheck", "unit", "unit-headless", "scenario"])
+    ap.add_argument("--mode", choices=["smoke", "typecheck", "unit", "unit-headless", "scenario", "boundary"])
     ap.add_argument("--unit")
     ap.add_argument("--unit-headless")
     ap.add_argument("--spec")
@@ -782,6 +858,8 @@ def main() -> int:
             return run_smoke(args, pkg_dir, resolve_tern_bin(args.tern))
         if mode == "typecheck":
             return run_typecheck(args, pkg_dir)
+        if mode == "boundary":
+            return run_boundary(pkg_dir)
         if mode == "scenario":
             return run_custom_scenario(args, pkg_dir, resolve_tern_bin(args.tern))
         ap.error("--mode is required (or pass --unit / --unit-headless)")
