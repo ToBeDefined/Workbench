@@ -451,6 +451,25 @@ impl TaskGatePort for ServerTaskGatePort {
         })
     }
 
+    fn search_tasks_and_events(
+        &self,
+        query: String,
+        limit: Option<i64>,
+        include_gates: bool,
+        include_evidence: bool,
+    ) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let resp = state
+                .store
+                .search_tasks_and_events(query, limit, include_gates, include_evidence)
+                .await
+                .map_err(app_err_from_rpc)?;
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
     fn list_threads(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         Box::pin(async move {

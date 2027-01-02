@@ -208,6 +208,19 @@ impl TaskGateAppService {
         self.port.list_tasks(params, include_gates).await
     }
 
+    pub async fn task_search(
+        &self,
+        query: String,
+        limit: Option<i64>,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        let include_gates = actor.has_scope("gate:read");
+        let include_evidence = actor.has_scope("evidence:read");
+        self.port
+            .search_tasks_and_events(query, limit, include_gates, include_evidence)
+            .await
+    }
+
     pub async fn thread_list(
         &self,
         task_id: Option<String>,
@@ -1555,6 +1568,15 @@ mod tests {
     impl TaskGatePort for FakeTaskGatePort {
         fn list_tasks(&self, _params: Value, _include_gates: bool) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({ "tasks": [] }))))
+        }
+        fn search_tasks_and_events(
+            &self,
+            _query: String,
+            _limit: Option<i64>,
+            _include_gates: bool,
+            _include_evidence: bool,
+        ) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({ "tasks": [], "events": [] }))))
         }
         fn list_threads(&self, _task_id: Option<String>, _limit: i64) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({ "threads": [] }))))

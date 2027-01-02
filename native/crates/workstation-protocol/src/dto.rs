@@ -433,6 +433,43 @@ impl PolicyRuleRecord {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSearchTaskHit {
+    pub task_id: String,
+    pub title: String,
+    pub objective: String,
+    pub status: String,
+    pub cwd: String,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSearchEventHit {
+    pub task_id: String,
+    #[serde(default)]
+    pub task_title: String,
+    pub seq: i64,
+    #[serde(default)]
+    pub task_seq: i64,
+    pub kind: String,
+    pub ts: i64,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSearchResponse {
+    pub query: String,
+    #[serde(default)]
+    pub tasks: Vec<TaskSearchTaskHit>,
+    #[serde(default)]
+    pub events: Vec<TaskSearchEventHit>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRecord {

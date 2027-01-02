@@ -1289,7 +1289,7 @@ fn timeline_scroll(st: Store) -> View {
             *cur = (tid.clone(), tail_seq, n);
             changed
         });
-        if should_scroll && n > 0 {
+        if should_scroll && n > 0 && st_eff.highlighted_event_seq().get_untracked() == 0 {
             scroll_ref_eff.scroll_to_end(true);
         }
     });
@@ -1310,6 +1310,55 @@ fn timeline_scroll(st: Store) -> View {
                         .gap(px(10.0))
                         .px(px(2.0))
                         .py(px(2.0))
+                        .child(when(
+                            {
+                                let st_hl_c = st.clone();
+                                move || st_hl_c.highlighted_event_seq().get() > 0
+                            },
+                            {
+                                let st_hl_b = st.clone();
+                                move || {
+                                    let st_hl_lbl = st_hl_b.clone();
+                                    let st_hl_clear = st_hl_b.clone();
+                                    view()
+                                        .w_full()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(10.0))
+                                        .px(px(12.0))
+                                        .py(px(8.0))
+                                        .rounded(px(10.0))
+                                        .bg(t::accent().opacity(0.12))
+                                        .border(px(1.0))
+                                        .border_color(t::accent().opacity(0.4))
+                                        .test_id("timeline-jump-banner")
+                                        .child(
+                                            text(move || {
+                                                let sq = st_hl_lbl.highlighted_event_seq().get();
+                                                k::sh(format!(
+                                                    "已定位到搜索匹配事件 #{sq} 附近上下文"
+                                                ))
+                                            })
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(t::accent_soft()),
+                                        )
+                                        .child(k::btn_small(
+                                            "返回最新",
+                                            k::BtnKind::Secondary,
+                                            "btn-timeline-jump-latest",
+                                            move || {
+                                                let tid = st_hl_clear.selected_id().get();
+                                                if !tid.is_empty() {
+                                                    st_hl_clear.select_task(&tid);
+                                                }
+                                            },
+                                        ))
+                                        .into_element()
+                                }
+                            },
+                        ))
                         .child(when(
                             move || st_more_cond.timeline_has_more().get(),
                             move || {
