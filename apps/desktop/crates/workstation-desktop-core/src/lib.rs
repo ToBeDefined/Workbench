@@ -70,7 +70,8 @@ pub use store_logic::{
     ConnectionEvent, EnterAction, EscapeAction, PIPELINE_STAGE_LABELS, PushBatchOutcome,
     PushNotificationEvent, STREAM_THOUGHT_MAX_BYTES, ShellModalState, SidebarMissionSortKey,
     StageState, append_bounded_thought, mission_pipeline, mission_status_rank, reduce_push_batch,
-    resolve_escape_action, resolve_mod_enter_action, sort_missions_for_sidebar,
+    resolve_detail_tab_shortcut, resolve_escape_action, resolve_mod_enter_action,
+    sort_missions_for_sidebar,
 };
 pub use studio_bridge::{
     StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,

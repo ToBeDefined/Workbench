@@ -486,6 +486,7 @@ impl Store {
         if task_id.is_empty() {
             return;
         }
+        self.mission.highlighted_event_seq.set(0);
         self.gates.focused_gate_id.set(String::new());
         self.nav.selected_id.set(task_id.to_string());
         self.nav.active_tab.set("task".to_string());
@@ -551,6 +552,76 @@ impl Store {
         }
     }
 
+    pub fn select_task_at_seq(&self, task_id: &str, target_seq: i64) {
+        if task_id.is_empty() {
+            return;
+        }
+        self.select_task(task_id);
+        if target_seq <= 0 {
+            return;
+        }
+        self.mission.highlighted_event_seq.set(target_seq);
+        let tid_check = task_id.to_string();
+        let req_seq = self.infra.timeline_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let before_seq = target_seq.saturating_add(80);
+        self.mission.timeline_state.set(LoadState::Loading);
+        self.rpc_silent::<Value, _>(
+            "context.events",
+            json!({"taskId": task_id, "beforeSeq": before_seq, "limit": 160}),
+            15,
+            move |st, res| {
+                if st.nav.selected_id.get() != tid_check
+                    || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
+                {
+                    return;
+                }
+                match res {
+                    Ok(v) => {
+                        let events: Vec<Value> =
+                            serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
+                                .unwrap_or_default();
+                        let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+                        let max_seq = events
+                            .iter()
+                            .filter_map(|ev| ev.get("seq").and_then(Value::as_i64))
+                            .max()
+                            .unwrap_or(0);
+                        st.infra
+                            .timeline_latest_seq
+                            .store(max_seq, Ordering::SeqCst);
+                        let (built, open_tools, fallback_seq, oldest_seq) = {
+                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            raw.clear();
+                            raw.insert_batch(events);
+                            let merged_min = raw.min_seq().unwrap_or(0);
+                            let (items, tools, fb_seq) =
+                                build_timeline_arc_with_open_tools(raw.iter());
+                            (items, tools, fb_seq, merged_min)
+                        };
+                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.infra
+                            .timeline_fallback_seq
+                            .store(fallback_seq, Ordering::SeqCst);
+                        st.mission.timeline_oldest_seq.set(oldest_seq);
+                        st.mission.timeline_has_more.set(has_more);
+                        let is_empty = built.is_empty();
+                        st.mission.timeline.set(Arc::new(built));
+                        st.mission.timeline_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
+                    }
+                    Err(e) => {
+                        st.mission
+                            .timeline_state
+                            .set(LoadState::Error(e.to_string()));
+                    }
+                }
+            },
+        );
+    }
+
     pub fn load_task_instructions(&self) {
         let tid = self.nav.selected_id.get();
         if tid.is_empty() {
@@ -599,7 +670,6 @@ impl Store {
             },
         );
     }
-
     pub fn set_tab(&self, tab: &str) {
         if self.nav.active_tab.get() != tab {
             self.dismiss_toast();

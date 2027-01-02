@@ -560,6 +560,7 @@ pub fn resolve_mod_enter_action(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShellModalState {
     pub cancel_modal_open: bool,
+    pub shortcuts_modal_open: bool,
     pub theme_modal_open: bool,
     pub omni_open: bool,
     pub composer_open: bool,
@@ -577,9 +578,10 @@ pub struct ShellModalState {
 
 impl ShellModalState {
     /// Returns true when any desktop modal or Workflow Studio blocking modal is open,
-    /// which must block `mod+enter` steer submission.
+    /// which must block `mod+enter` steer submission and single-key global shortcuts.
     pub fn has_blocking_modal(&self) -> bool {
         self.cancel_modal_open
+            || self.shortcuts_modal_open
             || self.theme_modal_open
             || self.omni_open
             || self.composer_open
@@ -598,6 +600,7 @@ impl ShellModalState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscapeAction {
     DismissCancelModal,
+    CloseShortcutsModal,
     CloseThemeModal,
     CloseOmni,
     CloseComposer,
@@ -616,6 +619,8 @@ pub enum EscapeAction {
 pub fn resolve_escape_action(state: ShellModalState) -> EscapeAction {
     if state.cancel_modal_open {
         EscapeAction::DismissCancelModal
+    } else if state.shortcuts_modal_open {
+        EscapeAction::CloseShortcutsModal
     } else if state.theme_modal_open {
         EscapeAction::CloseThemeModal
     } else if state.omni_open {
@@ -642,6 +647,27 @@ pub fn resolve_escape_action(state: ShellModalState) -> EscapeAction {
         EscapeAction::WorkflowStudio
     } else {
         EscapeAction::None
+    }
+}
+
+/// Resolves single-key `1`–`5` task detail sub-tab shortcuts when on the task workspace
+/// with an active task and no blocking modal open.
+pub fn resolve_detail_tab_shortcut(
+    key: &str,
+    effective_tab: &str,
+    has_task: bool,
+    modal_state: ShellModalState,
+) -> Option<&'static str> {
+    if effective_tab != "task" || !has_task || modal_state.has_blocking_modal() {
+        return None;
+    }
+    match key {
+        "1" => Some("session"),
+        "2" => Some("changes"),
+        "3" => Some("verify"),
+        "4" => Some("context"),
+        "5" => Some("terminal"),
+        _ => None,
     }
 }
 
@@ -1216,6 +1242,7 @@ mod tests {
 
         let mut state = ShellModalState {
             cancel_modal_open: true,
+            shortcuts_modal_open: true,
             theme_modal_open: true,
             omni_open: true,
             composer_open: true,
@@ -1236,6 +1263,11 @@ mod tests {
             EscapeAction::DismissCancelModal
         );
         state.cancel_modal_open = false;
+        assert_eq!(
+            resolve_escape_action(state),
+            EscapeAction::CloseShortcutsModal
+        );
+        state.shortcuts_modal_open = false;
         assert_eq!(resolve_escape_action(state), EscapeAction::CloseThemeModal);
         state.theme_modal_open = false;
         assert_eq!(resolve_escape_action(state), EscapeAction::CloseOmni);
@@ -1271,7 +1303,7 @@ mod tests {
 
     #[test]
     fn every_blocking_modal_has_an_escape_dismissal_action() {
-        let cases: [(&str, ShellModalState, EscapeAction); 13] = [
+        let cases: [(&str, ShellModalState, EscapeAction); 14] = [
             (
                 "cancel_modal_open",
                 ShellModalState {
@@ -1376,6 +1408,14 @@ mod tests {
                 },
                 EscapeAction::WorkflowStudio,
             ),
+            (
+                "shortcuts_modal_open",
+                ShellModalState {
+                    shortcuts_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseShortcutsModal,
+            ),
         ];
 
         for (name, state, expected) in cases {
@@ -1391,6 +1431,43 @@ mod tests {
             );
             assert_eq!(action, expected, "{name} resolved to unexpected action");
         }
+    }
+
+    #[test]
+    fn detail_tab_shortcut_resolves_1_to_5_and_respects_context_and_modals() {
+        let clear = ShellModalState::default();
+        assert_eq!(
+            resolve_detail_tab_shortcut("1", "task", true, clear),
+            Some("session")
+        );
+        assert_eq!(
+            resolve_detail_tab_shortcut("2", "task", true, clear),
+            Some("changes")
+        );
+        assert_eq!(
+            resolve_detail_tab_shortcut("3", "task", true, clear),
+            Some("verify")
+        );
+        assert_eq!(
+            resolve_detail_tab_shortcut("4", "task", true, clear),
+            Some("context")
+        );
+        assert_eq!(
+            resolve_detail_tab_shortcut("5", "task", true, clear),
+            Some("terminal")
+        );
+        assert_eq!(resolve_detail_tab_shortcut("6", "task", true, clear), None);
+        assert_eq!(resolve_detail_tab_shortcut("1", "board", true, clear), None);
+        assert_eq!(resolve_detail_tab_shortcut("1", "task", false, clear), None);
+
+        let blocked = ShellModalState {
+            shortcuts_modal_open: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_detail_tab_shortcut("2", "task", true, blocked),
+            None
+        );
     }
 
     #[test]

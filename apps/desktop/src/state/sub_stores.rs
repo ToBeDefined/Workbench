@@ -18,6 +18,7 @@ pub struct ConnectionThemeStore {
     pub(super) toast_visible: Signal<bool>,
     pub(super) theme_epoch: Signal<u64>,
     pub(super) theme_modal_open: Signal<bool>,
+    pub(super) shortcuts_modal_open: Signal<bool>,
     pub(super) theme_id: Signal<String>,
 }
 
@@ -30,6 +31,7 @@ pub struct NavigationStore {
     pub(super) overview_state: Signal<LoadState<()>>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub task_search: Signal<String>,
+    pub(super) sidebar_search_focus_seq: Signal<u64>,
     pub(super) task_filter: Signal<String>,
     pub(super) board_filter: Signal<String>,
 }
@@ -44,6 +46,7 @@ pub struct MissionStore {
     pub(super) timeline_has_more: Signal<bool>,
     pub(super) timeline_oldest_seq: Signal<i64>,
     pub(super) timeline_loading_older: Signal<bool>,
+    pub(super) highlighted_event_seq: Signal<i64>,
     pub(super) stream_text: Signal<String>,
     pub(super) stream_thought: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
@@ -222,6 +225,13 @@ pub struct OmniboxStore {
     pub omni_goal: Signal<String>,
     pub(super) omni_mode: Signal<String>,
     pub(super) omni_warroom: Signal<bool>,
+    /// Form text-input binding (`ui_kit::text_field_on_change`).
+    pub omni_query: Signal<String>,
+    pub(super) omni_dispatch_mode: Signal<bool>,
+    pub(super) omni_selected_idx: Signal<usize>,
+    pub(super) omni_remote_tasks: Signal<Vec<TaskSearchTaskHit>>,
+    pub(super) omni_remote_events: Signal<Vec<TaskSearchEventHit>>,
+    pub(super) omni_searching: Signal<bool>,
     pub(super) omni_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
     pub(super) omni_mention_open: Signal<bool>,
 }

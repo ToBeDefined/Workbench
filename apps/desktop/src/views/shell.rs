@@ -32,6 +32,20 @@ pub fn app_shell(st: Store) -> AnyElement {
     on_key("mod+n", move |_| {
         st_n.open_composer();
     });
+    {
+        let st_settings = st.clone();
+        on_key("mod+,", move |_| {
+            st_settings.set_tab("settings");
+        });
+        let st_find = st.clone();
+        on_key("mod+shift+f", move |_| {
+            st_find.focus_sidebar_search();
+        });
+        let st_help_mod = st.clone();
+        on_key("mod+/", move |_| {
+            st_help_mod.toggle_shortcuts_modal();
+        });
+    }
     on_key_with(
         "escape",
         nsh_core::element::KeyOptions {
@@ -44,6 +58,32 @@ pub fn app_shell(st: Store) -> AnyElement {
     );
 
     register_studio_shortcuts(st.clone(), "main", KeyScope::default());
+
+    {
+        let key_opts_ne = || nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::NotEditing,
+            ..Default::default()
+        };
+        let st_help_q = st.clone();
+        on_key_with("shift+/", key_opts_ne(), move |_| {
+            if !st_help_q.shell_modal_state().has_blocking_modal() {
+                st_help_q.open_shortcuts_modal();
+            }
+        });
+        for key in ["1", "2", "3", "4", "5"] {
+            let st_d = st.clone();
+            on_key_with(key, key_opts_ne(), move |_| {
+                if let Some(detail_tab) = crate::store_logic::resolve_detail_tab_shortcut(
+                    key,
+                    &st_d.effective_tab(),
+                    !st_d.selected_id().get().is_empty(),
+                    st_d.shell_modal_state(),
+                ) {
+                    st_d.set_detail_tab(detail_tab);
+                }
+            });
+        }
+    }
 
     let st_sb_cond = st.clone();
     let st_sb_body = st.clone();

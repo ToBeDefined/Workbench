@@ -22,8 +22,9 @@ pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry,
     GateChoice, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest, MissionSnapshot,
     MobileRunResult, MobileStepResult, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
-    PromptAttachment, QueuedSteerItem, RepoBranchInfo, RunRecord, TaskRecord, VerificationRecord,
-    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    PromptAttachment, QueuedSteerItem, RepoBranchInfo, RunRecord, TaskRecord, TaskSearchEventHit,
+    TaskSearchResponse, TaskSearchTaskHit, VerificationRecord, WorkUnitRecord,
+    WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

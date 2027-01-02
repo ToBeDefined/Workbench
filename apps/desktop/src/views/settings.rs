@@ -848,12 +848,31 @@ fn appearance_card(st: Store) -> View {
             11.5,
             t::text_sec(),
         ))
-        .child(crate::views::theme_picker::theme_picker_list(st, false))
-        .child(k::text_label(
-            "快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗",
-            11.5,
-            t::text_sec(),
+        .child(crate::views::theme_picker::theme_picker_list(
+            st.clone(),
+            false,
         ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .pt(px(4.0))
+                .border_t(px(1.0))
+                .border_color(t::hairline())
+                .child(k::text_label(
+                    "键盘快捷键：支持命令面板、任务子标签 1–5、侧栏搜索与快捷速查表",
+                    11.5,
+                    t::text_sec(),
+                ))
+                .child(k::btn_small(
+                    "查看快捷键速查表 (?)",
+                    k::BtnKind::Secondary,
+                    "btn-open-shortcuts",
+                    move || st.open_shortcuts_modal(),
+                )),
+        )
 }
 
 fn developer_diagnostics_card(st: Store) -> View {

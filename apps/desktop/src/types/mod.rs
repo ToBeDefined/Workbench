@@ -18,8 +18,9 @@ pub use workstation_desktop_core::{
 pub use workstation_protocol::{
     CapabilityManifest, CheckpointRecord as Checkpoint, DecisionRecord, DeviceLease, DiffFileEntry,
     GateChoice, GateRecord, GetGraphResp, HypothesisRecord, NodeViewDto, PolicyRuleRecord,
-    PoolSlot, RepoBranchInfo, TaskRecord, ValidationIssue, VerificationRecord, WorkUnitRecord,
-    WorkflowStats, WorkflowValidation,
+    PoolSlot, RepoBranchInfo, TaskRecord, TaskSearchEventHit, TaskSearchResponse,
+    TaskSearchTaskHit, ValidationIssue, VerificationRecord, WorkUnitRecord, WorkflowStats,
+    WorkflowValidation,
 };
 
 pub use git_repo::{

@@ -13,7 +13,7 @@ pub struct RpcContext<'a> {
 }
 
 #[cfg(test)]
-pub(super) fn local_test_auth() -> ConnAuth {
+pub(crate) fn local_test_auth() -> ConnAuth {
     ConnAuth {
         scopes: vec!["local:all".into(), "local:control".into()],
         full: true,
@@ -23,7 +23,7 @@ pub(super) fn local_test_auth() -> ConnAuth {
 }
 
 #[cfg(test)]
-pub(super) fn remote_test_auth(scopes: &[&str]) -> ConnAuth {
+pub(crate) fn remote_test_auth(scopes: &[&str]) -> ConnAuth {
     ConnAuth {
         scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
         full: false,

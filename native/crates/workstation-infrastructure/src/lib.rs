@@ -26,8 +26,10 @@ pub use checkpoints::{
 pub use clock::SystemClock;
 pub use db::Db;
 pub use events::{
-    SqliteEventRepo, event_from_row, events_after_page_conn, last_agent_message_conn,
-    recent_events_page_conn,
+    SqliteEventRepo, backfill_events_fts_conn, clamp_search_limit, event_from_row,
+    events_after_page_conn, extract_searchable_event_text, index_event_fts_tx,
+    last_agent_message_conn, recent_events_page_conn, sanitize_fts5_query,
+    search_tasks_and_events_conn,
 };
 pub use gates::{
     GATE_COLS, SqliteGateRepo, extract_input_gate_metadata, gate_from_row, list_gates_conn,

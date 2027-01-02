@@ -13,9 +13,9 @@ use workstation_protocol::{
     DecisionRecord, DeviceLease, EventEnvelope, GateRecord, GateResolveRequest, HypothesisRecord,
     LaunchRequest, LaunchTaskBundle, MissionSnapshot, MobileRunResult, OverviewSnapshot,
     PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, PromptAttachment, QueuedSteerItem, RunRecord,
-    TaskRecord, TemplateInput, TemplateListQuery, TemplateSeedOwned, VerificationRecord,
-    VerifiedAuthToken, WorkUnitRecord, WorkflowGraphSnapshot, WorkflowMutateRequest,
-    WorkflowNodesSnapshot, WorkflowValidateRequest,
+    TaskRecord, TaskSearchResponse, TemplateInput, TemplateListQuery, TemplateSeedOwned,
+    VerificationRecord, VerifiedAuthToken, WorkUnitRecord, WorkflowGraphSnapshot,
+    WorkflowMutateRequest, WorkflowNodesSnapshot, WorkflowValidateRequest,
 };
 
 pub trait Clock: Send + Sync {
@@ -508,6 +508,13 @@ pub trait EventRepository: Send + Sync {
         limit: i64,
     ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)>;
     fn last_agent_message(&self, task_id: &str) -> BoxFuture<'_, Option<String>>;
+    fn search_tasks_and_events(
+        &self,
+        query: String,
+        limit: Option<i64>,
+        include_gates: bool,
+        include_evidence: bool,
+    ) -> BoxFuture<'_, TaskSearchResponse>;
 }
 
 pub trait PolicyRuleRepository: Send + Sync {
@@ -736,6 +743,13 @@ pub struct ForkTaskInput {
 
 pub trait TaskGatePort: Send + Sync {
     fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value>;
+    fn search_tasks_and_events(
+        &self,
+        query: String,
+        limit: Option<i64>,
+        include_gates: bool,
+        include_evidence: bool,
+    ) -> BoxFuture<'_, Value>;
     fn list_threads(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value>;
     fn get_mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, Value>;
     fn interrupt_turn(&self, task_id: &str) -> BoxFuture<'_, Value>;
