@@ -389,11 +389,13 @@ pub(super) async fn execute_workstation_launch(
         }));
     }
     if !req.mcp_servers.is_empty() {
-        state
-            .store
-            .set_task_mcp_servers(&task.id, &req.mcp_servers)
-            .await
-            .map_err(app_err_from_rpc)?;
+        crate::mcp::set_task_mcp_servers(
+            state.store.repos.meta.as_ref(),
+            &task.id,
+            &req.mcp_servers,
+        )
+        .await
+        .map_err(app_err_from_rpc)?;
     }
 
     let mut launch_preflight = Value::Null;

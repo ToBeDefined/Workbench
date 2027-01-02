@@ -90,7 +90,11 @@ impl Supervisor {
             template_id: None,
             template_version: None,
             workflow_layout: None,
-            mcp_servers: state.store.get_task_mcp_servers(&task.id).await,
+            mcp_servers: crate::mcp::get_task_mcp_servers(
+                state.store.repos.meta.as_ref(),
+                &task.id,
+            )
+            .await,
             attachments: vec![],
         };
 

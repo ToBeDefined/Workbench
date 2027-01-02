@@ -2,7 +2,6 @@ mod checkpoints;
 mod events;
 mod gates;
 mod leases;
-mod mcp_meta;
 mod policy_rules;
 mod pool_reset;
 mod task_mission;

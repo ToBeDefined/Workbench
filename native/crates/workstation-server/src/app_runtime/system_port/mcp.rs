@@ -55,7 +55,7 @@ pub(super) fn mcp_list<'a>(
     Box::pin(async move {
         let ws_filter = input.workspace_root.as_deref();
         let enabled_only = input.enabled_only;
-        let raw = store.list_mcp_servers_raw().await;
+        let raw = crate::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
         let servers: Vec<McpServerViewItem> = raw
             .iter()
             .filter(|r| !enabled_only || r.enabled)
@@ -83,7 +83,7 @@ pub(super) fn mcp_upsert<'a>(
             input.command.as_deref(),
         )?;
 
-        let mut servers = store.list_mcp_servers_raw().await;
+        let mut servers = crate::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
         let existing_idx = input
             .id
             .as_deref()
@@ -134,8 +134,7 @@ pub(super) fn mcp_upsert<'a>(
         } else {
             servers.push(record);
         }
-        store
-            .save_mcp_servers_raw(&servers)
+        crate::mcp::save_mcp_servers_raw(store.repos.meta.as_ref(), &servers)
             .await
             .map_err(app_err_from_rpc)?;
         hub.publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
@@ -160,7 +159,7 @@ pub(super) fn mcp_delete<'a>(
     Box::pin(async move {
         let target = input.target.as_str();
 
-        let mut servers = store.list_mcp_servers_raw().await;
+        let mut servers = crate::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
         let idx = servers
             .iter()
             .position(|s| s.id == target || s.name.eq_ignore_ascii_case(target))
@@ -180,8 +179,7 @@ pub(super) fn mcp_delete<'a>(
         }
 
         let removed = servers.remove(idx);
-        store
-            .save_mcp_servers_raw(&servers)
+        crate::mcp::save_mcp_servers_raw(store.repos.meta.as_ref(), &servers)
             .await
             .map_err(app_err_from_rpc)?;
         hub.publish_push("overview", json!({ "reason": "mcp_servers_changed" }));

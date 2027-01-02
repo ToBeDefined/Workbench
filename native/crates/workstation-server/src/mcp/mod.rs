@@ -240,12 +240,16 @@ impl McpServerRecord {
 mod acp;
 mod commands;
 mod instructions;
+mod meta_persist;
 mod validate;
 
 pub use acp::{is_stdio_acp_entry, resolve_acp_mcp_servers, summarize_acp_entry};
 pub use commands::{builtin_slash_commands, discover_commands};
 pub use instructions::discover_instructions;
 pub(in crate::mcp) use instructions::read_confined_file;
+pub use meta_persist::{
+    get_task_mcp_servers, list_mcp_servers_raw, save_mcp_servers_raw, set_task_mcp_servers,
+};
 pub use validate::{normalize_transport, validate_and_build_record};
 
 #[cfg(test)]

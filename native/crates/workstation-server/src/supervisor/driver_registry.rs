@@ -154,8 +154,8 @@ impl Supervisor {
         task: &TaskRecord,
     ) -> Vec<Value> {
         let allow_custom = self.is_local_trusted(&task.id);
-        let registry = store.list_mcp_servers_raw().await;
-        let overrides = store.get_task_mcp_servers(&task.id).await;
+        let registry = crate::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
+        let overrides = crate::mcp::get_task_mcp_servers(store.repos.meta.as_ref(), &task.id).await;
         crate::mcp::resolve_acp_mcp_servers(
             &registry,
             &overrides,
