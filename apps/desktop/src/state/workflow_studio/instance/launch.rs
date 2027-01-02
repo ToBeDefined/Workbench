@@ -120,16 +120,31 @@ impl Store {
 
     fn send_server_preflight_rpc(&self, show_feedback: bool) {
         let s = &self.wf_studio;
-        if self.infra.studio.val_inflight.load(Ordering::SeqCst) {
+        if self
+            .infra
+            .features
+            .studio
+            .val_inflight
+            .load(Ordering::SeqCst)
+        {
             return;
         }
-        self.infra.studio.val_inflight.store(true, Ordering::SeqCst);
-        self.infra.studio.val_dirty.store(false, Ordering::SeqCst);
         self.infra
+            .features
+            .studio
+            .val_inflight
+            .store(true, Ordering::SeqCst);
+        self.infra
+            .features
+            .studio
+            .val_dirty
+            .store(false, Ordering::SeqCst);
+        self.infra
+            .features
             .studio
             .last_val_req_ms
             .store(now_ms(), Ordering::SeqCst);
-        let doc_epoch = self.infra.studio.doc_epoch.load(Ordering::SeqCst);
+        let doc_epoch = self.infra.features.studio.doc_epoch.load(Ordering::SeqCst);
         let mode = if s.mode.get() == "instance" {
             "instance"
         } else {
@@ -151,7 +166,7 @@ impl Store {
             json!({ "spec": spec, "mode": mode, "cwd": cwd, "verifyCommands": verify, "hasParentMobile": s.instance_has_mobile.get() }),
             15,
             move |st, res| {
-                st.infra.studio.val_inflight.store(false, Ordering::SeqCst);
+                st.infra.features.studio.val_inflight.store(false, Ordering::SeqCst);
                 if let Ok(v) = res {
                     if let Some(arr) = v.get("detectedCommands").and_then(Value::as_array) {
                         let cmds: Vec<String> = arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect();
@@ -161,7 +176,7 @@ impl Store {
                         }
                     }
                     // Apply server cross-check only if document has not changed since request.
-                    if doc_epoch == st.infra.studio.doc_epoch.load(Ordering::SeqCst)
+                    if doc_epoch == st.infra.features.studio.doc_epoch.load(Ordering::SeqCst)
                         && let Ok(parsed) = serde_json::from_value::<WorkflowValidation>(v)
                     {
                         st.set_studio_validation(parsed);
@@ -182,12 +197,18 @@ impl Store {
             return;
         }
         let now = now_ms();
-        let dragging = self.infra.studio.drag.lock().unwrap().is_some();
+        let dragging = self.infra.features.studio.drag.lock().unwrap().is_some();
 
         // 0. Debounced local preflight validation for lightweight inspector text edits.
-        let local_val_due = self.infra.studio.local_val_due_ms.load(Ordering::SeqCst);
+        let local_val_due = self
+            .infra
+            .features
+            .studio
+            .local_val_due_ms
+            .load(Ordering::SeqCst);
         if !dragging && local_val_due > 0 && now >= local_val_due {
             self.infra
+                .features
                 .studio
                 .local_val_due_ms
                 .store(0, Ordering::SeqCst);
@@ -195,7 +216,12 @@ impl Store {
         }
 
         // 1. Debounced template draft autosave (never touches builtin or unpublished in-memory id).
-        let autosave_due = self.infra.studio.autosave_due_ms.load(Ordering::SeqCst);
+        let autosave_due = self
+            .infra
+            .features
+            .studio
+            .autosave_due_ms
+            .load(Ordering::SeqCst);
         if !dragging && autosave_due > 0 && now >= autosave_due {
             if s.mode.get() == "template"
                 && !s.current_tpl_builtin.get()
@@ -203,17 +229,34 @@ impl Store {
                 && s.draft_dirty.get()
                 && self.studio_can_autosave_now()
             {
-                self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
+                self.infra
+                    .features
+                    .studio
+                    .autosave_due_ms
+                    .store(0, Ordering::SeqCst);
                 self.save_studio_draft_now(true);
             } else if !s.draft_dirty.get() {
-                self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
+                self.infra
+                    .features
+                    .studio
+                    .autosave_due_ms
+                    .store(0, Ordering::SeqCst);
             }
         }
 
         // 2. Debounced instance layout save (never bumps graph_version).
-        let layout_due = self.infra.studio.layout_due_ms.load(Ordering::SeqCst);
+        let layout_due = self
+            .infra
+            .features
+            .studio
+            .layout_due_ms
+            .load(Ordering::SeqCst);
         if !dragging && layout_due > 0 && now >= layout_due {
-            self.infra.studio.layout_due_ms.store(0, Ordering::SeqCst);
+            self.infra
+                .features
+                .studio
+                .layout_due_ms
+                .store(0, Ordering::SeqCst);
             if s.mode.get() == "instance" && !s.instance_task_id.get().is_empty() {
                 self.studio_dispatch(StudioEvent::Intent(StudioIntent::SaveLayout), "main");
             } else {
@@ -222,19 +265,40 @@ impl Store {
         }
 
         // 3. Debounced authoritative server preflight cross-check.
-        if self.infra.studio.val_dirty.load(Ordering::SeqCst)
-            && now.saturating_sub(self.infra.studio.last_val_edit_ms.load(Ordering::SeqCst)) >= 750
-            && now.saturating_sub(self.infra.studio.last_val_req_ms.load(Ordering::SeqCst)) >= 1200
-        {
+        if workstation_desktop_core::should_request_studio_server_validation(
+            now,
+            self.infra.features.studio.val_dirty.load(Ordering::SeqCst),
+            self.infra
+                .features
+                .studio
+                .last_val_edit_ms
+                .load(Ordering::SeqCst),
+            self.infra
+                .features
+                .studio
+                .last_val_req_ms
+                .load(Ordering::SeqCst),
+        ) {
             self.send_server_preflight_rpc(false);
         }
 
         // 4. Periodic instance runtime overlay poll (updates statuses without clobbering local edits).
         if s.mode.get() == "instance"
             && !s.instance_task_id.get().is_empty()
-            && now.saturating_sub(self.infra.studio.last_poll_ms.load(Ordering::SeqCst)) >= 2500
+            && workstation_desktop_core::should_poll_studio_runtime(
+                now,
+                self.infra
+                    .features
+                    .studio
+                    .last_poll_ms
+                    .load(Ordering::SeqCst),
+            )
         {
-            self.infra.studio.last_poll_ms.store(now, Ordering::SeqCst);
+            self.infra
+                .features
+                .studio
+                .last_poll_ms
+                .store(now, Ordering::SeqCst);
             self.studio_refresh_instance_runtime();
             self.refresh_studio_graph_history();
         }

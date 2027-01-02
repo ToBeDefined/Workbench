@@ -7,16 +7,16 @@ impl Store {
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
-                &self.infra.screenshots.last_all_request,
-                &self.infra.reqs.all_shot,
+                &self.infra.features.screenshots.last_all_request,
+                &self.infra.features.reqs.all_shot,
             )
         } else {
             (
                 self.mobile.mobile_sel_run,
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
-                &self.infra.screenshots.last_request,
-                &self.infra.reqs.shot,
+                &self.infra.features.screenshots.last_request,
+                &self.infra.features.reqs.shot,
             )
         };
 
@@ -84,16 +84,16 @@ impl Store {
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
-                &self.infra.screenshots.last_all_request,
-                &self.infra.reqs.all_shot,
+                &self.infra.features.screenshots.last_all_request,
+                &self.infra.features.reqs.all_shot,
             )
         } else {
             (
                 self.mobile.mobile_sel_run,
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
-                &self.infra.screenshots.last_request,
-                &self.infra.reqs.shot,
+                &self.infra.features.screenshots.last_request,
+                &self.infra.features.reqs.shot,
             )
         };
         if let Some(r) = runs.get(idx) {
@@ -130,16 +130,23 @@ impl Store {
         const MAX_SHOT_CACHE_ENTRIES: usize = 128;
         let p = path.to_string();
         let req_ticket = if from_all {
-            let ticket = self.infra.reqs.all_shot.begin(p.clone());
-            *self.infra.screenshots.last_all_request.lock().unwrap() = p.clone();
+            let ticket = self.infra.features.reqs.all_shot.begin(p.clone());
+            *self
+                .infra
+                .features
+                .screenshots
+                .last_all_request
+                .lock()
+                .unwrap() = p.clone();
             ticket
         } else {
-            let ticket = self.infra.reqs.shot.begin(p.clone());
-            *self.infra.screenshots.last_request.lock().unwrap() = p.clone();
+            let ticket = self.infra.features.reqs.shot.begin(p.clone());
+            *self.infra.features.screenshots.last_request.lock().unwrap() = p.clone();
             ticket
         };
         let cached = self
             .infra
+            .features
             .screenshots
             .paths
             .lock()
@@ -156,9 +163,9 @@ impl Store {
             })
             .await;
             let is_current = if from_all {
-                st.infra.reqs.all_shot.is_current(&req_ticket)
+                st.infra.features.reqs.all_shot.is_current(&req_ticket)
             } else {
-                st.infra.reqs.shot.is_current(&req_ticket)
+                st.infra.features.reqs.shot.is_current(&req_ticket)
             };
             if !is_current {
                 return;
@@ -166,7 +173,7 @@ impl Store {
             match join {
                 Ok(Ok(file)) => {
                     {
-                        let mut cache = st.infra.screenshots.paths.lock().unwrap();
+                        let mut cache = st.infra.features.screenshots.paths.lock().unwrap();
                         if cache.len() >= MAX_SHOT_CACHE_ENTRIES
                             && !cache.contains_key(&p_cache)
                             && let Some(evict_key) = cache.keys().next().cloned()

@@ -175,7 +175,7 @@ fn external_client_changes_propagate_via_subscription_under_two_seconds() {
     let infra = infra_out.lock().unwrap().clone().unwrap();
     assert!(
         pump_until(&mut app, Duration::from_secs(8), |_| {
-            infra.push.domain_sub_epoch.load(Ordering::SeqCst) > 0
+            infra.transport.push.domain_sub_epoch.load(Ordering::SeqCst) > 0
         }),
         "store connected and subscribed domain events"
     );
@@ -216,6 +216,7 @@ fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
 
     let infra = infra_out.lock().unwrap().clone().unwrap();
     assert!(pump_until(&mut app, Duration::from_secs(8), |_| infra
+        .transport
         .push
         .domain_sub_epoch
         .load(Ordering::SeqCst)
@@ -245,13 +246,14 @@ fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |_| {
             infra
+                .transport
                 .push
                 .stream_sub_keys
                 .lock()
                 .unwrap()
                 .contains(&format!(
                     "{}:{}",
-                    infra.push.conn_epoch.load(Ordering::SeqCst),
+                    infra.transport.push.conn_epoch.load(Ordering::SeqCst),
                     tid
                 ))
         }),

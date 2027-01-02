@@ -11,7 +11,13 @@ use workstation_desktop_core::{ModalKind, StudioEvent, StudioIntent};
 impl Store {
     pub fn refresh_studio_templates(&self) {
         self.wf_studio.tpl_list_loading.set(true);
-        let my_seq = self.infra.studio.tpl_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self
+            .infra
+            .features
+            .studio
+            .tpl_seq
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         let category = self.wf_studio.tpl_category.get();
         let query = self.wf_studio.tpl_search.get();
         self.rpc_silent::<TemplateListResp, _>(
@@ -19,7 +25,7 @@ impl Store {
             json!({ "category": category, "query": query, "includeArchived": false, "limit": 100 }),
             15,
             move |st, res| {
-                if st.infra.studio.tpl_seq.load(Ordering::SeqCst) != my_seq { return; }
+                if st.infra.features.studio.tpl_seq.load(Ordering::SeqCst) != my_seq { return; }
                 st.wf_studio.tpl_list_loading.set(false);
                 match res {
                     Ok(r) => {
@@ -47,14 +53,19 @@ impl Store {
     }
 
     pub fn load_studio_template(&self, tpl_id: &str) {
-        let req_ticket = self.infra.reqs.studio.begin(format!("template:{tpl_id}"));
+        let req_ticket = self
+            .infra
+            .features
+            .reqs
+            .studio
+            .begin(format!("template:{tpl_id}"));
         self.wf_studio.busy.set(true);
         self.rpc_silent::<TemplateDetailResp, _>(
             "workflow.getTemplate",
             json!({ "id": tpl_id }),
             20,
             move |st, res| {
-                if !st.infra.reqs.studio.is_current(&req_ticket) {
+                if !st.infra.features.reqs.studio.is_current(&req_ticket) {
                     return;
                 }
                 st.wf_studio.busy.set(false);

@@ -52,12 +52,12 @@ impl DesktopPaths {
 
 impl Store {
     pub fn local_socket_path(&self) -> String {
-        self.infra.local_socket.lock().unwrap().clone()
+        self.infra.transport.local_socket.lock().unwrap().clone()
     }
 
     pub(super) fn close_active_transports(&self) {
-        let prev_transport = self.infra.transport.lock().unwrap().take();
-        let prev_local = self.infra.local_client.lock().unwrap().take();
+        let prev_transport = self.infra.transport.rpc.lock().unwrap().take();
+        let prev_local = self.infra.transport.local_client.lock().unwrap().take();
         if let Some(prev) = prev_transport {
             prev.close();
         }
@@ -147,12 +147,21 @@ impl Store {
         let infra_push = Arc::clone(&self.infra);
         let infra_lc = Arc::clone(&self.infra);
         let push_cb: PushCallback = Arc::new(move |channel, data| {
-            if infra_push.push.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_push.tagged_push_tx.send((tgen, channel, data));
+            if infra_push
+                .transport
+                .push
+                .transport_gen
+                .load(Ordering::SeqCst)
+                == tgen
+            {
+                let _ = infra_push
+                    .transport
+                    .tagged_push_tx
+                    .send((tgen, channel, data));
             }
         });
         let lifecycle_cb: LifecycleCallback = Arc::new(move |ev| {
-            if infra_lc.push.transport_gen.load(Ordering::SeqCst) != tgen {
+            if infra_lc.transport.push.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             let payload = match ev {
@@ -165,7 +174,7 @@ impl Store {
                     json!({"kind": "disconnected", "reason": reason})
                 }
             };
-            let _ = infra_lc.tagged_push_tx.send((
+            let _ = infra_lc.transport.tagged_push_tx.send((
                 tgen,
                 "workstation_nsh_lifecycle".to_string(),
                 payload,
@@ -184,15 +193,37 @@ impl Store {
         } else {
             socket_path.trim().to_string()
         };
-        *self.infra.local_socket.lock().unwrap() = path.clone();
+        *self.infra.transport.local_socket.lock().unwrap() = path.clone();
         self.settings.local_socket_input.set(path.clone());
-        *self.infra.push.last_seen_seq.lock().unwrap() = 0;
-        self.infra.push.domain_sub_epoch.store(0, Ordering::SeqCst);
+        *self.infra.transport.push.last_seen_seq.lock().unwrap() = 0;
+        self.infra
+            .transport
+            .push
+            .domain_sub_epoch
+            .store(0, Ordering::SeqCst);
         self.reset_push_health();
-        self.infra.push.stream_sub_keys.lock().unwrap().clear();
+        self.infra
+            .transport
+            .push
+            .stream_sub_keys
+            .lock()
+            .unwrap()
+            .clear();
 
-        let tgen = self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        let epoch = self
+            .infra
+            .transport
+            .push
+            .conn_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -204,6 +235,7 @@ impl Store {
         self.set_dock_badge(0);
         self.conn.last_conn_error.set(String::new());
         self.infra
+            .features
             .notice
             .pending_connect
             .store(persist, Ordering::SeqCst);
@@ -211,8 +243,13 @@ impl Store {
         let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
         let client = UdsClient::new_with_lifecycle(path.clone(), lifecycle_cb, push_cb);
         let tr: Arc<dyn RpcTransport> = client.clone();
-        self.infra.local_client.lock().unwrap().replace(client);
-        self.infra.transport.lock().unwrap().replace(tr);
+        self.infra
+            .transport
+            .local_client
+            .lock()
+            .unwrap()
+            .replace(client);
+        self.infra.transport.rpc.lock().unwrap().replace(tr);
         self.conn.conn_mode.set("uds".to_string());
         self.conn.conn_endpoint.set(path);
         self.conn
@@ -223,6 +260,7 @@ impl Store {
             self.set_notice("正在连接本地 UDS 服务…", "info");
         }
         self.infra
+            .features
             .dirty
             .last_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
@@ -258,8 +296,20 @@ impl Store {
                 }
             }
         };
-        let tgen = self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        let epoch = self
+            .infra
+            .transport
+            .push
+            .conn_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -273,11 +323,22 @@ impl Store {
         self.conn
             .active_scopes
             .set("正在完成 DPoP 鉴权…".to_string());
-        *self.infra.push.last_seen_seq.lock().unwrap() = 0;
-        self.infra.push.domain_sub_epoch.store(0, Ordering::SeqCst);
-        self.reset_push_health();
-        self.infra.push.stream_sub_keys.lock().unwrap().clear();
+        *self.infra.transport.push.last_seen_seq.lock().unwrap() = 0;
         self.infra
+            .transport
+            .push
+            .domain_sub_epoch
+            .store(0, Ordering::SeqCst);
+        self.reset_push_health();
+        self.infra
+            .transport
+            .push
+            .stream_sub_keys
+            .lock()
+            .unwrap()
+            .clear();
+        self.infra
+            .features
             .notice
             .pending_connect
             .store(true, Ordering::SeqCst);
@@ -294,7 +355,7 @@ impl Store {
         ) {
             Ok(ws) => {
                 let tr: Arc<dyn RpcTransport> = ws;
-                self.infra.transport.lock().unwrap().replace(tr);
+                self.infra.transport.rpc.lock().unwrap().replace(tr);
                 self.conn.conn_mode.set("wss".to_string());
                 self.conn.conn_endpoint.set(raw_url);
                 self.persist_connection_config("wss");

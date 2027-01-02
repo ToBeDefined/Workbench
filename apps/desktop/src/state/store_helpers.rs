@@ -120,6 +120,7 @@ impl Store {
         self.conn.notice_tone.set(tone.to_string());
         let ttl = workstation_desktop_core::toast_ttl_ms(tone);
         self.infra
+            .features
             .notice
             .toast_expire_ms
             .store(now_ms() + ttl, Ordering::SeqCst);
@@ -127,7 +128,11 @@ impl Store {
     }
 
     pub fn dismiss_toast(&self) {
-        self.infra.notice.toast_expire_ms.store(0, Ordering::SeqCst);
+        self.infra
+            .features
+            .notice
+            .toast_expire_ms
+            .store(0, Ordering::SeqCst);
         self.conn.toast_visible.set(false);
     }
 
@@ -143,6 +148,7 @@ impl Store {
         resources: bool,
     ) {
         self.infra
+            .features
             .dirty
             .mark_scoped(overview, mission, timeline, resources, now_ms());
     }

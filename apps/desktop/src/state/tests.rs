@@ -5,7 +5,7 @@ use nsh_core::element::Size;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 fn make_large_overview(mission_count: usize) -> Overview {
     let missions = (0..mission_count)
@@ -378,6 +378,7 @@ fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
     run_on_perf(&mut app, |st| {
         st.infra
             .transport
+            .rpc
             .lock()
             .unwrap()
             .replace(Arc::new(FailingBridgeTransport {
@@ -399,6 +400,7 @@ fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
     run_on_perf(&mut app, |st| {
         st.infra
             .transport
+            .rpc
             .lock()
             .unwrap()
             .replace(Arc::new(FailingBridgeTransport { last_err: None }));
@@ -754,6 +756,7 @@ fn lifecycle_busy_guards_duplicates_isolates_tasks_and_clears_on_error() {
     run_on_perf(&mut app, |st| {
         st.infra
             .transport
+            .rpc
             .lock()
             .unwrap()
             .replace(Arc::new(FailingBridgeTransport { last_err: None }));
@@ -769,7 +772,7 @@ fn lifecycle_busy_guards_duplicates_isolates_tasks_and_clears_on_error() {
 
     // 3. Error-path cleanup when no transport is configured
     run_on_perf(&mut app, |st| {
-        st.infra.transport.lock().unwrap().take();
+        st.infra.transport.rpc.lock().unwrap().take();
         st.interrupt_turn("task_none");
         st.pause_or_resume_task("task_none", true);
         st.retry_task("task_none");
@@ -794,6 +797,7 @@ fn mobile_load_state_errors_scoped_selection_and_device_busy_guards() {
     run_on_perf(&mut app, |st| {
         st.infra
             .transport
+            .rpc
             .lock()
             .unwrap()
             .replace(Arc::new(FailingBridgeTransport { last_err: None }));
@@ -847,7 +851,7 @@ fn mobile_load_state_errors_scoped_selection_and_device_busy_guards() {
         st.finish_mobile_device_action("ios:UDID-1");
         st.finish_mobile_device_action("ios:UDID-2");
 
-        st.infra.transport.lock().unwrap().take();
+        st.infra.transport.rpc.lock().unwrap().take();
         st.boot_mobile("ios:UDID-1");
         st.shutdown_mobile("ios:UDID-2");
         assert!(st.mobile_device_busy_action("ios:UDID-1").is_none());
@@ -1077,7 +1081,7 @@ fn workflow_studio_rpc_dedup_and_parallel_scheduling() {
     let tr = Arc::new(RecordingRpcTransport::new(10));
     let tr_clone = tr.clone();
     run_on_perf(&mut app, move |st| {
-        st.infra.transport.lock().unwrap().replace(tr_clone);
+        st.infra.transport.rpc.lock().unwrap().replace(tr_clone);
     });
 
     // 1. Template load with 10 versions (<= 20): 1 RPC (workflow.getTemplate), 0 listTemplateVersions.
@@ -1340,8 +1344,8 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
         payloads: payloads.clone(),
     });
     run_on_perf(&mut app, move |st| {
-        st.infra.transport.lock().unwrap().replace(tr);
-        st.infra.screenshots.paths.lock().unwrap().clear();
+        st.infra.transport.rpc.lock().unwrap().replace(tr);
+        st.infra.features.screenshots.paths.lock().unwrap().clear();
         st.mobile.mobile_shot_uri.set(String::new());
     });
 
@@ -1382,7 +1386,7 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
     // 3. Clearing memory cache still hits disk cache and skips std::fs::write (mtime unchanged).
     std::thread::sleep(Duration::from_millis(20));
     run_on_perf(&mut app, |st| {
-        st.infra.screenshots.paths.lock().unwrap().clear();
+        st.infra.features.screenshots.paths.lock().unwrap().clear();
         st.mobile.mobile_shot_uri.set(String::new());
         st.select_mobile_shot("shots/big.png");
     });
@@ -1423,8 +1427,8 @@ fn mobile_screenshot_off_thread_decode_cache_and_stale_guard() {
 
     // 6. Missing transport preserves BRIDGE_UNAVAILABLE error code and exact notice.
     run_on_perf(&mut app, |st| {
-        st.infra.transport.lock().unwrap().take();
-        st.infra.screenshots.paths.lock().unwrap().clear();
+        st.infra.transport.rpc.lock().unwrap().take();
+        st.infra.features.screenshots.paths.lock().unwrap().clear();
         st.conn.notice.set(String::new());
         st.select_mobile_shot("shots/uncached.png");
     });

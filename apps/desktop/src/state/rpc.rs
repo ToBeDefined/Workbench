@@ -2,7 +2,7 @@ use super::*;
 
 impl Store {
     pub fn transport(&self) -> Option<Arc<dyn RpcTransport>> {
-        self.infra.transport.lock().unwrap().clone()
+        self.infra.transport.rpc.lock().unwrap().clone()
     }
 
     pub fn rpc_do<T, F>(&self, method: &str, params: Value, timeout_secs: u64, apply: F)

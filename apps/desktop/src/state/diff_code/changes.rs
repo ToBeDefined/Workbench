@@ -147,8 +147,12 @@ impl Store {
                         st.set_notice(format!("丢弃代码块失败: {e}"), tone);
                     }
                 }
-                st.infra.diff.loaded_paths.lock().unwrap().clear();
-                st.infra.diff.patch_loaded.store(false, Ordering::SeqCst);
+                st.infra.features.diff.loaded_paths.lock().unwrap().clear();
+                st.infra
+                    .features
+                    .diff
+                    .patch_loaded
+                    .store(false, Ordering::SeqCst);
                 st.load_diff();
             });
         } else {
@@ -158,8 +162,12 @@ impl Store {
                     Ok(_) => st.set_notice(format!("已丢弃改动: {p_owned}"), "ok"),
                     Err(e) => st.set_notice(format!("丢弃失败: {e}"), "bad"),
                 }
-                st.infra.diff.loaded_paths.lock().unwrap().clear();
-                st.infra.diff.patch_loaded.store(false, Ordering::SeqCst);
+                st.infra.features.diff.loaded_paths.lock().unwrap().clear();
+                st.infra
+                    .features
+                    .diff
+                    .patch_loaded
+                    .store(false, Ordering::SeqCst);
                 st.load_diff();
             });
         }

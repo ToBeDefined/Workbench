@@ -1413,7 +1413,7 @@ fn NotifyHarnessRoot() -> impl IntoElement {
         fixture.notifier,
         fixture.paths,
     );
-    *fixture.push_tx_slot.lock().unwrap() = Some(st.infra.push_tx.clone());
+    *fixture.push_tx_slot.lock().unwrap() = Some(st.infra.transport.push_tx.clone());
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -2926,9 +2926,21 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
             st.set_connection_for_test(None, Some(true), None);
             st.set_tab("task");
             st.set_selected_id_for_test("task_poll_1");
-            st.infra.dirty.overview.store(false, Ordering::SeqCst);
-            st.infra.dirty.mission.store(false, Ordering::SeqCst);
-            st.infra.dirty.timeline.store(false, Ordering::SeqCst);
+            st.infra
+                .features
+                .dirty
+                .overview
+                .store(false, Ordering::SeqCst);
+            st.infra
+                .features
+                .dirty
+                .mission
+                .store(false, Ordering::SeqCst);
+            st.infra
+                .features
+                .dirty
+                .timeline
+                .store(false, Ordering::SeqCst);
             st.subscribe_streams_if_needed();
             st.refresh_overview();
             st.refresh_ledger();
@@ -3001,6 +3013,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
         &mut app,
         Box::new(|st| {
             st.infra
+                .transport
                 .push
                 .last_poll_ms
                 .store(now_ms().saturating_sub(4_000), Ordering::SeqCst);
@@ -3023,7 +3036,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(|st| {
-            st.infra.push.last_poll_ms.store(
+            st.infra.transport.push.last_poll_ms.store(
                 now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
                 Ordering::SeqCst,
             );
@@ -3054,7 +3067,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(|st| {
-            st.infra.push.last_poll_ms.store(
+            st.infra.transport.push.last_poll_ms.store(
                 now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
                 Ordering::SeqCst,
             );
@@ -3086,7 +3099,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(|st| {
-            st.infra.push.last_poll_ms.store(
+            st.infra.transport.push.last_poll_ms.store(
                 now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
                 Ordering::SeqCst,
             );
@@ -3106,6 +3119,7 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
         &mut app,
         Box::new(|st| {
             st.infra
+                .transport
                 .push_tx
                 .send(("workstation_nsh_open".to_string(), json!({})))
                 .unwrap();
@@ -3123,10 +3137,22 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
                 "failed bridge.subscribe must mark push streams unhealthy"
             );
             assert_eq!(st.poll_fallback_interval_ms(), FALLBACK_POLL_INTERVAL_MS);
-            st.infra.dirty.overview.store(false, Ordering::SeqCst);
-            st.infra.dirty.mission.store(false, Ordering::SeqCst);
-            st.infra.dirty.timeline.store(false, Ordering::SeqCst);
-            st.infra.push.last_poll_ms.store(
+            st.infra
+                .features
+                .dirty
+                .overview
+                .store(false, Ordering::SeqCst);
+            st.infra
+                .features
+                .dirty
+                .mission
+                .store(false, Ordering::SeqCst);
+            st.infra
+                .features
+                .dirty
+                .timeline
+                .store(false, Ordering::SeqCst);
+            st.infra.transport.push.last_poll_ms.store(
                 now_ms().saturating_sub(FALLBACK_POLL_INTERVAL_MS + 500),
                 Ordering::SeqCst,
             );

@@ -118,7 +118,14 @@ impl Store {
                 self.sync_selected_form();
             }
             Err(e) => {
-                self.infra.studio.history.lock().unwrap().undo.pop();
+                self.infra
+                    .features
+                    .studio
+                    .history
+                    .lock()
+                    .unwrap()
+                    .undo
+                    .pop();
                 self.set_notice(e, "warn");
             }
         }
@@ -160,7 +167,14 @@ impl Store {
                 );
             }
             Err(e) => {
-                self.infra.studio.history.lock().unwrap().undo.pop();
+                self.infra
+                    .features
+                    .studio
+                    .history
+                    .lock()
+                    .unwrap()
+                    .undo
+                    .pop();
                 self.set_notice(e, "warn");
             }
         }
@@ -366,7 +380,14 @@ impl Store {
                 );
             }
             Err(e) => {
-                self.infra.studio.history.lock().unwrap().undo.pop();
+                self.infra
+                    .features
+                    .studio
+                    .history
+                    .lock()
+                    .unwrap()
+                    .undo
+                    .pop();
                 self.studio_close_modal_core(ModalKind::RemoveNode);
                 self.set_notice(e, "warn");
             }
@@ -385,6 +406,7 @@ impl Store {
             && !s.current_tpl_id.get().is_empty()
         {
             self.infra
+                .features
                 .studio
                 .autosave_due_ms
                 .store(now_ms() + 1200, Ordering::SeqCst);

@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -105,33 +105,13 @@ pub struct StoreInfra {
     pub config_dir: std::path::PathBuf,
     pub default_socket: String,
     pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
-    pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
-    pub local_client: Mutex<Option<Arc<UdsClient>>>,
-    pub local_socket: Mutex<String>,
+    /// RPC / UDS / 推送通道与订阅健康（连接传输袋）。
+    pub transport: feature_runtime::TransportRuntime,
     pub dpop: Arc<DPoPKey>,
     pub notifier: Arc<dyn Notifier>,
     pub notified_events: Mutex<EventDedup>,
-    pub push_tx: mpsc::Sender<(String, Value)>,
-    pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
-    pub tagged_push_tx: mpsc::Sender<(u64, String, Value)>,
-    pub tagged_push_rx: Mutex<mpsc::Receiver<(u64, String, Value)>>,
-    /// 推送合并脏标记（overview/mission/timeline/resources）。
-    pub dirty: feature_runtime::DirtyRuntime,
-    /// Toast / 连接提示短暂通知态。
-    pub notice: feature_runtime::NoticeRuntime,
-    pub gates: feature_runtime::GatesRuntime,
-    pub reqs: RequestTrackers,
-    pub started: AtomicBool,
-    pub intervals_started: AtomicBool,
-    /// 连接代次与推送订阅健康/轮询游标。
-    pub push: feature_runtime::PushRuntime,
-    pub screenshots: feature_runtime::ScreenshotsRuntime,
-    pub timeline: feature_runtime::TimelineRuntime,
-    pub diff: feature_runtime::DiffRuntime,
-    pub studio: feature_runtime::StudioRuntime,
-    pub omni: feature_runtime::OmniRuntime,
-    /// Code-host MR/PR 轮询游标。
-    pub mr: feature_runtime::MrRuntime,
+    /// 垂直特性运行时聚合袋（gates/timeline/diff/studio/...）。
+    pub features: feature_runtime::FeatureRuntimes,
 }
 
 /// Thread-safe desktop wrapper around `workstation_desktop_core::RequestTracker<String>` (`DSK-06`).

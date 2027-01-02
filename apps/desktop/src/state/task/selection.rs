@@ -78,7 +78,7 @@ impl Store {
         self.diff.diff_patch.set(Arc::new(String::new()));
         self.diff.diff_summary.set(String::new());
         self.diff.diff_error.set(String::new());
-        self.infra.diff.reset();
+        self.infra.features.diff.reset();
         self.diff.diff_discard_target.set(String::new());
         self.diff.diff_discard_untracked.set(false);
         self.diff.diff_discard_hunk_header.set(String::new());
@@ -92,18 +92,24 @@ impl Store {
         self.diff.code_path_menu_open.set(false);
         self.reset_draft_pr_state();
         self.mobile.mobile_runs.set(Vec::new());
-        self.infra.reqs.shot.invalidate();
+        self.infra.features.reqs.shot.invalidate();
         self.mobile.mobile_sel_run.set(0);
         self.mobile.mobile_sel_shot.set(0);
         self.mobile.mobile_shot_uri.set(String::new());
-        self.infra.screenshots.last_request.lock().unwrap().clear();
+        self.infra
+            .features
+            .screenshots
+            .last_request
+            .lock()
+            .unwrap()
+            .clear();
         self.mobile.mobile_runs_state.set(LoadState::Loading);
         let m = self.mission.ledger.get();
         if m.task.id != task_id {
             self.mission.ledger.set(Arc::new(Mission::default()));
         }
         self.mission.ledger_state.set(LoadState::Loading);
-        self.infra.timeline.reset();
+        self.infra.features.timeline.reset();
         self.mission.timeline_has_more.set(false);
         self.mission.timeline_oldest_seq.set(0);
         self.mission.timeline_loading_older.set(false);
@@ -135,7 +141,7 @@ impl Store {
         }
         self.mission.highlighted_event_seq.set(target_seq);
         let tid_check = task_id.to_string();
-        let req_ticket = self.infra.reqs.timeline.begin(tid_check.clone());
+        let req_ticket = self.infra.features.reqs.timeline.begin(tid_check.clone());
         let before_seq = target_seq.saturating_add(80);
         self.mission.timeline_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
@@ -144,7 +150,7 @@ impl Store {
             15,
             move |st, res| {
                 if st.nav.selected_id.get() != tid_check
-                    || !st.infra.reqs.timeline.is_current(&req_ticket)
+                    || !st.infra.features.reqs.timeline.is_current(&req_ticket)
                 {
                     return;
                 }
@@ -160,11 +166,12 @@ impl Store {
                             .max()
                             .unwrap_or(0);
                         st.infra
+                            .features
                             .timeline
                             .latest_seq
                             .store(max_seq, Ordering::SeqCst);
                         let (built, open_tools, fallback_seq, oldest_seq) = {
-                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
+                            let mut raw = st.infra.features.timeline.raw_events.lock().unwrap();
                             raw.clear();
                             raw.insert_batch(events);
                             let merged_min = raw.min_seq().unwrap_or(0);
@@ -172,8 +179,9 @@ impl Store {
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min)
                         };
-                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
+                        *st.infra.features.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
+                            .features
                             .timeline
                             .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);

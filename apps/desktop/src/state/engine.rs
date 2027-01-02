@@ -9,13 +9,18 @@ impl Store {
 
     pub fn start_engine_loops_with(&self, transport: Arc<dyn RpcTransport>) {
         self.start_intervals_only();
-        self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst);
+        self.infra
+            .transport
+            .push
+            .transport_gen
+            .fetch_add(1, Ordering::SeqCst);
         self.reset_push_health();
         self.close_active_transports();
-        self.infra.transport.lock().unwrap().replace(transport);
+        self.infra.transport.rpc.lock().unwrap().replace(transport);
         self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
         self.conn.last_conn_error.set(String::new());
         self.infra
+            .features
             .dirty
             .last_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
@@ -25,7 +30,7 @@ impl Store {
     }
 
     pub fn refresh_capabilities(&self) {
-        let epoch = self.infra.push.conn_epoch.load(Ordering::SeqCst);
+        let epoch = self.infra.transport.push.conn_epoch.load(Ordering::SeqCst);
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -122,7 +127,12 @@ impl Store {
     }
 
     fn start_intervals_only(&self) {
-        if self.infra.intervals_started.swap(true, Ordering::SeqCst) {
+        if self
+            .infra
+            .transport
+            .intervals_started
+            .swap(true, Ordering::SeqCst)
+        {
             return;
         }
         let st = self.clone();
@@ -141,10 +151,15 @@ impl Store {
     }
 
     pub fn tick_pushes(&self) {
-        let current_gen = self.infra.push.transport_gen.load(Ordering::SeqCst);
+        let current_gen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .load(Ordering::SeqCst);
         let mut events: Vec<(String, Value)> = Vec::new();
         {
-            let rx = self.infra.tagged_push_rx.lock().unwrap();
+            let rx = self.infra.transport.tagged_push_rx.lock().unwrap();
             for (ev_gen, ch, data) in rx.try_iter().take(1000) {
                 if ev_gen == current_gen {
                     events.push((ch, data));
@@ -152,7 +167,7 @@ impl Store {
             }
         }
         {
-            let rx = self.infra.push_rx.lock().unwrap();
+            let rx = self.infra.transport.push_rx.lock().unwrap();
             events.extend(rx.try_iter().take(1000));
         }
         if events.is_empty() {
@@ -160,7 +175,7 @@ impl Store {
         }
         let sel = self.nav.selected_id.get();
         let out = {
-            let mut seq_guard = self.infra.push.last_seen_seq.lock().unwrap();
+            let mut seq_guard = self.infra.transport.push.last_seen_seq.lock().unwrap();
             crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
         };
 
@@ -196,6 +211,7 @@ impl Store {
                     }
                     let should_notify = self
                         .infra
+                        .features
                         .notice
                         .pending_connect
                         .swap(false, Ordering::SeqCst);
@@ -221,6 +237,7 @@ impl Store {
                     }
                     let had_pending = self
                         .infra
+                        .features
                         .notice
                         .pending_connect
                         .swap(false, Ordering::SeqCst);
@@ -334,7 +351,13 @@ impl Store {
         }
         if out.opened {
             self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
-            let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let epoch = self
+                .infra
+                .transport
+                .push
+                .conn_epoch
+                .fetch_add(1, Ordering::SeqCst)
+                + 1;
             self.reset_push_health();
             self.conn.capabilities.update(|cap| {
                 workstation_desktop_core::reduce_capabilities(
@@ -342,10 +365,17 @@ impl Store {
                     workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
                 );
             });
-            self.infra.push.stream_sub_keys.lock().unwrap().clear();
-            // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
-            self.infra.timeline.reset();
             self.infra
+                .transport
+                .push
+                .stream_sub_keys
+                .lock()
+                .unwrap()
+                .clear();
+            // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
+            self.infra.features.timeline.reset();
+            self.infra
+                .transport
                 .push
                 .last_poll_ms
                 .store(now_ms(), Ordering::SeqCst);

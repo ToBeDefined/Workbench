@@ -71,7 +71,7 @@ impl Store {
                     st.wf_studio.loaded_from_draft.set(false);
                     st.studio_note_published_baseline();
                     st.wf_studio.autosave_status.set(format!("已发布 v{} · {}", ver, format_time_hms(saved_at)));
-                    st.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
+                    st.infra.features.studio.autosave_due_ms.store(0, Ordering::SeqCst);
                     st.set_notice(format!("已发布模板版本 v{}（不可变快照已入库）", ver), "ok");
                     st.studio_refresh_versions();
                     st.refresh_studio_templates();

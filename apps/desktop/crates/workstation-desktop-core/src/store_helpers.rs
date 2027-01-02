@@ -74,6 +74,30 @@ pub fn should_flush_dirty_window(now_ms: u64, first_dirty_ms: u64, last_dirty_ms
     debounce_elapsed || max_window_elapsed
 }
 
+/// Studio 服务端预检：距上次编辑至少间隔。
+pub const STUDIO_SERVER_VAL_EDIT_GAP_MS: u64 = 750;
+/// Studio 服务端预检：距上次请求至少间隔。
+pub const STUDIO_SERVER_VAL_REQ_GAP_MS: u64 = 1200;
+/// Studio instance runtime 覆盖层轮询间隔。
+pub const STUDIO_RUNTIME_POLL_INTERVAL_MS: u64 = 2500;
+
+/// 是否应发起 Studio 服务端权威预检（纯决策，无 IO）。
+pub fn should_request_studio_server_validation(
+    now_ms: u64,
+    val_dirty: bool,
+    last_val_edit_ms: u64,
+    last_val_req_ms: u64,
+) -> bool {
+    val_dirty
+        && now_ms.saturating_sub(last_val_edit_ms) >= STUDIO_SERVER_VAL_EDIT_GAP_MS
+        && now_ms.saturating_sub(last_val_req_ms) >= STUDIO_SERVER_VAL_REQ_GAP_MS
+}
+
+/// 是否应轮询 Studio instance runtime 覆盖层。
+pub fn should_poll_studio_runtime(now_ms: u64, last_poll_ms: u64) -> bool {
+    now_ms.saturating_sub(last_poll_ms) >= STUDIO_RUNTIME_POLL_INTERVAL_MS
+}
+
 /// 推送合并刷新的脏范围快照（overview / mission / timeline / resources）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DirtyScope {
@@ -283,6 +307,27 @@ mod tests {
         assert!(should_flush_dirty_window(1600, 1000, 1590));
         // first_dirty_ms == 0 does not trigger max window
         assert!(!should_flush_dirty_window(2000, 0, 1950));
+    }
+
+    #[test]
+    fn studio_server_validation_respects_edit_and_request_gaps() {
+        assert!(!should_request_studio_server_validation(1_000, false, 0, 0));
+        assert!(!should_request_studio_server_validation(
+            1_000, true, 900, 0
+        ));
+        assert!(!should_request_studio_server_validation(
+            2_000, true, 1_000, 1_500
+        ));
+        assert!(should_request_studio_server_validation(
+            3_000, true, 2_000, 1_500
+        ));
+    }
+
+    #[test]
+    fn studio_runtime_poll_respects_interval() {
+        assert!(!should_poll_studio_runtime(2_000, 0));
+        assert!(!should_poll_studio_runtime(2_499, 0));
+        assert!(should_poll_studio_runtime(2_500, 0));
     }
 
     #[test]
