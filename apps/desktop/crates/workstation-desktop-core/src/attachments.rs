@@ -321,29 +321,35 @@ mod tests {
     fn validates_image_mime_and_size() {
         let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
         assert_eq!(detect_image_mime("clip", &png), Some("image/png"));
-        assert!(make_image_attachment(
-            "a1".into(),
-            "shot.png",
-            "image/png",
-            "iVBORw0KGgo=".into(),
-            128,
-        )
-        .is_ok());
-        assert!(make_image_attachment(
-            "a2".into(),
-            "doc.pdf",
-            "application/pdf",
-            "JVBERi0=".into(),
-            128,
-        )
-        .is_err());
-        assert!(make_image_attachment(
-            "a3".into(),
-            "huge.png",
-            "image/png",
-            "AAAA".into(),
-            MAX_COMPOSER_IMAGE_BYTES + 1,
-        )
-        .is_err());
+        assert!(
+            make_image_attachment(
+                "a1".into(),
+                "shot.png",
+                "image/png",
+                "iVBORw0KGgo=".into(),
+                128,
+            )
+            .is_ok()
+        );
+        assert!(
+            make_image_attachment(
+                "a2".into(),
+                "doc.pdf",
+                "application/pdf",
+                "JVBERi0=".into(),
+                128,
+            )
+            .is_err()
+        );
+        assert!(
+            make_image_attachment(
+                "a3".into(),
+                "huge.png",
+                "image/png",
+                "AAAA".into(),
+                MAX_COMPOSER_IMAGE_BYTES + 1,
+            )
+            .is_err()
+        );
     }
 }

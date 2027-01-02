@@ -3,7 +3,7 @@ use crate::model::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use workstation_domain::{
-    merge3_positions, merge3_specs_with_resolutions, Merge3SpecOutcome, MergeResolution,
+    Merge3SpecOutcome, MergeResolution, merge3_positions, merge3_specs_with_resolutions,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,8 +302,13 @@ pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect>
             state.remote = remote;
             if remote_gv > base_gv && state.banner.is_none() {
                 state.banner = Some(BannerState {
-                    kind: BannerKind::InstanceRemoteAhead { remote_version: remote_gv },
-                    text: format!("线上图已更新到 v{}（你的画布基于 v{}）。本地未应用更改已完整保留，可点击「三方合并线上新版本」合并双方改动。", remote_gv, base_gv),
+                    kind: BannerKind::InstanceRemoteAhead {
+                        remote_version: remote_gv,
+                    },
+                    text: format!(
+                        "线上图已更新到 v{}（你的画布基于 v{}）。本地未应用更改已完整保留，可点击「三方合并线上新版本」合并双方改动。",
+                        remote_gv, base_gv
+                    ),
                 });
             }
             if changed_local {
@@ -610,7 +615,10 @@ fn on_draft_ack(
                 let act = e.detail_i64("actual").unwrap_or(0);
                 state.draft_conflict = Some((exp, act));
                 let msg = if e.message.trim().is_empty() {
-                    format!("草稿冲突：其他窗口已保存该模板草稿（期望 updatedAt={}，当前 {}）。当前本地编辑未丢失。", exp, act)
+                    format!(
+                        "草稿冲突：其他窗口已保存该模板草稿（期望 updatedAt={}，当前 {}）。当前本地编辑未丢失。",
+                        exp, act
+                    )
                 } else {
                     format!(
                         "草稿冲突：{}（当前本地编辑未丢失，可强制覆盖或重新加载）",
@@ -783,7 +791,10 @@ fn on_remote_fetched(
         state.pending_merge = None;
         state.banner = None;
         state.modals.remove(&ModalKind::MergeConflict);
-        let msg = format!("已三方合并线上图 v{}（双方新增与修改已合并），本地画布编辑完整保留，可再次点击保存/运行", remote.graph_version);
+        let msg = format!(
+            "已三方合并线上图 v{}（双方新增与修改已合并），本地画布编辑完整保留，可再次点击保存/运行",
+            remote.graph_version
+        );
         return vec![
             Effect::PushUndoSnapshot,
             Effect::RefreshInstanceRuntime,
@@ -864,7 +875,10 @@ fn finish_pending_merge(state: &mut StudioSessionState) -> Vec<Effect> {
         Effect::PushUndoSnapshot,
         Effect::RefreshInstanceRuntime,
         Effect::ShowNotice {
-            text: format!("三方合并完成并已应用到画布（基于线上图 v{}），本地画布编辑完整保留，请确认后保存/运行", remote_v),
+            text: format!(
+                "三方合并完成并已应用到画布（基于线上图 v{}），本地画布编辑完整保留，请确认后保存/运行",
+                remote_v
+            ),
             tone: "ok".into(),
         },
     ]
@@ -968,14 +982,16 @@ mod tests {
         );
 
         // Stale request_id ack is ignored
-        assert!(reduce(
-            &mut s,
-            StudioEvent::LayoutSaveAck {
-                request_id: 9999,
-                ok: true,
-            }
-        )
-        .is_empty());
+        assert!(
+            reduce(
+                &mut s,
+                StudioEvent::LayoutSaveAck {
+                    request_id: 9999,
+                    ok: true,
+                }
+            )
+            .is_empty()
+        );
 
         // First ack advances base.positions to (120, 80) and schedules immediate follow-up
         let ack1 = reduce(
@@ -1109,14 +1125,16 @@ mod tests {
         ));
 
         // Non-force save is blocked while conflict exists
-        assert!(reduce(
-            &mut s,
-            StudioEvent::Intent(StudioIntent::SaveDraft {
-                force: false,
-                silent: false,
-            })
-        )
-        .is_empty());
+        assert!(
+            reduce(
+                &mut s,
+                StudioEvent::Intent(StudioIntent::SaveDraft {
+                    force: false,
+                    silent: false,
+                })
+            )
+            .is_empty()
+        );
 
         // Force save with non-conflict error emits bad notice
         let eff_force = reduce(
