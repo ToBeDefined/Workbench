@@ -1,6 +1,5 @@
 use super::handles::AppHandles;
 use super::{app_err_from_rpc, auth_from_actor};
-use crate::AppState;
 use crate::read_model;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -28,10 +27,9 @@ pub(crate) struct ServerWorkflowPort {
 }
 
 impl ServerWorkflowPort {
-    pub(crate) fn from_state(state: &Arc<AppState>) -> Self {
-        Self {
-            handles: AppHandles::from_state(state),
-        }
+    /// 仅接收细粒度句柄；不再经 AppState 整体借用构造。
+    pub(crate) fn from_handles(handles: AppHandles) -> Self {
+        Self { handles }
     }
 
     pub(crate) fn service(&self) -> WorkflowAppService<'_> {

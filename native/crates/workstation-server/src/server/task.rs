@@ -69,7 +69,10 @@ impl RpcCapabilityModule for TaskCapability {
     ) -> RpcFuture<'a> {
         Box::pin(async move {
             let state = ctx.state;
-            let task_ports = state.app_runtime.task_gate_port(state);
+            // RPC 边界：AppState → AppHandles，Port 层不再整体借用 AppState。
+            let task_ports = state
+                .app_runtime
+                .task_gate_port(crate::app_runtime::AppHandles::from_state(state));
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
             match method {

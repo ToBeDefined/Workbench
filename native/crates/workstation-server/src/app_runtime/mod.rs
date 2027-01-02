@@ -1,4 +1,3 @@
-use crate::AppState;
 use crate::ServerConfig;
 use crate::server::ConnAuth;
 use crate::store::Store;
@@ -33,7 +32,7 @@ pub use workstation_infrastructure::mobile::{
     run_tool as mobile_run_tool, to_value as mobile_to_value,
 };
 
-pub(crate) use handles::ServerSystemOpsPort;
+pub(crate) use handles::{AppHandles, ServerSystemOpsPort};
 pub(crate) use task_gate_port::ServerTaskGatePort;
 pub(crate) use workflow_port::ServerWorkflowPort;
 
@@ -97,22 +96,22 @@ impl AppRuntime {
         }
     }
 
-    /// 组装请求期 TaskGate 端口（细粒度依赖，不再整体借用 AppState）。
-    pub(crate) fn task_gate_port(&self, state: &Arc<AppState>) -> ServerTaskGatePort {
+    /// 组装请求期 TaskGate 端口（显式注入 AppHandles，装配根仍可 from_state）。
+    pub(crate) fn task_gate_port(&self, handles: AppHandles) -> ServerTaskGatePort {
         let _ = self;
-        ServerTaskGatePort::from_state(state)
+        ServerTaskGatePort::from_handles(handles)
     }
 
     /// 组装请求期 System 端口。
-    pub(crate) fn system_port(&self, state: &Arc<AppState>) -> ServerSystemOpsPort {
+    pub(crate) fn system_port(&self, handles: AppHandles) -> ServerSystemOpsPort {
         let _ = self;
-        ServerSystemOpsPort::from_state(state)
+        ServerSystemOpsPort::from_handles(handles)
     }
 
     /// 组装请求期 Workflow 端口。
-    pub(crate) fn workflow_port(&self, state: &Arc<AppState>) -> ServerWorkflowPort {
+    pub(crate) fn workflow_port(&self, handles: AppHandles) -> ServerWorkflowPort {
         let _ = self;
-        ServerWorkflowPort::from_state(state)
+        ServerWorkflowPort::from_handles(handles)
     }
 }
 
@@ -241,6 +240,7 @@ pub async fn mobile_run_verify_with_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AppState;
 
     #[tokio::test]
     async fn runtime_shares_repositories_without_retaining_server_state() {
