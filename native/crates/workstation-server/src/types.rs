@@ -440,6 +440,7 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 domain_code,
                 message,
+                reason_code,
                 retryable,
                 http_status,
                 details,
@@ -447,10 +448,10 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 domain_code,
                 message,
-                reason_code: None,
+                reason_code,
                 retryable,
                 http_status,
-                details: details.map(Box::new),
+                details,
             },
         }
     }

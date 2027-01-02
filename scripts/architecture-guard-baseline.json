@@ -3,7 +3,7 @@
     "board.rs": 3,
     "context_panel.rs": 2,
     "diff_panel.rs": 9,
-    "modals.rs": 20,
+    "modals.rs": 19,
     "mr_code.rs": 2,
     "pool_mobile.rs": 6,
     "settings.rs": 6,
@@ -14,10 +14,7 @@
     "theme_picker.rs": 3,
     "titlebar.rs": 3
   },
-  "guard4_oversized_rpc_arms": {
-    "server/mod.rs::bridge.subscribe": 161,
-    "server/mod.rs::bridge.unsubscribe | subscription.unsubscribe | rpc.unsubscribe | unsubscribe": 21
-  },
+  "guard4_oversized_rpc_arms": {},
   "guard4_non_server_append_event": {
     "app_runtime.rs": 1,
     "store/events.rs": 4,

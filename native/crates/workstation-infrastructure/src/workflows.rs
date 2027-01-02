@@ -480,8 +480,13 @@ impl WorkflowRepository for SqliteWorkflowRepo {
                                 serde_json::to_string(&req.verify_commands).unwrap_or_default();
                             let pj =
                                 serde_json::to_string(&req.protected_paths).unwrap_or_default();
+                            let model =
+                                crate::tasks::normalize_optional_launch_setting(req.model.as_deref());
+                            let reasoning_effort = crate::tasks::normalize_optional_launch_setting(
+                                req.reasoning_effort.as_deref(),
+                            );
                             tx.execute(
-                                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 params![
                                     id,
                                     title,
@@ -503,7 +508,9 @@ impl WorkflowRepository for SqliteWorkflowRepo {
                                     req.parent_task_id,
                                     now,
                                     now,
-                                    req.idempotency_key
+                                    req.idempotency_key,
+                                    model,
+                                    reasoning_effort
                                 ],
                             )?;
                             let t: TaskRecord = tx.query_row(

@@ -372,8 +372,13 @@ pub(crate) mod test_support {
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
-        Arc::new(AppState {
+        Arc::new_cyclic(|weak| AppState {
             config: cfg,
+            app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
+                weak.clone(),
+                store.clone(),
+                hub.clone(),
+            )),
             store,
             hub,
             supervisor,

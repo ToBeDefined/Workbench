@@ -383,6 +383,10 @@ pub struct TaskRecord {
     #[serde(default)]
     pub archived_at: Option<i64>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
     pub worktree_repo_root: Option<String>,
     #[serde(default)]
     pub worktree_path: Option<String>,
@@ -600,6 +604,10 @@ pub struct LaunchRequest {
     pub pool_slot_id: Option<String>,
     #[serde(default)]
     pub driver_command: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub mobile: Option<MobileVerifySpec>,
     #[serde(default)]

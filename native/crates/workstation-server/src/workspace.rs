@@ -727,8 +727,13 @@ JSON
         let workspace_roots_cache =
             WorkspaceRootsCache::with_user_home_and_ttl(&config, canon_user_home, ttl);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        Arc::new(crate::AppState {
+        Arc::new_cyclic(|weak| crate::AppState {
             config,
+            app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
+                weak.clone(),
+                store.clone(),
+                hub.clone(),
+            )),
             store,
             hub,
             supervisor,

@@ -21,7 +21,7 @@ use workstation_protocol::{
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -54,13 +54,15 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
         archived_at: r.get(26)?,
-        worktree_repo_root: r.get(27)?,
-        worktree_path: r.get(28)?,
-        pr_provider: r.get(29)?,
-        pr_url: r.get(30)?,
-        pr_number: r.get(31)?,
-        pr_head_sha: r.get(32)?,
-        ci_status: r.get(33)?,
+        model: r.get(27)?,
+        reasoning_effort: r.get(28)?,
+        worktree_repo_root: r.get(29)?,
+        worktree_path: r.get(30)?,
+        pr_provider: r.get(31)?,
+        pr_url: r.get(32)?,
+        pr_number: r.get(33)?,
+        pr_head_sha: r.get(34)?,
+        ci_status: r.get(35)?,
     })
 }
 
@@ -294,6 +296,15 @@ pub fn list_work_units_conn(
     Ok(out)
 }
 
+pub(crate) fn normalize_optional_launch_setting(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+        None
+    } else {
+        Some(truncate_chars(trimmed, 200))
+    }
+}
+
 pub struct SqliteTaskRepo {
     pub db: Db,
     pub bus: Arc<dyn EventBroadcaster>,
@@ -348,8 +359,11 @@ impl TaskRepository for SqliteTaskRepo {
                         let max_attempts = req.max_attempts.unwrap_or(4).clamp(1, 20);
                         let vj = serde_json::to_string(&req.verify_commands).unwrap_or_default();
                         let pj = serde_json::to_string(&req.protected_paths).unwrap_or_default();
+                        let model = normalize_optional_launch_setting(req.model.as_deref());
+                        let reasoning_effort =
+                            normalize_optional_launch_setting(req.reasoning_effort.as_deref());
                         tx.execute(
-                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             params![
                                 id,
                                 title,
@@ -371,7 +385,9 @@ impl TaskRepository for SqliteTaskRepo {
                                 req.parent_task_id,
                                 now,
                                 now,
-                                req.idempotency_key
+                                req.idempotency_key,
+                                model,
+                                reasoning_effort
                             ],
                         )?;
                         let t: TaskRecord = tx.query_row(
@@ -460,9 +476,13 @@ impl TaskRepository for SqliteTaskRepo {
                             serde_json::to_string(&bundle.req.verify_commands).unwrap_or_default();
                         let pj =
                             serde_json::to_string(&bundle.req.protected_paths).unwrap_or_default();
+                        let model = normalize_optional_launch_setting(bundle.req.model.as_deref());
+                        let reasoning_effort = normalize_optional_launch_setting(
+                            bundle.req.reasoning_effort.as_deref(),
+                        );
 
                         tx.execute(
-                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             params![
                                 id,
                                 title,
@@ -486,6 +506,8 @@ impl TaskRepository for SqliteTaskRepo {
                                 now,
                                 bundle.req.idempotency_key,
                                 1i64,
+                                model,
+                                reasoning_effort,
                             ],
                         )?;
                         let t: TaskRecord = tx.query_row(
