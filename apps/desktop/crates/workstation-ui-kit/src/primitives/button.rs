@@ -200,6 +200,18 @@ where
     btn_sized(label, kind, test_id, BtnSize::Small, on_press)
 }
 
+pub fn btn_small_dyn<F>(
+    label: impl IntoReactive<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized_reactive(label, kind, test_id, BtnSize::Small, on_press)
+}
+
 pub fn btn_loading<F>(
     label: impl Into<SharedString>,
     busy_label: impl Into<SharedString>,
@@ -339,7 +351,19 @@ fn btn_sized<F>(
 where
     F: Fn() + 'static,
 {
-    let label_s: SharedString = label.into();
+    btn_sized_reactive(label.into(), kind, test_id, size, on_press)
+}
+
+fn btn_sized_reactive<F>(
+    label: impl IntoReactive<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    size: BtnSize,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
     let (font_size, pad_x, pad_y) = size.metrics();
     let colors = btn_colors(kind);
 
@@ -368,7 +392,7 @@ where
         .active(|s| s.scale(0.97).opacity(0.92))
         .on_press(on_press)
         .child(
-            text(label_s)
+            text(label)
                 .text_size(px(font_size))
                 .font_weight(colors.weight)
                 .text_color(colors.fg)
@@ -1119,6 +1143,21 @@ mod tests {
         assert_ne!(active.bg, inactive.bg);
         assert_ne!(active.border, inactive.border);
         assert_ne!(active.text, inactive.text);
+    }
+
+    #[test]
+    fn btn_small_and_btn_small_dyn_build_with_optional_test_ids() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _entered = rt.enter();
+        let label = signal("Run".to_string());
+        let _static_btn = btn_small("Save", BtnKind::Primary, "btn-save", || {});
+        let _dyn_with_id = btn_small_dyn(
+            move || SharedString::from(label.get()),
+            BtnKind::Secondary,
+            "btn-run",
+            || {},
+        );
+        let _dyn_without_id = btn_small_dyn(SharedString::from("Close"), BtnKind::Ghost, "", || {});
     }
 
     #[test]

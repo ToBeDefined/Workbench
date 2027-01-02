@@ -55,10 +55,44 @@ pub fn task_sidebar(st: Store) -> View {
         32.0,
     ));
 
-    let filter_row = view()
-        .px(px(12.0))
-        .pb(px(8.0))
-        .child(filter_segmented(st.clone()));
+    let filter_row = view().px(px(12.0)).pb(px(8.0)).child({
+        let overview = st.overview();
+        let st_filter = st.clone();
+        k::select_pills_full(
+            vec![
+                k::SegmentedOption::new("all", "全部"),
+                k::SegmentedOption::new("gates", "待审批").with_badge(
+                    when(
+                        move || overview.get().stats.open_gates > 0,
+                        move || {
+                            view()
+                                .test_id("badge-filter-gates")
+                                .px(px(5.0))
+                                .py(px(0.5))
+                                .rounded_full()
+                                .bg(t::warn().opacity(0.18))
+                                .child(
+                                    text(move || {
+                                        k::sh(overview.get().stats.open_gates.to_string())
+                                    })
+                                    .text_size(px(t::typography::SIZE_XS))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_family(t::typography::FONT_MONO_COMPACT)
+                                    .text_color(t::warn()),
+                                )
+                                .into_element()
+                        },
+                    )
+                    .into_element(),
+                ),
+                k::SegmentedOption::new("active", "进行中"),
+                k::SegmentedOption::new("archived", "已归档"),
+            ],
+            st.task_filter(),
+            move |v| st_filter.set_task_filter(&v),
+            "filter-task-",
+        )
+    });
 
     let st_each = st.clone();
     let st_row = st.clone();
@@ -535,97 +569,6 @@ fn gate_focus_banner(st: Store) -> AnyElement {
         },
     )
     .into_element()
-}
-
-fn filter_segmented(st: Store) -> View {
-    let selected = st.task_filter();
-    let overview = st.overview();
-    let mut row = view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(3.0))
-        .p(px(3.0))
-        .rounded(px(10.0))
-        .bg(t::track_bg())
-        .border(px(1.0))
-        .border_color(t::hairline());
-    for (v, l) in [
-        ("all", "全部"),
-        ("gates", "待审批"),
-        ("active", "进行中"),
-        ("archived", "已归档"),
-    ] {
-        let v_bg = v.to_string();
-        let v_tx = v.to_string();
-        let v_sel = v.to_string();
-        let v_cb = v.to_string();
-        let sel_bg = selected;
-        let sel_tx = selected;
-        let sel_a11y = selected;
-        let st_cb = st.clone();
-        let mut btn = nsh_base::button()
-            .flex_1()
-            .flex_row()
-            .justify_center()
-            .items_center()
-            .gap(px(4.0))
-            .py(px(5.0))
-            .rounded(px(7.5))
-            .cursor_pointer()
-            .selected(move || sel_a11y.get() == v_sel)
-            .bg(move || {
-                if sel_bg.get() == v_bg {
-                    t::seg_active()
-                } else {
-                    t::hover_tint(0.0)
-                }
-            })
-            .transition_all()
-            .duration(150.0)
-            .focus_visible(|s| {
-                s.ring(px(2.0))
-                    .ring_color(t::focus_ring())
-                    .border_color(t::focus_ring())
-            })
-            .on_press(move || st_cb.set_task_filter(&v_cb))
-            .test_id(&format!("filter-task-{v}"))
-            .child(
-                text(l.to_string())
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || {
-                        if sel_tx.get() == v_tx {
-                            t::accent_soft()
-                        } else {
-                            t::text_muted()
-                        }
-                    }),
-            );
-        if v == "gates" {
-            btn = btn.child(when(
-                move || overview.get().stats.open_gates > 0,
-                move || {
-                    view()
-                        .test_id("badge-filter-gates")
-                        .px(px(5.0))
-                        .py(px(0.5))
-                        .rounded_full()
-                        .bg(t::warn().opacity(0.18))
-                        .child(
-                            text(move || k::sh(overview.get().stats.open_gates.to_string()))
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::warn()),
-                        )
-                        .into_element()
-                },
-            ));
-        }
-        row = row.child(btn);
-    }
-    row
 }
 
 pub(crate) fn format_nav_task_meta(m: &TaskSummary) -> String {

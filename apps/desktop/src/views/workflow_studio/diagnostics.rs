@@ -1,5 +1,5 @@
+use super::format_min_sec;
 use super::inspector::card_section;
-use super::{field_label, format_min_sec, section_title};
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_copy;
@@ -70,7 +70,7 @@ pub(super) fn check_view(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(section_title("工作流预检报告"))
+                .child(k::heading("工作流预检报告", t::typography::SIZE_MD))
                 .child(k::btn_small(
                     "重新预检",
                     k::BtnKind::Secondary,
@@ -160,7 +160,7 @@ pub(super) fn check_view(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(6.0))
-                .child(field_label("阻断错误列表（点击按钮可在画布定位节点）"))
+                .child(k::field_label("阻断错误列表（点击按钮可在画布定位节点）"))
                 .child(each(
                     move || {
                         v_sig
@@ -193,7 +193,7 @@ pub(super) fn check_view(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(6.0))
-                .child(field_label("警告建议列表"))
+                .child(k::field_label("警告建议列表"))
                 .child(each(
                     move || {
                         v_sig
@@ -226,7 +226,7 @@ pub(super) fn check_view(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label("良性提示（继承与默认值说明）"))
+                .child(k::field_label("良性提示（继承与默认值说明）"))
                 .child(each(
                     move || v_sig.get().hints,
                     |h: &crate::types::ValidationIssue| format!("{}|{}", h.code, h.message),
@@ -249,7 +249,7 @@ pub(super) fn check_view(st: Store) -> View {
         )
         .child(
             card_section()
-                .child(field_label("拓扑与规模"))
+                .child(k::field_label("拓扑与规模"))
                 .child(
                     text({
                         let st_s = st.clone();
@@ -332,7 +332,7 @@ fn tpl_history_body(st: Store) -> View {
         .bg(t::card())
         .border(px(1.0))
         .border_color(t::border())
-        .child(field_label("当前画布 vs 最近已发布版本"))
+        .child(k::field_label("当前画布 vs 最近已发布版本"))
         .child(
             text({
                 let st_pub_d = st.clone();
@@ -348,7 +348,10 @@ fn tpl_history_body(st: Store) -> View {
         .gap(px(10.0))
         .p(px(12.0))
         .w_full()
-        .child(section_title("模板版本历史（不可变快照）"))
+        .child(k::heading(
+            "模板版本历史（不可变快照）",
+            t::typography::SIZE_MD,
+        ))
         .child(live_diff_card)
         .child(when(
             {
@@ -530,7 +533,7 @@ fn inst_history_body(st: Store) -> View {
                 t::border()
             }
         })
-        .child(field_label("本地画布 vs 线上实例图（应用前预览）"))
+        .child(k::field_label("本地画布 vs 线上实例图（应用前预览）"))
         .child(
             text({
                 let s = s.clone();
@@ -574,7 +577,7 @@ fn inst_history_body(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(section_title("实例图变更历史"))
+                .child(k::heading("实例图变更历史", t::typography::SIZE_MD))
                 .child(k::btn_small(
                     "刷新",
                     k::BtnKind::Ghost,

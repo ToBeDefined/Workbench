@@ -15,87 +15,87 @@ pub mod workflow_apply;
 pub mod workflow_studio;
 
 pub use attachments::{
+    ALLOWED_IMAGE_MIMES, ComposerAttachment, ComposerAttachmentKind, ComposerTarget,
+    MAX_COMPOSER_ATTACHMENTS, MAX_COMPOSER_IMAGE_BYTES, MentionCandidate, MentionCandidateKind,
     apply_at_mention_selection, attachments_to_rpc_json, detect_at_mention, detect_image_mime,
     filter_mention_candidates, format_byte_size, is_supported_image_mime, make_diff_attachment,
-    make_file_attachment, make_image_attachment, ComposerAttachment, ComposerAttachmentKind,
-    ComposerTarget, MentionCandidate, MentionCandidateKind, ALLOWED_IMAGE_MIMES,
-    MAX_COMPOSER_ATTACHMENTS, MAX_COMPOSER_IMAGE_BYTES,
+    make_file_attachment, make_image_attachment,
 };
 
 pub use capabilities::{
-    reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
-    ConnectionState, DesktopFeature, DriverOption,
+    CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState, ConnectionState, DesktopFeature,
+    DriverOption, reduce_capabilities,
 };
 pub use diff_review::{
-    add_review_comment, clear_review_comments, format_diff_summary, format_review_comments_prompt,
-    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
-    DiffReviewComment, PreparedReviewSubmission,
+    DiffReviewComment, PreparedReviewSubmission, add_review_comment, clear_review_comments,
+    format_diff_summary, format_review_comments_prompt, null_to_default, prepare_review_submission,
+    remove_review_comment, sort_diff_items_and_select,
 };
 pub use gates::{
-    build_resolve_payload, has_non_empty_verify_command, is_input_bearing_gate_kind,
-    is_input_submit_choice, is_step_up_required_error, is_valid_totp_code, reduce_gate,
-    validate_gate_resolve_input, GateEffect, GateEvent, GateIntent, GateNoticeTone,
-    GatePendingAction, GateResolveError, GateResolveInputMeta, GateResolvePayload, GateState,
-    GateStepUpError,
+    GateEffect, GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError,
+    GateResolveInputMeta, GateResolvePayload, GateState, GateStepUpError, build_resolve_payload,
+    has_non_empty_verify_command, is_input_bearing_gate_kind, is_input_submit_choice,
+    is_step_up_required_error, is_valid_totp_code, reduce_gate, validate_gate_resolve_input,
 };
 pub use geometry::{
-    bezier_controls, cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan,
-    point_to_polyline_dist, snap_grid, zoom_at, GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H,
-    NODE_W, ROW_GAP_Y,
+    GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H, NODE_W, ROW_GAP_Y, bezier_controls,
+    cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan, point_to_polyline_dist,
+    snap_grid, zoom_at,
 };
 pub use mcp_commands::{
-    filter_slash_commands, format_kv_lines, is_slash_command_input, parse_args_line,
-    parse_kv_lines, resolve_slash_command_text, slash_command_query, validate_mcp_server_draft,
-    McpServerDraft, SlashCommandMeta, ValidatedMcpUpsert,
+    McpServerDraft, SlashCommandMeta, ValidatedMcpUpsert, filter_slash_commands, format_kv_lines,
+    is_slash_command_input, parse_args_line, parse_kv_lines, resolve_slash_command_text,
+    slash_command_query, validate_mcp_server_draft,
 };
 pub use model::{
     ApplyAckOk, BannerKind, BannerState, DocSnapshot, DraftAckOk, Effect, InFlightSave, ModalKind,
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
 };
-pub use reducer::{reduce, StudioSessionState};
+pub use reducer::{StudioSessionState, reduce};
 pub use settings::{
-    build_mint_remote_token_payload, reduce_mint_remote_token_result, remote_token_scopes,
-    MintTokenOutcome, REMOTE_TOKEN_TTL_MS,
+    MintTokenOutcome, REMOTE_TOKEN_TTL_MS, build_mint_remote_token_payload,
+    reduce_mint_remote_token_result, remote_token_scopes,
 };
 pub use store_helpers::{
+    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, EventDedup,
+    FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS,
+    OverviewErrorResolution, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
     collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,
     format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
     resolve_overview_error, should_flush_dirty_window, should_skip_fallback_ledger_poll,
-    toast_ttl_ms, truncate_chars, CapsulePreviewVm, EventDedup, OverviewErrorResolution,
-    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, FALLBACK_POLL_INTERVAL_MS,
-    HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
+    toast_ttl_ms, truncate_chars,
 };
 pub use studio_bridge::{
-    clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,
-    spec_value_from_snapshot, studio_nodes_vec, to_domain_node, StudioNodeSpec,
+    StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,
+    spec_value_from_snapshot, studio_nodes_vec, to_domain_node,
 };
 pub use task_state::{
-    derive_dag_node_actions, derive_gate_input_spec, derive_task_lifecycle_actions,
-    derive_tool_status_badge, derive_verification_card_vm, format_context_meter,
-    format_spend_compact, format_spend_workspace, format_steer_queue_status,
+    ContextMeterDisplay, DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions,
+    ToolStatusBadge, VerificationCardVm, derive_dag_node_actions, derive_gate_input_spec,
+    derive_task_lifecycle_actions, derive_tool_status_badge, derive_verification_card_vm,
+    format_context_meter, format_spend_compact, format_spend_workspace, format_steer_queue_status,
     format_task_header_meta, format_task_header_usage_meta, format_time_ago_cn, format_tokens,
     is_active_lifecycle, is_retryable_lifecycle, is_terminal_lifecycle, is_terminal_task_status,
     mission_matches_sidebar_filter, mission_subtitle, select_auto_task,
     select_first_pending_gate_task, short_digest, should_auto_scroll_timeline, should_clear_stream,
-    task_matches_filter, task_mode_label_zh, timeline_event_glyph, ContextMeterDisplay,
-    DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions, ToolStatusBadge,
-    VerificationCardVm,
+    task_matches_filter, task_mode_label_zh, timeline_event_glyph,
 };
 pub use vm::{
-    build_merge_rows, diff_summary_and_lines, summary_lines_from_diff_value, to_view_model,
-    BannerVm, StudioMergeRowVm, StudioViewModel,
+    BannerVm, StudioMergeRowVm, StudioViewModel, build_merge_rows, diff_summary_and_lines,
+    summary_lines_from_diff_value, to_view_model,
 };
 pub use workflow_apply::{
-    analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
-    ApplyModifiedNode, ApplyPrecheckError,
+    ApplyImpactAnalysis, ApplyImpactInput, ApplyModifiedNode, ApplyPrecheckError,
+    analyze_apply_impact, check_apply_preconditions,
 };
 pub use workflow_studio::{
-    build_studio_layout_value, build_studio_spec_value, clamp_auto_retry_input,
-    compute_reveal_node_outcome, desired_pos_for_new_node, filter_selection_after_snapshot,
-    insert_goal_placeholder, instance_graph_display_name, instance_max_parallel_str,
-    instance_runtime_row_key, is_studio_doc_dirty, is_timeout_input_invalid, is_valid_on_failure,
-    normalize_max_parallel_input, normalize_optional_text, RevealOutcome, StudioRuntimeRow,
-    StudioSnapshot, StudioUndoHistory, STUDIO_UNDO_COALESCE_WINDOW_MS, STUDIO_UNDO_MAX_ENTRIES,
+    RevealOutcome, STUDIO_UNDO_COALESCE_WINDOW_MS, STUDIO_UNDO_MAX_ENTRIES, StudioRuntimeRow,
+    StudioSnapshot, StudioUndoHistory, build_studio_layout_value, build_studio_spec_value,
+    clamp_auto_retry_input, compute_reveal_node_outcome, desired_pos_for_new_node,
+    filter_selection_after_snapshot, insert_goal_placeholder, instance_graph_display_name,
+    instance_max_parallel_str, instance_runtime_row_key, is_studio_doc_dirty,
+    is_timeout_input_invalid, is_valid_on_failure, normalize_max_parallel_input,
+    normalize_optional_text,
 };
 pub use workstation_domain::MergeConflictKind;
 

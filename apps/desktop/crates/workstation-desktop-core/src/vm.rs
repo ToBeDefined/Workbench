@@ -2,7 +2,7 @@ use crate::model::*;
 use crate::reducer::StudioSessionState;
 use crate::store_helpers::truncate_chars;
 use serde_json::Value;
-use workstation_domain::{diff_workflow_specs, MergeConflictKind};
+use workstation_domain::{MergeConflictKind, diff_workflow_specs};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StudioMergeRowVm {
@@ -455,8 +455,9 @@ mod tests {
 
         // Cover remote_deleted side and long string/JSON truncation.
         let long_str = "a".repeat(60);
-        let long_arr =
-            json!([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000]);
+        let long_arr = json!([
+            1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000
+        ]);
         s.pending_merge = Some(PendingMerge {
             local_orig: DocSnapshot::default(),
             remote: DocSnapshot::default(),

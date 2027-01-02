@@ -1,5 +1,5 @@
 use super::diagnostics::{check_view, history_view};
-use super::{field_label, format_min_sec, section_title};
+use super::format_min_sec;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_copy;
@@ -127,7 +127,7 @@ pub(super) fn card_section() -> View {
 fn global_props_view(st: Store, window_id: &str) -> View {
     let s = st.wf_studio.clone();
     let stats_card = card_section()
-        .child(field_label("拓扑统计（实时本地计算）"))
+        .child(k::field_label("拓扑统计（实时本地计算）"))
         .child(k::kv_row("节点 / 连线", {
             let s = s.clone();
             move || {
@@ -162,7 +162,14 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         .gap(px(10.0))
         .p(px(12.0))
         .w_full()
-        .child(section_title(if st.wf_studio.mode.get() == "template" { "模板全局设置" } else { "实例编排设置" }))
+        .child(k::heading(
+            if st.wf_studio.mode.get() == "template" {
+                "模板全局设置"
+            } else {
+                "实例编排设置"
+            },
+            t::typography::SIZE_MD,
+        ))
         .child(k::labeled_text_field_on_change(
             ui_copy::STUDIO_FIELD_GRAPH_NAME,
             s.graph_name,
@@ -177,7 +184,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         ))
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_MAX_PARALLEL))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_MAX_PARALLEL))
                 .child(k::select_pills(
                     &[("1", "1 路"), ("2", "2 路"), ("3", "3 路"), ("4", "4 路"), ("6", "6 路"), ("8", "8 路")],
                     s.max_parallel.read_only(),
@@ -198,7 +205,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                 let cb = st.clone();
                 move || {
                     card_section()
-                        .child(field_label("模板血缘（派生来源）"))
+                        .child(k::field_label("模板血缘（派生来源）"))
                         .child(text({
                             let s = cb.wf_studio.clone();
                             move || k::sh(s.instance_source_tpl_id.get())
@@ -216,14 +223,14 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         ))
         .child(
             card_section()
-                .child(field_label("画布可用模板变量（运行时自动替换）"))
+                .child(k::field_label("画布可用模板变量（运行时自动替换）"))
                 .child(k::mono_label("{{goal}} / {{task.goal}} → 父任务总目标", 10.5, t::text_sec()))
                 .child(k::mono_label("{{task.cwd}} → 父工作区集成目录", 10.5, t::text_sec()))
                 .child(k::mono_label("{{node.id}} / {{node.title}} → 节点信息", 10.5, t::text_sec())),
         )
         .child(
             card_section()
-                .child(field_label("操作提示"))
+                .child(k::field_label("操作提示"))
                 .child(k::text_label("点击画布节点编辑其属性；点击右侧圆点进入连线模式后点目标节点即可连线（自动防环）。", 10.8, t::text_muted()))
                 .child(
                     view().flex_row().gap(px(6.0))
@@ -250,7 +257,7 @@ fn edge_props_view(st: Store) -> View {
         .gap(px(10.0))
         .p(px(12.0))
         .w_full()
-        .child(section_title("连线依赖详情"))
+        .child(k::heading("连线依赖详情", t::typography::SIZE_MD))
         .child(
             card_section()
                 .child(k::mono_label(text_edge_str(&st), 12.0, t::accent_soft()))
@@ -340,7 +347,7 @@ fn edge_picker_card(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
-                .child(field_label("连线选择（单击定位）"))
+                .child(k::field_label("连线选择（单击定位）"))
                 .child(
                     view()
                         .flex_row()
@@ -460,7 +467,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(section_title("节点属性"))
+                .child(k::heading("节点属性", t::typography::SIZE_MD))
                 .child(k::btn_small(
                     "取消选中",
                     k::BtnKind::Ghost,
@@ -487,7 +494,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_NODE_KIND))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_NODE_KIND))
                 .child(k::select_pills(
                     &[
                         ("agent", "智能体"),
@@ -659,7 +666,7 @@ fn node_position_card(st: Store) -> View {
     let s = st.wf_studio.clone();
     let step = crate::studio_model::GRID_SNAP;
     card_section()
-        .child(field_label("画布坐标与微调（单点 / 键盘）"))
+        .child(k::field_label("画布坐标与微调（单点 / 键盘）"))
         .child(
             view()
                 .w_full()
@@ -779,7 +786,7 @@ fn advanced_node_id_card(st: Store) -> View {
             .flex_row()
             .items_center()
             .justify_between()
-            .child(field_label("高级设置（内部节点标识）"))
+            .child(k::field_label("高级设置（内部节点标识）"))
             .child(
                 text(move || {
                     k::sh(if adv_open.get() {
@@ -850,7 +857,7 @@ fn agent_fields(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(field_label(ui_copy::STUDIO_FIELD_NODE_GOAL))
+                        .child(k::field_label(ui_copy::STUDIO_FIELD_NODE_GOAL))
                         .child(k::btn_small(
                             "插入 {{goal}}",
                             k::BtnKind::Ghost,
@@ -902,7 +909,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_DRIVER))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_DRIVER))
                 .child(crate::views::shell::driver_picker(
                     st.clone(),
                     {
@@ -933,7 +940,7 @@ fn agent_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_AUTONOMY))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_AUTONOMY))
                 .child(k::select_pills(
                     &[
                         ("", "继承"),
@@ -990,7 +997,7 @@ fn mobile_fields(st: Store) -> View {
     card_section()
         .child(
             view().flex_col().gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_MOBILE_PLATFORM))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_MOBILE_PLATFORM))
                 .child(k::select_pills(
                     &[("ios", "iOS"), ("android", "Android")],
                     s.sel_mobile_platform.read_only(),
@@ -1111,7 +1118,7 @@ fn policy_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_AUTO_RETRY))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_AUTO_RETRY))
                 .child(k::select_pills(
                     &[("0", "0 次"), ("1", "1 次"), ("2", "2 次"), ("3", "3 次")],
                     s.sel_auto_retry.read_only(),
@@ -1126,7 +1133,7 @@ fn policy_fields(st: Store) -> View {
             view()
                 .flex_col()
                 .gap(px(5.0))
-                .child(field_label(ui_copy::STUDIO_FIELD_ON_FAILURE))
+                .child(k::field_label(ui_copy::STUDIO_FIELD_ON_FAILURE))
                 .child(k::select_pills(
                     &[("gate", "人工门禁"), ("skip", "跳过"), ("fail", "终止")],
                     s.sel_on_failure.read_only(),
@@ -1228,7 +1235,7 @@ fn deps_fields(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(field_label("前置依赖（点击连线/切换，自动防环）"))
+                .child(k::field_label("前置依赖（点击连线/切换，自动防环）"))
                 .child(
                     view()
                         .flex_row()
@@ -1335,7 +1342,7 @@ fn runtime_node_card(st: Store, window_id: &str) -> View {
     };
 
     card_section()
-        .child(field_label("实例运行态（实时轮询）"))
+        .child(k::field_label("实例运行态（实时轮询）"))
         .child(
             text(info_text)
                 .text_size(px(11.2))
