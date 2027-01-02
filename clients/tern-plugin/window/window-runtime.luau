@@ -12,6 +12,7 @@ local defaultLauncher = require("./launcher")
 local defaultContextCollect = require("./context-collect")
 local defaultOmniController = require("./omni-controller")
 local defaultUrlRoute = require("../src/url-route")
+local defaultProcessAdapter = require("./process-adapter")
 
 local M = {}
 
@@ -35,12 +36,13 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 	local omniController = d.omniController or defaultOmniController
 	local urlRoute = d.urlRoute or defaultUrlRoute
 
-	local getenvFn = d.getenv or function(name: string): string?
-		if ternApi ~= nil and type(ternApi.getenv) == "function" then
-			return ternApi.getenv(name)
-		end
-		return nil
-	end
+	local processAdapter = d.processAdapter or defaultProcessAdapter.create({
+		tern = ternApi,
+		getenv = d.getenv,
+		process = d.process,
+		processRun = d.processRun,
+	})
+	local getenvFn = processAdapter.getenv
 	local nowFn = d.now or function(): number
 		if ternApi ~= nil and type(ternApi.now) == "function" then
 			return ternApi.now()
@@ -50,10 +52,6 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 	local uiApi = d.ui or (ternApi ~= nil and ternApi.ui or nil)
 	local kvApi = d.kv or (ternApi ~= nil and ternApi.kv or nil)
 	local logApi = d.log or (ternApi ~= nil and ternApi.log or nil)
-	local processApi = d.process or (ternApi ~= nil and ternApi.process or nil)
-	local processRunFn = d.processRun
-		or (isObj(processApi) and type(processApi.run) == "function" and processApi.run)
-		or function(_argv, _opts, _cb) end
 
 	local tasksCache = {}
 	local gatesCache = {}
@@ -113,7 +111,7 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 			if cwd ~= nil then
 				opts.cwd = cwd
 			end
-			openTask.openTaskChatPane(cx, opts, nil, nil)
+			openTask.openTaskChatPane(cx, opts, { processAdapter = processAdapter }, nil)
 		end,
 		openMr = function(cx, mrId)
 			if not isObj(cx) then
@@ -270,7 +268,7 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 			end
 			return
 		end
-		processRunFn(argv, { timeout_ms = 15000 }, function(r: any)
+		processAdapter.run(argv, { timeout_ms = 15000 }, function(r: any)
 			if (r == nil or r.status ~= 0) and isObj(cx) and type(cx.toast) == "function" then
 				pcall(function() cx:toast("error", "打开会话失败", tostring(r and r.stderr or "")) end)
 			end
@@ -283,7 +281,8 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 		getenv = getenvFn,
 		now = nowFn,
 		kv = kvApi,
-		processRun = processRunFn,
+		processAdapter = processAdapter,
+		processRun = processAdapter.run,
 	}
 
 	local function openOmniModal(cx: any, prefillGoal: string?, cwdOverride: string?, extraChips: any?): ()

@@ -245,6 +245,27 @@ pub struct RepoPushResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseRequest {
+    #[serde(alias = "id")]
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseResponse {
+    pub ok: bool,
+    pub task_id: String,
+    pub worktree_path: String,
+    pub base_path: String,
+    pub applied_files: Vec<String>,
+    pub untracked_files: Vec<String>,
+    pub additions: i64,
+    pub deletions: i64,
+    pub worktree_kept: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GithubCreateDraftPrRequest {
     #[serde(default)]
     pub task_id: Option<String>,
@@ -525,8 +546,8 @@ impl RpcError {
         self.reason_code = Some(r.to_string());
         self
     }
-    pub(crate) fn with_details(mut self, d: Value) -> Self {
-        self.details = Some(Box::new(d));
+    pub(crate) fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(Box::new(details));
         self
     }
     pub fn to_value(&self) -> Value {
@@ -660,6 +681,14 @@ pub fn export_json_schemas() -> Value {
     );
     add("repoPushRequest", schemars::schema_for!(RepoPushRequest));
     add("repoPushResponse", schemars::schema_for!(RepoPushResponse));
+    add(
+        "repoApplyToBaseRequest",
+        schemars::schema_for!(RepoApplyToBaseRequest),
+    );
+    add(
+        "repoApplyToBaseResponse",
+        schemars::schema_for!(RepoApplyToBaseResponse),
+    );
     add(
         "githubCreateDraftPrRequest",
         schemars::schema_for!(GithubCreateDraftPrRequest),
