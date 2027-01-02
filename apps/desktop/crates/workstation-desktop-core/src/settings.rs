@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const REMOTE_TOKEN_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
 

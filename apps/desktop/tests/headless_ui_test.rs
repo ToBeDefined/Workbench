@@ -3154,14 +3154,11 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
 
 #[test]
 fn headless_multimodal_composer_attachments_and_mentions() {
-    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
-    shared_calls().lock().unwrap().clear();
-
     let mut config = EngineConfig::new(Root::of::<MockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start MockRoot");
-    app.first_render().expect("first render");
+    let (mut app, calls_log, _paths) =
+        start_mock_root::<MockRoot>(config, "multimodal-attachments");
 
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |a| {
@@ -3207,7 +3204,7 @@ fn headless_multimodal_composer_attachments_and_mentions() {
 
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |_| {
-            shared_calls().lock().unwrap().iter().any(|(m, p)| {
+            calls_log.lock().unwrap().iter().any(|(m, p)| {
                 m == "prompt.submit"
                     && p.get("attachments")
                         .and_then(Value::as_array)
@@ -3215,11 +3212,11 @@ fn headless_multimodal_composer_attachments_and_mentions() {
             })
         }),
         "prompt.submit RPC must carry attachments array; calls={:?}",
-        shared_calls().lock().unwrap()
+        calls_log.lock().unwrap()
     );
 
     // 2. New task composer: attach diff + mention picker + launch with attachments
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-new-task").expect("open new task modal");
     advance(&mut app, 300);
     assert!(app.shows("新建 Super-agent 任务"), "new task modal visible");
@@ -3237,7 +3234,7 @@ fn headless_multimodal_composer_attachments_and_mentions() {
 
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |_| {
-            shared_calls().lock().unwrap().iter().any(|(m, p)| {
+            calls_log.lock().unwrap().iter().any(|(m, p)| {
                 m == "workstation.launch"
                     && p.get("attachments")
                         .and_then(Value::as_array)
@@ -3245,11 +3242,11 @@ fn headless_multimodal_composer_attachments_and_mentions() {
             })
         }),
         "workstation.launch from new_task_composer must carry attachments; calls={:?}",
-        shared_calls().lock().unwrap()
+        calls_log.lock().unwrap()
     );
 
     // 3. Omni modal: attach diff + launch with attachments
-    shared_calls().lock().unwrap().clear();
+    calls_log.lock().unwrap().clear();
     app.press("id:btn-omni").expect("open omni modal");
     advance(&mut app, 300);
     assert!(
@@ -3270,7 +3267,7 @@ fn headless_multimodal_composer_attachments_and_mentions() {
 
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |_| {
-            shared_calls().lock().unwrap().iter().any(|(m, p)| {
+            calls_log.lock().unwrap().iter().any(|(m, p)| {
                 m == "workstation.launch"
                     && p.get("attachments")
                         .and_then(Value::as_array)
@@ -3278,7 +3275,7 @@ fn headless_multimodal_composer_attachments_and_mentions() {
             })
         }),
         "workstation.launch from omni_modal must carry attachments; calls={:?}",
-        shared_calls().lock().unwrap()
+        calls_log.lock().unwrap()
     );
 }
 
