@@ -1,12 +1,11 @@
 use super::{phase_text_cn, phase_text_for_task};
-use crate::AppState;
-use crate::store::OverviewSnapshot;
+use crate::store::{OverviewSnapshot, Store};
 use crate::types::*;
 use serde_json::{Value, json};
 
-pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -> Value {
+pub async fn build_overview(store: &Store, limit: i64, include_gates: bool) -> Value {
     build_overview_with_filter(
-        state,
+        store,
         limit,
         crate::store::ArchiveFilter::ActiveOnly,
         include_gates,
@@ -15,13 +14,13 @@ pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -
 }
 
 pub(crate) async fn build_overview_with_filter(
-    state: &AppState,
+    store: &Store,
     limit: i64,
     archive_filter: crate::store::ArchiveFilter,
     include_gates: bool,
 ) -> Value {
-    let snap = state
-        .store
+    // 只依赖 Store 快照，避免 Port 层经 AppState 过渡桥取 overview。
+    let snap = store
         .get_overview_snapshot_with_filter(limit, archive_filter)
         .await
         .unwrap_or_else(|_| OverviewSnapshot {

@@ -704,7 +704,9 @@ async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
     const ITERS: usize = 50;
     // Warm up blocking thread pool and SQLite read pool.
     assert!(is_git_repo(&nested).await);
-    let _ = build_mission(&state, &task.id, true).await.unwrap();
+    let _ = build_mission(&state.store, &state.supervisor, &task.id, true)
+        .await
+        .unwrap();
 
     let mut subprocess_samples = Vec::with_capacity(ITERS);
     for _ in 0..ITERS {
@@ -731,7 +733,9 @@ async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
     let mut mission_samples = Vec::with_capacity(ITERS);
     for _ in 0..ITERS {
         let t0 = Instant::now();
-        let mission = build_mission(&state, &task.id, true).await.unwrap();
+        let mission = build_mission(&state.store, &state.supervisor, &task.id, true)
+            .await
+            .unwrap();
         assert_eq!(mission["isGitRepo"], json!(true));
         mission_samples.push(t0.elapsed());
     }

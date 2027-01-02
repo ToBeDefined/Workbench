@@ -63,10 +63,10 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn get_graph(&self, task_id: &str) -> BoxFuture<'_, GetGraphResp> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let value = read_model::build_workflow_graph(state, &tid)
+            let value = read_model::build_workflow_graph(&store, &tid)
                 .await
                 .map_err(app_err_from_rpc)?;
             decode_port_dto::<GetGraphResp>(value)

@@ -42,8 +42,8 @@
     "workflow_studio/mod.rs": 1
   },
   "guard4_app_handles_app_bridge": {
-    "app_runtime/task_gate_port.rs": 14,
-    "app_runtime/system_port.rs": 8,
-    "app_runtime/workflow_port.rs": 5
+    "app_runtime/task_gate_port.rs": 13,
+    "app_runtime/system_port.rs": 6,
+    "app_runtime/workflow_port.rs": 4
   }
 }

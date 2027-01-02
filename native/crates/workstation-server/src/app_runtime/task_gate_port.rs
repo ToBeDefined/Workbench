@@ -73,7 +73,12 @@ impl TaskGatePort for ServerTaskGatePort {
     }
 
     fn get_mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, MissionResponse> {
-        queries::get_mission(&self.handles.app, task_id, include_gates)
+        queries::get_mission(
+            &self.handles.store,
+            &self.handles.supervisor,
+            task_id,
+            include_gates,
+        )
     }
 
     fn interrupt_turn(&self, task_id: &str) -> BoxFuture<'_, InterruptTurnResponse> {

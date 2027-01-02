@@ -89,20 +89,25 @@ impl SystemOpsPort for ServerSystemOpsPort {
         archive_filter: ArchiveFilter,
         include_gates: bool,
     ) -> BoxFuture<'_, SystemOverviewResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         Box::pin(async move {
-            let value =
-                read_model::build_overview_with_filter(state, limit, archive_filter, include_gates)
-                    .await;
+            let value = read_model::build_overview_with_filter(
+                &store,
+                limit,
+                archive_filter,
+                include_gates,
+            )
+            .await;
             decode_dto(value)
         })
     }
 
     fn mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, MissionResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
+        let supervisor = Arc::clone(&self.handles.supervisor);
         let tid = task_id.to_string();
         Box::pin(async move {
-            let value = read_model::build_mission(state, &tid, include_gates)
+            let value = read_model::build_mission(&store, &supervisor, &tid, include_gates)
                 .await
                 .map_err(app_err_from_rpc)?;
             decode_dto(value)

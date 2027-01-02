@@ -1,20 +1,20 @@
 use super::phase_text_for_task;
-use crate::AppState;
-use crate::store::MissionSnapshot;
+use crate::store::{MissionSnapshot, Store};
+use crate::supervisor::Supervisor;
 use crate::types::*;
 use serde_json::{Value, json};
 
 pub async fn build_mission(
-    state: &AppState,
+    store: &Store,
+    supervisor: &Supervisor,
     task_id: &str,
     include_gates: bool,
 ) -> RpcResult<Value> {
-    let snap = state
-        .store
+    let snap = store
         .get_mission_snapshot(task_id)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
-    let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
+    let in_flight = supervisor.is_turn_in_flight(task_id).await;
     let is_git_repo =
         crate::gitops::is_git_repo(std::path::Path::new(&snap.task.effective_cwd)).await;
     Ok(build_mission_from_snapshot(
@@ -123,9 +123,8 @@ pub(crate) fn build_mission_from_snapshot(
     })
 }
 
-pub async fn build_workflow_graph(state: &AppState, task_id: &str) -> RpcResult<Value> {
-    let snap = state
-        .store
+pub async fn build_workflow_graph(store: &Store, task_id: &str) -> RpcResult<Value> {
+    let snap = store
         .get_workflow_graph_snapshot(task_id)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;

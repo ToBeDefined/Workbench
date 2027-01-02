@@ -376,7 +376,7 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let valid_mobile = json!({ "platform": "ios", "scheme": "App" }).to_string();
     let wf_full = seed_workflow_task(&state, 4, true, true, Some(&valid_mobile), 5).await;
     let legacy_full = legacy_workflow_get_graph(&state, &wf_full).await.unwrap();
-    let batched_full = build_workflow_graph(&state, &wf_full).await.unwrap();
+    let batched_full = build_workflow_graph(&state.store, &wf_full).await.unwrap();
     let rpc_full = invoke_method(
         &state,
         "workflow.getGraph",
@@ -411,7 +411,7 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let legacy_inv = legacy_workflow_get_graph(&state, &wf_invalid_mobile)
         .await
         .unwrap();
-    let batched_inv = build_workflow_graph(&state, &wf_invalid_mobile)
+    let batched_inv = build_workflow_graph(&state.store, &wf_invalid_mobile)
         .await
         .unwrap();
     assert_eq!(batched_inv, legacy_inv);
@@ -422,7 +422,9 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let legacy_no_specs = legacy_workflow_get_graph(&state, &wf_no_specs)
         .await
         .unwrap();
-    let batched_no_specs = build_workflow_graph(&state, &wf_no_specs).await.unwrap();
+    let batched_no_specs = build_workflow_graph(&state.store, &wf_no_specs)
+        .await
+        .unwrap();
     assert_eq!(batched_no_specs, legacy_no_specs);
     assert_eq!(batched_no_specs["supported"], json!(true));
     assert_eq!(batched_no_specs["hasParentMobile"], json!(false));
@@ -444,7 +446,9 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let legacy_single = legacy_workflow_get_graph(&state, &single_task.id)
         .await
         .unwrap();
-    let batched_single = build_workflow_graph(&state, &single_task.id).await.unwrap();
+    let batched_single = build_workflow_graph(&state.store, &single_task.id)
+        .await
+        .unwrap();
     assert_eq!(batched_single, legacy_single);
     assert_eq!(batched_single["supported"], json!(false));
     assert_eq!(batched_single["mode"], json!("single"));
@@ -458,7 +462,7 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
             .unwrap()
             .is_none()
     );
-    let err = build_workflow_graph(&state, "task_does_not_exist")
+    let err = build_workflow_graph(&state.store, "task_does_not_exist")
         .await
         .unwrap_err();
     assert_eq!(err.code, "NOT_FOUND");
@@ -576,7 +580,7 @@ async fn workflow_graph_concurrent_load_benchmark_records_baseline_vs_batched_la
     const TOTAL_REQUESTS: usize = 200;
 
     // Warm up read pool connections
-    let expected = build_workflow_graph(&state, &wf_id).await.unwrap();
+    let expected = build_workflow_graph(&state.store, &wf_id).await.unwrap();
     assert_eq!(expected["nodes"].as_array().map(Vec::len), Some(20));
 
     async fn run_load(
@@ -596,7 +600,7 @@ async fn workflow_graph_concurrent_load_benchmark_records_baseline_vs_batched_la
                 let _permit = permit;
                 let t0 = Instant::now();
                 let val = if batched {
-                    build_workflow_graph(&st, &tid).await.unwrap()
+                    build_workflow_graph(&st.store, &tid).await.unwrap()
                 } else {
                     legacy_workflow_get_graph(&st, &tid).await.unwrap()
                 };

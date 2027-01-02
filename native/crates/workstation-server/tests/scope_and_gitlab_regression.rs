@@ -688,7 +688,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         .unwrap();
 
     // Direct read_model unit assertions
-    let ov_no_gates = build_overview(&handle.state, 50, false).await;
+    let ov_no_gates = build_overview(&handle.state.store, 50, false).await;
     assert_eq!(ov_no_gates["openGates"].as_array().unwrap().len(), 0);
     assert_eq!(ov_no_gates["stats"]["openGates"], 0);
     assert_eq!(ov_no_gates["stats"]["attentionCount"], 0);
@@ -698,21 +698,31 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
     assert_eq!(att_no_gates[0]["kind"], "stagnation");
     assert_eq!(att_no_gates[0]["taskId"], stagnated_task.id);
 
-    let ov_with_gates = build_overview(&handle.state, 50, true).await;
+    let ov_with_gates = build_overview(&handle.state.store, 50, true).await;
     assert_eq!(ov_with_gates["openGates"].as_array().unwrap().len(), 2);
     assert_eq!(ov_with_gates["stats"]["openGates"], 2);
     assert_eq!(ov_with_gates["stats"]["attentionCount"], 2);
     assert_eq!(ov_with_gates["attention"]["total"], 3);
 
-    let m_no_gates = build_mission(&handle.state, &parent_task.id, false)
-        .await
-        .unwrap();
+    let m_no_gates = build_mission(
+        &handle.state.store,
+        &handle.state.supervisor,
+        &parent_task.id,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(m_no_gates["openGates"].as_array().unwrap().len(), 0);
     assert_eq!(m_no_gates["childOpenGates"].as_array().unwrap().len(), 0);
 
-    let m_with_gates = build_mission(&handle.state, &parent_task.id, true)
-        .await
-        .unwrap();
+    let m_with_gates = build_mission(
+        &handle.state.store,
+        &handle.state.supervisor,
+        &parent_task.id,
+        true,
+    )
+    .await
+    .unwrap();
     assert_eq!(m_with_gates["openGates"].as_array().unwrap().len(), 1);
     assert_eq!(m_with_gates["openGates"][0]["id"], parent_gate.id);
     assert_eq!(m_with_gates["childOpenGates"].as_array().unwrap().len(), 1);

@@ -1,6 +1,5 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
-use crate::AppState;
 use crate::store::Store;
 use std::path::Path;
 use std::sync::Arc;
@@ -106,14 +105,16 @@ fn thread_item(t: &TaskRecord) -> ThreadListItem {
 }
 
 pub(super) fn get_mission(
-    state: &Arc<AppState>,
+    store: &Store,
+    supervisor: &Arc<crate::supervisor::Supervisor>,
     task_id: &str,
     include_gates: bool,
 ) -> BoxFuture<'static, MissionResponse> {
-    let state = state.clone();
+    let store = store.clone();
+    let supervisor = Arc::clone(supervisor);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let value = crate::read_model::build_mission(&state, &tid, include_gates)
+        let value = crate::read_model::build_mission(&store, &supervisor, &tid, include_gates)
             .await
             .map_err(app_err_from_rpc)?;
         decode_dto(value)
