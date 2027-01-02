@@ -127,6 +127,26 @@ impl RpcTransport for GitCheckpointTransport {
                 "treeHash": "1111111122222222333333334444444455555555",
                 "removedFiles": []
             })),
+            "task.fork" => Ok(json!({
+                "ok": true,
+                "forkedFromTaskId": "task_cp_1",
+                "forkedFromCheckpointId": "chk_turn_1",
+                "worktreePath": "/tmp/home/worktrees/task_fork_2",
+                "started": true,
+                "task": {
+                    "id": "task_fork_2",
+                    "title": "快照回滚无头验证任务 (Fork #1)",
+                    "objective": "验证时间线与验收卡片回滚流程",
+                    "status": "ready",
+                    "mode": "autonomy",
+                    "driverKind": "omp-rpc",
+                    "isolationMode": "worktree",
+                    "cwd": "/tmp/repo",
+                    "effectiveCwd": "/tmp/home/worktrees/task_fork_2",
+                    "forkedFromTaskId": "task_cp_1",
+                    "forkedFromCheckpointId": "chk_turn_1"
+                }
+            })),
             "gate.list" => Ok(json!({"gates": []})),
             _ => Ok(json!({})),
         }
@@ -376,5 +396,87 @@ fn headless_non_git_workspace_shows_notice_and_disables_rewind() {
             .matches("id:non-git-checkpoint-notice")
             .unwrap_or(false),
         "non-git-checkpoint-notice element must be present"
+    );
+    assert!(
+        !app.screen()
+            .matches("id:btn-timeline-fork-chk_turn_1")
+            .unwrap_or(false),
+        "non-git workspace must not render fork button"
+    );
+}
+
+#[test]
+fn headless_timeline_and_verification_fork_modal_triggers_rpc_and_switches_task() {
+    let guard = common::TestPathsGuard::new("checkpoint-fork");
+    let calls: CallsLog = Arc::new(Mutex::new(Vec::new()));
+    let mut config = EngineConfig::new(Root::of::<GitCheckpointRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = common::start_with_fixture(config, (calls.clone(), guard.paths()));
+
+    assert!(
+        pump_until(&mut app, "第 1 轮快照检查点"),
+        "timeline checkpoint row rendered; texts: {:?}",
+        app.screen().texts()
+    );
+
+    // 1. Click Fork button on timeline checkpoint card -> opens non-destructive fork modal
+    app.press("id:btn-timeline-fork-chk_turn_1")
+        .expect("press timeline fork button");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("从快照创建分叉任务"),
+        "fork confirmation modal title visible; texts: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:btn-cancel-fork")
+        .expect("cancel fork modal from timeline");
+    advance(&mut app, 300);
+    assert!(!app.shows("从快照创建分叉任务"), "cancel closes fork modal");
+
+    // 2. Switch to Context -> Verify subtab and open fork modal from verification card
+    app.press("id:tab-context").expect("switch to context tab");
+    advance(&mut app, 200);
+    app.press("id:ctx-sub-verify")
+        .expect("switch to verify subtab");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("第 1 次验收 · 通过"),
+        "verification card visible; texts: {:?}",
+        app.screen().texts()
+    );
+    app.press("id:btn-verify-fork-ver_1")
+        .expect("press verification card fork button");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("从快照创建分叉任务"),
+        "verification fork button opens fork modal"
+    );
+
+    let pre_fork_calls = calls.lock().unwrap().len();
+    app.press("id:btn-confirm-fork")
+        .expect("confirm fork button");
+
+    let mut saw_fork_rpc = false;
+    let mut saw_switched_mission = false;
+    for _ in 0..50 {
+        advance(&mut app, 80);
+        let calls_guard = calls.lock().unwrap();
+        for (m, p) in calls_guard.iter().skip(pre_fork_calls) {
+            if m == "task.fork" && p["taskId"] == "task_cp_1" && p["checkpointId"] == "chk_turn_1" {
+                saw_fork_rpc = true;
+            }
+            if saw_fork_rpc && m == "workstation.mission" && p["taskId"] == "task_fork_2" {
+                saw_switched_mission = true;
+            }
+        }
+        if saw_fork_rpc && saw_switched_mission {
+            break;
+        }
+    }
+    assert!(saw_fork_rpc, "task.fork RPC must be invoked");
+    assert!(
+        saw_switched_mission,
+        "confirming fork modal must switch selected task to newly created forked task"
     );
 }
