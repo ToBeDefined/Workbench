@@ -129,6 +129,24 @@ pub struct PoolSlot {
     pub project_mode: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeEntry {
+    pub path: String,
+    pub repo_root: Option<String>,
+    pub task_id: Option<String>,
+    pub task_title: Option<String>,
+    pub task_status: Option<String>,
+    pub orphan: bool,
+    pub exists: bool,
+    pub dirty_count: i64,
+    pub untracked_count: i64,
+    pub ahead_of_repo_head: i64,
+    pub clean: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+}
+
 pub use workstation_protocol::event::EventEnvelope;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -653,6 +671,7 @@ pub fn export_json_schemas() -> Value {
     );
     add("poolSlot", schemars::schema_for!(PoolSlot));
     add("deviceLease", schemars::schema_for!(DeviceLease));
+    add("worktreeEntry", schemars::schema_for!(WorktreeEntry));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
     add("diffFileEntry", schemars::schema_for!(DiffFileEntry));
     add("repoBranchInfo", schemars::schema_for!(RepoBranchInfo));

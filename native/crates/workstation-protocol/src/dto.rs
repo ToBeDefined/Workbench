@@ -387,6 +387,10 @@ pub struct TaskRecord {
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
+    pub worktree_repo_root: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
     pub pr_provider: Option<String>,
     #[serde(default)]
     pub pr_url: Option<String>,

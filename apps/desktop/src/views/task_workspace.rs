@@ -171,6 +171,9 @@ fn workspace_header(st: Store) -> View {
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
     let st_lifecycle = st.clone();
+    let st_wt_cond = st.clone();
+    let st_wt_open = st.clone();
+    let st_wt_rm = st.clone();
     let st_path_toggle = st.clone();
     let st_path_target = st.clone();
     let st_ctx_cond = st.clone();
@@ -307,6 +310,45 @@ fn workspace_header(st: Store) -> View {
                                         })
                                         .number_of_lines(1)
                                         .into_element()
+                                    },
+                                ))
+                                .child(when(
+                                    {
+                                        let sc = st_wt_cond.clone();
+                                        move || {
+                                            let l = sc.ledger.get();
+                                            l.task
+                                                .worktree_path
+                                                .as_deref()
+                                                .is_some_and(|p| !p.is_empty())
+                                        }
+                                    },
+                                    move || {
+                                        let st_o = st_wt_open.clone();
+                                        let st_r = st_wt_rm.clone();
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(k::pill("Worktree", "accent"))
+                                            .child(k::btn_small(
+                                                "Finder 打开",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-open",
+                                                move || {
+                                                    st_o.open_task_worktree_in_finder();
+                                                },
+                                            ))
+                                            .child(k::btn_small(
+                                                "清理 Worktree",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-remove",
+                                                move || {
+                                                    let tid = st_r.selected_id.get();
+                                                    st_r.remove_task_worktree(&tid, false);
+                                                },
+                                            ))
+                                            .into_element()
                                     },
                                 )),
                         ),

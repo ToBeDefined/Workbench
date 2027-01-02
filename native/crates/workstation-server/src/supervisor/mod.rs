@@ -8,6 +8,7 @@ mod workflow_ops;
 
 pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
+pub use lifecycle::WorktreeCleanupOptions;
 
 use crate::drivers::DriverHandle;
 use crate::store::Store;
