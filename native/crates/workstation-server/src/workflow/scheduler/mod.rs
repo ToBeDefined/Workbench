@@ -42,7 +42,12 @@ pub(super) async fn sync_plan(
     rows: &[Value],
 ) {
     let units = build_plan_work_units(spec, rows);
-    store.upsert_work_units_batch(parent_id, units).await.ok();
+    store
+        .repos
+        .tasks
+        .upsert_work_units_batch(parent_id, units)
+        .await
+        .ok();
 }
 
 pub(super) async fn handle_workflow_cancellation(

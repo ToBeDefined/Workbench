@@ -41,11 +41,15 @@ impl Supervisor {
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(tid, &format!("wu_{}_0", short6(tid)), "理解与设计", "done")
                 .await
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(tid, &format!("wu_{}_1", short6(tid)), "代码实现", "running")
                 .await
                 .ok();
@@ -85,6 +89,8 @@ impl Supervisor {
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     tid,
                     &format!("wu_{}_0", short6(tid)),

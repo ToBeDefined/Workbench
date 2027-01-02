@@ -117,6 +117,8 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
+                            .tasks
                             .upsert_hypothesis(
                                 task_id,
                                 &format!("wf_{}", nid),

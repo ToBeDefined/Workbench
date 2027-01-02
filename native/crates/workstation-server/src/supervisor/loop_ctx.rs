@@ -35,6 +35,8 @@ impl LoopCtx {
     pub async fn acceptance_criteria(&self, task_id: &str) -> Vec<String> {
         let wus = self
             .store
+            .repos
+            .tasks
             .list_work_units(task_id)
             .await
             .unwrap_or_default();

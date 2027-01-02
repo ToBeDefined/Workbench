@@ -99,6 +99,8 @@ impl Supervisor {
 
         state
             .store
+            .repos
+            .tasks
             .save_capsule(
                 task_id,
                 &task.driver_kind,
@@ -106,12 +108,14 @@ impl Supervisor {
                 &cap.summary_markdown,
                 cap.estimated_tokens,
                 cap.omitted_count,
-                &cap.capsule,
+                cap.capsule.clone().into(),
             )
             .await
             .ok();
         state
             .store
+            .repos
+            .tasks
             .add_decision(
                 task_id,
                 &format!("跨 Harness 切换到 {}", target_driver_kind),

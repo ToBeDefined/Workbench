@@ -62,6 +62,8 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
 
     // Populate hypotheses, decisions, work units, runs, verifications, steer items, mobile runs.
     store
+        .repos
+        .tasks
         .upsert_hypothesis(
             &task.id,
             "hyp_1",
@@ -72,6 +74,8 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .upsert_hypothesis(
             &task.id,
             "hyp_2",
@@ -82,10 +86,14 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .add_decision(&task.id, "Use WAL", "Allows concurrent readers")
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .upsert_work_unit(&task.id, "wu_1", "Implement read pool", "done")
         .await
         .unwrap();
@@ -108,7 +116,9 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
-        .save_verification(&VerificationRecord {
+        .repos
+        .tasks
+        .save_verification(VerificationRecord {
             id: "ver_1".into(),
             task_id: task.id.clone(),
             run_id: Some("run_1".into()),

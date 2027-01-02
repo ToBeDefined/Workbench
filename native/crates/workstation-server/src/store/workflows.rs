@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(rows[0]["childTaskId"], "child_123");
 
         // Verify wf_node_build hypothesis was recorded (205->200 pruning is tested in workstation-infrastructure).
-        let hyps = store.list_hypotheses(&parent.id).await.unwrap();
+        let hyps = store.repos.tasks.list_hypotheses(&parent.id).await.unwrap();
         let wf_hyp = hyps.iter().find(|h| h.id == "wf_node_build");
         assert_eq!(wf_hyp.map(|h| h.status.as_str()), Some("supported"));
 

@@ -1060,6 +1060,13 @@ def check_guard4_server(
             "(route callers via store.repos policy helpers)"
         )
 
+    # Phase 3：task_mission 薄门面已删除，调用方经 store.repos.tasks / infrastructure。
+    if (srv / "store/task_mission.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/task_mission.rs must remain deleted "
+            "(route callers via store.repos.tasks)"
+        )
+
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
         raise SystemExit(f"ARCH_GUARD_FAIL: missing {store_mod}")

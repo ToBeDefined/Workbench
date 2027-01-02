@@ -481,42 +481,73 @@ mod tests {
             log_artifact_id: None,
             created_at: now_ms(),
         };
-        store.save_verification(&ver).await.unwrap();
-        let vers = store.list_verifications(&task.id, 10).await.unwrap();
+        store
+            .repos
+            .tasks
+            .save_verification(ver.clone())
+            .await
+            .unwrap();
+        let vers = store
+            .repos
+            .tasks
+            .list_verifications(&task.id, 10)
+            .await
+            .unwrap();
         assert_eq!(vers.len(), 1);
         assert_eq!(vers[0].status, "passed");
 
         store
+            .repos
+            .tasks
             .upsert_hypothesis(&task.id, "h1", "initial", "open", "pending")
             .await
             .unwrap();
         store
+            .repos
+            .tasks
             .upsert_hypothesis(&task.id, "h1", "initial", "rejected", "failed test")
             .await
             .unwrap();
-        let hyps = store.list_hypotheses(&task.id).await.unwrap();
+        let hyps = store.repos.tasks.list_hypotheses(&task.id).await.unwrap();
         assert_eq!(hyps.len(), 1);
         assert_eq!(hyps[0].status, "rejected");
 
         store
+            .repos
+            .tasks
             .add_decision(&task.id, "Use pure builder", "Easier to test")
             .await
             .unwrap();
-        assert_eq!(store.list_decisions(&task.id).await.unwrap().len(), 1);
+        assert_eq!(
+            store
+                .repos
+                .tasks
+                .list_decisions(&task.id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
 
         store
+            .repos
+            .tasks
             .upsert_work_unit(&task.id, "wu-1", "Add tests", "in_progress")
             .await
             .unwrap();
         store
+            .repos
+            .tasks
             .upsert_work_unit(&task.id, "wu-1", "Add tests", "done")
             .await
             .unwrap();
-        let wus = store.list_work_units(&task.id).await.unwrap();
+        let wus = store.repos.tasks.list_work_units(&task.id).await.unwrap();
         assert_eq!(wus.len(), 1);
         assert_eq!(wus[0].status, "done");
 
         let cap_id = store
+            .repos
+            .tasks
             .save_capsule(
                 &task.id,
                 "omp-rpc",
@@ -524,7 +555,7 @@ mod tests {
                 "# Summary",
                 42,
                 3,
-                &json!({ "ok": true }),
+                json!({ "ok": true }).into(),
             )
             .await
             .unwrap();

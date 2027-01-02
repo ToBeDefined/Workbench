@@ -29,6 +29,8 @@ pub(in crate::workflow) async fn try_complete_workflow(
         .count();
     state
         .store
+        .repos
+        .tasks
         .upsert_work_unit(
             task_id,
             &format!("wf_{}", task_id),

@@ -89,6 +89,8 @@ impl Supervisor {
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     tid,
                     &format!("wu_{}_2", short6(tid)),

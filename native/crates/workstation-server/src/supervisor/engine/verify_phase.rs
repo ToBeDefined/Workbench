@@ -45,6 +45,8 @@ impl Supervisor {
         // Mark implementation WU done, verification WU running
         state
             .store
+            .repos
+            .tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_1", short6(task_id)),
@@ -55,6 +57,8 @@ impl Supervisor {
             .ok();
         state
             .store
+            .repos
+            .tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_2", short6(task_id)),
@@ -77,6 +81,8 @@ impl Supervisor {
         let hyp_id = new_id("hyp");
         state
             .store
+            .repos
+            .tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -218,7 +224,13 @@ impl Supervisor {
             log_artifact_id: log_path.clone(),
             created_at: now_ms(),
         };
-        state.store.save_verification(&ver_rec).await.ok();
+        state
+            .store
+            .repos
+            .tasks
+            .save_verification(ver_rec.clone())
+            .await
+            .ok();
         let run_status = match ver.status.as_str() {
             "passed" => "passed",
             "none_configured" => "unverified",
@@ -243,6 +255,8 @@ impl Supervisor {
         if ver.status == "none_configured" {
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -297,6 +311,8 @@ impl Supervisor {
         if ver.status == "passed" {
             state
                 .store
+                .repos
+                .tasks
                 .upsert_hypothesis(
                     task_id,
                     &hyp_id,
@@ -308,6 +324,8 @@ impl Supervisor {
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -361,6 +379,8 @@ impl Supervisor {
         }
         state
             .store
+            .repos
+            .tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -383,6 +403,8 @@ impl Supervisor {
             .ok();
         state
             .store
+            .repos
+            .tasks
             .add_decision(
                 task_id,
                 &format!("第 {} 轮验收未过，转向下一轮修复", attempt),
@@ -404,6 +426,8 @@ impl Supervisor {
                 .ok();
             let rej = state
                 .store
+                .repos
+                .tasks
                 .list_hypotheses(task_id)
                 .await
                 .unwrap_or_default();

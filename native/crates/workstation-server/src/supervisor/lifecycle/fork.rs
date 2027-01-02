@@ -165,6 +165,8 @@ impl Supervisor {
         .await;
         state
             .store
+            .repos
+            .tasks
             .save_capsule(
                 &forked_task.id,
                 &task.driver_kind,
@@ -172,7 +174,7 @@ impl Supervisor {
                 &cap.summary_markdown,
                 cap.estimated_tokens,
                 cap.omitted_count,
-                &cap.capsule,
+                cap.capsule.clone().into(),
             )
             .await
             .ok();

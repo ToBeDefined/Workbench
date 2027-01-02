@@ -162,6 +162,8 @@ impl Supervisor {
         if in_planning {
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_0", short6(task_id)),
@@ -173,6 +175,8 @@ impl Supervisor {
         } else {
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_0", short6(task_id)),
@@ -183,6 +187,8 @@ impl Supervisor {
                 .ok();
             state
                 .store
+                .repos
+                .tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_1", short6(task_id)),

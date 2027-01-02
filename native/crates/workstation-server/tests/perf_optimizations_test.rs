@@ -849,7 +849,16 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
     assert_eq!(ev.task_id.as_deref(), Some(task_id.as_str()));
     assert!(store.get_workflow_spec(&task_id).await.is_some());
     assert_eq!(store.list_workflow_nodes(&task_id).await.len(), 64);
-    assert_eq!(store.list_work_units(&task_id).await.unwrap().len(), 10);
+    assert_eq!(
+        store
+            .repos
+            .tasks
+            .list_work_units(&task_id)
+            .await
+            .unwrap()
+            .len(),
+        10
+    );
     assert_eq!(
         store
             .repos

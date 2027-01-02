@@ -463,7 +463,9 @@ mod tests {
             .unwrap();
 
         store
-            .save_verification(&VerificationRecord {
+            .repos
+            .tasks
+            .save_verification(VerificationRecord {
                 id: "ver_1".into(),
                 task_id: task.id.clone(),
                 run_id: Some("run_1".into()),
@@ -480,7 +482,9 @@ mod tests {
             .await
             .unwrap();
         store
-            .save_verification(&VerificationRecord {
+            .repos
+            .tasks
+            .save_verification(VerificationRecord {
                 id: "ver_2".into(),
                 task_id: task.id.clone(),
                 run_id: Some("run_2".into()),

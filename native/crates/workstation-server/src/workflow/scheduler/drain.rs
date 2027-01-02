@@ -109,6 +109,8 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
         } else {
             state
                 .store
+                .repos
+                .tasks
                 .upsert_hypothesis(
                     task_id,
                     &format!("wf_{}", out.node_id),

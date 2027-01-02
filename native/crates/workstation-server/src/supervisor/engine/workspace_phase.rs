@@ -209,6 +209,8 @@ impl Supervisor {
     pub(super) async fn seed_initial_work_units(&self, state: &LoopCtx, task_id: &str) {
         let existing_wus = state
             .store
+            .repos
+            .tasks
             .list_work_units(task_id)
             .await
             .unwrap_or_default();
@@ -220,6 +222,8 @@ impl Supervisor {
             for (i, c) in criteria.iter().take(10).enumerate() {
                 state
                     .store
+                    .repos
+                    .tasks
                     .upsert_work_unit(
                         task_id,
                         &format!("wu_{}_{}", short6(task_id), i),
@@ -236,6 +240,8 @@ impl Supervisor {
             {
                 state
                     .store
+                    .repos
+                    .tasks
                     .upsert_work_unit(
                         task_id,
                         &format!("wu_{}_{}", short6(task_id), i),
@@ -289,7 +295,13 @@ mod tests {
         let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
 
         supervisor.seed_initial_work_units(&ctx, &task.id).await;
-        let wus = state.store.list_work_units(&task.id).await.unwrap();
+        let wus = state
+            .store
+            .repos
+            .tasks
+            .list_work_units(&task.id)
+            .await
+            .unwrap();
         assert_eq!(wus.len(), 3);
         let by_title = |title: &str| {
             wus.iter()
