@@ -837,7 +837,12 @@ def check_guard4_server(
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
         prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
-        if "libc::kill" in prod_txt and rel not in allowed_libc_kill_files:
+        if (
+            "libc::kill" in prod_txt
+            and rel not in allowed_libc_kill_files
+            and f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+        ):
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code "
                 "(process-group teardown for mobile belongs in workstation-infrastructure)"
@@ -954,7 +959,12 @@ def check_guard4_server(
     for needle in ("StudioIntent::SaveDraft", "StudioIntent::Apply", "StudioEvent::Intent(StudioIntent::SaveLayout)"):
         if needle not in ws:
             raise SystemExit(f"ARCH_GUARD_FAIL: desktop Studio state not wired through Reducer intent {needle}")
-    core_reducer = (repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs").read_text(encoding="utf-8")
+    core_reducer_rs = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs"
+    core_reducer_parts = [core_reducer_rs.read_text(encoding="utf-8")] if core_reducer_rs.is_file() else []
+    core_reducer_dir = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer"
+    if core_reducer_dir.is_dir():
+        core_reducer_parts.extend(f.read_text(encoding="utf-8") for f in sorted(core_reducer_dir.rglob("*.rs")))
+    core_reducer = "\n".join(core_reducer_parts)
     if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not in core_reducer:
         raise SystemExit(
             "ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks"
