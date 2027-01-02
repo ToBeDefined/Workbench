@@ -182,7 +182,7 @@ impl Supervisor {
             .map(ToString::to_string);
         let started = if let Some(prompt_text) = user_prompt {
             let first_prompt = format!("{opening_context}\n\n## 用户新指令\n{prompt_text}");
-            self.spawn_loop(state.clone(), &forked_task.id, Some(first_prompt))
+            self.spawn_loop(state, &forked_task.id, Some(first_prompt))
                 .await?
         } else {
             state

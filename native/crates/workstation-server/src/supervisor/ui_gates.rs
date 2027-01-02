@@ -209,7 +209,6 @@ pub(super) async fn wait_gate_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AppState;
     use crate::drivers::DriverCmd;
     use crate::supervisor::clock::test_support::FakeClock;
     use crate::supervisor::test_support::{
@@ -225,7 +224,7 @@ mod tests {
     }
 
     async fn resolve_and_notify(
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         supervisor: &Arc<Supervisor>,
         gate_id: &str,
         choice: &str,
@@ -257,6 +256,7 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -282,15 +282,7 @@ mod tests {
             .unwrap();
 
         let mut rx = supervisor.gate_tx.subscribe();
-        let res = wait_gate_choice(
-            &LoopCtx::from_state(&state),
-            &gate.id,
-            &mut rx,
-            &rt,
-            5_000,
-            clock.as_ref(),
-        )
-        .await;
+        let res = wait_gate_choice(&ctx, &gate.id, &mut rx, &rt, 5_000, clock.as_ref()).await;
         assert!(res.is_none());
         assert_eq!(clock.recorded_sleeps().len(), 10);
     }
@@ -305,6 +297,7 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -312,13 +305,13 @@ mod tests {
         let responder = UiResponder { tx: cmd_tx };
 
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let ui_task = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -382,6 +375,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -411,7 +405,7 @@ mod tests {
 
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -434,6 +428,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         state
             .store
@@ -446,7 +441,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -473,13 +468,13 @@ mod tests {
         // 2. Protected path: gate opened -> allow_once writes file.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -491,7 +486,7 @@ mod tests {
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert_eq!(gate.kind, "permission");
-        resolve_and_notify(&state, &supervisor, &gate.id, "allow_once", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyAcp { id, result } => {
@@ -511,13 +506,13 @@ mod tests {
         // 3. Protected path denied -> ReplyAcpError(-32001) and file unchanged.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -528,7 +523,7 @@ mod tests {
                 .await;
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
-        resolve_and_notify(&state, &supervisor, &gate.id, "reject_once", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyAcpError { id, code, .. } => {
@@ -550,13 +545,13 @@ mod tests {
         let outside_str = outside_file.to_string_lossy().into_owned();
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -568,7 +563,7 @@ mod tests {
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert!(gate.title.contains("工作区外"));
-        resolve_and_notify(&state, &supervisor, &gate.id, "reject_once", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyAcpError { id, code, .. } => {
@@ -591,6 +586,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -604,7 +600,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -653,14 +649,14 @@ mod tests {
         // 2. Medium-risk command resolved with allow_workspace persists policy rule + signature.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let opts_c = acp_options.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -682,7 +678,7 @@ mod tests {
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert!(gate.choices.iter().any(|c| c.id == "allow_workspace"));
-        resolve_and_notify(&state, &supervisor, &gate.id, "allow_workspace", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_workspace", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyAcp { id, result } => {
@@ -704,14 +700,14 @@ mod tests {
         // 3. Session allow caches signature so a repeat request auto-allows without gate.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let opts_c = acp_options.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -738,7 +734,7 @@ mod tests {
             .find(|c| c.id.contains("session") || c.id.contains("always"))
             .map(|c| c.id.clone())
             .expect("expected session/always choice");
-        resolve_and_notify(&state, &supervisor, &gate.id, &session_choice, None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, &session_choice, None).await;
         h.await.unwrap();
         let _ = cmd_rx.try_recv().unwrap();
 
@@ -746,7 +742,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -785,6 +781,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
@@ -809,7 +806,7 @@ mod tests {
         ] {
             supervisor
                 .handle_ui_request(
-                    &LoopCtx::from_state(&state),
+                    &ctx,
                     &task.id,
                     &responder,
                     &rt,
@@ -834,7 +831,7 @@ mod tests {
         ] {
             supervisor
                 .handle_ui_request(
-                    &LoopCtx::from_state(&state),
+                    &ctx,
                     &task.id,
                     &responder,
                     &rt,
@@ -869,6 +866,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -876,7 +874,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -909,13 +907,13 @@ mod tests {
         // 2. Medium-risk command resolved with allow_workspace persists rule + allows.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -926,7 +924,7 @@ mod tests {
                 .await;
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
-        resolve_and_notify(&state, &supervisor, &gate.id, "allow_workspace", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_workspace", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -944,13 +942,13 @@ mod tests {
         // 3. Reject once replies confirmed: false.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -961,7 +959,7 @@ mod tests {
                 .await;
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
-        resolve_and_notify(&state, &supervisor, &gate.id, "reject_once", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -978,6 +976,7 @@ mod tests {
         let clock2 = Arc::new(FakeClock::auto_advance(1_000));
         let sup2 = Arc::new(Supervisor::new(dir2.path().to_path_buf(), None).with_clock(clock2));
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
+        let ctx2 = LoopCtx::from_state(&state2);
         let task2 = create_test_task_with(
             &state2,
             json!({
@@ -991,7 +990,7 @@ mod tests {
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &LoopCtx::from_state(&state2),
+            &ctx2,
             &task2.id,
             &responder,
             &rt2,
@@ -1024,19 +1023,20 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         // 1. Non-secret input falls back to prefill when submitted with empty note.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1048,7 +1048,7 @@ mod tests {
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert!(gate.summary.contains("feat/default"));
-        resolve_and_notify(&state, &supervisor, &gate.id, "submit", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "submit", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -1061,13 +1061,13 @@ mod tests {
         // 2. Secret input strips prefill from summary/context and delivers ephemeral secret.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1083,7 +1083,7 @@ mod tests {
         assert!(gctx.is_secret);
         assert!(!gctx.has_prefill);
         supervisor.store_ephemeral_secret_input(&gate.id, "super-secret-value".into());
-        resolve_and_notify(&state, &supervisor, &gate.id, "submit", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "submit", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -1097,13 +1097,13 @@ mod tests {
         // 3. Secret editor cancel clears ephemeral secret and replies cancelled.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1115,7 +1115,7 @@ mod tests {
         });
         let gate = wait_for_open_gate(&state, &task.id).await;
         supervisor.store_ephemeral_secret_input(&gate.id, "discard-me".into());
-        resolve_and_notify(&state, &supervisor, &gate.id, "cancel", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "cancel", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -1133,11 +1133,12 @@ mod tests {
         let clock2 = Arc::new(FakeClock::auto_advance(1_000));
         let sup2 = Arc::new(Supervisor::new(dir2.path().to_path_buf(), None).with_clock(clock2));
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
+        let ctx2 = LoopCtx::from_state(&state2);
         let task2 = create_test_task(&state2, "task", &ws_dir2, "omp-rpc").await;
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &LoopCtx::from_state(&state2),
+            &ctx2,
             &task2.id,
             &responder,
             &rt2,
@@ -1164,6 +1165,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -1172,7 +1174,7 @@ mod tests {
         let long_opt = "x".repeat(205);
         supervisor
             .handle_ui_request(
-                &LoopCtx::from_state(&state),
+                &ctx,
                 &task.id,
                 &responder,
                 &rt,
@@ -1192,13 +1194,13 @@ mod tests {
         // 2. Valid select opens gate with initialIndex recommended and returns chosen value.
         let (responder, mut cmd_rx) = make_ui_responder();
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let rt_c = rt.clone();
         let tid_c = task.id.clone();
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &LoopCtx::from_state(&st_c),
+                    &ctx_c,
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1215,7 +1217,7 @@ mod tests {
         let gate = wait_for_open_gate(&state, &task.id).await;
         assert_eq!(gate.kind, "select_request");
         assert_eq!(gate.recommended.as_deref(), Some("opt-b"));
-        resolve_and_notify(&state, &supervisor, &gate.id, "opt-b", None).await;
+        resolve_and_notify(&ctx, &supervisor, &gate.id, "opt-b", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
             DriverCmd::ReplyUi { id, payload } => {
@@ -1232,11 +1234,12 @@ mod tests {
         let clock2 = Arc::new(FakeClock::auto_advance(1_000));
         let sup2 = Arc::new(Supervisor::new(dir2.path().to_path_buf(), None).with_clock(clock2));
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
+        let ctx2 = LoopCtx::from_state(&state2);
         let task2 = create_test_task(&state2, "task", &ws_dir2, "omp-rpc").await;
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &LoopCtx::from_state(&state2),
+            &ctx2,
             &task2.id,
             &responder,
             &rt2,
@@ -1265,6 +1268,7 @@ mod tests {
         let supervisor =
             make_supervisor_with_driver_and_clock(dir.path(), noop_fake_driver(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         // 1. stagnation -> retry_new_direction
         let t1 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
@@ -1306,9 +1310,9 @@ mod tests {
         )
         .await;
         let g1_res =
-            resolve_and_notify(&state, &supervisor, &g1.id, "retry_new_direction", None).await;
+            resolve_and_notify(&ctx, &supervisor, &g1.id, "retry_new_direction", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g1_res)
+            .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
         let t1_after = state.store.get_task(&t1.id).await.unwrap().unwrap();
         assert_eq!(t1_after.status, "ready");
@@ -1330,9 +1334,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g2_res = resolve_and_notify(&state, &supervisor, &g2.id, "abort", None).await;
+        let g2_res = resolve_and_notify(&ctx, &supervisor, &g2.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g2_res)
+            .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
             state.store.get_task(&t2.id).await.unwrap().unwrap().status,
@@ -1370,9 +1374,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g3_res = resolve_and_notify(&state, &supervisor, &g3.id, "continue_more", None).await;
+        let g3_res = resolve_and_notify(&ctx, &supervisor, &g3.id, "continue_more", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g3_res)
+            .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
         let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
@@ -1392,9 +1396,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g4_res = resolve_and_notify(&state, &supervisor, &g4.id, "abort", None).await;
+        let g4_res = resolve_and_notify(&ctx, &supervisor, &g4.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g4_res)
+            .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
             state.store.get_task(&t4.id).await.unwrap().unwrap().status,
@@ -1428,9 +1432,9 @@ mod tests {
             json!({ "workflowBudget": true }),
         )
         .await;
-        let g5_res = resolve_and_notify(&state, &supervisor, &g5.id, "continue_more", None).await;
+        let g5_res = resolve_and_notify(&ctx, &supervisor, &g5.id, "continue_more", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g5_res)
+            .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
         assert_eq!(
             state.store.get_task(&t5.id).await.unwrap().unwrap().status,
@@ -1451,9 +1455,9 @@ mod tests {
             json!({ "workflowBudget": true }),
         )
         .await;
-        let g6_res = resolve_and_notify(&state, &supervisor, &g6.id, "abort", None).await;
+        let g6_res = resolve_and_notify(&ctx, &supervisor, &g6.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g6_res)
+            .handle_gate_resolved_followup(&ctx, &g6_res)
             .await;
         assert_eq!(
             state.store.get_task(&t6.id).await.unwrap().unwrap().status,
@@ -1471,6 +1475,7 @@ mod tests {
         let supervisor =
             make_supervisor_with_driver_and_clock(dir.path(), noop_fake_driver(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         // 1. verify_required -> accept_unverified
         let t1 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
@@ -1492,10 +1497,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g1_res =
-            resolve_and_notify(&state, &supervisor, &g1.id, "accept_unverified", None).await;
+        let g1_res = resolve_and_notify(&ctx, &supervisor, &g1.id, "accept_unverified", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g1_res)
+            .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
         assert_eq!(
             state.store.get_task(&t1.id).await.unwrap().unwrap().status,
@@ -1528,7 +1532,7 @@ mod tests {
         )
         .await;
         let g2_res = resolve_and_notify(
-            &state,
+            &ctx,
             &supervisor,
             &g2.id,
             "provide_and_retry",
@@ -1536,7 +1540,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g2_res)
+            .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
             state.store.get_task(&t2.id).await.unwrap().unwrap().status,
@@ -1572,7 +1576,7 @@ mod tests {
         )
         .await;
         let g3_res = resolve_and_notify(
-            &state,
+            &ctx,
             &supervisor,
             &g3.id,
             "provide_and_retry",
@@ -1580,7 +1584,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g3_res)
+            .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
         let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
@@ -1601,9 +1605,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g4_res = resolve_and_notify(&state, &supervisor, &g4.id, "abort", None).await;
+        let g4_res = resolve_and_notify(&ctx, &supervisor, &g4.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g4_res)
+            .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
             state.store.get_task(&t4.id).await.unwrap().unwrap().status,
@@ -1642,9 +1646,9 @@ mod tests {
         )
         .await;
         let g5_res =
-            resolve_and_notify(&state, &supervisor, &g5.id, "resume_interrupted", None).await;
+            resolve_and_notify(&ctx, &supervisor, &g5.id, "resume_interrupted", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g5_res)
+            .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
         let t5_after = state.store.get_task(&t5.id).await.unwrap().unwrap();
         assert_eq!(t5_after.status, "ready");
@@ -1711,7 +1715,7 @@ mod tests {
         )
         .await;
         let pg_res = resolve_and_notify(
-            &state,
+            &ctx,
             &supervisor,
             &parent_gate.id,
             "resume_interrupted",
@@ -1719,7 +1723,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &pg_res)
+            .handle_gate_resolved_followup(&ctx, &pg_res)
             .await;
         assert_eq!(
             state
@@ -1763,6 +1767,7 @@ mod tests {
         let supervisor =
             make_supervisor_with_driver_and_clock(dir.path(), noop_fake_driver(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         // 1. workflow_node_failed -> abort, fail_workflow, retry_node
         let t_abort = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
@@ -1779,9 +1784,9 @@ mod tests {
             json!({}),
         )
         .await;
-        let g_abort_res = resolve_and_notify(&state, &supervisor, &g_abort.id, "abort", None).await;
+        let g_abort_res = resolve_and_notify(&ctx, &supervisor, &g_abort.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_abort_res)
+            .handle_gate_resolved_followup(&ctx, &g_abort_res)
             .await;
         assert_eq!(
             state
@@ -1828,9 +1833,9 @@ mod tests {
         )
         .await;
         let g_fail_res =
-            resolve_and_notify(&state, &supervisor, &g_fail.id, "fail_workflow", None).await;
+            resolve_and_notify(&ctx, &supervisor, &g_fail.id, "fail_workflow", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_fail_res)
+            .handle_gate_resolved_followup(&ctx, &g_fail_res)
             .await;
         assert_eq!(
             state
@@ -1869,9 +1874,9 @@ mod tests {
         )
         .await;
         let g_retry_res =
-            resolve_and_notify(&state, &supervisor, &g_retry.id, "retry_node", None).await;
+            resolve_and_notify(&ctx, &supervisor, &g_retry.id, "retry_node", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_retry_res)
+            .handle_gate_resolved_followup(&ctx, &g_retry_res)
             .await;
         assert_eq!(
             state
@@ -1911,9 +1916,9 @@ mod tests {
                 json!({}),
             )
             .await;
-            let gw_res = resolve_and_notify(&state, &supervisor, &gw.id, choice, None).await;
+            let gw_res = resolve_and_notify(&ctx, &supervisor, &gw.id, choice, None).await;
             supervisor
-                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gw_res)
+                .handle_gate_resolved_followup(&ctx, &gw_res)
                 .await;
             assert_eq!(
                 state.store.get_task(&tw.id).await.unwrap().unwrap().status,
@@ -1957,9 +1962,9 @@ mod tests {
                 json!({}),
             )
             .await;
-            let gi_res = resolve_and_notify(&state, &supervisor, &gi.id, retry_choice, None).await;
+            let gi_res = resolve_and_notify(&ctx, &supervisor, &gi.id, retry_choice, None).await;
             supervisor
-                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gi_res)
+                .handle_gate_resolved_followup(&ctx, &gi_res)
                 .await;
             let ti_after = state.store.get_task(&ti.id).await.unwrap().unwrap();
             assert_eq!(ti_after.status, "ready");
@@ -1980,9 +1985,9 @@ mod tests {
             )
             .await;
             let gi_abort_res =
-                resolve_and_notify(&state, &supervisor, &gi_abort.id, "abort", None).await;
+                resolve_and_notify(&ctx, &supervisor, &gi_abort.id, "abort", None).await;
             supervisor
-                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gi_abort_res)
+                .handle_gate_resolved_followup(&ctx, &gi_abort_res)
                 .await;
             assert_eq!(
                 state
@@ -2017,9 +2022,9 @@ mod tests {
         )
         .await;
         let g_noop_res =
-            resolve_and_notify(&state, &supervisor, &g_noop.id, "retry_new_direction", None).await;
+            resolve_and_notify(&ctx, &supervisor, &g_noop.id, "retry_new_direction", None).await;
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_noop_res)
+            .handle_gate_resolved_followup(&ctx, &g_noop_res)
             .await;
         assert_eq!(
             state

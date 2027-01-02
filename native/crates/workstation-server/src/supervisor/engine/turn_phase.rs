@@ -310,6 +310,8 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        // 避免与下方 TurnContext 变量名冲突。
+        let loop_ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         state
             .store
@@ -331,7 +333,7 @@ mod tests {
         ctx.attempt = 2;
 
         let outcome = supervisor
-            .execute_turn_step(&LoopCtx::from_state(&state), &task, &rt, &ws, &mut ctx)
+            .execute_turn_step(&loop_ctx, &task, &rt, &ws, &mut ctx)
             .await
             .unwrap();
         assert!(matches!(outcome, TurnStepOutcome::ExitLoop));

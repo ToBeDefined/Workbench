@@ -45,8 +45,7 @@ impl Supervisor {
                 }),
             )
             .await;
-        self.ensure_loop_running(state.clone(), task_id, None)
-            .await?;
+        self.ensure_loop_running(state, task_id, None).await?;
         state.hub.publish_push(
             "overview",
             json!({ "reason": "task_retried", "taskId": task_id }),

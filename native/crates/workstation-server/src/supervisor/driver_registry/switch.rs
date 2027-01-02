@@ -163,9 +163,7 @@ impl Supervisor {
                 cap.summary_markdown
             ))
         };
-        self.spawn_loop(state.clone(), task_id, first_prompt)
-            .await
-            .ok();
+        self.spawn_loop(state, task_id, first_prompt).await.ok();
         state.hub.publish_push(
             "overview",
             json!({ "reason": "driver_switched", "taskId": task_id }),

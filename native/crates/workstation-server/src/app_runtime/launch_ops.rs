@@ -377,7 +377,7 @@ pub(super) async fn execute_workstation_launch(
         if req.auto_start && !in_flight && !matches!(task.status.as_str(), "done" | "cancelled") {
             started = state
                 .supervisor
-                .spawn_loop(state.clone(), &task.id, Some(task.objective.clone()))
+                .spawn_loop(state, &task.id, Some(task.objective.clone()))
                 .await
                 .map_err(app_err_from_rpc)?;
         }
@@ -455,7 +455,7 @@ pub(super) async fn execute_workstation_launch(
         let launched = state
             .supervisor
             .spawn_loop_with_attachments(
-                state.clone(),
+                state,
                 &task.id,
                 Some(req.goal.clone()),
                 req.attachments.clone(),

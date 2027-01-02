@@ -56,7 +56,7 @@ impl Supervisor {
                 json!({ "reason": "plan_approved", "taskId": tid }),
             );
             let impl_prompt = supervisor_policy::build_plan_approved_prompt(&objective);
-            self.ensure_loop_running(state.clone(), tid, Some(impl_prompt))
+            self.ensure_loop_running(state, tid, Some(impl_prompt))
                 .await
                 .ok();
         } else if choice == "revise_plan" {
@@ -105,7 +105,7 @@ impl Supervisor {
                 json!({ "reason": "plan_revision_requested", "taskId": tid }),
             );
             let rev_prompt = supervisor_policy::build_plan_mode_prompt(&objective, Some(fb));
-            self.ensure_loop_running(state.clone(), tid, Some(rev_prompt))
+            self.ensure_loop_running(state, tid, Some(rev_prompt))
                 .await
                 .ok();
         } else if choice == "abort" {
@@ -144,7 +144,7 @@ impl Supervisor {
                 .await
                 .ok();
             self.ensure_loop_running(
-                state.clone(),
+                state,
                 tid,
                 Some("人工已审阅停滞现场并批准换方向继续。请彻底放弃此前已证伪的实现思路，分析根因后采用不同方案修复，直到通过 Core 独立验收。".into()),
             )

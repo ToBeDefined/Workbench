@@ -32,18 +32,14 @@ impl Supervisor {
                             .transition_task_status(&cid, TaskStatus::Ready, None)
                             .await
                             .ok();
-                        self.ensure_loop_running(state.clone(), &cid, None)
-                            .await
-                            .ok();
+                        self.ensure_loop_running(state, &cid, None).await.ok();
                     }
                     state
                         .store
                         .transition_task_status(tid, TaskStatus::Ready, None)
                         .await
                         .ok();
-                    self.ensure_loop_running(state.clone(), tid, None)
-                        .await
-                        .ok();
+                    self.ensure_loop_running(state, tid, None).await.ok();
                 } else {
                     state
                         .store
@@ -55,9 +51,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    self.ensure_loop_running(state.clone(), tid, None)
-                        .await
-                        .ok();
+                    self.ensure_loop_running(state, tid, None).await.ok();
                 }
             }
         } else if choice == "abort" {
@@ -94,7 +88,7 @@ impl Supervisor {
                     .transition_task_status(tid, TaskStatus::Ready, None)
                     .await
                     .ok();
-                self.spawn_loop(state.clone(), tid, None).await.ok();
+                self.spawn_loop(state, tid, None).await.ok();
             }
         } else {
             if cur_status != "failed" {
@@ -111,9 +105,7 @@ impl Supervisor {
                     .await
                     .ok();
             }
-            self.ensure_loop_running(state.clone(), tid, None)
-                .await
-                .ok();
+            self.ensure_loop_running(state, tid, None).await.ok();
         }
     }
 
@@ -134,7 +126,7 @@ impl Supervisor {
                         .transition_task_status(tid, TaskStatus::Ready, None)
                         .await
                         .ok();
-                    self.spawn_loop(state.clone(), tid, None).await.ok();
+                    self.spawn_loop(state, tid, None).await.ok();
                 }
             } else {
                 if !rt.flags.loop_running.load(Ordering::SeqCst) {
@@ -144,9 +136,7 @@ impl Supervisor {
                         .await
                         .ok();
                 }
-                self.ensure_loop_running(state.clone(), tid, None)
-                    .await
-                    .ok();
+                self.ensure_loop_running(state, tid, None).await.ok();
             }
         }
     }
@@ -168,9 +158,7 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            self.ensure_loop_running(state.clone(), tid, None)
-                .await
-                .ok();
+            self.ensure_loop_running(state, tid, None).await.ok();
         } else if choice == "abort" {
             self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }

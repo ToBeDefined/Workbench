@@ -68,9 +68,7 @@ impl Supervisor {
                     .await
                     .ok();
             }
-            self.ensure_loop_running(state.clone(), &task_id, None)
-                .await
-                .ok();
+            self.ensure_loop_running(state, &task_id, None).await.ok();
         }
         let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
         let child_map = state.store.child_runtime_map(&task_id).await;
@@ -209,9 +207,7 @@ impl Supervisor {
                         .await
                         .ok();
                 }
-                self.ensure_loop_running(state.clone(), task_id, None)
-                    .await
-                    .ok();
+                self.ensure_loop_running(state, task_id, None).await.ok();
             }
         }
 

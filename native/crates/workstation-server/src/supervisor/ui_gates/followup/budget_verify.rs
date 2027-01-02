@@ -33,9 +33,7 @@ impl Supervisor {
                         .await
                         .ok();
                 }
-                self.ensure_loop_running(state.clone(), tid, None)
-                    .await
-                    .ok();
+                self.ensure_loop_running(state, tid, None).await.ok();
             }
             return;
         }
@@ -60,7 +58,7 @@ impl Supervisor {
                 .await
                 .ok();
             self.ensure_loop_running(
-                state.clone(),
+                state,
                 tid,
                 Some("人工已批准追加预算轮次，请继续修复剩余失败项并通过独立验收。".into()),
             )
@@ -193,7 +191,7 @@ impl Supervisor {
                 .await
                 .ok();
             self.ensure_loop_running(
-                state.clone(),
+                state,
                 tid,
                 Some("人工已补充独立验收命令。请核对当前实现是否满足原始目标，确认后由 Core 运行新验收命令独立复验。".into()),
             )

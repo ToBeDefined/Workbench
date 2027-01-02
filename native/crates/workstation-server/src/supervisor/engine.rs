@@ -20,7 +20,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(crate) async fn spawn_loop(
         self: &Arc<Self>,
-        state: LoopCtx,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -30,7 +30,7 @@ impl Supervisor {
 
     pub async fn spawn_loop_with_attachments(
         self: &Arc<Self>,
-        state: LoopCtx,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
         first_attachments: Vec<PromptAttachment>,
@@ -45,7 +45,8 @@ impl Supervisor {
             lc.pending_restart = None;
             rt.flags.loop_running.store(true, Ordering::SeqCst);
         }
-        self.spawn_loop_task(state, task_id, rt, first_prompt, first_attachments);
+        // 仅在真正拉起循环任务时 clone；调用方持有 &LoopCtx 即可，避免热路径反复 from_state。
+        self.spawn_loop_task(state.clone(), task_id, rt, first_prompt, first_attachments);
         Ok(true)
     }
 
@@ -55,7 +56,7 @@ impl Supervisor {
     /// released `loop_running`.
     pub(crate) async fn ensure_loop_running(
         self: &Arc<Self>,
-        state: LoopCtx,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -77,7 +78,8 @@ impl Supervisor {
         };
         rt.wf_notify.notify_waiters();
         if let Some((prompt, atts)) = spawn_prompt {
-            self.spawn_loop_task(state, task_id, rt, prompt, atts);
+            // 仅在真正拉起循环任务时 clone；已有运行中的 loop 只做 pending_restart 合并。
+            self.spawn_loop_task(state.clone(), task_id, rt, prompt, atts);
             Ok(true)
         } else {
             Ok(false)
@@ -388,12 +390,13 @@ mod tests {
             clock.clone(),
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("hello".into()),
@@ -456,22 +459,17 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let tid_c = task.id.clone();
         let rt_c = rt.clone();
         let loop_handle = tokio::spawn(async move {
             sup_c
-                .run_loop(
-                    LoopCtx::from_state(&st_c),
-                    tid_c,
-                    rt_c,
-                    Some("long turn".into()),
-                    Vec::new(),
-                )
+                .run_loop(ctx_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
                 .await
         });
 
@@ -493,6 +491,7 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
@@ -517,13 +516,7 @@ mod tests {
         };
 
         let res = supervisor
-            .pump_turn(
-                &LoopCtx::from_state(&state),
-                &task.id,
-                "run_1",
-                &mut handle,
-                &rt,
-            )
+            .pump_turn(&ctx, &task.id, "run_1", &mut handle, &rt)
             .await;
         assert!(matches!(res.outcome, PumpOutcome::Interrupted));
         assert!(!clock.recorded_sleeps().is_empty());
@@ -537,6 +530,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
         supervisor.authorize_local_task(&task.id);
 
@@ -552,7 +546,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .ensure_loop_running(LoopCtx::from_state(&state), &task.id, None)
+            .ensure_loop_running(&ctx, &task.id, None)
             .await
             .unwrap();
 
@@ -606,7 +600,7 @@ mod tests {
             .unwrap();
             let res = supervisor
                 .mutate_workflow_request(
-                    &LoopCtx::from_state(&state),
+                    &ctx,
                     &state.app_runtime.graph,
                     workstation_protocol::WorkflowMutateRequest {
                         task_id: task.id.clone(),
@@ -639,6 +633,7 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
@@ -649,7 +644,7 @@ mod tests {
         }
 
         let spawned = supervisor
-            .ensure_loop_running(LoopCtx::from_state(&state), &task.id, None)
+            .ensure_loop_running(&ctx, &task.id, None)
             .await
             .unwrap();
         assert!(!spawned, "must queue pending restart while loop is active");
@@ -677,6 +672,7 @@ mod tests {
         let clock = Arc::new(FakeClock::auto_advance(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock.clone());
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         let holder = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let waiter = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
@@ -688,13 +684,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&waiter.id).await;
         let err = supervisor
-            .run_loop(
-                LoopCtx::from_state(&state),
-                waiter.id.clone(),
-                rt,
-                None,
-                Vec::new(),
-            )
+            .run_loop(ctx.clone(), waiter.id.clone(), rt, None, Vec::new())
             .await
             .unwrap_err();
         assert!(
@@ -750,6 +740,7 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
 
         state
@@ -766,7 +757,7 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 task.id.clone(),
                 rt.clone(),
                 Some("initial".into()),
@@ -783,7 +774,7 @@ mod tests {
             .unwrap();
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("second".into()),
@@ -825,6 +816,7 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
             &state,
             json!({
@@ -843,13 +835,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(
-                LoopCtx::from_state(&state),
-                task.id.clone(),
-                rt,
-                None,
-                Vec::new(),
-            )
+            .run_loop(ctx.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
@@ -912,12 +898,13 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("recover".into()),
@@ -965,6 +952,7 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         // 1. Pause requested before workspace acquisition exits cleanly with paused status.
         let t_pause = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
@@ -972,7 +960,7 @@ mod tests {
         rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 t_pause.id.clone(),
                 rt_pause.clone(),
                 None,
@@ -1001,7 +989,7 @@ mod tests {
             .store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 t_rewind.id.clone(),
                 rt_rewind.clone(),
                 None,
@@ -1047,6 +1035,7 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
             &state,
             json!({
@@ -1062,13 +1051,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(
-                LoopCtx::from_state(&state),
-                task.id.clone(),
-                rt,
-                None,
-                Vec::new(),
-            )
+            .run_loop(ctx.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
@@ -1265,6 +1248,7 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         let (task, _) = state
             .store
@@ -1307,13 +1291,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(
-                LoopCtx::from_state(&state),
-                task.id.clone(),
-                rt.clone(),
-                None,
-                Vec::new(),
-            )
+            .run_loop(ctx.clone(), task.id.clone(), rt.clone(), None, Vec::new())
             .await
             .unwrap();
 
@@ -1393,7 +1371,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &resolved_rev)
+            .handle_gate_resolved_followup(&ctx, &resolved_rev)
             .await;
 
         // Wait for revision turn to settle, re-open plan_approval gate, and exit loop
@@ -1449,7 +1427,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &resolved_app)
+            .handle_gate_resolved_followup(&ctx, &resolved_app)
             .await;
 
         // Wait for implementation turn to write hello.txt
@@ -1515,6 +1493,7 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
         assert!(!task.plan_mode);
         assert_eq!(task.plan_phase, None);
@@ -1522,7 +1501,7 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                LoopCtx::from_state(&state),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("hi".into()),

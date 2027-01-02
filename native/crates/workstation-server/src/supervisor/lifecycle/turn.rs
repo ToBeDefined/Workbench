@@ -219,7 +219,7 @@ impl Supervisor {
             .record_prompt_submitted(&task_id, &req.text, &req.attachments)
             .await;
         self.spawn_loop_with_attachments(
-            state.clone(),
+            state,
             &task_id,
             Some(req.text.clone()),
             req.attachments.clone(),
@@ -311,8 +311,7 @@ impl Supervisor {
             .store
             .transition_task_status(task_id, TaskStatus::Ready, Some("task_resumed"))
             .await?;
-        self.ensure_loop_running(state.clone(), task_id, None)
-            .await?;
+        self.ensure_loop_running(state, task_id, None).await?;
         state.hub.publish_push(
             "overview",
             json!({ "reason": "task_resumed", "taskId": task_id }),

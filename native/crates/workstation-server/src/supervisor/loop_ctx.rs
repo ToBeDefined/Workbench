@@ -10,6 +10,9 @@ use crate::supervisor::Supervisor;
 use std::sync::Arc;
 
 /// 循环/生命周期热路径所需的最小依赖集（clone 仅为 Arc 递增）。
+///
+/// 热路径优先传递 `&LoopCtx`：`spawn_loop` / `ensure_loop_running` 仅在真正拉起
+/// 后台任务时 clone；避免调用方反复 `LoopCtx::from_state(&app_state)`。
 #[derive(Clone)]
 pub struct LoopCtx {
     pub store: Store,
@@ -19,6 +22,7 @@ pub struct LoopCtx {
 }
 
 impl LoopCtx {
+    /// 装配/测试边界：从 AppState 一次派生；热路径应继续传递 `&LoopCtx`。
     pub fn from_state(state: &crate::AppState) -> Self {
         Self {
             store: state.store.clone(),

@@ -262,13 +262,14 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let mut task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
 
         let task_id = task.id.clone();
         let res = supervisor
-            .acquire_workspace(&LoopCtx::from_state(&state), &task_id, &rt, &mut task)
+            .acquire_workspace(&ctx, &task_id, &rt, &mut task)
             .await
             .unwrap();
         assert!(res.is_none());
@@ -284,11 +285,10 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
 
-        supervisor
-            .seed_initial_work_units(&LoopCtx::from_state(&state), &task.id)
-            .await;
+        supervisor.seed_initial_work_units(&ctx, &task.id).await;
         let wus = state.store.list_work_units(&task.id).await.unwrap();
         assert_eq!(wus.len(), 3);
         let by_title = |title: &str| {
