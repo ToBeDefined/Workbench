@@ -1,25 +1,26 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
-fn recorded_calls() -> &'static Mutex<Vec<(String, Value)>> {
-    static CALLS: OnceLock<Mutex<Vec<(String, Value)>>> = OnceLock::new();
-    CALLS.get_or_init(|| Mutex::new(Vec::new()))
-}
+type CallsLog = Arc<Mutex<Vec<(String, Value)>>>;
 
-struct MockGateTransport;
+struct MockGateTransport {
+    calls: CallsLog,
+}
 
 impl RpcTransport for MockGateTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        recorded_calls()
+        self.calls
             .lock()
             .unwrap()
             .push((method.to_string(), params));
@@ -172,7 +173,8 @@ impl RpcTransport for MockGateTransport {
 #[component]
 fn MockGateRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let st = Store::with_transport(Arc::new(MockGateTransport));
+    let (calls, paths): (CallsLog, DesktopPaths) = common::take_fixture();
+    let st = Store::with_transport_and_paths(Arc::new(MockGateTransport { calls }), paths);
     st.dev_diagnostics.set(false);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
@@ -201,13 +203,13 @@ fn all_screen_text(app: &Headless) -> String {
 
 #[test]
 fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
-    recorded_calls().lock().unwrap().clear();
+    let guard = common::TestPathsGuard::new("gate-risk-copy");
+    let calls: CallsLog = Arc::new(Mutex::new(Vec::new()));
 
     let mut config = EngineConfig::new(Root::of::<MockGateRoot>());
     config.viewport = Size::new(px(1440.0), px(960.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start headless app");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (calls.clone(), guard.paths()));
 
     assert!(
         pump_until(&mut app, "允许推送 release/v2.4 分支到 origin 并触发发布？"),
@@ -324,7 +326,7 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
     );
 
     // Verify RPC payload kept exact choice ID, actionDigest, and expectedRevision
-    let resolve_call = recorded_calls()
+    let resolve_call = calls
         .lock()
         .unwrap()
         .iter()

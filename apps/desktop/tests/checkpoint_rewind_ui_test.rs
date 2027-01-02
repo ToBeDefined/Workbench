@@ -1,25 +1,26 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
-fn calls_log() -> &'static Mutex<Vec<(String, Value)>> {
-    static CALLS: OnceLock<Mutex<Vec<(String, Value)>>> = OnceLock::new();
-    CALLS.get_or_init(|| Mutex::new(Vec::new()))
-}
+type CallsLog = Arc<Mutex<Vec<(String, Value)>>>;
 
-struct GitCheckpointTransport;
+struct GitCheckpointTransport {
+    calls: CallsLog,
+}
 
 impl RpcTransport for GitCheckpointTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        calls_log()
+        self.calls
             .lock()
             .unwrap()
             .push((method.to_string(), params));
@@ -243,8 +244,9 @@ impl RpcTransport for NonGitTransport {
 #[component]
 fn GitCheckpointRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(GitCheckpointTransport);
-    let st = Store::with_transport(mock);
+    let (calls, paths): (CallsLog, DesktopPaths) = common::take_fixture();
+    let mock = Arc::new(GitCheckpointTransport { calls });
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -253,8 +255,9 @@ fn GitCheckpointRoot() -> impl IntoElement {
 #[component]
 fn NonGitRoot() -> impl IntoElement {
     theme::apply_active_theme();
+    let paths: DesktopPaths = common::take_fixture();
     let mock = Arc::new(NonGitTransport);
-    let st = Store::with_transport(mock);
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -278,12 +281,12 @@ fn pump_until(app: &mut Headless, needle: &str) -> bool {
 
 #[test]
 fn headless_timeline_and_verification_rewind_modal_triggers_rpc_and_refresh() {
-    calls_log().lock().unwrap().clear();
+    let guard = common::TestPathsGuard::new("checkpoint-git");
+    let calls: CallsLog = Arc::new(Mutex::new(Vec::new()));
     let mut config = EngineConfig::new(Root::of::<GitCheckpointRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start GitCheckpointRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (calls.clone(), guard.paths()));
 
     assert!(
         pump_until(&mut app, "第 1 轮快照检查点"),
@@ -305,7 +308,7 @@ fn headless_timeline_and_verification_rewind_modal_triggers_rpc_and_refresh() {
         "modal explains conversation stays intact"
     );
 
-    let pre_rewind_calls = calls_log().lock().unwrap().len();
+    let pre_rewind_calls = calls.lock().unwrap().len();
 
     // 2. Confirm rewind -> issues task.rewind RPC and refreshes diff + events
     app.press("id:btn-confirm-rewind")
@@ -315,8 +318,8 @@ fn headless_timeline_and_verification_rewind_modal_triggers_rpc_and_refresh() {
     let mut saw_events_refresh = false;
     for _ in 0..50 {
         advance(&mut app, 80);
-        let calls = calls_log().lock().unwrap();
-        for (m, p) in calls.iter().skip(pre_rewind_calls) {
+        let calls_guard = calls.lock().unwrap();
+        for (m, p) in calls_guard.iter().skip(pre_rewind_calls) {
             if m == "task.rewind" && p["taskId"] == "task_cp_1" && p["checkpointId"] == "chk_turn_1"
             {
                 saw_rewind = true;
@@ -368,11 +371,11 @@ fn headless_timeline_and_verification_rewind_modal_triggers_rpc_and_refresh() {
 
 #[test]
 fn headless_non_git_workspace_shows_notice_and_disables_rewind() {
+    let guard = common::TestPathsGuard::new("checkpoint-non-git");
     let mut config = EngineConfig::new(Root::of::<NonGitRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start NonGitRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, guard.paths());
 
     assert!(
         pump_until(

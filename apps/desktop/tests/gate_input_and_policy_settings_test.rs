@@ -1,40 +1,28 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
+type CallsLog = Arc<Mutex<Vec<(String, Value)>>>;
+type RulesLog = Arc<Mutex<Vec<Value>>>;
 
-fn recorded_calls() -> &'static Mutex<Vec<(String, Value)>> {
-    static CALLS: OnceLock<Mutex<Vec<(String, Value)>>> = OnceLock::new();
-    CALLS.get_or_init(|| Mutex::new(Vec::new()))
+struct MockInputAndPolicyTransport {
+    calls: CallsLog,
+    rules: RulesLog,
 }
-
-fn mock_rules() -> &'static Mutex<Vec<Value>> {
-    static RULES: OnceLock<Mutex<Vec<Value>>> = OnceLock::new();
-    RULES.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn captured_store() -> &'static Mutex<Option<Store>> {
-    static STORE: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(None))
-}
-
-struct MockInputAndPolicyTransport;
 
 impl RpcTransport for MockInputAndPolicyTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        recorded_calls()
+        self.calls
             .lock()
             .unwrap()
             .push((method.to_string(), params.clone()));
@@ -156,11 +144,11 @@ impl RpcTransport for MockInputAndPolicyTransport {
             "context.events" => Ok(json!({"events": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "policy.listRules" => {
-                let rules = mock_rules().lock().unwrap().clone();
+                let rules = self.rules.lock().unwrap().clone();
                 Ok(json!({"rules": rules}))
             }
             "policy.addRule" => {
-                let mut rules = mock_rules().lock().unwrap();
+                let mut rules = self.rules.lock().unwrap();
                 let new_rule = json!({
                     "id": "rule_added_2",
                     "scope": params.get("scope").and_then(Value::as_str).unwrap_or("workspace"),
@@ -176,7 +164,7 @@ impl RpcTransport for MockInputAndPolicyTransport {
             }
             "policy.deleteRule" => {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut rules = mock_rules().lock().unwrap();
+                let mut rules = self.rules.lock().unwrap();
                 rules.retain(|r| r.get("id").and_then(Value::as_str) != Some(id));
                 Ok(json!({"deleted": true}))
             }
@@ -199,11 +187,14 @@ impl RpcTransport for MockInputAndPolicyTransport {
 #[component]
 fn MockInputPolicyRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let st = Store::with_transport(Arc::new(MockInputAndPolicyTransport));
+    let (calls, rules, paths): (CallsLog, RulesLog, DesktopPaths) = common::take_fixture();
+    let st = Store::with_transport_and_paths(
+        Arc::new(MockInputAndPolicyTransport { calls, rules }),
+        paths,
+    );
     st.dev_diagnostics.set(false);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
-    *captured_store().lock().unwrap() = Some(st.clone());
     app_shell(st)
 }
 
@@ -225,9 +216,9 @@ fn pump_until(app: &mut Headless, needle: &str) -> bool {
 
 #[test]
 fn gate_input_request_prefill_note_submission_and_settings_policy_rules_management() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    recorded_calls().lock().unwrap().clear();
-    *mock_rules().lock().unwrap() = vec![json!({
+    let guard = common::TestPathsGuard::new("gate-input-policy");
+    let calls: CallsLog = Arc::new(Mutex::new(Vec::new()));
+    let rules: RulesLog = Arc::new(Mutex::new(vec![json!({
         "id": "rule_seed_1",
         "scope": "workspace",
         "workspaceRoot": "/tmp/repo",
@@ -236,13 +227,12 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
         "maxRiskClass": "medium",
         "createdAt": 1000,
         "createdBy": "local"
-    })];
+    })]));
 
     let mut config = EngineConfig::new(Root::of::<MockInputPolicyRoot>());
     config.viewport = Size::new(px(1440.0), px(960.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start headless app");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (calls.clone(), rules, guard.paths()));
 
     assert!(
         pump_until(&mut app, "输入 API Token"),
@@ -260,7 +250,7 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
         .expect("press submit on secret gate");
     advance(&mut app, 250);
 
-    let resolved_call = recorded_calls()
+    let resolved_call = calls
         .lock()
         .unwrap()
         .iter()
@@ -275,7 +265,7 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
         .expect("press submit on prefilled gate");
     advance(&mut app, 250);
 
-    let prefill_call = recorded_calls()
+    let prefill_call = calls
         .lock()
         .unwrap()
         .iter()
@@ -314,7 +304,7 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
     app.press("id:btn-delete-policy-rule-rule_seed_1")
         .expect("press delete seeded policy rule");
     advance(&mut app, 250);
-    let has_delete_call = recorded_calls()
+    let has_delete_call = calls
         .lock()
         .unwrap()
         .iter()
@@ -322,11 +312,13 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
     assert!(has_delete_call, "expected policy.deleteRule RPC call");
 }
 
-struct MockAttentionRoutingTransport;
+struct MockAttentionRoutingTransport {
+    calls: CallsLog,
+}
 
 impl RpcTransport for MockAttentionRoutingTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        recorded_calls()
+        self.calls
             .lock()
             .unwrap()
             .push((method.to_string(), params.clone()));
@@ -481,25 +473,25 @@ impl RpcTransport for MockAttentionRoutingTransport {
 #[component]
 fn MockAttentionRoutingRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let st = Store::with_transport(Arc::new(MockAttentionRoutingTransport));
+    let (calls, paths): (CallsLog, DesktopPaths) = common::take_fixture();
+    let st =
+        Store::with_transport_and_paths(Arc::new(MockAttentionRoutingTransport { calls }), paths);
     st.dev_diagnostics.set(false);
     st.active_tab.set("board".to_string());
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
-    *captured_store().lock().unwrap() = Some(st.clone());
     app_shell(st)
 }
 
 #[test]
 fn attention_inbox_routes_input_gates_to_workspace_and_guards_empty_submit() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    recorded_calls().lock().unwrap().clear();
+    let guard = common::TestPathsGuard::new("gate-attention-routing");
+    let calls: CallsLog = Arc::new(Mutex::new(Vec::new()));
 
     let mut config = EngineConfig::new(Root::of::<MockAttentionRoutingRoot>());
     config.viewport = Size::new(px(1440.0), px(960.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start headless app");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (calls.clone(), guard.paths()));
 
     assert!(
         pump_until(&mut app, "需要输入生产环境 API Key"),
@@ -522,7 +514,7 @@ fn attention_inbox_routes_input_gates_to_workspace_and_guards_empty_submit() {
         .expect("standard permission gate must retain immediate resolve");
     advance(&mut app, 200);
     assert!(
-        recorded_calls()
+        calls
             .lock()
             .unwrap()
             .iter()
@@ -540,7 +532,7 @@ fn attention_inbox_routes_input_gates_to_workspace_and_guards_empty_submit() {
         "expected Task Workspace secret input control to render"
     );
     assert!(
-        !recorded_calls()
+        !calls
             .lock()
             .unwrap()
             .iter()
@@ -556,7 +548,7 @@ fn attention_inbox_routes_input_gates_to_workspace_and_guards_empty_submit() {
         "expected inline validation error when submitting empty secret"
     );
     assert!(
-        !recorded_calls()
+        !calls
             .lock()
             .unwrap()
             .iter()
@@ -570,7 +562,7 @@ fn attention_inbox_routes_input_gates_to_workspace_and_guards_empty_submit() {
     app.press("id:gate-gate_secret_1-submit")
         .expect("press submit with non-empty secret");
     advance(&mut app, 250);
-    let resolved = recorded_calls()
+    let resolved = calls
         .lock()
         .unwrap()
         .iter()
