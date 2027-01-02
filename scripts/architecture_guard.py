@@ -1097,12 +1097,12 @@ def check_guard4_server(
             "(route callers via store.repos.events / store.repos.emit_event|record_*)"
         )
 
-    # Phase 3：gates 薄门面已删除；纯转发经 store.repos.gates，create_gate 的
-    # waiting_gate 状态旁路保留在 store/mod.rs（TaskStatusPublisher）。
+    # Phase 3：gates 薄门面已删除；纯转发经 store.repos.gates，create_gate notify
+    # 编排在 crate::gates_ops（禁止回流 store/gates.rs）。
     if (srv / "store/gates.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/gates.rs must remain deleted "
-            "(route callers via store.repos.gates; Store::create_gate keeps notify)"
+            "(route callers via store.repos.gates; create_gate notify lives in crate::gates_ops)"
         )
 
     # Phase 3：workflows 薄门面已删除，调用方经 store.repos.workflows。
@@ -1112,12 +1112,12 @@ def check_guard4_server(
             "(route callers via store.repos.workflows)"
         )
 
-    # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch 的
-    # TaskStatusPublisher 旁路保留在 store/mod.rs（已不再接受裸 Value patch）。
+    # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch notify
+    # 编排在 crate::task_status（禁止回流 store/tasks.rs）。
     if (srv / "store/tasks.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/tasks.rs must remain deleted "
-            "(route callers via store.repos.tasks; Store keeps transition/patch notify)"
+            "(route callers via store.repos.tasks; transition/patch notify lives in crate::task_status)"
         )
 
     store_mod = srv / "store/mod.rs"
@@ -1131,10 +1131,7 @@ def check_guard4_server(
             "ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback"
         )
     # Phase 3：ApplyGraphOutcome.result 必须为 WorkflowMutationResponse（禁止回流裸 Value）。
-    services_rs = (
-        repo
-        / "native/crates/workstation-application/src/services.rs"
-    )
+    services_rs = repo / "native/crates/workstation-application/src/services.rs"
     if services_rs.is_file():
         services_txt = services_rs.read_text(encoding="utf-8")
         if re.search(
@@ -1162,35 +1159,79 @@ def check_guard4_server(
                 "(not bare Value); keep Value→DTO decode out of the mutation path"
             )
 
-    # Phase 3 反回归：若 Store 仍暴露 patch/transition_with_patch，则必须吃 TaskPatch（禁止裸 Value / 解码回流）。
-    if re.search(
-        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*Value\b",
-        store_txt,
-        re.S,
-    ) or re.search(r"fn\s+patch_task\s*\([^)]*patch:\s*Value\b", store_txt, re.S):
+    # Phase 3：store/mod.rs 保持装配-only；create_gate / transition / patch 不得回流。
+    if re.search(r"\bfn\s+create_gate\s*\(", store_txt):
         raise SystemExit(
-            "ARCH_GUARD_FAIL: Store::patch_task / transition_task_status_with_patch must take TaskPatch "
-            "(not serde_json::Value); construct typed patches at call sites"
+            "ARCH_GUARD_FAIL: Store::create_gate must stay in crate::gates_ops "
+            "(store/mod.rs is assembly-only)"
+        )
+    if re.search(
+        r"\bfn\s+(?:transition_task_status(?:_with_patch)?|patch_task)\s*\(",
+        store_txt,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store transition/patch helpers must stay in crate::task_status "
+            "(store/mod.rs is assembly-only)"
         )
     if "fn decode_task_patch" in store_txt or "fn decode_task_patch_for_transition" in store_txt:
         raise SystemExit(
             "ARCH_GUARD_FAIL: Value→TaskPatch decode helpers must stay deleted from store/mod.rs"
         )
-    if "fn transition_task_status_with_patch" in store_txt and not re.search(
-        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*TaskPatch\b",
-        store_txt,
-        re.S,
-    ):
+
+    gates_ops = srv / "gates_ops.rs"
+    if not gates_ops.is_file():
         raise SystemExit(
-            "ARCH_GUARD_FAIL: Store::transition_task_status_with_patch must keep TaskPatch params"
+            "ARCH_GUARD_FAIL: missing crate::gates_ops "
+            "(Store::create_gate notify orchestration must live outside store/)"
         )
-    if re.search(r"fn\s+patch_task\s*\(", store_txt) and not re.search(
-        r"fn\s+patch_task\s*\([^)]*patch:\s*TaskPatch\b",
-        store_txt,
+    gates_ops_txt = gates_ops.read_text(encoding="utf-8")
+    if not re.search(r"\bfn\s+create_gate\s*\(", gates_ops_txt):
+        raise SystemExit("ARCH_GUARD_FAIL: crate::gates_ops must define Store::create_gate")
+    if "notify_status_change" not in gates_ops_txt or "waiting_gate" not in gates_ops_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::gates_ops::create_gate must keep waiting_gate status notify"
+        )
+
+    task_status = srv / "task_status.rs"
+    if not task_status.is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: missing crate::task_status "
+            "(Store transition/patch notify orchestration must live outside store/)"
+        )
+    task_status_txt = task_status.read_text(encoding="utf-8")
+    # Phase 3 反回归：patch/transition_with_patch 必须吃 TaskPatch（禁止裸 Value / 解码回流）。
+    if re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*Value\b",
+        task_status_txt,
+        re.S,
+    ) or re.search(r"fn\s+patch_task\s*\([^)]*patch:\s*Value\b", task_status_txt, re.S):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::patch_task / transition_task_status_with_patch must take TaskPatch "
+            "(not serde_json::Value); construct typed patches at call sites"
+        )
+    if "fn decode_task_patch" in task_status_txt or "fn decode_task_patch_for_transition" in task_status_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Value→TaskPatch decode helpers must stay deleted from crate::task_status"
+        )
+    if not re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*TaskPatch\b",
+        task_status_txt,
         re.S,
     ):
         raise SystemExit(
-            "ARCH_GUARD_FAIL: Store::patch_task must keep TaskPatch params"
+            "ARCH_GUARD_FAIL: crate::task_status::transition_task_status_with_patch must keep TaskPatch params"
+        )
+    if not re.search(
+        r"fn\s+patch_task\s*\([^)]*patch:\s*TaskPatch\b",
+        task_status_txt,
+        re.S,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::task_status::patch_task must keep TaskPatch params"
+        )
+    if "notify_status_change" not in task_status_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::task_status transitions must keep TaskStatusPublisher notify"
         )
 
     types_txt = (srv / "types.rs").read_text(encoding="utf-8")
