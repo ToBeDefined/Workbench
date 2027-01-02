@@ -13,3 +13,7 @@ coverage/
 DerivedData/
 .gradle/
 .ruff_cache/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
