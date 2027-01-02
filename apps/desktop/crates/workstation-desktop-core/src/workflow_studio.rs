@@ -1,6 +1,6 @@
-use crate::geometry::{snap_grid, LAYER_GAP_X, NODE_H, NODE_W};
-use crate::studio_bridge::{dedup_strings, StudioNodeSpec};
-use serde_json::{json, Value};
+use crate::geometry::{LAYER_GAP_X, NODE_H, NODE_W, snap_grid};
+use crate::studio_bridge::{StudioNodeSpec, dedup_strings};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub const STUDIO_UNDO_COALESCE_WINDOW_MS: u64 = 1000;

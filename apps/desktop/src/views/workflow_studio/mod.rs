@@ -8,79 +8,7 @@ pub use canvas::StudioCardItem;
 
 use crate::state::Store;
 use crate::theme as t;
-use crate::ui_kit as k;
 use nsh_core::prelude::*;
-
-pub(crate) fn dyn_btn(
-    label: impl IntoReactive<SharedString>,
-    kind: k::BtnKind,
-    test_id: &str,
-    on_press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
-    let base_bg = match kind {
-        k::BtnKind::Primary => t::accent(),
-        k::BtnKind::Secondary => t::btn_sec(),
-        k::BtnKind::Ghost => t::hover_tint(0.0),
-        k::BtnKind::Danger => t::bad().opacity(0.10),
-        k::BtnKind::Ok => t::ok().opacity(0.12),
-    };
-    let hover_bg = match kind {
-        k::BtnKind::Primary => t::accent_hover(),
-        k::BtnKind::Secondary => t::btn_sec_hover(),
-        k::BtnKind::Ghost => t::hover_tint(0.065),
-        k::BtnKind::Danger => t::bad().opacity(0.19),
-        k::BtnKind::Ok => t::ok().opacity(0.20),
-    };
-    let fg = match kind {
-        k::BtnKind::Primary => t::accent_ink(),
-        k::BtnKind::Secondary => t::text(),
-        k::BtnKind::Ghost => t::text_sec(),
-        k::BtnKind::Danger => t::tone_color("bad"),
-        k::BtnKind::Ok => t::tone_color("ok"),
-    };
-    let bd = match kind {
-        k::BtnKind::Primary => t::primary_border(),
-        k::BtnKind::Secondary => t::border(),
-        k::BtnKind::Ghost => t::hover_tint(0.0),
-        k::BtnKind::Danger => t::bad().opacity(0.25),
-        k::BtnKind::Ok => t::ok().opacity(0.28),
-    };
-    k::interactive_row(test_id, on_press)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(t::spacing::SM))
-        .px(px(10.0))
-        .py(px(5.5))
-        .rounded(px(t::radii::CONTROL))
-        .border_curve(BorderCurve::Continuous)
-        .bg(base_bg)
-        .border(px(1.0))
-        .border_color(bd)
-        .transition_all()
-        .duration(150.0)
-        .hover(move |s| s.bg(hover_bg))
-        .active(|s| s.scale(0.98))
-        .child(
-            text(label)
-                .text_size(px(t::typography::SIZE_SM))
-                .font_weight(if matches!(kind, k::BtnKind::Primary) {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(fg)
-                .number_of_lines(1),
-        )
-}
-
-pub(crate) fn field_label(s: &str) -> Text {
-    k::text_label(s.to_string(), 11.0, t::text_sec()).font_weight(FontWeight::MEDIUM)
-}
-
-pub(crate) fn section_title(s: &str) -> Text {
-    k::heading(s.to_string(), t::typography::SIZE_MD)
-}
 
 pub(crate) fn format_min_sec(sec: u64) -> String {
     if sec >= 3600 {

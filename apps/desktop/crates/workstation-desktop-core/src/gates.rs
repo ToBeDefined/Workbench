@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GatePendingAction {
@@ -228,22 +228,22 @@ pub fn reduce_gate(state: &mut GateState, event: GateEvent) -> Vec<GateEffect> {
             has_transport,
             input_meta,
         }) => {
-            if let Some(meta) = &input_meta {
-                if let Err(msg) = validate_gate_resolve_input(
+            if let Some(meta) = &input_meta
+                && let Err(msg) = validate_gate_resolve_input(
                     &meta.kind,
                     &choice,
                     &note,
                     meta.is_secret,
                     meta.prefill.as_deref(),
-                ) {
-                    state.busy_gate.clear();
-                    state.gate_input_error_id = gate_id;
-                    state.gate_input_error = msg.to_string();
-                    return vec![GateEffect::SetNotice {
-                        message: msg.to_string(),
-                        tone: GateNoticeTone::Warn,
-                    }];
-                }
+                )
+            {
+                state.busy_gate.clear();
+                state.gate_input_error_id = gate_id;
+                state.gate_input_error = msg.to_string();
+                return vec![GateEffect::SetNotice {
+                    message: msg.to_string(),
+                    tone: GateNoticeTone::Warn,
+                }];
             }
             if state.gate_input_error_id == gate_id {
                 state.gate_input_error_id.clear();
@@ -763,22 +763,26 @@ mod tests {
         );
 
         // verify_required provide_and_retry requires at least one non-empty command line.
-        assert!(validate_gate_resolve_input(
-            "verify_required",
-            "provide_and_retry",
-            " ; \n  ",
-            None,
-            None,
-        )
-        .is_err());
-        assert!(validate_gate_resolve_input(
-            "verify_required",
-            "provide_and_retry",
-            "cargo test",
-            None,
-            None,
-        )
-        .is_ok());
+        assert!(
+            validate_gate_resolve_input(
+                "verify_required",
+                "provide_and_retry",
+                " ; \n  ",
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_gate_resolve_input(
+                "verify_required",
+                "provide_and_retry",
+                "cargo test",
+                None,
+                None,
+            )
+            .is_ok()
+        );
         assert!(validate_gate_resolve_input("verify_required", "abort", "", None, None).is_ok());
     }
 }
