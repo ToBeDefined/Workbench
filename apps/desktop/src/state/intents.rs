@@ -327,7 +327,7 @@ impl Store {
                 self.launch_auto.set(auto);
             }
             DesktopIntent::SetLaunchDriver(driver) => {
-                self.launch_driver.set(driver);
+                self.select_composer_driver(driver);
             }
             DesktopIntent::ToggleLaunchMobile => {
                 let cur = self.launch_mobile_on.get();

@@ -510,6 +510,16 @@ fn dispatch_shell_window_and_modal_intents() {
         assert_eq!(st.launch_iso().get_untracked(), "worktree");
         st.dispatch(DesktopIntent::SetLaunchAuto("A3".into()));
         assert_eq!(st.launch_auto().get_untracked(), "A3");
+        st.default_models.update(|m| {
+            m.insert("codex-acp".to_string(), "gpt-5.3-codex".to_string());
+        });
+        st.default_reasoning_efforts.update(|m| {
+            m.insert("codex-acp".to_string(), "high".to_string());
+        });
+        st.dispatch(DesktopIntent::SetLaunchDriver("codex-acp".into()));
+        assert_eq!(st.launch_driver().get_untracked(), "codex-acp");
+        assert_eq!(st.launch_model.get_untracked(), "gpt-5.3-codex");
+        assert_eq!(st.launch_reasoning_effort().get_untracked(), "high");
         st.dispatch(DesktopIntent::SetLaunchDriver("omp-rpc".into()));
         assert_eq!(st.launch_driver().get_untracked(), "omp-rpc");
         st.dispatch(DesktopIntent::ToggleLaunchMobile);

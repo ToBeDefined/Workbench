@@ -445,10 +445,20 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                 .items_center()
                 .gap(px(12.0))
                 .child(
-                    text(move || k::sh(crate::timeline::driver_label(&item.get().driver_kind)))
-                        .text_size(px(10.8))
-                        .text_color(t::accent_soft())
-                        .font_family("SF Mono, Menlo, monospace"),
+                    text(move || {
+                        let m = item.get();
+                        let drv = crate::timeline::driver_label(&m.driver_kind);
+                        match workstation_desktop_core::format_model_reasoning_badge(
+                            m.model.as_deref(),
+                            m.reasoning_effort.as_deref(),
+                        ) {
+                            Some(b) => k::sh(format!("{drv} · {b}")),
+                            None => k::sh(drv),
+                        }
+                    })
+                    .text_size(px(10.8))
+                    .text_color(t::accent_soft())
+                    .font_family("SF Mono, Menlo, monospace"),
                 )
                 .child(
                     text(move || {

@@ -1010,25 +1010,6 @@ impl Store {
             Ok(json!({ "taskId": tid, "currentGraphVersion": cur_gv, "versions": out }))
         }).await.map_err(RpcError::internal)
     }
-
-    pub(crate) async fn get_workflow_graph_version_entry(
-        &self,
-        task_id: &str,
-        graph_version: i64,
-    ) -> RpcResult<Option<Value>> {
-        let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<Option<Value>> {
-            let row: Option<(i64, String, String, String, i64)> = conn.query_row(
-                "SELECT previous_version, spec_json, actor, reason, created_at FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
-                params![tid, graph_version], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            ).optional()?;
-            Ok(row.map(|(prev, sj, actor, reason, ts)| json!({
-                "taskId": tid, "graphVersion": graph_version, "previousVersion": prev,
-                "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
-                "actor": actor, "reason": reason, "createdAt": ts,
-            })))
-        }).await.map_err(RpcError::internal)
-    }
 }
 
 #[cfg(test)]

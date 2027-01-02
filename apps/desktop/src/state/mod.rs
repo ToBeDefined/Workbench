@@ -323,6 +323,9 @@ pub struct Store {
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_acp_cmd: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub launch_model: Signal<String>,
+    launch_reasoning_effort: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_max_attempts: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_budget: Signal<String>,
@@ -469,6 +472,13 @@ pub struct Store {
     step_up_error: Signal<String>,
     step_up_busy: Signal<bool>,
     dev_diagnostics: Signal<bool>,
+    default_models: Signal<BTreeMap<String, String>>,
+    default_reasoning_efforts: Signal<BTreeMap<String, String>>,
+    settings_model_driver: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub settings_default_model: Signal<String>,
+    settings_default_reasoning: Signal<String>,
+    settings_model_status: Signal<String>,
 
     diff_window_open: Signal<bool>,
     board_window_open: Signal<bool>,
@@ -608,6 +618,7 @@ readonly_signal_getters! {
     launch_iso: String,
     launch_auto: String,
     launch_driver: String,
+    launch_reasoning_effort: String,
     launch_mobile_on: bool,
     launch_mobile_plat: String,
     launch_busy: bool,
@@ -699,6 +710,11 @@ readonly_signal_getters! {
     step_up_error: String,
     step_up_busy: bool,
     dev_diagnostics: bool,
+    default_models: BTreeMap<String, String>,
+    default_reasoning_efforts: BTreeMap<String, String>,
+    settings_model_driver: String,
+    settings_default_reasoning: String,
+    settings_model_status: String,
 
     diff_window_open: bool,
     board_window_open: bool,

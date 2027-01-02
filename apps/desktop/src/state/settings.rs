@@ -214,6 +214,83 @@ impl Store {
         self.theme_modal_open.set(true);
     }
 
+    pub fn select_settings_model_driver(&self, driver: String) {
+        let key = if driver.trim().is_empty() {
+            "omp-rpc".to_string()
+        } else {
+            driver.trim().to_string()
+        };
+        let model = self
+            .default_models
+            .get()
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        let reasoning = self
+            .default_reasoning_efforts
+            .get()
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        self.settings_model_driver.set(key);
+        self.settings_default_model.set(model);
+        self.settings_default_reasoning.set(reasoning);
+        self.settings_model_status.set(String::new());
+    }
+
+    pub fn set_settings_default_model(&self, model: String) {
+        self.settings_default_model.set(model);
+    }
+
+    pub fn set_settings_default_reasoning(&self, effort: String) {
+        self.settings_default_reasoning.set(effort);
+    }
+
+    pub fn save_model_defaults(&self) {
+        let driver = self.settings_model_driver.get();
+        let driver = if driver.trim().is_empty() {
+            "omp-rpc".to_string()
+        } else {
+            driver.trim().to_string()
+        };
+        let model = self.settings_default_model.get();
+        let reasoning = self.settings_default_reasoning.get();
+
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        cfg.default_models = self.default_models.get();
+        cfg.default_reasoning_efforts = self.default_reasoning_efforts.get();
+        cfg.set_driver_defaults(&driver, &model, &reasoning);
+        self.default_models.set(cfg.default_models.clone());
+        self.default_reasoning_efforts
+            .set(cfg.default_reasoning_efforts.clone());
+        if self.launch_driver.get() == driver {
+            self.apply_driver_defaults_to_composer(&driver);
+        }
+        match cfg.save_to_dir(&self.infra.config_dir) {
+            Ok(()) => {
+                let model_disp = if model.trim().is_empty() {
+                    "默认"
+                } else {
+                    model.trim()
+                };
+                let effort_disp = if reasoning.trim().is_empty() {
+                    "默认"
+                } else {
+                    reasoning.trim()
+                };
+                let msg =
+                    format!("已保存 {driver} 默认配置（模型：{model_disp} · 推理：{effort_disp}）");
+                self.settings_model_status.set(msg.clone());
+                self.set_notice(msg, "ok");
+            }
+            Err(e) => {
+                let msg = format!("保存默认模型配置失败: {e}");
+                self.settings_model_status.set(msg.clone());
+                self.set_notice(msg, "bad");
+            }
+        }
+    }
+
     pub fn load_policy_rules(&self) {
         if self.policy_rule_workspace.get().trim().is_empty() {
             let default_ws = self.ledger.get().task.cwd.clone();

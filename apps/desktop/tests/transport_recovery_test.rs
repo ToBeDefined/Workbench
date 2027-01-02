@@ -592,6 +592,7 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
         remote_insecure: false,
         recent_repos: Vec::new(),
         dev_diagnostics: false,
+        ..DesktopConfig::default()
     };
     cfg.record_recent_repo(repo_beta.to_str().unwrap());
     cfg.record_recent_repo(repo_alpha.to_str().unwrap());
