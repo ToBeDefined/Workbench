@@ -371,18 +371,22 @@ impl Store {
         self.diff_review_confirm_clear.set(false);
     }
 
-    pub fn close_diff_review(&self) {
-        self.diff_review_open.set(false);
-        self.diff_review_confirm_clear.set(false);
+    pub fn set_diff_review_confirm_clear(&self, confirm: bool) {
+        self.diff_review_confirm_clear.set(confirm);
     }
 
-    pub fn request_clear_diff_review(&self) {
+    pub fn request_clear_diff_review_comments(&self) {
         if !self.diff_review_queue.get().is_empty() {
             self.diff_review_confirm_clear.set(true);
         }
     }
 
-    pub fn cancel_clear_diff_review(&self) {
+    pub fn cancel_clear_diff_review_comments(&self) {
+        self.diff_review_confirm_clear.set(false);
+    }
+
+    pub fn close_diff_review(&self) {
+        self.diff_review_open.set(false);
         self.diff_review_confirm_clear.set(false);
     }
 
@@ -407,7 +411,6 @@ impl Store {
     }
 
     pub fn clear_diff_review_comments(&self) {
-        self.diff_review_confirm_clear.set(false);
         let mut q = self.diff_review_queue.get();
         clear_review_comments(&mut q);
         self.diff_review_queue.set(q);
@@ -561,6 +564,191 @@ impl Store {
                         st.code_err.set(String::new());
                     }
                     Err(e) => st.set_notice(format!("读取文件失败: {e}"), "bad"),
+                }
+            },
+        );
+    }
+
+    pub fn refresh_detected_editors(&self) {
+        self.detected_editors
+            .set(crate::editor::detect_installed_editors());
+    }
+
+    pub fn toggle_workspace_path_menu(&self) {
+        let next = !self.workspace_path_menu_open.get();
+        if next {
+            self.refresh_detected_editors();
+            self.code_path_menu_open.set(false);
+        }
+        self.workspace_path_menu_open.set(next);
+    }
+
+    pub fn close_workspace_path_menu(&self) {
+        self.workspace_path_menu_open.set(false);
+    }
+
+    pub fn toggle_code_path_menu(&self) {
+        let next = !self.code_path_menu_open.get();
+        if next {
+            self.refresh_detected_editors();
+            self.workspace_path_menu_open.set(false);
+        }
+        self.code_path_menu_open.set(next);
+    }
+
+    pub fn close_code_path_menu(&self) {
+        self.code_path_menu_open.set(false);
+    }
+
+    pub fn active_workspace_path(&self) -> String {
+        let l = self.ledger.get();
+        if !l.task.effective_cwd.trim().is_empty() {
+            return l.task.effective_cwd.clone();
+        }
+        if !l.task.cwd.trim().is_empty() {
+            return l.task.cwd.clone();
+        }
+        self.launch_cwd.get()
+    }
+
+    pub fn active_code_target_path(&self) -> String {
+        let root = self.code_root.get();
+        let sel = self.code_sel_path.get();
+        if !root.trim().is_empty() {
+            if !sel.trim().is_empty() {
+                return std::path::Path::new(root.trim())
+                    .join(sel.trim())
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            return root;
+        }
+        self.active_workspace_path()
+    }
+
+    pub fn preferred_editor_label(&self) -> String {
+        let editors = self.detected_editors.get();
+        editors
+            .first()
+            .map(|e| e.name.to_string())
+            .unwrap_or_else(|| "Finder".to_string())
+    }
+
+    pub fn open_path_in_editor(&self, editor_id: &str, path: &str) {
+        self.workspace_path_menu_open.set(false);
+        self.code_path_menu_open.set(false);
+        match crate::editor::open_in_editor(editor_id, path) {
+            Ok(ed) => self.set_notice(format!("已在 {} 中打开: {}", ed.name, path), "ok"),
+            Err(e) => self.set_notice(format!("打开编辑器失败: {e}"), "bad"),
+        }
+    }
+
+    pub fn open_path_in_preferred_editor(&self, path: &str) {
+        let editors = {
+            let cur = self.detected_editors.get();
+            if cur.is_empty() {
+                let fresh = crate::editor::detect_installed_editors();
+                self.detected_editors.set(fresh.clone());
+                fresh
+            } else {
+                cur
+            }
+        };
+        if let Some(first) = editors.first() {
+            self.open_path_in_editor(first.id, path);
+        } else {
+            self.reveal_path_in_finder(path);
+        }
+    }
+
+    pub fn reveal_path_in_finder(&self, path: &str) {
+        self.workspace_path_menu_open.set(false);
+        self.code_path_menu_open.set(false);
+        match crate::editor::reveal_in_finder(path) {
+            Ok(_) => self.set_notice(format!("已在 Finder 中显示: {path}"), "ok"),
+            Err(e) => self.set_notice(format!("在 Finder 中显示失败: {e}"), "bad"),
+        }
+    }
+
+    pub fn copy_path_to_clipboard(&self, path: &str) {
+        self.workspace_path_menu_open.set(false);
+        self.code_path_menu_open.set(false);
+        let p = path.trim().to_string();
+        if p.is_empty() {
+            self.set_notice("当前没有可复制的路径", "warn");
+            return;
+        }
+        let notice_path = p.clone();
+        spawn(async move {
+            let _ = set_clipboard_text(p).await;
+        });
+        self.set_notice(format!("已复制路径: {notice_path}"), "ok");
+    }
+
+    pub fn is_active_task_worktree(&self) -> bool {
+        let l = self.ledger.get();
+        let t = &l.task;
+        if t.workspace_mode == "worktree" {
+            return true;
+        }
+        t.workspace_mode.is_empty()
+            && t.isolation_mode == "worktree"
+            && !t.effective_cwd.trim().is_empty()
+            && !t.cwd.trim().is_empty()
+            && t.effective_cwd != t.cwd
+    }
+
+    pub fn clear_apply_feedback(&self) {
+        self.diff_apply_feedback.set(None);
+    }
+
+    pub fn apply_worktree_to_base(&self) {
+        if self.diff_apply_busy.get() {
+            return;
+        }
+        let tid = self.selected_id.get();
+        if tid.trim().is_empty() {
+            self.set_notice("请先选择一个 worktree 任务", "warn");
+            return;
+        }
+        let wt_path = self.active_workspace_path();
+        self.refresh_detected_editors();
+        self.diff_apply_busy.set(true);
+        self.diff_apply_feedback.set(None);
+        let requested_tid = tid.clone();
+        self.rpc_silent::<RepoApplyToBaseResp, _>(
+            "repo.applyToBase",
+            json!({ "taskId": tid }),
+            60,
+            move |st, res| {
+                st.diff_apply_busy.set(false);
+                if st.selected_id.get() != requested_tid {
+                    return;
+                }
+                match res {
+                    Ok(resp) => {
+                        let count = resp.applied_files.len();
+                        st.diff_apply_feedback
+                            .set(Some(ApplyToBaseFeedback::Success {
+                                file_count: count,
+                                additions: resp.additions,
+                                deletions: resp.deletions,
+                                base_path: resp.base_path.clone(),
+                                worktree_kept: resp.worktree_kept,
+                            }));
+                        st.set_notice(
+                            format!("已应用 {count} 个文件到本地目录: {}", resp.base_path),
+                            "ok",
+                        );
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        st.diff_apply_feedback.set(Some(ApplyToBaseFeedback::Error {
+                            message: msg.clone(),
+                            worktree_path: wt_path,
+                        }));
+                        st.set_notice(format!("应用到本地失败: {msg}"), "bad");
+                    }
                 }
             },
         );

@@ -29,6 +29,44 @@ pub struct DiffResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseResp {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub worktree_path: String,
+    #[serde(default)]
+    pub base_path: String,
+    #[serde(default)]
+    pub applied_files: Vec<String>,
+    #[serde(default)]
+    pub untracked_files: Vec<String>,
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
+    #[serde(default)]
+    pub worktree_kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplyToBaseFeedback {
+    Success {
+        file_count: usize,
+        additions: i64,
+        deletions: i64,
+        base_path: String,
+        worktree_kept: bool,
+    },
+    Error {
+        message: String,
+        worktree_path: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoEntry {
     #[serde(default)]
     pub name: String,

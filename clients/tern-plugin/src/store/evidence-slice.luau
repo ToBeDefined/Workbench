@@ -131,9 +131,32 @@ function M.create(ctx)
 	local store = ctx.store
 	local slice = {}
 
-	local lastEvidenceFetchAt = -100000
+	local evidenceFetchAtByPane: { [any]: number } = {}
 	local cachedMobileRuns = nil
 	local cachedMobileDevices = nil
+
+	local function resolvePaneKey(state, inst): any
+		local targetInst = inst or (type(store.byState) == "table" and store.byState[state] or nil)
+		if type(targetInst) == "table" and targetInst.key ~= nil then
+			return targetInst.key
+		end
+		if state ~= nil then
+			return state
+		end
+		return "__default__"
+	end
+
+	function slice.clearInstance(inst)
+		if type(inst) ~= "table" then
+			return
+		end
+		if inst.key ~= nil then
+			evidenceFetchAtByPane[inst.key] = nil
+		end
+		if inst.state ~= nil then
+			evidenceFetchAtByPane[inst.state] = nil
+		end
+	end
 
 	local function applyMobileEvidenceToInstances(state)
 		local mobileObj, failures, evidence = M.buildEvidenceFromMobile(cachedMobileRuns, cachedMobileDevices)
@@ -151,11 +174,13 @@ function M.create(ctx)
 	end
 
 	function slice.refreshEvidenceData(state, inst, force)
+		local paneKey = resolvePaneKey(state, inst)
 		local now = ctx.nowFn()
+		local lastEvidenceFetchAt = evidenceFetchAtByPane[paneKey] or -100000
 		if not force and now - lastEvidenceFetchAt < 1000 then
 			return
 		end
-		lastEvidenceFetchAt = now
+		evidenceFetchAtByPane[paneKey] = now
 
 		ctx.bridgeRequest("mobile.runs", { limit = 20 }, function(res, err)
 			if err ~= nil then

@@ -93,7 +93,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                         }
                     },
                 ))
-                .child(view().flex_row().pt(px(2.0)).child(k::toggle_btn(
+                .child(view().flex_row().pt(px(2.0)).child(k::disclosure_btn(
                     move || {
                         if st_adv_lbl.composer_advanced_open.get() {
                             "▾ 收起高级选项（验收命令、保护路径、隔离、自主级别、驱动、移动端）"
@@ -210,7 +210,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                         .py(px(14.0))
                         .border_t(px(1.0))
                         .border_color(t::border())
-                        .child(view().flex_1().child(when(
+                        .child(k::live_status().flex_1().child(when(
                             move || st_busy.launch_busy.get(),
                             || {
                                 k::text_label(
@@ -260,7 +260,7 @@ fn mobile_launch_section(st: Store) -> View {
     view()
         .flex_col()
         .gap(px(8.0))
-        .child(view().flex_row().child(k::toggle_btn(
+        .child(view().flex_row().child(k::disclosure_btn(
             move || {
                 if st_on_lbl.launch_mobile_on.get() {
                     "✓ 已附带移动端构建与 UI 验证".to_string()
@@ -285,12 +285,20 @@ fn mobile_launch_section(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
-                    .child(k::select_pills(
-                        &[("ios", "iOS"), ("android", "Android")],
-                        st_p_sel.launch_mobile_plat,
-                        move |v| st_p_set.launch_mobile_plat.set(v),
-                        "launch-mplat-",
-                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(k::field_label("目标平台").flex_none())
+                            .child(k::select_pills_labeled(
+                                "目标平台",
+                                &[("ios", "iOS"), ("android", "Android")],
+                                st_p_sel.launch_mobile_plat,
+                                move |v| st_p_set.launch_mobile_plat.set(v),
+                                "launch-mplat-",
+                            )),
+                    )
                     .child(
                         k::labeled_text_field_inline(
                             "断言文本",
@@ -313,7 +321,13 @@ fn option_row(label: &str, control: View) -> View {
         .justify_between()
         .gap(px(12.0))
         .child(k::field_label(label.to_string()).w(px(86.0)).flex_none())
-        .child(view().flex_1().flex_row().justify_end().child(control))
+        .child(
+            view()
+                .flex_1()
+                .flex_row()
+                .justify_end()
+                .child(control.label(label.to_string())),
+        )
 }
 
 fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
@@ -936,10 +950,11 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                                 let st_busy = st_go_busy.clone();
                                 move || {
                                     let st_click2 = st_click.clone();
-                                    k::btn_loading(
+                                    let st_busy2 = st_busy.clone();
+                                    k::async_action_button(
                                         "创建 GitHub Draft PR",
-                                        "创建中…",
-                                        st_busy.mr_draft_busy,
+                                        Some("创建中…"),
+                                        move || st_busy2.mr_draft_busy.get(),
                                         k::BtnKind::Primary,
                                         "btn-create-draft-mr",
                                         move || {
@@ -954,10 +969,11 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                             move || st_go_lbl.mr_draft_provider.get() != "github",
                             move || {
                                 let st_click = st_go.clone();
-                                k::btn_loading(
+                                let st_busy = st_go_busy.clone();
+                                k::async_action_button(
                                     "创建 Draft MR",
-                                    "创建中…",
-                                    st_go_busy.mr_draft_busy,
+                                    Some("创建中…"),
+                                    move || st_busy.mr_draft_busy.get(),
                                     k::BtnKind::Primary,
                                     "btn-create-draft-mr",
                                     move || {
@@ -1018,58 +1034,23 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 move |item: nsh_core::prelude::ReadSignal<crate::types::NodeViewDto>,
                       _|
                       -> AnyElement {
-                    let st_bg = st_dep_render.clone();
-                    let st_bd = st_dep_render.clone();
-                    let st_tx = st_dep_render.clone();
+                    let st_sel = st_dep_render.clone();
                     let st_press = st_dep_render.clone();
                     let info = item.get();
                     let dep_id = info.node_id;
                     let dep_label = format!("{} ({})", info.title, dep_id);
-                    let dep_for_bg = dep_id.clone();
-                    let dep_for_bd = dep_id.clone();
-                    let dep_for_tx = dep_id.clone();
                     let tid = format!("wf-dep-chip-{}", dep_id);
-                    let st_sel = st_bg.clone();
                     let dep_for_sel = dep_id.clone();
-                    k::interactive_row(&tid, move || st_press.toggle_wf_draft_dep(&dep_id))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(8.0))
-                        .border(px(1.0))
-                        .selected(move || {
+                    k::toggle_chip(
+                        dep_label,
+                        move || {
                             let cur = st_sel.wf_node_deps.get();
                             cur.split(',').any(|x| x.trim() == dep_for_sel)
-                        })
-                        .bg(move || {
-                            let cur = st_bg.wf_node_deps.get();
-                            if cur.split(',').any(|x| x.trim() == dep_for_bg) {
-                                t::accent().opacity(0.2)
-                            } else {
-                                t::card_alt()
-                            }
-                        })
-                        .border_color(move || {
-                            let cur = st_bd.wf_node_deps.get();
-                            if cur.split(',').any(|x| x.trim() == dep_for_bd) {
-                                t::accent()
-                            } else {
-                                t::border()
-                            }
-                        })
-                        .child(
-                            text(dep_label)
-                                .text_size(px(11.2))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || {
-                                    let cur = st_tx.wf_node_deps.get();
-                                    if cur.split(',').any(|x| x.trim() == dep_for_tx) {
-                                        t::accent_soft()
-                                    } else {
-                                        t::text_sec()
-                                    }
-                                }),
-                        )
-                        .into_element()
+                        },
+                        &tid,
+                        move || st_press.toggle_wf_draft_dep(&dep_id),
+                    )
+                    .into_element()
                 },
             );
 

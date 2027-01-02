@@ -720,9 +720,12 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             |i| i.auto_focus(true),
                         ))
                         .child(
-                            text(move || k::sh(st_e.step_up_error.get()))
-                                .text_size(px(11.5))
-                                .text_color(t::bad()),
+                            k::live_text_alert(
+                                move || k::sh(st_e.step_up_error.get()),
+                                11.5,
+                                t::bad(),
+                            )
+                            .test_id("step-up-error"),
                         )
                         .child(
                             view()
@@ -795,7 +798,9 @@ fn allowlist_rules_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(k::select_pills(
+                .child(k::field_label("规则范围").flex_none())
+                .child(k::select_pills_labeled(
+                    "规则范围",
                     &[("workspace", "工作区范围"), ("global", "全局范围")],
                     st.policy_rule_scope,
                     move |v| st_scope.policy_rule_scope.set(v),
@@ -839,11 +844,14 @@ fn allowlist_rules_card(st: Store) -> View {
                     move || st_add.add_policy_rule(),
                 )),
         )
-        .child(k::text_label_dyn(
-            move || k::sh(st_stat.policy_rule_status.get()),
-            11.3,
-            t::text_sec(),
-        ))
+        .child(
+            k::live_text_status(
+                move || k::sh(st_stat.policy_rule_status.get()),
+                11.3,
+                t::text_sec(),
+            )
+            .test_id("policy-rule-status"),
+        )
         .child(divider())
         .child(when(
             move || st_empty.policy_rules.get().is_empty(),
