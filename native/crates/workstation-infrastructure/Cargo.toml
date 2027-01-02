@@ -16,7 +16,7 @@ workstation-protocol = { path = "../workstation-protocol" }
 workstation-log-digest = { path = "../log-digest" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 tokio = { version = "1", features = ["rt", "sync", "process", "time", "io-util", "fs", "macros"] }
-parking_lot = "0.12"
+parking_lot = "0.13"
 anyhow = "1"
 libc = "0.2"
 uuid = { version = "1", features = ["v4"] }
