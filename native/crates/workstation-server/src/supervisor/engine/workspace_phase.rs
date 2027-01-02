@@ -101,10 +101,12 @@ impl Supervisor {
                                     GateChoice {
                                         id: "retry_pool".into(),
                                         label: "重试分配槽位".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                     GateChoice {
                                         id: "abort".into(),
                                         label: "终止任务".into(),
+                                        rule_prefixes: Vec::new(),
                                     },
                                 ],
                                 Some("retry_pool".into()),

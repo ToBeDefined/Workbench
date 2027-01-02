@@ -357,7 +357,8 @@ fn launch_body(st: Store, win: String) -> View {
                                     )))
                                 .child(view().flex_col().gap(px(5.0))
                                     .child(k::field_label("父级 Harness"))
-                                    .child(k::select_pills_dynamic(
+                                    .child(super::shell::driver_picker(
+                                        st.clone(),
                                         { let c = st.clone(); move || c.studio_driver_options(false) },
                                         s.launch_driver,
                                         { let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::LaunchDriver, &v.to_string()) },

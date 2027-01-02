@@ -68,12 +68,30 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
                     view()
                         .flex_row()
                         .gap(px(6.0))
-                        .child(view().flex_1().child(quick_btn(
-                            "+ 移动端",
-                            "mobile",
-                            "studio-add-mobile",
-                            st.clone(),
-                        )))
+                        .child(when(
+                            {
+                                let st_mob_c = st.clone();
+                                move || {
+                                    st_mob_c.supports_feature(
+                                        workstation_desktop_core::DesktopFeature::MobileNode,
+                                    )
+                                }
+                            },
+                            {
+                                let st_mob = st.clone();
+                                move || {
+                                    view()
+                                        .flex_1()
+                                        .child(quick_btn(
+                                            "+ 移动端",
+                                            "mobile",
+                                            "studio-add-mobile",
+                                            st_mob.clone(),
+                                        ))
+                                        .into_element()
+                                }
+                            },
+                        ))
                         .child(view().flex_1().child(quick_btn(
                             "+ 审批门禁",
                             "gate",

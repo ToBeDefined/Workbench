@@ -1,5 +1,93 @@
 use workstation_protocol::{CapabilityManifest, DriverDescriptor};
 
+/// Three-state desktop connection lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectionState {
+    #[default]
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+/// Centralized desktop feature identifiers mapped to required backend capability modules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DesktopFeature {
+    WorkflowStudio,
+    Mr,
+    Code,
+    MobileVerify,
+    MobileLaunch,
+    MobileNode,
+    GitopsDeliver,
+}
+
+impl DesktopFeature {
+    pub fn required_capability(self) -> &'static str {
+        match self {
+            Self::WorkflowStudio => "workflow",
+            Self::Mr | Self::Code | Self::GitopsDeliver => "gitops",
+            Self::MobileVerify | Self::MobileLaunch | Self::MobileNode => "mobile",
+        }
+    }
+
+    pub fn title_zh(self) -> &'static str {
+        match self {
+            Self::WorkflowStudio => "工作流编排（Workflow Studio）",
+            Self::Mr => "GitLab MR 评审",
+            Self::Code => "代码仓库浏览",
+            Self::MobileVerify => "移动端验证",
+            Self::MobileLaunch => "移动端构建与 UI 验证",
+            Self::MobileNode => "移动端验证节点",
+            Self::GitopsDeliver => "提交与 Draft PR/MR 交付",
+        }
+    }
+
+    pub fn unavailable_description_zh(self) -> &'static str {
+        match self {
+            Self::WorkflowStudio => "当前连接的服务端未启用工作流编排模块，无法加载或编辑工作流。",
+            Self::Mr => "当前连接的服务端未启用 GitOps 模块，无法加载 GitLab MR 列表与评审详情。",
+            Self::Code => "当前连接的服务端未启用 GitOps 模块，无法浏览仓库目录与文件内容。",
+            Self::MobileVerify | Self::MobileLaunch | Self::MobileNode => {
+                "当前连接的服务端未启用移动端验证模块，无法运行设备验证或添加移动端节点。"
+            }
+            Self::GitopsDeliver => "当前连接的服务端未启用 GitOps 模块，无法创建 Draft PR/MR。",
+        }
+    }
+}
+
+/// Typed driver selector option preserving readiness metadata for UI controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverOption {
+    pub value: String,
+    pub label: String,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+}
+
+impl DriverOption {
+    pub fn available(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            available: true,
+            unavailable_reason: None,
+        }
+    }
+
+    pub fn unavailable(
+        value: impl Into<String>,
+        label: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            available: false,
+            unavailable_reason: Some(reason.into()),
+        }
+    }
+}
+
 /// Lifecycle status of backend capability discovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CapabilityDiscoveryStatus {
@@ -111,6 +199,12 @@ impl CapabilityState {
         }
     }
 
+    /// Returns true if the given desktop feature is supported by the active backend capabilities.
+    /// Preserves optimistic fallback during `Unknown`, `Loading`, and `Fallback`.
+    pub fn supports_feature(&self, feature: DesktopFeature) -> bool {
+        self.has_capability(feature.required_capability())
+    }
+
     /// Returns true if the given RPC method is supported (optimistic during fallback/unknown).
     pub fn supports_method(&self, method: &str) -> bool {
         match &self.manifest {
@@ -127,20 +221,20 @@ impl CapabilityState {
         }
     }
 
-    /// Builds driver pill options `(value, label)` for standard task launch / capsule handoff selectors.
+    /// Builds typed driver pill options for standard task launch / capsule handoff selectors.
     /// Falls back cleanly to built-in defaults when disconnected or connected to an older server.
-    pub fn driver_options(&self, compact: bool) -> Vec<(String, String)> {
+    pub fn driver_options(&self, compact: bool) -> Vec<DriverOption> {
         let discovered = self.discovered_drivers();
         if discovered.is_empty() {
             return if compact {
                 vec![
-                    ("omp-rpc".into(), "omp".into()),
-                    ("acp".into(), "ACP Agent".into()),
+                    DriverOption::available("omp-rpc", "omp"),
+                    DriverOption::available("acp", "ACP Agent"),
                 ]
             } else {
                 vec![
-                    ("omp-rpc".into(), "omp（主力）".into()),
-                    ("acp".into(), "ACP 协议 Agent".into()),
+                    DriverOption::available("omp-rpc", "omp（主力）"),
+                    DriverOption::available("acp", "ACP 协议 Agent"),
                 ]
             };
         }
@@ -155,56 +249,85 @@ impl CapabilityState {
                 } else {
                     d.id.clone()
                 };
-                let label = if d.available {
-                    base
+                if d.available {
+                    DriverOption::available(d.id.clone(), base)
                 } else {
-                    format!("{base} (未就绪)")
-                };
-                (d.id.clone(), label)
+                    DriverOption::unavailable(
+                        d.id.clone(),
+                        format!("{base} (未就绪)"),
+                        format!("{base} 驱动未就绪，请前往「连接与设置」检查运行环境"),
+                    )
+                }
             })
             .collect()
     }
 
-    /// Builds driver pill options `(value, label)` for Workflow Studio node inspector and launch modal.
+    /// Builds typed driver pill options for Workflow Studio node inspector and launch modal.
     /// Includes quick ACP presets when the server advertises an `"acp"` driver with custom command support.
-    pub fn studio_driver_options(&self, include_inherit: bool) -> Vec<(String, String)> {
+    pub fn studio_driver_options(&self, include_inherit: bool) -> Vec<DriverOption> {
         let mut out = Vec::new();
         if include_inherit {
-            out.push((String::new(), "继承".to_string()));
+            out.push(DriverOption::available("", "继承"));
         }
         let discovered = self.discovered_drivers();
         if discovered.is_empty() {
-            out.push(("omp-rpc".into(), "omp".into()));
+            out.push(DriverOption::available("omp-rpc", "omp"));
             if include_inherit {
-                out.push(("acp:claude".into(), "Claude".into()));
-                out.push(("acp:codex".into(), "Codex".into()));
+                out.push(DriverOption::available("acp:claude", "Claude"));
+                out.push(DriverOption::available("acp:codex", "Codex"));
             } else {
-                out.push(("acp:claude".into(), "Claude ACP".into()));
-                out.push(("acp:codex".into(), "Codex ACP".into()));
+                out.push(DriverOption::available("acp:claude", "Claude ACP"));
+                out.push(DriverOption::available("acp:codex", "Codex ACP"));
             }
             return out;
         }
 
         for d in discovered {
             if d.id == "acp" && d.supports_custom_command {
-                if include_inherit {
-                    out.push(("acp:claude".into(), "Claude".into()));
-                    out.push(("acp:codex".into(), "Codex".into()));
+                let presets = if include_inherit {
+                    [("acp:claude", "Claude"), ("acp:codex", "Codex")]
                 } else {
-                    out.push(("acp:claude".into(), "Claude ACP".into()));
-                    out.push(("acp:codex".into(), "Codex ACP".into()));
+                    [("acp:claude", "Claude ACP"), ("acp:codex", "Codex ACP")]
+                };
+                for (val, lbl) in presets {
+                    if d.available {
+                        out.push(DriverOption::available(val, lbl));
+                    } else {
+                        out.push(DriverOption::unavailable(
+                            val,
+                            format!("{lbl} (未就绪)"),
+                            format!("{lbl} 驱动未就绪，请前往「连接与设置」检查运行环境"),
+                        ));
+                    }
                 }
             } else {
                 let base = compact_driver_label(d);
-                let label = if d.available {
-                    base
+                if d.available {
+                    out.push(DriverOption::available(d.id.clone(), base));
                 } else {
-                    format!("{base} (未就绪)")
-                };
-                out.push((d.id.clone(), label));
+                    out.push(DriverOption::unavailable(
+                        d.id.clone(),
+                        format!("{base} (未就绪)"),
+                        format!("{base} 驱动未就绪，请前往「连接与设置」检查运行环境"),
+                    ));
+                }
             }
         }
         out
+    }
+
+    /// Ensures the selected driver value remains on an available option when possible.
+    /// If `current` matches an unavailable option, falls back to the first available option.
+    pub fn resolve_selected_driver(&self, current: &str, options: &[DriverOption]) -> String {
+        if let Some(matched) = options.iter().find(|o| o.value == current) {
+            if matched.available {
+                return current.to_string();
+            }
+            if let Some(first_ok) = options.iter().find(|o| o.available) {
+                return first_ok.value.clone();
+            }
+        }
+        current.to_string()
     }
 
     /// Concise status line for Settings / Diagnostics UI.
@@ -354,16 +477,21 @@ mod tests {
         assert!(!st.supports_method("mr.list"));
 
         let opts = st.driver_options(false);
-        assert_eq!(opts[0].0, "omp-rpc");
-        assert!(opts[0].1.contains("未就绪"));
-        assert_eq!(opts[1].0, "acp");
-        assert!(!opts[1].1.contains("未就绪"));
+        assert_eq!(opts[0].value, "omp-rpc");
+        assert!(!opts[0].available);
+        assert!(opts[0].label.contains("未就绪"));
+        assert!(opts[0].unavailable_reason.is_some());
+        assert_eq!(opts[1].value, "acp");
+        assert!(opts[1].available);
+        assert!(!opts[1].label.contains("未就绪"));
+        assert_eq!(st.resolve_selected_driver("omp-rpc", &opts), "acp");
         assert!(st.summary_line().contains("2 个能力模块"));
 
         // Connection reset bumps epoch and restores optimistic fallback
         reduce_capabilities(&mut st, CapabilityEvent::ConnectionReset { epoch: 3 });
         assert_eq!(st.status, CapabilityDiscoveryStatus::Unknown);
         assert!(st.has_capability("gitops"));
+        assert!(st.supports_feature(DesktopFeature::GitopsDeliver));
     }
 
     #[test]
@@ -382,12 +510,16 @@ mod tests {
         assert!(st.manifest.is_none());
         assert!(st.has_capability("workflow"));
         assert!(st.has_capability("gitops"));
+        assert!(st.supports_feature(DesktopFeature::WorkflowStudio));
+        assert!(st.supports_feature(DesktopFeature::Mr));
+        assert!(st.supports_feature(DesktopFeature::Code));
+        assert!(st.supports_feature(DesktopFeature::MobileVerify));
         assert!(st.supports_method("mr.list"));
         assert_eq!(
             st.driver_options(true),
             vec![
-                ("omp-rpc".into(), "omp".into()),
-                ("acp".into(), "ACP Agent".into())
+                DriverOption::available("omp-rpc", "omp"),
+                DriverOption::available("acp", "ACP Agent"),
             ]
         );
         assert!(st.summary_line().contains("降级模式"));
@@ -414,13 +546,116 @@ mod tests {
             },
         );
         let opts = st.studio_driver_options(true);
-        assert_eq!(opts[0], ("".into(), "继承".into()));
-        assert!(opts.iter().any(|(k, _)| k == "omp-rpc"));
-        assert!(opts.iter().any(|(k, _)| k == "acp:claude"));
-        assert!(opts.iter().any(|(k, _)| k == "acp:codex"));
+        assert_eq!(opts[0], DriverOption::available("", "继承"));
+        assert!(opts.iter().any(|o| o.value == "omp-rpc" && o.available));
+        assert!(opts.iter().any(|o| o.value == "acp:claude" && o.available));
+        assert!(opts.iter().any(|o| o.value == "acp:codex" && o.available));
         assert!(
             opts.iter()
-                .any(|(k, l)| k == "custom-agent" && l == "Custom Agent")
+                .any(|o| o.value == "custom-agent" && o.label == "Custom Agent" && o.available)
         );
+    }
+
+    #[test]
+    fn desktop_feature_policy_maps_all_seven_features_to_backend_modules() {
+        assert_eq!(
+            DesktopFeature::WorkflowStudio.required_capability(),
+            "workflow"
+        );
+        assert_eq!(DesktopFeature::Mr.required_capability(), "gitops");
+        assert_eq!(DesktopFeature::Code.required_capability(), "gitops");
+        assert_eq!(
+            DesktopFeature::GitopsDeliver.required_capability(),
+            "gitops"
+        );
+        assert_eq!(DesktopFeature::MobileVerify.required_capability(), "mobile");
+        assert_eq!(DesktopFeature::MobileLaunch.required_capability(), "mobile");
+        assert_eq!(DesktopFeature::MobileNode.required_capability(), "mobile");
+
+        let mut st = CapabilityState::default();
+        // Ready manifest with only `workflow` (no `gitops`, no `mobile`)
+        reduce_capabilities(
+            &mut st,
+            CapabilityEvent::FetchSucceeded {
+                epoch: 1,
+                manifest: sample_manifest(false, true),
+            },
+        );
+        assert!(st.supports_feature(DesktopFeature::WorkflowStudio));
+        assert!(!st.supports_feature(DesktopFeature::Mr));
+        assert!(!st.supports_feature(DesktopFeature::Code));
+        assert!(!st.supports_feature(DesktopFeature::GitopsDeliver));
+        assert!(!st.supports_feature(DesktopFeature::MobileVerify));
+        assert!(!st.supports_feature(DesktopFeature::MobileLaunch));
+        assert!(!st.supports_feature(DesktopFeature::MobileNode));
+    }
+
+    #[test]
+    fn desktop_feature_copy_and_connection_state_default_are_non_empty() {
+        assert_eq!(ConnectionState::default(), ConnectionState::Connecting);
+        for feature in [
+            DesktopFeature::WorkflowStudio,
+            DesktopFeature::Mr,
+            DesktopFeature::Code,
+            DesktopFeature::MobileVerify,
+            DesktopFeature::MobileLaunch,
+            DesktopFeature::MobileNode,
+            DesktopFeature::GitopsDeliver,
+        ] {
+            assert!(!feature.title_zh().is_empty());
+            assert!(!feature.unavailable_description_zh().is_empty());
+        }
+    }
+
+    #[test]
+    fn studio_driver_options_and_resolve_selected_driver_cover_unavailable_and_fallback_paths() {
+        let empty_st = CapabilityState::default();
+        let fallback_no_inherit = empty_st.studio_driver_options(false);
+        assert_eq!(
+            fallback_no_inherit,
+            vec![
+                DriverOption::available("omp-rpc", "omp"),
+                DriverOption::available("acp:claude", "Claude ACP"),
+                DriverOption::available("acp:codex", "Codex ACP"),
+            ]
+        );
+        let fallback_inherit = empty_st.studio_driver_options(true);
+        assert_eq!(fallback_inherit[0], DriverOption::available("", "继承"));
+
+        let mut st = CapabilityState::default();
+        let mut manifest = sample_manifest(true, false);
+        manifest.drivers[1].available = false;
+        reduce_capabilities(
+            &mut st,
+            CapabilityEvent::FetchSucceeded { epoch: 1, manifest },
+        );
+        let unready = st.studio_driver_options(false);
+        assert!(
+            unready
+                .iter()
+                .all(|o| !o.available && o.unavailable_reason.is_some())
+        );
+        assert!(
+            unready
+                .iter()
+                .any(|o| o.value == "acp:claude" && o.label.contains("未就绪"))
+        );
+        assert!(
+            unready
+                .iter()
+                .any(|o| o.value == "omp-rpc" && o.label.contains("未就绪"))
+        );
+
+        // When all options are unavailable, resolve_selected_driver preserves current.
+        assert_eq!(st.resolve_selected_driver("omp-rpc", &unready), "omp-rpc");
+        // Unknown driver value is preserved as-is.
+        assert_eq!(st.resolve_selected_driver("custom", &unready), "custom");
+        // Already available driver stays selected.
+        let mixed = vec![
+            DriverOption::unavailable("omp-rpc", "omp (未就绪)", "missing"),
+            DriverOption::available("acp", "ACP Agent"),
+        ];
+        assert_eq!(st.resolve_selected_driver("acp", &mixed), "acp");
+        assert_eq!(st.resolve_selected_driver("omp-rpc", &mixed), "acp");
     }
 }

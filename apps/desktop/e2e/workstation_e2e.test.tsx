@@ -144,7 +144,7 @@ test("06 context capsule preview, board, code browser and settings render", asyn
   }
 
   await app.press("text:连接与设置");
-  await app.waitFor("text:远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）", { timeout: 10_000 });
+  await app.waitFor("text:远程安全连接（加密通道 + 设备绑定访问令牌）", { timeout: 10_000 });
   await app.wait(500);
   await app.screenshot(`${SHOTS}/13-settings-remote-security.png`);
 

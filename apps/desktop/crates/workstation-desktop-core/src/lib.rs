@@ -13,7 +13,8 @@ pub mod vm;
 pub mod workflow_apply;
 
 pub use capabilities::{
-    CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState, reduce_capabilities,
+    CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState, ConnectionState, DesktopFeature,
+    DriverOption, reduce_capabilities,
 };
 pub use diff_review::{
     DiffReviewComment, PreparedReviewSubmission, add_review_comment, clear_review_comments,

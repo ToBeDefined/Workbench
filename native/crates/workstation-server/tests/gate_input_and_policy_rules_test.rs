@@ -1406,10 +1406,12 @@ async fn empty_gate_resolve_rejected_for_input_request_and_verify_required_witho
                 workstation_server::types::GateChoice {
                     id: "provide_and_retry".into(),
                     label: "补充命令后重验".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 workstation_server::types::GateChoice {
                     id: "abort".into(),
                     label: "终止任务".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             Some("provide_and_retry".into()),
