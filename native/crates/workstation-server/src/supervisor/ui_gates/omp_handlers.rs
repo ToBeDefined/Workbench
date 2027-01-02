@@ -163,10 +163,13 @@ impl Supervisor {
                 }
             })
             .unwrap_or_else(|| dlg.cwd.to_string());
+        // 经 repos 规范化读取 active policy rules。
         let active_rules = state
             .store
-            .list_active_policy_rules_for_workspace(&ws_root)
-            .await;
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&ws_root)
+            .await
+            .unwrap_or_default();
         let (dec, best_cmd, matched_rule) = worst_policy_decision_with_rules(
             dlg.command,
             dlg.title,
@@ -297,9 +300,11 @@ impl Supervisor {
                                     for (prog, prefix_tokens) in
                                         policy::extract_rule_specs_from_command(&best_cmd)
                                     {
+                                        // allow_workspace：经 repos 校验后写入 policy rule。
                                         let _ = state
                                             .store
-                                            .add_policy_rule(
+                                            .repos
+                                            .add_policy_rule_validated(
                                                 "workspace",
                                                 Some(&ws_root),
                                                 &prog,

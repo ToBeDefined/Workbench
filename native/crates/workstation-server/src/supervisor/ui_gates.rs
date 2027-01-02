@@ -691,8 +691,10 @@ mod tests {
         }
         let rules = ctx
             .store
-            .list_active_policy_rules_for_workspace(&ws_dir.to_string_lossy())
-            .await;
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&ws_dir.to_string_lossy())
+            .await
+            .unwrap_or_default();
         assert!(rules.iter().any(|r| r.program == "cargo"));
         assert!(!rt.allowed_signatures.lock().is_empty());
 
@@ -934,8 +936,10 @@ mod tests {
         }
         let rules = ctx
             .store
-            .list_active_policy_rules_for_workspace(&ws_dir.to_string_lossy())
-            .await;
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&ws_dir.to_string_lossy())
+            .await
+            .unwrap_or_default();
         assert!(rules.iter().any(|r| r.program == "cargo"));
 
         // 3. Reject once replies confirmed: false.

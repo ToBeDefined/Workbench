@@ -256,10 +256,13 @@ impl Supervisor {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        // 经 repos 规范化读取 active policy rules。
         let active_rules = state
             .store
-            .list_active_policy_rules_for_workspace(&ws_root)
-            .await;
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&ws_root)
+            .await
+            .unwrap_or_default();
         let eval_target = if command.is_empty() { title } else { command };
         if let Some(t) = &task_rec
             && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
@@ -434,9 +437,11 @@ impl Supervisor {
                             for (prog, prefix_tokens) in
                                 policy::extract_rule_specs_from_command(command)
                             {
+                                // allow_workspace：经 repos 校验后写入 policy rule。
                                 let _ = state
                                     .store
-                                    .add_policy_rule(
+                                    .repos
+                                    .add_policy_rule_validated(
                                         "workspace",
                                         Some(&ws_root),
                                         &prog,

@@ -1,4 +1,3 @@
-use crate::app_runtime::app_err_from_rpc;
 use crate::store::Store;
 use workstation_application::{AppError, BoxFuture};
 use workstation_protocol::{
@@ -15,7 +14,12 @@ pub(super) fn analyze_command<'a>(
     let cwd = cwd.to_string();
     let prof = autonomy_profile.to_string();
     Box::pin(async move {
-        let rules = store.list_active_policy_rules_for_workspace(&cwd).await;
+        // 经 repos 规范化读取，避免再叠 Store 薄门面。
+        let rules = store
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&cwd)
+            .await
+            .unwrap_or_default();
         let (dec, _, matched_rule) =
             workstation_application::policy::evaluate_shell_with_rules(&cmd, &cwd, &prof, &rules);
         Ok(AnalyzeCommandResponse {
@@ -35,9 +39,9 @@ pub(super) fn list_policy_rules<'a>(
 ) -> BoxFuture<'a, PolicyRuleListResponse> {
     Box::pin(async move {
         let rules = store
-            .list_policy_rules(scope, workspace_root)
-            .await
-            .map_err(app_err_from_rpc)?;
+            .repos
+            .list_policy_rules_normalized(scope, workspace_root)
+            .await?;
         Ok(PolicyRuleListResponse { rules })
     })
 }
@@ -84,7 +88,8 @@ pub(super) fn add_policy_rule<'a>(
                 .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
         };
         let rule = store
-            .add_policy_rule(
+            .repos
+            .add_policy_rule_validated(
                 scope,
                 workspace_root,
                 &program,
@@ -92,8 +97,7 @@ pub(super) fn add_policy_rule<'a>(
                 max_risk_class,
                 &created_by,
             )
-            .await
-            .map_err(app_err_from_rpc)?;
+            .await?;
         Ok(PolicyRuleResponse { rule })
     })
 }
@@ -102,9 +106,9 @@ pub(super) fn delete_policy_rule<'a>(store: &'a Store, id: &str) -> BoxFuture<'a
     let id = id.to_string();
     Box::pin(async move {
         store
-            .delete_policy_rule(&id)
+            .repos
+            .delete_policy_rule_checked(&id)
             .await
             .map(|_| ())
-            .map_err(app_err_from_rpc)
     })
 }

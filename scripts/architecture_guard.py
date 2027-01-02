@@ -1038,7 +1038,7 @@ def check_guard4_server(
         raise SystemExit("\n".join(app_bridge_errors))
 
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
-    for pure_rel in ("supervisor", *workflow_sources, "store/events.rs", "store/policy_rules.rs"):
+    for pure_rel in ("supervisor", *workflow_sources, "store/events.rs"):
         for pure_file in _rs_files(srv / pure_rel):
             if "rusqlite" in pure_file.read_text(encoding="utf-8"):
                 raise SystemExit(
@@ -1051,6 +1051,13 @@ def check_guard4_server(
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/checkpoints.rs must remain deleted "
             "(route callers via store.repos.checkpoints)"
+        )
+
+    # Phase 3：policy_rules 薄门面已删除，调用方经 store.repos / repositories::policy。
+    if (srv / "store/policy_rules.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/policy_rules.rs must remain deleted "
+            "(route callers via store.repos policy helpers)"
         )
 
     store_mod = srv / "store/mod.rs"

@@ -132,7 +132,6 @@ def _make_minimal_server(
         "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
     )
     _write(srv / "store/events.rs", "pub fn ev() {}\n")
-    _write(srv / "store/policy_rules.rs", "pub fn pr() {}\n")
     _write(
         srv / "types.rs",
         "impl RpcError {\n"
