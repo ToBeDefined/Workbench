@@ -84,10 +84,10 @@ impl RpcCapabilityModule for GitopsCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
-            let gitops = &state.app_runtime.gitops;
+            // gitops 服务已在 AppHandles 上，无需回退 AppState.app_runtime。
+            let gitops = &ctx.handles.gitops;
             match method {
                 "repo.diff" => {
                     need_scope(auth, "repo:read")?;

@@ -80,7 +80,7 @@ impl Supervisor {
         if !in_planning
             && ctx.attempt > 0
             && normal_texts.is_empty()
-            && let Some(max_a) = state.max_attempts(&state.store, task_id).await
+            && let Some(max_a) = state.max_attempts(task_id).await
             && ctx.attempt >= max_a
         {
             state

@@ -1,9 +1,8 @@
 use super::{BridgeSubscriptionCoordinator, SubMap, send_cancellable};
-use crate::AppState;
 use crate::app_runtime::AppHandles;
 use crate::server::security::event_visibility_flags;
 use crate::server::transport::{EventSubState, SubSpec};
-use crate::server::{ConnAuth, actor_from_auth, invoke_method, need_scope};
+use crate::server::{ConnAuth, actor_from_auth, invoke_with_handles, need_scope};
 use crate::types::{RpcError, RpcResult, new_id};
 use parking_lot::Mutex as StdMutex;
 use serde_json::{Value, json};
@@ -22,7 +21,7 @@ struct EventSubActivation<'a> {
 
 impl BridgeSubscriptionCoordinator {
     pub(super) async fn subscribe(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         subs: &SubMap,
         out_tx: &mpsc::Sender<Value>,
         stop_rx: &mut watch::Receiver<bool>,
@@ -108,7 +107,7 @@ impl BridgeSubscriptionCoordinator {
                 ));
             }
             // Invoke with the caller's real identity/scopes; failures are fail-closed (never leak cross-scope snapshots).
-            let snap = invoke_method(state, &sm, snap_params, auth).await?;
+            let snap = invoke_with_handles(handles, &sm, snap_params, auth).await?;
             let wrapped = json!({ "kind": "snapshot", "afterSeq": after_seq, "snapshot": snap });
             let _ = send_cancellable(
                 out_tx,
@@ -125,10 +124,9 @@ impl BridgeSubscriptionCoordinator {
                 .get("taskId")
                 .and_then(Value::as_str)
                 .map(|s| s.to_string());
-            // 事件订阅：边界一次 from_state，catchup 热路径只吃 AppHandles。
-            let handles = AppHandles::from_state(state);
+            // 事件订阅：已注入 AppHandles，catchup 热路径不再派生装配根。
             Self::activate_event_subscription(
-                &handles,
+                handles,
                 subs,
                 EventSubActivation {
                     sub_key: &sub_key,
@@ -147,7 +145,7 @@ impl BridgeSubscriptionCoordinator {
             )
         } else {
             let topic_f = topic_f.unwrap_or_else(|| channel.clone());
-            let ack = invoke_method(state, core_method, base_params, auth).await?;
+            let ack = invoke_with_handles(handles, core_method, base_params, auth).await?;
             subs.lock().insert(
                 sub_key.clone(),
                 SubSpec {

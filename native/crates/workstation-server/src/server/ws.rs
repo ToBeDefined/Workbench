@@ -91,6 +91,7 @@ pub(super) async fn handle_ws_tcp(
     bound_addr: String,
 ) {
     let peer_ip = peer.ip().to_string();
+    // 首包限流仅需 AuthManager；完整 AppState 留给鉴权成功后的 run_session。
     if state.auth.is_ip_locked(&peer_ip) {
         return;
     }

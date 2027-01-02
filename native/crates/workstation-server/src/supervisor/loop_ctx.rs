@@ -43,8 +43,9 @@ impl LoopCtx {
         wus.into_iter().map(|w| w.title).collect()
     }
 
-    pub async fn max_attempts(&self, store: &Store, task_id: &str) -> Option<i64> {
-        store
+    /// 读取任务 max_attempts；直接走本上下文 store，无需再传入冗余 Store。
+    pub async fn max_attempts(&self, task_id: &str) -> Option<i64> {
+        self.store
             .repos
             .tasks
             .get_task(task_id)

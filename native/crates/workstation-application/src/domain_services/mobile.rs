@@ -16,6 +16,16 @@ pub struct MobileVerifyAppService {
     jobs: Arc<dyn BackgroundJobPort>,
 }
 
+impl Clone for MobileVerifyAppService {
+    fn clone(&self) -> Self {
+        // 仅递增 Arc；请求期 AppHandles 可廉价克隆。
+        Self {
+            port: Arc::clone(&self.port),
+            jobs: Arc::clone(&self.jobs),
+        }
+    }
+}
+
 impl MobileVerifyAppService {
     pub fn new(port: Arc<dyn MobileVerifyPort>, jobs: Arc<dyn BackgroundJobPort>) -> Self {
         Self { port, jobs }
