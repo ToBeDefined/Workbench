@@ -27,105 +27,27 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
         }
         let att = status_map.get(&n.id).map(|x| x.1).unwrap_or(0);
 
-        if n.kind == "gate" {
-            let new_attempt = att + 1;
-            let goal_txt = n.goal.clone().unwrap_or_default();
-            let summary_txt = if goal_txt.trim().is_empty() {
-                format!(
-                    "请审阅「{}」前置成果后决定是否放行下游。批准后本节点完成并继续；知情跳过将记录审计；驳回将终止工作流并标记失败。",
-                    n.title
-                )
-            } else {
-                interpolate_text(&goal_txt, &pctx.objective, base_cwd, &n.id, &n.title)
-            };
-            // Persist waiting_gate before creating the open gate so concurrent readers
-            // never observe an open workflow_approval gate while the node is still pending.
-            state
-                .store
-                .upsert_workflow_node(
+        if let Some(hook) =
+            crate::workflow::handlers::NodeScheduleHookRegistry::default_registry().get(&n.kind)
+        {
+            let effect = hook
+                .schedule(crate::workflow::handlers::NodeScheduleContext {
+                    state,
                     task_id,
-                    &n.id,
-                    &n.title,
-                    &n.kind,
-                    "waiting_gate",
-                    None,
-                    "等待人工审批门禁裁决",
-                    Some(new_attempt),
-                )
-                .await
-                .ok();
-            let created = state
-                .store
-                .create_gate(
-                    Some(task_id.to_string()),
-                    "workflow_approval",
-                    &format!("审批门禁：{}", n.title),
-                    &summary_txt,
-                    "medium",
-                    &json!({ "kind": "workflow_approval", "nodeId": n.id }),
-                    vec![
-                        GateChoice {
-                            id: "approve".into(),
-                            label: "批准通过，继续下游".into(),
-                            rule_prefixes: Vec::new(),
-                        },
-                        GateChoice {
-                            id: "skip_node".into(),
-                            label: "知情跳过此审批并继续".into(),
-                            rule_prefixes: Vec::new(),
-                        },
-                        GateChoice {
-                            id: "reject".into(),
-                            label: "驳回并终止工作流（标记失败）".into(),
-                            rule_prefixes: Vec::new(),
-                        },
-                    ],
-                    Some("approve".into()),
-                    json!({ "nodeId": n.id, "nodeAttempt": new_attempt, "workflowApproval": true }),
-                    Some(format!("wfap:{}:{}:a{}", task_id, n.id, new_attempt)),
-                )
+                    node: n,
+                    previous_attempt: att,
+                    base_cwd,
+                    parent_context: pctx,
+                })
                 .await;
-            match created {
-                Ok((g, _)) => {
-                    created_open_gate = true;
-                    *rows_dirty = true;
-                    status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
-                    state
-                        .store
-                        .record_task_event(
-                            task_id,
-                            None,
-                            "workflow_approval_requested",
-                            json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt }),
-                        )
-                        .await;
-                    state.hub.publish_push(
-                        "overview",
-                        json!({
-                            "reason": "workflow_approval_gate",
-                            "gateId": g.id,
-                            "taskId": task_id,
-                            "nodeId": n.id
-                        }),
-                    );
-                }
-                Err(e) => {
-                    state
-                        .store
-                        .upsert_workflow_node(
-                            task_id,
-                            &n.id,
-                            &n.title,
-                            &n.kind,
-                            "pending",
-                            None,
-                            "",
-                            Some(att),
-                        )
-                        .await
-                        .ok();
-                    eprintln!("workflow approval gate create failed: {}", e.message);
-                }
+            if effect.created_open_gate {
+                created_open_gate = true;
+            }
+            if effect.rows_dirty {
+                *rows_dirty = true;
+            }
+            if let Some((nid, status)) = effect.status {
+                status_map.insert(nid, status);
             }
             continue;
         }

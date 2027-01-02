@@ -5,7 +5,7 @@
 
 mod executor;
 mod gates;
-mod handlers;
+pub(crate) mod handlers;
 mod loop_runner;
 mod scheduler;
 mod spec_cache;

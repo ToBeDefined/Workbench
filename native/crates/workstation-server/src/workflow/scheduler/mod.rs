@@ -3,14 +3,14 @@ use super::executor::{
     resolve_node_cwd,
 };
 use crate::AppState;
-use crate::types::{GateChoice, truncate_chars};
+use crate::types::truncate_chars;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 use workstation_application::workflow_policy::{
-    NodeFailureDecision, build_plan_work_units, decide_node_failure_policy, interpolate_text,
+    NodeFailureDecision, build_plan_work_units, decide_node_failure_policy,
     is_node_ready_to_schedule, should_mark_workflow_done,
 };
 use workstation_domain::{TaskStatus, WorkflowNodeSpec, WorkflowSpec};

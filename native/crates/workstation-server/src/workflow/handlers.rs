@@ -41,6 +41,33 @@ pub trait NodeHandler: Send + Sync {
     fn execute(&self, ctx: NodeExecContext) -> NodeExecutionFuture;
 }
 
+/// Schedule-time context for nodes that do not enter the execute pool (e.g. `gate`).
+pub struct NodeScheduleContext<'a> {
+    pub state: &'a Arc<AppState>,
+    pub task_id: &'a str,
+    pub node: &'a WorkflowNodeSpec,
+    pub previous_attempt: i64,
+    pub base_cwd: &'a str,
+    pub parent_context: &'a ParentContext,
+}
+
+/// Effect applied by the scheduler after a schedule-time hook runs.
+#[derive(Debug, Clone)]
+pub struct ScheduleHookEffect {
+    pub created_open_gate: bool,
+    pub rows_dirty: bool,
+    pub status: Option<(String, (String, i64))>,
+}
+
+/// Extension point for schedule-time node kinds (`SRV-05`).
+pub trait NodeScheduleHook: Send + Sync {
+    fn kind(&self) -> &'static str;
+    fn schedule<'a>(
+        &'a self,
+        ctx: NodeScheduleContext<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScheduleHookEffect> + Send + 'a>>;
+}
+
 /// Registry mapping workflow `node.kind` strings to concrete [`NodeHandler`] implementations.
 #[derive(Default)]
 pub struct NodeHandlerRegistry {
@@ -79,7 +106,44 @@ impl NodeHandlerRegistry {
     }
 }
 
+/// Registry for schedule-time hooks (kinds that never enter the execute pool).
+#[derive(Default)]
+pub struct NodeScheduleHookRegistry {
+    hooks: BTreeMap<&'static str, Arc<dyn NodeScheduleHook>>,
+}
+
+impl NodeScheduleHookRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_builtins() -> Self {
+        let mut reg = Self::new();
+        reg.register(Arc::new(gate::GateScheduleHook));
+        reg
+    }
+
+    pub fn default_registry() -> &'static Self {
+        static REGISTRY: OnceLock<NodeScheduleHookRegistry> = OnceLock::new();
+        REGISTRY.get_or_init(Self::with_builtins)
+    }
+
+    pub fn register(&mut self, hook: Arc<dyn NodeScheduleHook>) {
+        self.hooks.insert(hook.kind(), hook);
+    }
+
+    pub fn get(&self, kind: &str) -> Option<Arc<dyn NodeScheduleHook>> {
+        self.hooks.get(kind).cloned()
+    }
+
+    #[cfg(test)]
+    pub fn registered_kinds(&self) -> Vec<&'static str> {
+        self.hooks.keys().copied().collect()
+    }
+}
+
 mod agent;
+mod gate;
 use agent::AgentNodeHandler;
 
 pub struct CommandNodeHandler;
@@ -224,5 +288,13 @@ mod tests {
         assert!(reg.get("command").is_some());
         assert!(reg.get("mobile").is_some());
         assert!(reg.get("unknown").is_none());
+    }
+
+    #[test]
+    fn schedule_hook_registry_registers_gate() {
+        let reg = NodeScheduleHookRegistry::default_registry();
+        assert_eq!(reg.registered_kinds(), vec!["gate"]);
+        assert!(reg.get("gate").is_some());
+        assert!(reg.get("agent").is_none());
     }
 }
