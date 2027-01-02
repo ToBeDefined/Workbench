@@ -6,19 +6,20 @@ pub mod patch;
 
 pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
-    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceListResponse,
-    DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse, JwkParams, McpDeleteInput,
-    McpDeleteResponse, McpListInput, McpListResponse, McpServerUpsertInput, McpServerViewItem,
-    McpUpsertResponse, MobileArtifactResponse, MobileDeviceInfo, MobileDeviceListResponse,
-    MobileRunEvidence, MobileRunListResponse, MobileToolPaths, MobileVerifyCompletedEvent,
-    MobileVerifyPayload, OverviewAttentionItem, OverviewAttentionSummary,
+    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceAcquireResponse,
+    DeviceListResponse, DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse,
+    EventsSubscribeResponse, JwkParams, McpDeleteInput, McpDeleteResponse, McpListInput,
+    McpListResponse, McpServerUpsertInput, McpServerViewItem, McpUpsertResponse,
+    MobileArtifactResponse, MobileDeviceInfo, MobileDeviceListResponse, MobileRunEvidence,
+    MobileRunListResponse, MobileToolPaths, MobileVerifyCompletedEvent, MobileVerifyPayload,
+    OkIdResponse, OkResponse, OverviewAttentionItem, OverviewAttentionSummary,
     OverviewGateAttentionItem, OverviewMissionItem, OverviewStats, OverviewTaskAttentionItem,
-    PolicyRuleListResponse, PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle, StepUpInput,
-    SystemHealthResponse, SystemLaunchResponse, SystemLaunchReusedResponse,
-    SystemLaunchStartedResponse, SystemOverviewResponse, SystemResourcesResponse,
-    SystemResourcesSummary, SystemWorktreeEntry, VerifyRunResponse, WorktreePruneInput,
-    WorktreePruneResponse, WorktreeRemoveByPathResponse, WorktreeRemoveByTaskResponse,
-    WorktreeRemoveInput, WorktreeRemoveResponse,
+    PolicyRuleListResponse, PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle,
+    SettingGetResponse, StepUpInput, SystemHealthResponse, SystemLaunchResponse,
+    SystemLaunchReusedResponse, SystemLaunchStartedResponse, SystemOverviewResponse,
+    SystemResourcesResponse, SystemResourcesSummary, SystemWorktreeEntry, VerifyRunResponse,
+    WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
+    WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
 };
 pub use dto::{
     ApplyGraphRequest, ArchiveFilter, ArchiveTaskResponse, CapsuleInputs, CheckpointRecord,

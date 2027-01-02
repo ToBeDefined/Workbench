@@ -229,9 +229,11 @@ impl BridgeSubscriptionCoordinator {
                 let actor = actor_from_auth(auth);
                 let snap = crate::app_runtime::RequestPorts::new(state)
                     .system()
-                    .overview(100, json!({}), &actor)
+                    .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
                     .await
                     .map_err(RpcError::from)?;
+                let snap =
+                    serde_json::to_value(snap).map_err(|e| RpcError::internal(e.to_string()))?;
                 let _ =
                     send_cancellable(out_tx, crate::ndjson::notification(&channel, snap), stop_rx)
                         .await;

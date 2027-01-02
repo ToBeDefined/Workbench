@@ -52,14 +52,15 @@ pub use repository::{
     CapsulePayload, DbStats, GateContextPayload, WorkflowLayoutJson, WorkflowNodeRowData,
 };
 pub use system::{
-    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceListResponse,
-    DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse, JwkParams,
-    OverviewAttentionItem, OverviewAttentionSummary, OverviewGateAttentionItem,
-    OverviewMissionItem, OverviewStats, OverviewTaskAttentionItem, PolicyRuleListResponse,
-    PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle, StepUpInput, SystemHealthResponse,
-    SystemLaunchResponse, SystemLaunchReusedResponse, SystemLaunchStartedResponse,
-    SystemOverviewResponse, SystemResourcesResponse, SystemResourcesSummary, SystemWorktreeEntry,
-    VerifyRunResponse, WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
+    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceAcquireResponse,
+    DeviceListResponse, DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse,
+    EventsSubscribeResponse, JwkParams, OkIdResponse, OkResponse, OverviewAttentionItem,
+    OverviewAttentionSummary, OverviewGateAttentionItem, OverviewMissionItem, OverviewStats,
+    OverviewTaskAttentionItem, PolicyRuleListResponse, PolicyRuleResponse, PoolSlotsResponse,
+    RpcSchemaBundle, SettingGetResponse, StepUpInput, SystemHealthResponse, SystemLaunchResponse,
+    SystemLaunchReusedResponse, SystemLaunchStartedResponse, SystemOverviewResponse,
+    SystemResourcesResponse, SystemResourcesSummary, SystemWorktreeEntry, VerifyRunResponse,
+    WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
     WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
 };
 pub use system_mcp::{

@@ -1254,9 +1254,9 @@ fn verify_run_enforces_remote_policy_and_selects_profile_by_actor() {
     assert_eq!(err.reason_code(), Some("command_policy_denied"));
 
     let r_remote = block_on(svc.verify_run("t-safe", &remote)).unwrap();
-    assert_eq!(r_remote["status"], json!("passed"));
+    assert_eq!(r_remote.status, "passed");
     let r_local = block_on(svc.verify_run("t-safe", &local)).unwrap();
-    assert_eq!(r_local["status"], json!("passed"));
+    assert_eq!(r_local.status, "passed");
 
     assert_eq!(
         *port.profiles_used.lock().unwrap(),
