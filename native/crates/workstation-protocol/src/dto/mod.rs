@@ -50,7 +50,8 @@ pub use mobile_verify::{
     MobileVerifyResponse, MobileVerifyStartedResponse,
 };
 pub use repository::{
-    CapsulePayload, DbStats, GateContextPayload, WorkflowLayoutJson, WorkflowNodeRowData,
+    CapsulePayload, DbStats, GateContextPayload, RecoveryGateOpened, RestartRecoverySummary,
+    WorkflowLayoutJson, WorkflowNodeRowData,
 };
 pub use system::{
     AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceAcquireResponse,

@@ -55,7 +55,8 @@ pub use dto::{
     WorkflowValidation, build_node_view_dto,
 };
 pub use dto::{
-    CapsulePayload, DbStats, GateContextPayload, WorkflowLayoutJson, WorkflowNodeRowData,
+    CapsulePayload, DbStats, GateContextPayload, RecoveryGateOpened, RestartRecoverySummary,
+    WorkflowLayoutJson, WorkflowNodeRowData,
 };
 pub use dto::{
     DeleteTaskResponse, ForkTaskResponse, GateListResponse, InterruptTurnResponse,

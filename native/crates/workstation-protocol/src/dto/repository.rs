@@ -117,6 +117,34 @@ impl DbStats {
     }
 }
 
+/// 服务重启恢复摘要：事务阶段暂停任务后，再补开 interrupted gate。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestartRecoverySummary {
+    pub interrupted_tasks: usize,
+    pub recovery_gates_created: usize,
+    /// 需要 server Hub 推送 overview 的 (taskId, gateId) 列表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overview_pushes: Vec<RecoveryGateOpened>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryGateOpened {
+    pub task_id: String,
+    pub gate_id: String,
+}
+
+impl RestartRecoverySummary {
+    /// 与历史 Store::recover_after_restart JSON 形状对齐（不含 overviewPushes）。
+    pub fn to_value(&self) -> Value {
+        json!({
+            "interruptedTasks": self.interrupted_tasks,
+            "recoveryGatesCreated": self.recovery_gates_created,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

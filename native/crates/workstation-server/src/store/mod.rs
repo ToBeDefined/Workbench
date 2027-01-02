@@ -123,22 +123,10 @@ impl Store {
     }
 
     pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
-        let (total_deleted, screenshot_paths) = self
-            .repos
-            .maintenance
-            .sweep_storage(max_events_per_task)
+        self.repos
+            .sweep_storage_and_unlink(max_events_per_task)
             .await
-            .map_err(RpcError::from)?;
-
-        if !screenshot_paths.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || {
-                for p in screenshot_paths {
-                    let _ = std::fs::remove_file(p);
-                }
-            })
-            .await;
-        }
-        Ok(total_deleted)
+            .map_err(RpcError::from)
     }
 
     pub async fn db_stats(&self) -> Value {
@@ -151,58 +139,23 @@ impl Store {
     }
 
     pub async fn recover_after_restart(&self) -> RpcResult<Value> {
-        let interrupted = self
+        let summary = self
             .repos
-            .tasks
-            .recover_after_restart_tx()
+            .recover_after_restart()
             .await
             .map_err(RpcError::from)?;
-
-        let mut gates_created = 0usize;
-        for (tid, _mode, needs_gate) in &interrupted {
-            if *needs_gate
-                && let Ok((g, created)) = self
-                    .create_gate(
-                        Some(tid.clone()),
-                        "interrupted",
-                        "服务重启导致任务中断",
-                        "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
-                        "medium",
-                        &json!({ "kind": "interrupted", "reason": "server_restart" }),
-                        vec![
-                            GateChoice {
-                                id: "resume_interrupted".into(),
-                                label: "恢复继续执行".into(),
-                                rule_prefixes: Vec::new(),
-                            },
-                            GateChoice {
-                                id: "abort".into(),
-                                label: "终止任务".into(),
-                                rule_prefixes: Vec::new(),
-                            },
-                        ],
-                        Some("resume_interrupted".into()),
-                        json!({ "reason": "server_restart" }),
-                        None,
-                    )
-                    .await
-                && created
-            {
-                gates_created += 1;
-                self.transition_task_status(
-                    tid,
-                    workstation_domain::TaskStatus::WaitingGate,
-                    None,
-                )
-                .await
-                .ok();
-                self.hub.publish_push(
-                    "overview",
-                    json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }),
-                );
-            }
+        for push in &summary.overview_pushes {
+            self.hub.publish_push(
+                "overview",
+                json!({
+                    "reason": "recovery_gate_opened",
+                    "taskId": push.task_id,
+                    "gateId": push.gate_id,
+                }),
+            );
+            self.notify_status_change(&push.task_id, "waiting_gate");
         }
-        Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
+        Ok(summary.to_value())
     }
 
     pub async fn meta_get(&self, key: &str) -> Option<String> {
@@ -255,11 +208,7 @@ impl Store {
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {
-        self.db
-            .path()
-            .parent()
-            .map(|p| p.join("artifacts"))
-            .unwrap_or_else(|| PathBuf::from("/tmp/workstation-artifacts"))
+        workstation_infrastructure::SqliteRepositories::artifacts_dir(self.db.path())
     }
 }
 

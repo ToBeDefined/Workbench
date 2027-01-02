@@ -1,36 +1,5 @@
 use super::Store;
 use crate::types::*;
-use std::path::PathBuf;
-
-fn format_canonical_path(canon: PathBuf) -> String {
-    let s = canon.to_string_lossy().into_owned();
-    if s.len() > 1 {
-        s.trim_end_matches('/').to_string()
-    } else {
-        s
-    }
-}
-
-#[cfg(test)]
-fn canonical_workspace_root(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let canon = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
-    format_canonical_path(canon)
-}
-
-async fn canonical_workspace_root_async(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let canon = tokio::fs::canonicalize(trimmed)
-        .await
-        .unwrap_or_else(|_| PathBuf::from(trimmed));
-    format_canonical_path(canon)
-}
 
 impl Store {
     pub(crate) async fn list_policy_rules(
@@ -38,19 +7,8 @@ impl Store {
         scope: Option<String>,
         workspace_root: Option<String>,
     ) -> RpcResult<Vec<PolicyRuleRecord>> {
-        let scope_f = scope
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let ws_f = match workspace_root {
-            Some(s) => {
-                let norm = canonical_workspace_root_async(&s).await;
-                if norm.is_empty() { None } else { Some(norm) }
-            }
-            None => None,
-        };
         self.repos
-            .policy_rules
-            .list_policy_rules(scope_f, ws_f)
+            .list_policy_rules_normalized(scope, workspace_root)
             .await
             .map_err(RpcError::from)
     }
@@ -59,10 +17,8 @@ impl Store {
         &self,
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
-        let ws = canonical_workspace_root_async(workspace_root).await;
         self.repos
-            .policy_rules
-            .list_active_policy_rules_for_workspace(&ws)
+            .list_active_policy_rules_for_workspace_normalized(workspace_root)
             .await
             .unwrap_or_default()
     }
@@ -76,68 +32,24 @@ impl Store {
         max_risk_class: &str,
         created_by: &str,
     ) -> RpcResult<PolicyRuleRecord> {
-        let scope_norm = scope.trim().to_ascii_lowercase();
-        if !matches!(scope_norm.as_str(), "workspace" | "global") {
-            return Err(RpcError::invalid("scope must be 'workspace' or 'global'"));
-        }
-        let ws_norm = if scope_norm == "workspace" {
-            let ws = match workspace_root {
-                Some(raw) => canonical_workspace_root_async(raw).await,
-                None => String::new(),
-            };
-            if ws.is_empty() {
-                return Err(RpcError::invalid(
-                    "workspaceRoot is required for workspace-scoped policy rules",
-                ));
-            }
-            ws
-        } else {
-            String::new()
-        };
-        let (prog_norm, tokens_clean) =
-            workstation_application::policy::validate_policy_rule_spec(program, &prefix_tokens)
-                .map_err(RpcError::invalid)?;
-        let risk_norm = max_risk_class.trim().to_ascii_lowercase();
-        if !matches!(risk_norm.as_str(), "low" | "medium") {
-            return Err(RpcError::invalid(
-                "maxRiskClass must be 'low' or 'medium' (high/critical cannot be allowlisted)",
-            ));
-        }
-        let creator = if created_by.trim().is_empty() {
-            "user".to_string()
-        } else {
-            truncate_chars(created_by.trim(), 128)
-        };
-
         self.repos
-            .policy_rules
-            .upsert_policy_rule(
-                &scope_norm,
-                &ws_norm,
-                &prog_norm,
-                tokens_clean,
-                &risk_norm,
-                &creator,
+            .add_policy_rule_validated(
+                scope,
+                workspace_root,
+                program,
+                prefix_tokens,
+                max_risk_class,
+                created_by,
             )
             .await
             .map_err(RpcError::from)
     }
 
     pub(crate) async fn delete_policy_rule(&self, id: &str) -> RpcResult<bool> {
-        let rid = id.trim().to_string();
-        if rid.is_empty() {
-            return Err(RpcError::invalid("policy rule id required"));
-        }
-        let changed = self
-            .repos
-            .policy_rules
-            .delete_policy_rule(&rid)
+        self.repos
+            .delete_policy_rule_checked(id)
             .await
-            .map_err(RpcError::from)?;
-        if changed == 0 {
-            return Err(RpcError::not_found("policy rule not found"));
-        }
-        Ok(true)
+            .map_err(RpcError::from)
     }
 }
 
@@ -147,7 +59,26 @@ mod tests {
     use crate::db::Db;
     use crate::hub::Hub;
     use crate::store::test_store;
+    use std::path::PathBuf;
     use std::sync::Arc;
+
+    fn format_canonical_path(canon: PathBuf) -> String {
+        let s = canon.to_string_lossy().into_owned();
+        if s.len() > 1 {
+            s.trim_end_matches('/').to_string()
+        } else {
+            s
+        }
+    }
+
+    fn canonical_workspace_root(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let canon = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+        format_canonical_path(canon)
+    }
 
     #[test]
     fn canonical_workspace_root_trims_slashes_and_canonicalizes_existing_dir() {
@@ -428,45 +359,6 @@ mod tests {
             .await
             .expect("open file db");
         (dir, Store::new(db, Arc::new(Hub::new())))
-    }
-
-    #[tokio::test]
-    async fn async_canonical_workspace_root_matches_sync_semantics() {
-        let dir = tempfile::tempdir().unwrap();
-        let real_dir = dir.path().join("real_ws");
-        std::fs::create_dir_all(&real_dir).unwrap();
-
-        let existing_str = real_dir.to_string_lossy().to_string();
-        let with_trailing = format!("{existing_str}///");
-        let with_spaces = format!("  {existing_str}/  ");
-        let missing = format!("{}/does-not-exist///", dir.path().display());
-
-        for input in [
-            "",
-            "   ",
-            "/",
-            &existing_str,
-            &with_trailing,
-            &with_spaces,
-            &missing,
-        ] {
-            assert_eq!(
-                canonical_workspace_root_async(input).await,
-                canonical_workspace_root(input),
-                "mismatch for input {input:?}"
-            );
-        }
-
-        #[cfg(unix)]
-        {
-            let link_path = dir.path().join("ws_link");
-            std::os::unix::fs::symlink(&real_dir, &link_path).unwrap();
-            let link_str = link_path.to_string_lossy().to_string();
-            let async_norm = canonical_workspace_root_async(&link_str).await;
-            let sync_norm = canonical_workspace_root(&link_str);
-            assert_eq!(async_norm, sync_norm);
-            assert_eq!(async_norm, canonical_workspace_root(&existing_str));
-        }
     }
 
     #[tokio::test]

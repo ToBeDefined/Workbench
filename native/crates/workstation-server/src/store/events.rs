@@ -1,32 +1,9 @@
 use super::Store;
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use workstation_application::OutboxEvent;
 
 impl Store {
-    async fn emit_event(
-        &self,
-        task_id: Option<String>,
-        run_id: Option<String>,
-        kind: &str,
-        payload: Value,
-    ) -> RpcResult<EventEnvelope> {
-        let event = OutboxEvent {
-            task_id,
-            run_id,
-            kind: kind.to_owned(),
-            payload: payload.into(),
-        };
-        let [envelope] = self
-            .append_events_batch(vec![event], true)
-            .await?
-            .try_into()
-            .map_err(|_: Vec<EventEnvelope>| {
-                RpcError::internal("expected exactly one outbox envelope")
-            })?;
-        Ok(envelope)
-    }
-
     pub async fn append_events_batch(
         &self,
         events: Vec<OutboxEvent>,
@@ -47,7 +24,10 @@ impl Store {
         kind: &str,
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
-        self.emit_event(task_id, run_id, kind, payload).await
+        self.repos
+            .emit_event(task_id, run_id, kind, payload)
+            .await
+            .map_err(RpcError::from)
     }
 
     /// Records a best-effort task-scoped lifecycle or telemetry event.
@@ -58,9 +38,10 @@ impl Store {
         kind: &str,
         payload: Value,
     ) {
-        self.emit_event(Some(task_id.to_string()), run_id, kind, payload)
-            .await
-            .ok();
+        let _ = self
+            .repos
+            .record_task_event(task_id, run_id, kind, payload)
+            .await;
     }
 
     pub async fn record_prompt_sent(
@@ -70,40 +51,21 @@ impl Store {
         text: &str,
         attachments: Vec<Value>,
     ) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "prompt_sent",
-            json!({
-                "steered": steered,
-                "preview": truncate_chars(text, 120),
-                "attachments": attachments,
-            }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_prompt_sent(task_id, steered, text, attachments)
+            .await;
     }
 
     pub async fn record_agent_message(&self, task_id: &str, text: &str) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "agent_message",
-            json!({ "text": truncate_chars(text, 4000) }),
-        )
-        .await
-        .ok();
+        let _ = self.repos.record_agent_message(task_id, text).await;
     }
 
     pub async fn record_tool_started(&self, task_id: &str, id: &str, tool_name: &str, args: Value) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "tool_started",
-            json!({ "id": id, "toolName": tool_name, "args": args }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_tool_started(task_id, id, tool_name, args)
+            .await;
     }
 
     pub async fn record_tool_finished(
@@ -114,14 +76,10 @@ impl Store {
         is_error: bool,
         preview: &str,
     ) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "tool_finished",
-            json!({ "id": id, "toolName": tool_name, "isError": is_error, "preview": preview }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_tool_finished(task_id, id, tool_name, is_error, preview)
+            .await;
     }
 
     pub async fn record_prompt_submitted(
@@ -130,18 +88,12 @@ impl Store {
         text: &str,
         attachments: &[PromptAttachment],
     ) {
+        // 附件摘要仍由 server attachments 模块生成（含本地路径语义）。
         let att_summary = crate::attachments::summarize_attachments_for_event(attachments);
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "prompt_submitted",
-            json!({
-                "text": truncate_chars(text, 500),
-                "attachments": att_summary,
-            }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_prompt_submitted(task_id, text, att_summary)
+            .await;
     }
 
     pub async fn record_prompt_queued(
@@ -152,30 +104,17 @@ impl Store {
         text: &str,
         attachments: Vec<Value>,
     ) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "prompt_queued",
-            json!({
-                "steerId": steer_id,
-                "mode": mode,
-                "preview": truncate_chars(text, 120),
-                "attachments": attachments,
-            }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_prompt_queued(task_id, steer_id, mode, text, attachments)
+            .await;
     }
 
     pub async fn record_attachment_error(&self, task_id: &str, run_id: &str, error: &str) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            Some(run_id.to_string()),
-            "attachment_error",
-            json!({ "error": error }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_attachment_error(task_id, run_id, error)
+            .await;
     }
 
     pub async fn record_system_notice(
@@ -185,14 +124,10 @@ impl Store {
         message: &str,
         metadata: Value,
     ) {
-        self.emit_event(
-            Some(task_id.to_string()),
-            None,
-            "system_notice",
-            json!({ "kind": kind, "message": message, "metadata": metadata }),
-        )
-        .await
-        .ok();
+        let _ = self
+            .repos
+            .record_system_notice(task_id, kind, message, metadata)
+            .await;
     }
 
     pub async fn events_after(
