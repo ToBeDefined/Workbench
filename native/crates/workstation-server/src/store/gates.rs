@@ -105,8 +105,35 @@ impl Store {
             tx.execute("INSERT INTO gates(id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,context_json,created_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 params![id, task_id, kd, "open", tt, sm, rc, ad, cj, recommended, cx, now, idempotency_key])?;
             let mut updated_waiting_gate = false;
-            if let Some(tid_str) = &task_id {
-                let n = tx.execute("UPDATE tasks SET status='waiting_gate', updated_at=? WHERE id=? AND status IN ('running','verifying','repairing')", params![now, tid_str])?;
+            if let Some(tid_str) = &task_id
+                && let Some(cur_st) = tx
+                    .query_row(
+                        "SELECT status FROM tasks WHERE id = ?",
+                        params![tid_str],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                && let Ok(cur) = workstation_domain::TaskStatus::parse(&cur_st)
+                && matches!(
+                    cur,
+                    workstation_domain::TaskStatus::Running
+                        | workstation_domain::TaskStatus::Verifying
+                        | workstation_domain::TaskStatus::Repairing
+                )
+                && workstation_domain::validate_task_status_transition(
+                    cur,
+                    workstation_domain::TaskStatus::WaitingGate,
+                )
+                .is_ok()
+            {
+                let n = tx.execute(
+                    "UPDATE tasks SET status=?1, updated_at=?2 WHERE id=?3",
+                    params![
+                        workstation_domain::TaskStatus::WaitingGate.as_str(),
+                        now,
+                        tid_str
+                    ],
+                )?;
                 updated_waiting_gate = n > 0;
             }
             let g: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![id], gate_from_row)?;
@@ -510,7 +537,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
 
