@@ -23,7 +23,7 @@ hex.workspace = true
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
-schemars = "0.8"
+schemars = "1.2"
 futures = "0.3"
 parking_lot = "0.13"
 base64 = "0.22"

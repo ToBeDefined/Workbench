@@ -1,7 +1,6 @@
 {
   "applyGraphRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -33,7 +32,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -56,7 +55,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -138,7 +137,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -199,7 +198,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -221,7 +220,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -292,7 +291,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -338,7 +337,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -357,8 +356,8 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       },
@@ -372,7 +371,7 @@
           "maxParallel": {
             "default": null,
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -387,7 +386,7 @@
           },
           "nodes": {
             "items": {
-              "$ref": "#/definitions/WorkflowNodeSpec"
+              "$ref": "#/$defs/WorkflowNodeSpec"
             },
             "type": "array"
           }
@@ -398,6 +397,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "actor": {
         "default": null,
@@ -458,7 +458,7 @@
         "type": "array"
       },
       "spec": {
-        "$ref": "#/definitions/WorkflowSpec"
+        "$ref": "#/$defs/WorkflowSpec"
       },
       "start": {
         "default": true,
@@ -469,14 +469,14 @@
       }
     },
     "required": [
-      "spec",
-      "taskId"
+      "taskId",
+      "spec"
     ],
     "title": "ApplyGraphRequest",
     "type": "object"
   },
   "capabilityDescriptor": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Describes a registered RPC capability module exposed by `workstation-server`.",
     "properties": {
       "description": {
@@ -517,8 +517,7 @@
     "type": "object"
   },
   "capabilityManifest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "CapabilityDescriptor": {
         "description": "Describes a registered RPC capability module exposed by `workstation-server`.",
         "properties": {
@@ -610,13 +609,14 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Dynamic capability and driver manifest returned by `system.capabilities`.",
     "properties": {
       "capabilities": {
         "default": [],
         "description": "Registered RPC capability modules and their supported methods.",
         "items": {
-          "$ref": "#/definitions/CapabilityDescriptor"
+          "$ref": "#/$defs/CapabilityDescriptor"
         },
         "type": "array"
       },
@@ -624,7 +624,7 @@
         "default": [],
         "description": "Registered agent drivers and their availability/capabilities.",
         "items": {
-          "$ref": "#/definitions/DriverDescriptor"
+          "$ref": "#/$defs/DriverDescriptor"
         },
         "type": "array"
       },
@@ -635,13 +635,13 @@
       "protocolVersion": {
         "description": "RPC wire protocol version (currently `1`).",
         "format": "uint32",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "schemaVersion": {
         "description": "Manifest schema version (currently `1`).",
         "format": "uint32",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "serverVersion": {
@@ -650,16 +650,16 @@
       }
     },
     "required": [
-      "engine",
-      "protocolVersion",
       "schemaVersion",
-      "serverVersion"
+      "engine",
+      "serverVersion",
+      "protocolVersion"
     ],
     "title": "CapabilityManifest",
     "type": "object"
   },
   "capsulePreview": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "capsule": true,
       "estimatedTokens": {
@@ -684,19 +684,19 @@
       }
     },
     "required": [
-      "capsule",
-      "estimatedTokens",
+      "threadId",
       "fromDriver",
+      "targetDriverKind",
+      "estimatedTokens",
       "omittedCount",
       "summaryMarkdown",
-      "targetDriverKind",
-      "threadId"
+      "capsule"
     ],
     "title": "CapsulePreview",
     "type": "object"
   },
   "decisionRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "createdAt": {
         "format": "int64",
@@ -716,17 +716,17 @@
       }
     },
     "required": [
-      "createdAt",
       "id",
-      "rationale",
       "taskId",
-      "title"
+      "title",
+      "rationale",
+      "createdAt"
     ],
     "title": "DecisionRecord",
     "type": "object"
   },
   "deviceLease": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "deviceId": {
         "type": "string"
@@ -756,15 +756,15 @@
     },
     "required": [
       "deviceId",
-      "name",
       "platform",
+      "name",
       "state"
     ],
     "title": "DeviceLease",
     "type": "object"
   },
   "diffFileEntry": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "additions": {
         "format": "int64",
@@ -802,19 +802,18 @@
       }
     },
     "required": [
-      "additions",
-      "deletions",
-      "newContent",
-      "oldContent",
       "path",
-      "status"
+      "status",
+      "oldContent",
+      "newContent",
+      "additions",
+      "deletions"
     ],
     "title": "DiffFileEntry",
     "type": "object"
   },
   "domainError": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "DomainIssue": {
         "properties": {
           "code": {
@@ -843,18 +842,17 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
       {
         "properties": {
           "code": {
-            "enum": [
-              "VALIDATION_FAILED"
-            ],
+            "const": "VALIDATION_FAILED",
             "type": "string"
           },
           "issues": {
             "items": {
-              "$ref": "#/definitions/DomainIssue"
+              "$ref": "#/$defs/DomainIssue"
             },
             "type": "array"
           }
@@ -868,9 +866,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "INVALID_INPUT"
-            ],
+            "const": "INVALID_INPUT",
             "type": "string"
           },
           "field": {
@@ -896,9 +892,7 @@
             "type": "integer"
           },
           "code": {
-            "enum": [
-              "VERSION_CONFLICT"
-            ],
+            "const": "VERSION_CONFLICT",
             "type": "string"
           },
           "expected": {
@@ -907,9 +901,9 @@
           }
         },
         "required": [
-          "actual",
           "code",
-          "expected"
+          "expected",
+          "actual"
         ],
         "type": "object"
       },
@@ -920,9 +914,7 @@
             "type": "integer"
           },
           "code": {
-            "enum": [
-              "DRAFT_VERSION_CONFLICT"
-            ],
+            "const": "DRAFT_VERSION_CONFLICT",
             "type": "string"
           },
           "expected": {
@@ -931,18 +923,16 @@
           }
         },
         "required": [
-          "actual",
           "code",
-          "expected"
+          "expected",
+          "actual"
         ],
         "type": "object"
       },
       {
         "properties": {
           "code": {
-            "enum": [
-              "NOT_FOUND"
-            ],
+            "const": "NOT_FOUND",
             "type": "string"
           },
           "entity": {
@@ -962,9 +952,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "SNAPSHOT_NOT_FOUND"
-            ],
+            "const": "SNAPSHOT_NOT_FOUND",
             "type": "string"
           },
           "graph_version": {
@@ -977,17 +965,15 @@
         },
         "required": [
           "code",
-          "graph_version",
-          "task_id"
+          "task_id",
+          "graph_version"
         ],
         "type": "object"
       },
       {
         "properties": {
           "code": {
-            "enum": [
-              "NODE_LOCKED"
-            ],
+            "const": "NODE_LOCKED",
             "type": "string"
           },
           "node_id": {
@@ -1003,9 +989,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "NODE_RUNNING_PROTECTED"
-            ],
+            "const": "NODE_RUNNING_PROTECTED",
             "type": "string"
           },
           "node_id": {
@@ -1021,9 +1005,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "POLICY_DENIED"
-            ],
+            "const": "POLICY_DENIED",
             "type": "string"
           },
           "rule": {
@@ -1039,9 +1021,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "INVALID_TRANSITION"
-            ],
+            "const": "INVALID_TRANSITION",
             "type": "string"
           },
           "from": {
@@ -1063,13 +1043,11 @@
           "backoff_ms": {
             "default": 200,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "code": {
-            "enum": [
-              "STORAGE_BUSY"
-            ],
+            "const": "STORAGE_BUSY",
             "type": "string"
           }
         },
@@ -1081,9 +1059,7 @@
       {
         "properties": {
           "code": {
-            "enum": [
-              "INTERNAL"
-            ],
+            "const": "INTERNAL",
             "type": "string"
           },
           "safe_message": {
@@ -1100,7 +1076,7 @@
     "title": "DomainError"
   },
   "driverDescriptor": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Describes an agent execution driver registered in `AgentDriverRegistry`.",
     "properties": {
       "aliases": {
@@ -1153,7 +1129,7 @@
     "type": "object"
   },
   "eventEnvelope": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "kind": {
         "type": "string"
@@ -1190,24 +1166,22 @@
       }
     },
     "required": [
-      "kind",
-      "payload",
       "seq",
       "taskSeq",
-      "ts"
+      "kind",
+      "ts",
+      "payload"
     ],
     "title": "EventEnvelope",
     "type": "object"
   },
   "fieldPatchTimeoutSec": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
       {
         "properties": {
           "op": {
-            "enum": [
-              "keep"
-            ],
+            "const": "keep",
             "type": "string"
           }
         },
@@ -1219,14 +1193,12 @@
       {
         "properties": {
           "op": {
-            "enum": [
-              "set"
-            ],
+            "const": "set",
             "type": "string"
           },
           "value": {
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           }
         },
@@ -1239,9 +1211,7 @@
       {
         "properties": {
           "op": {
-            "enum": [
-              "clear"
-            ],
+            "const": "clear",
             "type": "string"
           }
         },
@@ -1251,11 +1221,10 @@
         "type": "object"
       }
     ],
-    "title": "FieldPatch_for_uint64"
+    "title": "FieldPatch"
   },
   "gateRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "GateChoice": {
         "properties": {
           "id": {
@@ -1278,6 +1247,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "actionDigest": {
         "type": "string"
@@ -1290,7 +1260,7 @@
       },
       "choices": {
         "items": {
-          "$ref": "#/definitions/GateChoice"
+          "$ref": "#/$defs/GateChoice"
         },
         "type": "array"
       },
@@ -1359,22 +1329,22 @@
       }
     },
     "required": [
-      "actionDigest",
-      "choices",
-      "createdAt",
       "id",
       "kind",
-      "revision",
-      "riskClass",
       "status",
+      "title",
       "summary",
-      "title"
+      "riskClass",
+      "actionDigest",
+      "choices",
+      "revision",
+      "createdAt"
     ],
     "title": "GateRecord",
     "type": "object"
   },
   "gateResolveRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "actionDigest": {
         "default": null,
@@ -1413,15 +1383,14 @@
       }
     },
     "required": [
-      "choice",
-      "gateId"
+      "gateId",
+      "choice"
     ],
     "title": "GateResolveRequest",
     "type": "object"
   },
   "getGraphResp": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -1453,7 +1422,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1476,7 +1445,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1558,7 +1527,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1619,7 +1588,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -1644,7 +1613,7 @@
           },
           "autoRetry": {
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1726,7 +1695,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -1771,7 +1740,7 @@
           },
           "timeoutSec": {
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1792,22 +1761,22 @@
           }
         },
         "required": [
-          "attempt",
-          "blockedByChildGate",
-          "childOpenGates",
-          "dependsOn",
+          "nodeId",
           "id",
+          "title",
           "kind",
           "kindLabel",
-          "locked",
-          "nodeId",
-          "optional",
-          "protectedPaths",
           "status",
+          "childOpenGates",
+          "blockedByChildGate",
+          "attempt",
           "summary",
-          "title",
           "updatedAt",
-          "verifyCommands"
+          "dependsOn",
+          "verifyCommands",
+          "optional",
+          "locked",
+          "protectedPaths"
         ],
         "type": "object"
       },
@@ -1816,7 +1785,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1887,7 +1856,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -1933,7 +1902,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1952,8 +1921,8 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       },
@@ -1967,7 +1936,7 @@
           "maxParallel": {
             "default": null,
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -1982,7 +1951,7 @@
           },
           "nodes": {
             "items": {
-              "$ref": "#/definitions/WorkflowNodeSpec"
+              "$ref": "#/$defs/WorkflowNodeSpec"
             },
             "type": "array"
           }
@@ -1993,6 +1962,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "cwd": {
         "type": "string"
@@ -2016,7 +1986,7 @@
       "layout": true,
       "maxParallel": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "mode": {
@@ -2027,7 +1997,7 @@
       },
       "nodes": {
         "items": {
-          "$ref": "#/definitions/NodeViewDto"
+          "$ref": "#/$defs/NodeViewDto"
         },
         "type": "array"
       },
@@ -2047,7 +2017,7 @@
       "spec": {
         "anyOf": [
           {
-            "$ref": "#/definitions/WorkflowSpec"
+            "$ref": "#/$defs/WorkflowSpec"
           },
           {
             "type": "null"
@@ -2068,24 +2038,24 @@
       }
     },
     "required": [
-      "cwd",
-      "graphVersion",
-      "hasParentMobile",
-      "layers",
-      "layout",
-      "maxParallel",
-      "mode",
-      "name",
-      "nodes",
-      "supported",
       "taskId",
-      "verifyCommands"
+      "mode",
+      "supported",
+      "graphVersion",
+      "maxParallel",
+      "name",
+      "verifyCommands",
+      "cwd",
+      "hasParentMobile",
+      "layout",
+      "layers",
+      "nodes"
     ],
     "title": "GetGraphResp",
     "type": "object"
   },
   "githubCreateDraftPrRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "autoMerge": {
         "default": null,
@@ -2151,7 +2121,7 @@
     "type": "object"
   },
   "githubCreateDraftPrResponse": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "draft": {
         "type": "boolean"
@@ -2180,18 +2150,18 @@
       }
     },
     "required": [
+      "url",
       "draft",
-      "policyNote",
       "sourceBranch",
       "targetBranch",
       "title",
-      "url"
+      "policyNote"
     ],
     "title": "GithubCreateDraftPrResponse",
     "type": "object"
   },
   "hypothesisRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "createdAt": {
         "format": "int64",
@@ -2218,19 +2188,19 @@
       }
     },
     "required": [
-      "createdAt",
-      "evidence",
       "id",
+      "taskId",
       "statement",
       "status",
-      "taskId",
+      "evidence",
+      "createdAt",
       "updatedAt"
     ],
     "title": "HypothesisRecord",
     "type": "object"
   },
   "instructionFileEntry": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "kind": {
         "type": "string"
@@ -2243,7 +2213,7 @@
       },
       "sizeBytes": {
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "truncated": {
@@ -2251,18 +2221,17 @@
       }
     },
     "required": [
-      "kind",
-      "preview",
       "relativePath",
+      "kind",
       "sizeBytes",
-      "truncated"
+      "truncated",
+      "preview"
     ],
     "title": "InstructionFileEntry",
     "type": "object"
   },
   "launchRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -2294,7 +2263,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -2317,7 +2286,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -2399,7 +2368,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -2460,7 +2429,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -2503,9 +2472,7 @@
                 "type": "string"
               },
               "type": {
-                "enum": [
-                  "file"
-                ],
+                "const": "file",
                 "type": "string"
               },
               "uri": {
@@ -2516,8 +2483,8 @@
               }
             },
             "required": [
-              "path",
-              "type"
+              "type",
+              "path"
             ],
             "type": "object"
           },
@@ -2542,9 +2509,7 @@
                 ]
               },
               "type": {
-                "enum": [
-                  "diff"
-                ],
+                "const": "diff",
                 "type": "string"
               }
             },
@@ -2557,7 +2522,7 @@
             "properties": {
               "byteSize": {
                 "format": "uint",
-                "minimum": 0.0,
+                "minimum": 0,
                 "type": [
                   "integer",
                   "null"
@@ -2576,22 +2541,21 @@
                 ]
               },
               "type": {
-                "enum": [
-                  "image"
-                ],
+                "const": "image",
                 "type": "string"
               }
             },
             "required": [
+              "type",
               "data",
-              "mimeType",
-              "type"
+              "mimeType"
             ],
             "type": "object"
           }
         ]
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "acceptanceContract": {
         "default": null
@@ -2599,7 +2563,7 @@
       "attachments": {
         "default": [],
         "items": {
-          "$ref": "#/definitions/PromptAttachment"
+          "$ref": "#/$defs/PromptAttachment"
         },
         "type": "array"
       },
@@ -2676,7 +2640,7 @@
       "mobile": {
         "anyOf": [
           {
-            "$ref": "#/definitions/MobileVerifySpec"
+            "$ref": "#/$defs/MobileVerifySpec"
           },
           {
             "type": "null"
@@ -2773,7 +2737,7 @@
     "type": "object"
   },
   "mcpServerSummary": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "enabled": {
         "type": "boolean"
@@ -2786,7 +2750,7 @@
       },
       "secretCount": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "source": {
@@ -2806,19 +2770,19 @@
       }
     },
     "required": [
-      "enabled",
       "id",
       "name",
-      "secretCount",
-      "source",
+      "transport",
+      "enabled",
       "target",
-      "transport"
+      "secretCount",
+      "source"
     ],
     "title": "McpServerSummary",
     "type": "object"
   },
   "mcpServerView": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "args": {
         "default": [],
@@ -2865,7 +2829,7 @@
       },
       "secretCount": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "transport": {
@@ -2889,21 +2853,20 @@
       }
     },
     "required": [
-      "createdAt",
-      "enabled",
-      "hasSecrets",
       "id",
       "name",
-      "secretCount",
       "transport",
+      "enabled",
+      "hasSecrets",
+      "secretCount",
+      "createdAt",
       "updatedAt"
     ],
     "title": "McpServerView",
     "type": "object"
   },
   "mergeConflict": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MergeConflictKind": {
         "enum": [
           "field",
@@ -2913,6 +2876,7 @@
         "type": "string"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "base": {
         "default": null
@@ -2927,7 +2891,7 @@
         "type": "string"
       },
       "kind": {
-        "$ref": "#/definitions/MergeConflictKind"
+        "$ref": "#/$defs/MergeConflictKind"
       },
       "local": {
         "default": null
@@ -2954,8 +2918,7 @@
     "type": "object"
   },
   "mobileRunResult": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStepResult": {
         "properties": {
           "action": {
@@ -2970,7 +2933,7 @@
           },
           "index": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "label": {
@@ -2987,16 +2950,17 @@
           }
         },
         "required": [
-          "action",
-          "detail",
-          "durationMs",
           "index",
+          "action",
           "label",
-          "status"
+          "status",
+          "detail",
+          "durationMs"
         ],
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "createdAt": {
         "format": "int64",
@@ -3029,7 +2993,7 @@
       },
       "steps": {
         "items": {
-          "$ref": "#/definitions/MobileStepResult"
+          "$ref": "#/$defs/MobileStepResult"
         },
         "type": "array"
       },
@@ -3041,23 +3005,23 @@
       }
     },
     "required": [
-      "createdAt",
-      "deviceId",
-      "durationMs",
       "id",
-      "passed",
+      "taskId",
       "platform",
-      "screenshots",
+      "deviceId",
       "status",
-      "steps",
+      "passed",
       "summary",
-      "taskId"
+      "steps",
+      "screenshots",
+      "durationMs",
+      "createdAt"
     ],
     "title": "MobileRunResult",
     "type": "object"
   },
   "mobileStep": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "action": {
         "type": "string"
@@ -3088,7 +3052,7 @@
       "ms": {
         "default": null,
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -3111,7 +3075,7 @@
       "timeoutMs": {
         "default": null,
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -3141,8 +3105,7 @@
     "type": "object"
   },
   "mobileVerifySpec": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -3174,7 +3137,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -3197,7 +3160,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -3226,6 +3189,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "activity": {
         "default": null,
@@ -3279,7 +3243,7 @@
       "leaseWaitMs": {
         "default": null,
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -3340,7 +3304,7 @@
       "steps": {
         "default": [],
         "items": {
-          "$ref": "#/definitions/MobileStep"
+          "$ref": "#/$defs/MobileStep"
         },
         "type": "array"
       },
@@ -3359,8 +3323,7 @@
     "type": "object"
   },
   "nodeViewDto": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -3392,7 +3355,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -3415,7 +3378,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -3497,7 +3460,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -3558,7 +3521,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -3576,6 +3539,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "attempt": {
         "format": "int64",
@@ -3583,7 +3547,7 @@
       },
       "autoRetry": {
         "format": "uint32",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -3665,7 +3629,7 @@
       "mobile": {
         "anyOf": [
           {
-            "$ref": "#/definitions/MobileVerifySpec"
+            "$ref": "#/$defs/MobileVerifySpec"
           },
           {
             "type": "null"
@@ -3710,7 +3674,7 @@
       },
       "timeoutSec": {
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -3731,28 +3695,28 @@
       }
     },
     "required": [
-      "attempt",
-      "blockedByChildGate",
-      "childOpenGates",
-      "dependsOn",
+      "nodeId",
       "id",
+      "title",
       "kind",
       "kindLabel",
-      "locked",
-      "nodeId",
-      "optional",
-      "protectedPaths",
       "status",
+      "childOpenGates",
+      "blockedByChildGate",
+      "attempt",
       "summary",
-      "title",
       "updatedAt",
-      "verifyCommands"
+      "dependsOn",
+      "verifyCommands",
+      "optional",
+      "locked",
+      "protectedPaths"
     ],
     "title": "NodeViewDto",
     "type": "object"
   },
   "policyRuleRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "createdAt": {
         "format": "int64",
@@ -3784,20 +3748,20 @@
       }
     },
     "required": [
-      "createdAt",
-      "createdBy",
       "id",
-      "maxRiskClass",
-      "prefixTokens",
-      "program",
       "scope",
-      "workspaceRoot"
+      "workspaceRoot",
+      "program",
+      "prefixTokens",
+      "maxRiskClass",
+      "createdAt",
+      "createdBy"
     ],
     "title": "PolicyRuleRecord",
     "type": "object"
   },
   "poolSlot": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "holderTaskId": {
         "type": [
@@ -3830,17 +3794,16 @@
     },
     "required": [
       "id",
-      "label",
-      "projectMode",
       "rootPath",
-      "state"
+      "label",
+      "state",
+      "projectMode"
     ],
     "title": "PoolSlot",
     "type": "object"
   },
   "promptSubmitRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "PromptAttachment": {
         "oneOf": [
           {
@@ -3867,9 +3830,7 @@
                 "type": "string"
               },
               "type": {
-                "enum": [
-                  "file"
-                ],
+                "const": "file",
                 "type": "string"
               },
               "uri": {
@@ -3880,8 +3841,8 @@
               }
             },
             "required": [
-              "path",
-              "type"
+              "type",
+              "path"
             ],
             "type": "object"
           },
@@ -3906,9 +3867,7 @@
                 ]
               },
               "type": {
-                "enum": [
-                  "diff"
-                ],
+                "const": "diff",
                 "type": "string"
               }
             },
@@ -3921,7 +3880,7 @@
             "properties": {
               "byteSize": {
                 "format": "uint",
-                "minimum": 0.0,
+                "minimum": 0,
                 "type": [
                   "integer",
                   "null"
@@ -3940,27 +3899,26 @@
                 ]
               },
               "type": {
-                "enum": [
-                  "image"
-                ],
+                "const": "image",
                 "type": "string"
               }
             },
             "required": [
+              "type",
               "data",
-              "mimeType",
-              "type"
+              "mimeType"
             ],
             "type": "object"
           }
         ]
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "attachments": {
         "default": [],
         "items": {
-          "$ref": "#/definitions/PromptAttachment"
+          "$ref": "#/$defs/PromptAttachment"
         },
         "type": "array"
       },
@@ -4000,7 +3958,7 @@
     "type": "object"
   },
   "repoApplyToBaseRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "taskId": {
         "type": "string"
@@ -4013,7 +3971,7 @@
     "type": "object"
   },
   "repoApplyToBaseResponse": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "additions": {
         "format": "int64",
@@ -4052,21 +4010,21 @@
       }
     },
     "required": [
-      "additions",
-      "appliedFiles",
-      "basePath",
-      "deletions",
       "ok",
       "taskId",
+      "worktreePath",
+      "basePath",
+      "appliedFiles",
       "untrackedFiles",
-      "worktreeKept",
-      "worktreePath"
+      "additions",
+      "deletions",
+      "worktreeKept"
     ],
     "title": "RepoApplyToBaseResponse",
     "type": "object"
   },
   "repoBranchInfo": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "ahead": {
         "format": "int64",
@@ -4132,21 +4090,21 @@
       }
     },
     "required": [
+      "isGitRepo",
+      "detached",
+      "defaultTargetBranch",
+      "dirtyCount",
+      "stagedCount",
+      "unstagedCount",
       "ahead",
       "behind",
-      "defaultTargetBranch",
-      "detached",
-      "dirtyCount",
-      "isGitRepo",
-      "provider",
-      "stagedCount",
-      "unstagedCount"
+      "provider"
     ],
     "title": "RepoBranchInfo",
     "type": "object"
   },
   "repoCommitRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "branch": {
         "default": null,
@@ -4201,7 +4159,7 @@
     "type": "object"
   },
   "repoCommitResponse": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "branch": {
         "type": "string"
@@ -4211,7 +4169,7 @@
       },
       "committedFiles": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "createdBranch": {
@@ -4228,19 +4186,19 @@
       }
     },
     "required": [
+      "ok",
       "branch",
       "commitSha",
-      "committedFiles",
-      "createdBranch",
+      "shortSha",
       "message",
-      "ok",
-      "shortSha"
+      "createdBranch",
+      "committedFiles"
     ],
     "title": "RepoCommitResponse",
     "type": "object"
   },
   "repoPushRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "branch": {
         "default": null,
@@ -4296,7 +4254,7 @@
     "type": "object"
   },
   "repoPushResponse": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "branch": {
         "type": "string"
@@ -4315,17 +4273,17 @@
       }
     },
     "required": [
-      "branch",
       "ok",
-      "output",
       "remote",
-      "upstream"
+      "branch",
+      "upstream",
+      "output"
     ],
     "title": "RepoPushResponse",
     "type": "object"
   },
   "runRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "attempt": {
         "format": "int64",
@@ -4387,23 +4345,23 @@
       }
     },
     "required": [
-      "attempt",
-      "costUsd",
-      "failureSig",
       "id",
-      "kind",
-      "startedAt",
-      "status",
-      "summary",
       "taskId",
+      "attempt",
+      "kind",
+      "status",
+      "startedAt",
+      "failureSig",
+      "treeHash",
+      "costUsd",
       "tokens",
-      "treeHash"
+      "summary"
     ],
     "title": "RunRecord",
     "type": "object"
   },
   "saveLayoutRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "layout": true,
       "taskId": {
@@ -4411,14 +4369,14 @@
       }
     },
     "required": [
-      "layout",
-      "taskId"
+      "taskId",
+      "layout"
     ],
     "title": "SaveLayoutRequest",
     "type": "object"
   },
   "saveLayoutResponse": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "graphVersion": {
         "format": "int64",
@@ -4433,15 +4391,15 @@
       }
     },
     "required": [
-      "graphVersion",
       "ok",
-      "savedAt"
+      "savedAt",
+      "graphVersion"
     ],
     "title": "SaveLayoutResponse",
     "type": "object"
   },
   "slashCommandEntry": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "command": {
         "type": "string"
@@ -4469,16 +4427,16 @@
       }
     },
     "required": [
+      "name",
       "command",
       "description",
-      "name",
       "source"
     ],
     "title": "SlashCommandEntry",
     "type": "object"
   },
   "taskDonePayload": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "attempt": {
         "format": "int64",
@@ -4517,7 +4475,7 @@
     "type": "object"
   },
   "taskRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "activeRunId": {
         "type": [
@@ -4724,34 +4682,33 @@
       }
     },
     "required": [
-      "attempt",
-      "autonomyProfile",
-      "createdAt",
-      "cwd",
-      "driverKind",
-      "effectiveCwd",
-      "failureSig",
       "id",
-      "isolationMode",
-      "lastSeq",
-      "maxAttempts",
-      "mode",
-      "objective",
-      "protectedPaths",
-      "repeatFailCount",
-      "spentUsd",
-      "status",
       "title",
-      "updatedAt",
+      "objective",
+      "status",
+      "mode",
+      "driverKind",
+      "cwd",
+      "effectiveCwd",
+      "workspaceMode",
+      "isolationMode",
+      "autonomyProfile",
       "verifyCommands",
-      "workspaceMode"
+      "protectedPaths",
+      "spentUsd",
+      "attempt",
+      "maxAttempts",
+      "lastSeq",
+      "createdAt",
+      "updatedAt",
+      "failureSig",
+      "repeatFailCount"
     ],
     "title": "TaskRecord",
     "type": "object"
   },
   "templateInput": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -4783,7 +4740,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -4806,7 +4763,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -4888,7 +4845,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -4949,7 +4906,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -4971,7 +4928,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5042,7 +4999,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -5088,7 +5045,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5107,8 +5064,8 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       },
@@ -5122,7 +5079,7 @@
           "maxParallel": {
             "default": null,
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5137,7 +5094,7 @@
           },
           "nodes": {
             "items": {
-              "$ref": "#/definitions/WorkflowNodeSpec"
+              "$ref": "#/$defs/WorkflowNodeSpec"
             },
             "type": "array"
           }
@@ -5148,6 +5105,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "archived": {
         "default": null,
@@ -5227,7 +5185,7 @@
       "spec": {
         "anyOf": [
           {
-            "$ref": "#/definitions/WorkflowSpec"
+            "$ref": "#/$defs/WorkflowSpec"
           },
           {
             "type": "null"
@@ -5265,7 +5223,7 @@
     "type": "object"
   },
   "templateListQuery": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "category": {
         "default": null,
@@ -5300,7 +5258,7 @@
     "type": "object"
   },
   "validationIssue": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "code": {
         "type": "string"
@@ -5323,7 +5281,7 @@
     "type": "object"
   },
   "verificationRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "attempt": {
         "format": "int64",
@@ -5375,22 +5333,22 @@
       }
     },
     "required": [
-      "attempt",
-      "baselineTreeHash",
-      "commands",
-      "createdAt",
       "id",
-      "logDigest",
-      "protectedViolations",
-      "status",
       "taskId",
-      "treeHash"
+      "attempt",
+      "status",
+      "commands",
+      "treeHash",
+      "baselineTreeHash",
+      "protectedViolations",
+      "logDigest",
+      "createdAt"
     ],
     "title": "VerificationRecord",
     "type": "object"
   },
   "wireErrorPayload": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "code": {
         "type": "string"
@@ -5422,7 +5380,7 @@
     "type": "object"
   },
   "workUnitRecord": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "id": {
         "type": "string"
@@ -5443,17 +5401,16 @@
     },
     "required": [
       "id",
-      "status",
       "taskId",
       "title",
+      "status",
       "updatedAt"
     ],
     "title": "WorkUnitRecord",
     "type": "object"
   },
   "workflowDiffRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -5485,7 +5442,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5508,7 +5465,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5590,7 +5547,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5651,7 +5608,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -5673,7 +5630,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5744,7 +5701,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -5790,7 +5747,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5809,8 +5766,8 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       },
@@ -5824,7 +5781,7 @@
           "maxParallel": {
             "default": null,
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5839,7 +5796,7 @@
           },
           "nodes": {
             "items": {
-              "$ref": "#/definitions/WorkflowNodeSpec"
+              "$ref": "#/$defs/WorkflowNodeSpec"
             },
             "type": "array"
           }
@@ -5850,6 +5807,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "baseGraphVersion": {
         "default": null,
@@ -5862,7 +5820,7 @@
       "baseSpec": {
         "anyOf": [
           {
-            "$ref": "#/definitions/WorkflowSpec"
+            "$ref": "#/$defs/WorkflowSpec"
           },
           {
             "type": "null"
@@ -5881,7 +5839,7 @@
       "targetSpec": {
         "anyOf": [
           {
-            "$ref": "#/definitions/WorkflowSpec"
+            "$ref": "#/$defs/WorkflowSpec"
           },
           {
             "type": "null"
@@ -5901,8 +5859,7 @@
     "type": "object"
   },
   "workflowGraphOp": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -5934,7 +5891,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -5957,7 +5914,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6039,7 +5996,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6100,7 +6057,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -6122,7 +6079,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6193,7 +6150,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -6239,7 +6196,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6258,12 +6215,13 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
       {
         "properties": {
@@ -6282,18 +6240,16 @@
             "type": "array"
           },
           "node": {
-            "$ref": "#/definitions/WorkflowNodeSpec"
+            "$ref": "#/$defs/WorkflowNodeSpec"
           },
           "op": {
-            "enum": [
-              "addNode"
-            ],
+            "const": "addNode",
             "type": "string"
           }
         },
         "required": [
-          "node",
-          "op"
+          "op",
+          "node"
         ],
         "type": "object"
       },
@@ -6310,9 +6266,7 @@
             "type": "string"
           },
           "op": {
-            "enum": [
-              "removeNode"
-            ],
+            "const": "removeNode",
             "type": "string"
           },
           "rewire": {
@@ -6324,8 +6278,8 @@
           }
         },
         "required": [
-          "nodeId",
-          "op"
+          "op",
+          "nodeId"
         ],
         "type": "object"
       },
@@ -6335,9 +6289,7 @@
             "type": "string"
           },
           "op": {
-            "enum": [
-              "updateNode"
-            ],
+            "const": "updateNode",
             "type": "string"
           },
           "patch": true,
@@ -6350,8 +6302,8 @@
           }
         },
         "required": [
-          "nodeId",
           "op",
+          "nodeId",
           "patch"
         ],
         "type": "object"
@@ -6368,16 +6320,14 @@
             "type": "string"
           },
           "op": {
-            "enum": [
-              "setDependencies"
-            ],
+            "const": "setDependencies",
             "type": "string"
           }
         },
         "required": [
-          "dependsOn",
+          "op",
           "nodeId",
-          "op"
+          "dependsOn"
         ],
         "type": "object"
       },
@@ -6394,15 +6344,13 @@
             "type": "string"
           },
           "op": {
-            "enum": [
-              "retryNode"
-            ],
+            "const": "retryNode",
             "type": "string"
           }
         },
         "required": [
-          "nodeId",
-          "op"
+          "op",
+          "nodeId"
         ],
         "type": "object"
       },
@@ -6412,9 +6360,7 @@
             "type": "string"
           },
           "op": {
-            "enum": [
-              "cancelNode"
-            ],
+            "const": "cancelNode",
             "type": "string"
           },
           "remove": {
@@ -6426,8 +6372,8 @@
           }
         },
         "required": [
-          "nodeId",
-          "op"
+          "op",
+          "nodeId"
         ],
         "type": "object"
       },
@@ -6435,19 +6381,17 @@
         "properties": {
           "maxParallel": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "op": {
-            "enum": [
-              "setMaxParallel"
-            ],
+            "const": "setMaxParallel",
             "type": "string"
           }
         },
         "required": [
-          "maxParallel",
-          "op"
+          "op",
+          "maxParallel"
         ],
         "type": "object"
       }
@@ -6455,8 +6399,7 @@
     "title": "GraphOp"
   },
   "workflowMutateRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "GraphOp": {
         "oneOf": [
           {
@@ -6476,18 +6419,16 @@
                 "type": "array"
               },
               "node": {
-                "$ref": "#/definitions/WorkflowNodeSpec"
+                "$ref": "#/$defs/WorkflowNodeSpec"
               },
               "op": {
-                "enum": [
-                  "addNode"
-                ],
+                "const": "addNode",
                 "type": "string"
               }
             },
             "required": [
-              "node",
-              "op"
+              "op",
+              "node"
             ],
             "type": "object"
           },
@@ -6504,9 +6445,7 @@
                 "type": "string"
               },
               "op": {
-                "enum": [
-                  "removeNode"
-                ],
+                "const": "removeNode",
                 "type": "string"
               },
               "rewire": {
@@ -6518,8 +6457,8 @@
               }
             },
             "required": [
-              "nodeId",
-              "op"
+              "op",
+              "nodeId"
             ],
             "type": "object"
           },
@@ -6529,9 +6468,7 @@
                 "type": "string"
               },
               "op": {
-                "enum": [
-                  "updateNode"
-                ],
+                "const": "updateNode",
                 "type": "string"
               },
               "patch": true,
@@ -6544,8 +6481,8 @@
               }
             },
             "required": [
-              "nodeId",
               "op",
+              "nodeId",
               "patch"
             ],
             "type": "object"
@@ -6562,16 +6499,14 @@
                 "type": "string"
               },
               "op": {
-                "enum": [
-                  "setDependencies"
-                ],
+                "const": "setDependencies",
                 "type": "string"
               }
             },
             "required": [
-              "dependsOn",
+              "op",
               "nodeId",
-              "op"
+              "dependsOn"
             ],
             "type": "object"
           },
@@ -6588,15 +6523,13 @@
                 "type": "string"
               },
               "op": {
-                "enum": [
-                  "retryNode"
-                ],
+                "const": "retryNode",
                 "type": "string"
               }
             },
             "required": [
-              "nodeId",
-              "op"
+              "op",
+              "nodeId"
             ],
             "type": "object"
           },
@@ -6606,9 +6539,7 @@
                 "type": "string"
               },
               "op": {
-                "enum": [
-                  "cancelNode"
-                ],
+                "const": "cancelNode",
                 "type": "string"
               },
               "remove": {
@@ -6620,8 +6551,8 @@
               }
             },
             "required": [
-              "nodeId",
-              "op"
+              "op",
+              "nodeId"
             ],
             "type": "object"
           },
@@ -6629,19 +6560,17 @@
             "properties": {
               "maxParallel": {
                 "format": "uint",
-                "minimum": 0.0,
+                "minimum": 0,
                 "type": "integer"
               },
               "op": {
-                "enum": [
-                  "setMaxParallel"
-                ],
+                "const": "setMaxParallel",
                 "type": "string"
               }
             },
             "required": [
-              "maxParallel",
-              "op"
+              "op",
+              "maxParallel"
             ],
             "type": "object"
           }
@@ -6678,7 +6607,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6701,7 +6630,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6783,7 +6712,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6844,7 +6773,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -6866,7 +6795,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -6937,7 +6866,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -6983,7 +6912,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7002,12 +6931,13 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "actor": {
         "default": null,
@@ -7034,7 +6964,7 @@
       "ops": {
         "default": [],
         "items": {
-          "$ref": "#/definitions/GraphOp"
+          "$ref": "#/$defs/GraphOp"
         },
         "type": "array"
       },
@@ -7056,8 +6986,7 @@
     "type": "object"
   },
   "workflowNodeSpec": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -7089,7 +7018,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7112,7 +7041,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7194,7 +7123,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7255,7 +7184,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -7273,11 +7202,12 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "autoRetry": {
         "default": null,
         "format": "uint32",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -7348,7 +7278,7 @@
       "mobile": {
         "anyOf": [
           {
-            "$ref": "#/definitions/MobileVerifySpec"
+            "$ref": "#/$defs/MobileVerifySpec"
           },
           {
             "type": "null"
@@ -7394,7 +7324,7 @@
       "timeoutSec": {
         "default": null,
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -7413,15 +7343,14 @@
     },
     "required": [
       "id",
-      "kind",
-      "title"
+      "title",
+      "kind"
     ],
     "title": "WorkflowNodeSpec",
     "type": "object"
   },
   "workflowSpec": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -7453,7 +7382,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7476,7 +7405,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7558,7 +7487,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7619,7 +7548,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -7641,7 +7570,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7712,7 +7641,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -7758,7 +7687,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7777,12 +7706,13 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "graphVersion": {
         "default": 1,
@@ -7792,7 +7722,7 @@
       "maxParallel": {
         "default": null,
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": [
           "integer",
           "null"
@@ -7807,7 +7737,7 @@
       },
       "nodes": {
         "items": {
-          "$ref": "#/definitions/WorkflowNodeSpec"
+          "$ref": "#/$defs/WorkflowNodeSpec"
         },
         "type": "array"
       }
@@ -7819,59 +7749,58 @@
     "type": "object"
   },
   "workflowStats": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "components": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "criticalPathLength": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "edgeCount": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "estimatedTimeoutSec": {
         "format": "uint64",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "layerCount": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "maxParallel": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       },
       "nodeCount": {
         "format": "uint",
-        "minimum": 0.0,
+        "minimum": 0,
         "type": "integer"
       }
     },
     "required": [
-      "components",
-      "criticalPathLength",
+      "nodeCount",
       "edgeCount",
-      "estimatedTimeoutSec",
       "layerCount",
+      "criticalPathLength",
+      "components",
       "maxParallel",
-      "nodeCount"
+      "estimatedTimeoutSec"
     ],
     "title": "WorkflowStats",
     "type": "object"
   },
   "workflowValidateRequest": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "MobileStep": {
         "properties": {
           "action": {
@@ -7903,7 +7832,7 @@
           "ms": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -7926,7 +7855,7 @@
           "timeoutMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -8008,7 +7937,7 @@
           "leaseWaitMs": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -8069,7 +7998,7 @@
           "steps": {
             "default": [],
             "items": {
-              "$ref": "#/definitions/MobileStep"
+              "$ref": "#/$defs/MobileStep"
             },
             "type": "array"
           },
@@ -8091,7 +8020,7 @@
           "autoRetry": {
             "default": null,
             "format": "uint32",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -8162,7 +8091,7 @@
           "mobile": {
             "anyOf": [
               {
-                "$ref": "#/definitions/MobileVerifySpec"
+                "$ref": "#/$defs/MobileVerifySpec"
               },
               {
                 "type": "null"
@@ -8208,7 +8137,7 @@
           "timeoutSec": {
             "default": null,
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -8227,8 +8156,8 @@
         },
         "required": [
           "id",
-          "kind",
-          "title"
+          "title",
+          "kind"
         ],
         "type": "object"
       },
@@ -8242,7 +8171,7 @@
           "maxParallel": {
             "default": null,
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -8257,7 +8186,7 @@
           },
           "nodes": {
             "items": {
-              "$ref": "#/definitions/WorkflowNodeSpec"
+              "$ref": "#/$defs/WorkflowNodeSpec"
             },
             "type": "array"
           }
@@ -8268,6 +8197,7 @@
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "cwd": {
         "default": null,
@@ -8291,7 +8221,7 @@
         ]
       },
       "spec": {
-        "$ref": "#/definitions/WorkflowSpec"
+        "$ref": "#/$defs/WorkflowSpec"
       },
       "verifyCommands": {
         "default": null,
@@ -8311,8 +8241,7 @@
     "type": "object"
   },
   "workflowValidation": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "definitions": {
+    "$defs": {
       "ValidationIssue": {
         "properties": {
           "code": {
@@ -8338,62 +8267,63 @@
         "properties": {
           "components": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "criticalPathLength": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "edgeCount": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "estimatedTimeoutSec": {
             "format": "uint64",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "layerCount": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "maxParallel": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           },
           "nodeCount": {
             "format": "uint",
-            "minimum": 0.0,
+            "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "components",
-          "criticalPathLength",
+          "nodeCount",
           "edgeCount",
-          "estimatedTimeoutSec",
           "layerCount",
+          "criticalPathLength",
+          "components",
           "maxParallel",
-          "nodeCount"
+          "estimatedTimeoutSec"
         ],
         "type": "object"
       }
     },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "errors": {
         "items": {
-          "$ref": "#/definitions/ValidationIssue"
+          "$ref": "#/$defs/ValidationIssue"
         },
         "type": "array"
       },
       "hints": {
         "items": {
-          "$ref": "#/definitions/ValidationIssue"
+          "$ref": "#/$defs/ValidationIssue"
         },
         "type": "array"
       },
@@ -8401,27 +8331,27 @@
         "type": "boolean"
       },
       "stats": {
-        "$ref": "#/definitions/WorkflowStats"
+        "$ref": "#/$defs/WorkflowStats"
       },
       "warnings": {
         "items": {
-          "$ref": "#/definitions/ValidationIssue"
+          "$ref": "#/$defs/ValidationIssue"
         },
         "type": "array"
       }
     },
     "required": [
-      "errors",
-      "hints",
       "ok",
-      "stats",
-      "warnings"
+      "errors",
+      "warnings",
+      "hints",
+      "stats"
     ],
     "title": "WorkflowValidation",
     "type": "object"
   },
   "worktreeEntry": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "aheadOfRepoHead": {
         "format": "int64",
@@ -8482,14 +8412,14 @@
       }
     },
     "required": [
+      "path",
+      "orphan",
+      "exists",
+      "dirtyCount",
+      "untrackedCount",
       "aheadOfRepoHead",
       "clean",
-      "detached",
-      "dirtyCount",
-      "exists",
-      "orphan",
-      "path",
-      "untrackedCount"
+      "detached"
     ],
     "title": "WorktreeEntry",
     "type": "object"

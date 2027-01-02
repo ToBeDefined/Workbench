@@ -431,7 +431,7 @@ pub(crate) fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
 
 pub fn export_json_schemas() -> Value {
     let mut map = serde_json::Map::new();
-    let mut add = |key: &str, schema: schemars::schema::RootSchema| {
+    let mut add = |key: &str, schema: schemars::Schema| {
         map.insert(
             key.to_string(),
             serde_json::to_value(schema).unwrap_or(Value::Null),
