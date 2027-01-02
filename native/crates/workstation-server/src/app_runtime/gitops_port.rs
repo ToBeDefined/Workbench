@@ -1,10 +1,10 @@
-use super::{app_err_from_rpc, auth_from_actor, upgrade_state};
-use crate::AppState;
+use super::{app_err_from_rpc, auth_from_actor};
+
 use crate::server::ConnAuth;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Weak;
+use std::sync::Arc;
 use workstation_application::{ActorContext, AppError, BoxFuture, GitOpsPort};
 
 fn is_truthy_setting(val: Option<String>) -> bool {
@@ -12,10 +12,10 @@ fn is_truthy_setting(val: Option<String>) -> bool {
         .unwrap_or(false)
 }
 
-async fn resolve_git_trust_options(state: &AppState) -> crate::gitops::GitTrustOptions {
-    let allow_hooks = state.config.git_allow_hooks
-        || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
-    let allow_custom_ssh_command = state.config.git_allow_custom_ssh_command
+async fn resolve_git_trust_options(state: &ServerGitOpsPort) -> crate::gitops::GitTrustOptions {
+    let allow_hooks =
+        state.allow_hooks || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
+    let allow_custom_ssh_command = state.allow_custom_ssh_command
         || is_truthy_setting(state.store.meta_get("git.allowCustomSshCommand").await);
     crate::gitops::GitTrustOptions {
         allow_hooks,
@@ -24,7 +24,7 @@ async fn resolve_git_trust_options(state: &AppState) -> crate::gitops::GitTrustO
 }
 
 async fn resolve_gitops_target(
-    state: &AppState,
+    state: &ServerGitOpsPort,
     auth: &ConnAuth,
     params: &Value,
 ) -> Result<(PathBuf, Option<String>), AppError> {
@@ -42,7 +42,7 @@ async fn resolve_gitops_target(
             .map_err(app_err_from_rpc)?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         let eff = task.effective_cwd.trim();
-        let wt_root = state.config.home.join("worktrees");
+        let wt_root = state.home.join("worktrees");
         if let (Ok(canon_eff), Ok(canon_wt)) =
             (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
             && canon_eff.starts_with(&canon_wt)
@@ -50,7 +50,7 @@ async fn resolve_gitops_target(
         {
             return Ok((canon_eff, tid));
         }
-        let canon = crate::workspace::resolve_allowed_workspace_root(state, auth, eff)
+        let canon = crate::workspace::resolve_workspace_root(&state.roots, &state.store, auth, eff)
             .await
             .map_err(app_err_from_rpc)?;
         return Ok((canon, tid));
@@ -62,7 +62,7 @@ async fn resolve_gitops_target(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::invalid("taskId or cwd required"))?;
-    let canon = crate::workspace::resolve_allowed_workspace_root(state, auth, cwd)
+    let canon = crate::workspace::resolve_workspace_root(&state.roots, &state.store, auth, cwd)
         .await
         .map_err(app_err_from_rpc)?;
     Ok((canon, None))
@@ -79,15 +79,18 @@ fn parse_pr_number(params: &Value) -> Result<i64, AppError> {
 }
 
 pub(super) struct ServerGitOpsPort {
-    pub(super) state: Weak<AppState>,
+    pub(super) roots: Arc<crate::workspace::WorkspaceRootsCache>,
+    pub(super) store: crate::store::Store,
+    pub(super) home: PathBuf,
+    pub(super) gitlab: crate::gitlab::GitlabClient,
+    pub(super) allow_hooks: bool,
+    pub(super) allow_custom_ssh_command: bool,
 }
 
 impl GitOpsPort for ServerGitOpsPort {
     fn repo_diff(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let mode =
                 crate::gitops::RepoDiffMode::parse(params.get("mode").and_then(Value::as_str))
                     .map_err(app_err_from_rpc)?;
@@ -99,8 +102,7 @@ impl GitOpsPort for ServerGitOpsPort {
             let cwd = if let Some(c) = cwd_str {
                 c
             } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
-                state
-                    .store
+                self.store
                     .get_task(tid)
                     .await
                     .map_err(app_err_from_rpc)?
@@ -109,9 +111,10 @@ impl GitOpsPort for ServerGitOpsPort {
             } else {
                 ".".into()
             };
-            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(&state, &auth, &cwd)
-                .await
-                .map_err(app_err_from_rpc)?;
+            let canon_cwd =
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, &cwd)
+                    .await
+                    .map_err(app_err_from_rpc)?;
             let selected_path = match params
                 .get("selectedPath")
                 .and_then(Value::as_str)
@@ -140,15 +143,13 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_diff_file(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("path required"))?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let entry = crate::gitops::repo_diff_file(&canon_cwd, path)
                 .await
                 .map_err(app_err_from_rpc)?;
@@ -157,11 +158,9 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_branch_info(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let info = crate::gitops::repo_branch_info(&canon_cwd, tid.as_deref())
                 .await
                 .map_err(app_err_from_rpc)?;
@@ -170,14 +169,12 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_commit(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let req: RepoCommitRequest = serde_json::from_value(params)
                 .map_err(|e| AppError::invalid(format!("invalid repo.commit params: {}", e)))?;
-            let trust = resolve_git_trust_options(&state).await;
+            let trust = resolve_git_trust_options(self).await;
             let resp = crate::gitops::repo_commit_with_options(&canon_cwd, &req, trust)
                 .await
                 .map_err(app_err_from_rpc)?;
@@ -186,14 +183,12 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_push(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let req: RepoPushRequest = serde_json::from_value(params)
                 .map_err(|e| AppError::invalid(format!("invalid repo.push params: {}", e)))?;
-            let trust = resolve_git_trust_options(&state).await;
+            let trust = resolve_git_trust_options(self).await;
             let resp = crate::gitops::repo_push_with_options(&canon_cwd, &req, trust)
                 .await
                 .map_err(app_err_from_rpc)?;
@@ -202,10 +197,8 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_apply_to_base(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let req: RepoApplyToBaseRequest = serde_json::from_value(params).map_err(|e| {
                 AppError::invalid(format!("invalid repo.applyToBase params: {}", e))
             })?;
@@ -213,7 +206,7 @@ impl GitOpsPort for ServerGitOpsPort {
             if task_id.is_empty() {
                 return Err(AppError::invalid("taskId required"));
             }
-            let task = state
+            let task = self
                 .store
                 .get_task(task_id)
                 .await
@@ -229,12 +222,16 @@ impl GitOpsPort for ServerGitOpsPort {
                 ));
             }
 
-            let canon_base =
-                crate::workspace::resolve_allowed_workspace_root(&state, &auth, &task.cwd)
-                    .await
-                    .map_err(app_err_from_rpc)?;
+            let canon_base = crate::workspace::resolve_workspace_root(
+                &self.roots,
+                &self.store,
+                &auth,
+                &task.cwd,
+            )
+            .await
+            .map_err(app_err_from_rpc)?;
             let eff = task.effective_cwd.trim();
-            let wt_root = state.config.home.join("worktrees");
+            let wt_root = self.home.join("worktrees");
             let canon_wt = if let (Ok(canon_eff), Ok(canon_wt_root)) =
                 (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
                 && canon_eff.starts_with(&canon_wt_root)
@@ -242,12 +239,12 @@ impl GitOpsPort for ServerGitOpsPort {
             {
                 canon_eff
             } else {
-                crate::workspace::resolve_allowed_workspace_root(&state, &auth, eff)
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, eff)
                     .await
                     .map_err(app_err_from_rpc)?
             };
 
-            let trust = resolve_git_trust_options(&state).await;
+            let trust = resolve_git_trust_options(self).await;
             let resp = crate::gitops::repo_apply_to_base_with_options(
                 &canon_wt,
                 &canon_base,
@@ -261,11 +258,9 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_create_draft_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let req: GithubCreateDraftPrRequest = serde_json::from_value(params).map_err(|e| {
                 AppError::invalid(format!("invalid github.createDraftPr params: {}", e))
             })?;
@@ -278,7 +273,7 @@ impl GitOpsPort for ServerGitOpsPort {
                 let head_sha = (code == 0)
                     .then(|| head_out.trim().to_string())
                     .filter(|s| !s.is_empty());
-                let _ = state
+                let _ = self
                     .store
                     .set_task_pr_link(
                         task_id,
@@ -295,15 +290,13 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_list_prs(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let pr_state = params.get("state").and_then(Value::as_str);
             let limit = params.get("limit").and_then(Value::as_i64);
             let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                state.gitlab.clone(),
+                self.gitlab.clone(),
             ))
             .require("github")?;
             let target = workstation_application::CodeHostTarget {
@@ -315,23 +308,21 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_get_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
             let resp = crate::gitops::github_get_pr(&canon_cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             if let Some(ref task_id) = tid
-                && let Ok(Some(task)) = state.store.get_task(task_id).await
+                && let Ok(Some(task)) = self.store.get_task(task_id).await
                 && task.pr_provider.as_deref() == Some("github")
                 && task.pr_number == Some(number)
                 && !resp.ci_status.is_empty()
                 && resp.ci_status != "none"
             {
-                let _ = state
+                let _ = self
                     .store
                     .set_task_ci_status(
                         task_id,
@@ -345,14 +336,12 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_get_pr_diff(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
             let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                state.gitlab.clone(),
+                self.gitlab.clone(),
             ))
             .require("github")?;
             let target = workstation_application::CodeHostTarget {
@@ -364,21 +353,19 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_get_pr_checks(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
             let resp = crate::gitops::github_get_pr_checks(&canon_cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             if let Some(ref task_id) = tid
-                && let Ok(Some(task)) = state.store.get_task(task_id).await
+                && let Ok(Some(task)) = self.store.get_task(task_id).await
                 && task.pr_provider.as_deref() == Some("github")
                 && task.pr_number == Some(number)
             {
-                let _ = state
+                let _ = self
                     .store
                     .set_task_ci_status(task_id, &resp.summary.ci_status, None)
                     .await;
@@ -388,11 +375,9 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn github_get_pr_comments(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
             let resp = crate::gitops::github_get_pr_comments(&canon_cwd, number)
                 .await
@@ -402,16 +387,14 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_stage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("path required"))?
                 .to_string();
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             crate::gitops::repo_stage(&canon_cwd, &path)
                 .await
                 .map_err(app_err_from_rpc)
@@ -419,16 +402,14 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_unstage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("path required"))?
                 .to_string();
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             crate::gitops::repo_unstage(&canon_cwd, &path)
                 .await
                 .map_err(app_err_from_rpc)
@@ -436,19 +417,16 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_discard(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("path required"))?
                 .to_string();
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let protected_paths = if let Some(ref task_id) = tid {
-                state
-                    .store
+                self.store
                     .get_task(task_id)
                     .await
                     .map_err(app_err_from_rpc)?
@@ -464,10 +442,8 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_stage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
@@ -478,7 +454,7 @@ impl GitOpsPort for ServerGitOpsPort {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("patch required"))?
                 .to_string();
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             crate::gitops::repo_stage_hunk(&canon_cwd, &path, &patch)
                 .await
                 .map_err(app_err_from_rpc)
@@ -486,10 +462,8 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_unstage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
@@ -500,7 +474,7 @@ impl GitOpsPort for ServerGitOpsPort {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("patch required"))?
                 .to_string();
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             crate::gitops::repo_unstage_hunk(&canon_cwd, &path, &patch)
                 .await
                 .map_err(app_err_from_rpc)
@@ -508,10 +482,8 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_discard_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
@@ -522,10 +494,9 @@ impl GitOpsPort for ServerGitOpsPort {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("patch required"))?
                 .to_string();
-            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let protected_paths = if let Some(ref task_id) = tid {
-                state
-                    .store
+                self.store
                     .get_task(task_id)
                     .await
                     .map_err(app_err_from_rpc)?
@@ -541,10 +512,8 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn repo_tree(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let cwd = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -552,20 +521,19 @@ impl GitOpsPort for ServerGitOpsPort {
                 .ok_or_else(|| AppError::invalid("cwd required"))?;
             let sub = params.get("subdir").and_then(Value::as_str).unwrap_or("");
             let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(300);
-            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(&state, &auth, cwd)
-                .await
-                .map_err(app_err_from_rpc)?;
-            crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home)
+            let canon_cwd =
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, cwd)
+                    .await
+                    .map_err(app_err_from_rpc)?;
+            crate::gitops::repo_tree(&canon_cwd, sub, lim, &self.home)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn repo_file(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let cwd = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -575,10 +543,11 @@ impl GitOpsPort for ServerGitOpsPort {
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid("path required"))?;
-            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(&state, &auth, cwd)
-                .await
-                .map_err(app_err_from_rpc)?;
-            crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home)
+            let canon_cwd =
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, cwd)
+                    .await
+                    .map_err(app_err_from_rpc)?;
+            crate::gitops::repo_read_file(&canon_cwd, rel, &self.home)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -589,12 +558,9 @@ impl GitOpsPort for ServerGitOpsPort {
         project_id: &str,
         state_filter: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let pid = project_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            state
-                .gitlab
+            self.gitlab
                 .list_mrs(&pid, state_filter.as_deref())
                 .await
                 .map_err(app_err_from_rpc)
@@ -602,11 +568,9 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn gitlab_get_mr_diff(&self, project_id: &str, iid: i64) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let pid = project_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let (files, patch, summary) = state
+            let (files, patch, summary) = self
                 .gitlab
                 .get_mr_diff(&pid, iid)
                 .await
@@ -629,15 +593,13 @@ impl GitOpsPort for ServerGitOpsPort {
         description: &str,
         task_id: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let pid = project_id.to_string();
         let sb = source_branch.to_string();
         let tb = target_branch.to_string();
         let title = title.to_string();
         let desc = description.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let created = state
+            let created = self
                 .gitlab
                 .create_draft_mr(&pid, &sb, &tb, &title, &desc)
                 .await
@@ -646,7 +608,7 @@ impl GitOpsPort for ServerGitOpsPort {
                 let url = created.get("webUrl").and_then(Value::as_str).unwrap_or("");
                 let number = created.get("iid").and_then(Value::as_i64);
                 let head_sha = created.get("sha").and_then(Value::as_str);
-                let _ = state
+                let _ = self
                     .store
                     .set_task_pr_link(tid, "gitlab", url, number, head_sha, None)
                     .await;
@@ -656,11 +618,7 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn gitlab_get_config(&self) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            Ok(state.gitlab.public_config().await)
-        })
+        Box::pin(async move { Ok(self.gitlab.public_config().await) })
     }
 
     fn gitlab_set_config(
@@ -668,29 +626,24 @@ impl GitOpsPort for ServerGitOpsPort {
         base_url: Option<String>,
         token: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             if let Some(u) = base_url.as_deref().filter(|s| !s.trim().is_empty()) {
-                state
-                    .gitlab
+                self.gitlab
                     .set_base_url(u)
                     .await
                     .map_err(app_err_from_rpc)?;
             }
             if let Some(t) = token.as_deref() {
-                state.gitlab.save_token(t).await.map_err(app_err_from_rpc)?;
+                self.gitlab.save_token(t).await.map_err(app_err_from_rpc)?;
             }
-            Ok(state.gitlab.public_config().await)
+            Ok(self.gitlab.public_config().await)
         })
     }
 
     fn gitlab_test_connection(&self) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                state.gitlab.clone(),
+                self.gitlab.clone(),
             ))
             .require("gitlab")?;
             host.test_connection().await
@@ -698,11 +651,9 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn gitlab_list_projects(&self, search: Option<String>) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                state.gitlab.clone(),
+                self.gitlab.clone(),
             ))
             .require("gitlab")?;
             host.list_projects(search.as_deref()).await
@@ -710,12 +661,10 @@ impl GitOpsPort for ServerGitOpsPort {
     }
 
     fn gitlab_get_mr(&self, project_id: &str, iid: i64) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let pid = project_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                state.gitlab.clone(),
+                self.gitlab.clone(),
             ))
             .require("gitlab")?;
             let target = workstation_application::CodeHostTarget {

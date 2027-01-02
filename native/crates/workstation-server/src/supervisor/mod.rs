@@ -372,17 +372,22 @@ pub(crate) mod test_support {
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
+        let gitlab = GitlabClient::from_env();
+        let workspace_roots_cache = Arc::new(workspace_roots_cache);
         Arc::new_cyclic(|weak| AppState {
-            config: cfg,
             app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
                 weak.clone(),
+                &cfg,
+                &gitlab,
+                workspace_roots_cache.clone(),
                 store.clone(),
                 hub.clone(),
             )),
+            config: cfg,
             store,
             hub,
             supervisor,
-            gitlab: GitlabClient::from_env(),
+            gitlab,
             auth,
             workspace_roots_cache,
             started_at: now_ms(),

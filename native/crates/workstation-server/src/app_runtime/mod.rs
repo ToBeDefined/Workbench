@@ -55,7 +55,14 @@ pub struct AppRuntime {
 }
 
 impl AppRuntime {
-    pub fn new(weak_state: Weak<AppState>, store: Store, hub: Arc<Hub>) -> Self {
+    pub fn new(
+        weak_state: Weak<AppState>,
+        config: &ServerConfig,
+        gitlab: &crate::gitlab::GitlabClient,
+        roots: Arc<crate::workspace::WorkspaceRootsCache>,
+        store: Store,
+        hub: Arc<Hub>,
+    ) -> Self {
         let uow = SqliteUnitOfWork::new(store.db.clone(), Arc::new(HubEventBroadcaster(hub)));
         let graph = InstanceGraphAppService::new(uow, Arc::new(SystemClock));
         let templates = Arc::new(TemplateAppService::new(SqliteTemplateRepo::new(
@@ -74,15 +81,23 @@ impl AppRuntime {
         }));
         let mobile = MobileVerifyAppService::new(
             Arc::new(mobile_port::ServerMobileVerifyPort {
-                state: weak_state.clone(),
+                store: store.clone(),
+                roots: roots.clone(),
+                tools: mobile_tool_bins(config),
+                home: config.home.clone(),
             }),
             jobs,
         );
         let system = SystemOpsAppService::new(Arc::new(system_port::ServerSystemOpsPort {
-            state: weak_state.clone(),
+            state: weak_state,
         }));
         let gitops = GitOpsAppService::new(Arc::new(gitops_port::ServerGitOpsPort {
-            state: weak_state,
+            store,
+            roots,
+            gitlab: gitlab.clone(),
+            home: config.home.clone(),
+            allow_hooks: config.git_allow_hooks,
+            allow_custom_ssh_command: config.git_allow_custom_ssh_command,
         }));
 
         Self {

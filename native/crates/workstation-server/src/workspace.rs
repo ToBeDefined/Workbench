@@ -171,6 +171,21 @@ pub(crate) async fn resolve_allowed_workspace_root(
     auth: &crate::server::ConnAuth,
     requested_cwd: &str,
 ) -> RpcResult<PathBuf> {
+    resolve_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        auth,
+        requested_cwd,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_workspace_root(
+    roots: &WorkspaceRootsCache,
+    store: &Store,
+    auth: &crate::server::ConnAuth,
+    requested_cwd: &str,
+) -> RpcResult<PathBuf> {
     let trimmed = requested_cwd.trim();
     if trimmed.is_empty() {
         return Err(RpcError::invalid("cwd required"));
@@ -186,7 +201,7 @@ pub(crate) async fn resolve_allowed_workspace_root(
         }
     };
 
-    if canon_cwd.starts_with(state.workspace_roots_cache.canon_home()) {
+    if canon_cwd.starts_with(roots.canon_home()) {
         return Err(
             RpcError::forbidden("access to server home directory is forbidden")
                 .with_reason("server_home_forbidden"),
@@ -203,14 +218,11 @@ pub(crate) async fn resolve_allowed_workspace_root(
         return Ok(canon_cwd);
     }
 
-    if state.workspace_roots_cache.matches_static_root(&canon_cwd) {
+    if roots.matches_static_root(&canon_cwd) {
         return Ok(canon_cwd);
     }
 
-    let registered_roots = state
-        .workspace_roots_cache
-        .registered_roots(&state.store)
-        .await;
+    let registered_roots = roots.registered_roots(store).await;
     if registered_roots
         .iter()
         .any(|root| canon_cwd.starts_with(root))
@@ -727,17 +739,22 @@ JSON
         let workspace_roots_cache =
             WorkspaceRootsCache::with_user_home_and_ttl(&config, canon_user_home, ttl);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let gitlab = crate::gitlab::GitlabClient::from_env();
+        let workspace_roots_cache = Arc::new(workspace_roots_cache);
         Arc::new_cyclic(|weak| crate::AppState {
-            config,
             app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
                 weak.clone(),
+                &config,
+                &gitlab,
+                workspace_roots_cache.clone(),
                 store.clone(),
                 hub.clone(),
             )),
+            config,
             store,
             hub,
             supervisor,
-            gitlab: crate::gitlab::GitlabClient::from_env(),
+            gitlab,
             auth,
             workspace_roots_cache,
             started_at: now_ms(),

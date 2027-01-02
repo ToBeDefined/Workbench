@@ -1,13 +1,12 @@
 use super::{
     app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app, mobile_boot_device,
     mobile_list_devices, mobile_run_verify_with_policy, mobile_shutdown_device, mobile_to_value,
-    mobile_tool_bins, upgrade_state,
 };
-use crate::AppState;
+
 use crate::types::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Weak;
+use std::sync::Arc;
 use workstation_application::{
     ActorContext, AppError, BoxFuture, MobileTaskContext, MobileVerifyExecRequest,
     MobileVerifyExecResult, MobileVerifyPort,
@@ -15,33 +14,30 @@ use workstation_application::{
 use workstation_domain::MobileVerifySpec;
 
 pub(super) struct ServerMobileVerifyPort {
-    pub(super) state: Weak<AppState>,
+    pub(super) roots: Arc<crate::workspace::WorkspaceRootsCache>,
+    pub(super) store: crate::store::Store,
+    pub(super) home: PathBuf,
+    pub(super) tools: workstation_application::MobileToolBins,
 }
 
 impl MobileVerifyPort for ServerMobileVerifyPort {
     fn list_devices(&self, platform: Option<String>, include_full: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let tools = mobile_tool_bins(&state.config);
-            Ok(mobile_list_devices(&state.store, platform.as_deref(), &tools, include_full).await)
+            let tools = &self.tools;
+            Ok(mobile_list_devices(&self.store, platform.as_deref(), tools, include_full).await)
         })
     }
 
     fn list_runs(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            Ok(json!({ "runs": state.store.list_mobile_runs(task_id, limit).await }))
-        })
+        Box::pin(
+            async move { Ok(json!({ "runs": self.store.list_mobile_runs(task_id, limit).await })) },
+        )
     }
 
     fn read_artifact(&self, path: &str) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
         let pstr = path.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let artifacts_dir = state.store.artifacts_dir();
+            let artifacts_dir = self.store.artifacts_dir();
             tokio::task::spawn_blocking(move || -> RpcResult<Value> {
                 let base_dir = std::fs::canonicalize(artifacts_dir)
                     .map_err(|_| RpcError::not_found("artifacts dir not found"))?;
@@ -77,38 +73,32 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
     }
 
     fn boot_device(&self, device_key: &str) -> BoxFuture<'_, bool> {
-        let weak = self.state.clone();
         let dk = device_key.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let tools = mobile_tool_bins(&state.config);
-            mobile_boot_device(&dk, &tools)
+            let tools = &self.tools;
+            mobile_boot_device(&dk, tools)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn shutdown_device(&self, device_key: &str) -> BoxFuture<'_, bool> {
-        let weak = self.state.clone();
         let dk = device_key.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let tools = mobile_tool_bins(&state.config);
-            mobile_shutdown_device(&dk, &tools)
+            let tools = &self.tools;
+            mobile_shutdown_device(&dk, tools)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn get_task_mobile_context(&self, task_id: &str) -> BoxFuture<'_, Option<MobileTaskContext>> {
-        let weak = self.state.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let Some(task) = state.store.get_task(&tid).await.map_err(app_err_from_rpc)? else {
+            let Some(task) = self.store.get_task(&tid).await.map_err(app_err_from_rpc)? else {
                 return Ok(None);
             };
-            let mobile_spec = state.store.get_task_mobile_spec(&tid).await;
+            let mobile_spec = self.store.get_task_mobile_spec(&tid).await;
             Ok(Some(MobileTaskContext {
                 task_id: task.id,
                 effective_cwd: task.effective_cwd,
@@ -124,21 +114,19 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         task_effective_cwd: Option<String>,
         actor: &ActorContext,
     ) -> BoxFuture<'_, String> {
-        let weak = self.state.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let cwd_p = if let Some(c) = explicit_cwd
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                crate::workspace::resolve_allowed_workspace_root(&state, &auth, c)
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, c)
                     .await
                     .map_err(app_err_from_rpc)?
             } else if let Some(eff_raw) = task_effective_cwd {
                 let eff = eff_raw.trim();
-                let wt_root = state.config.home.join("worktrees");
+                let wt_root = self.home.join("worktrees");
                 if let (Ok(canon_eff), Ok(canon_wt)) =
                     (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
                     && canon_eff.starts_with(&canon_wt)
@@ -146,12 +134,12 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
                 {
                     canon_eff
                 } else {
-                    crate::workspace::resolve_allowed_workspace_root(&state, &auth, eff)
+                    crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, eff)
                         .await
                         .map_err(app_err_from_rpc)?
                 }
             } else {
-                crate::workspace::resolve_allowed_workspace_root(&state, &auth, ".")
+                crate::workspace::resolve_workspace_root(&self.roots, &self.store, &auth, ".")
                     .await
                     .map_err(app_err_from_rpc)?
             };
@@ -176,17 +164,15 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         &self,
         req: MobileVerifyExecRequest,
     ) -> BoxFuture<'_, MobileVerifyExecResult> {
-        let weak = self.state.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let tools = mobile_tool_bins(&state.config);
+            let tools = &self.tools;
             let cwd_p = PathBuf::from(&req.cwd);
             let r = mobile_run_verify_with_policy(
-                &state.store,
+                &self.store,
                 &req.task_id,
                 &cwd_p,
                 &req.spec,
-                &tools,
+                tools,
                 &req.policy_profile,
             )
             .await;
@@ -198,15 +184,9 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
     }
 
     fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> BoxFuture<'_, ()> {
-        let weak = self.state.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            state
-                .store
-                .record_mobile_adhoc_done(&tid, passed)
-                .await
-                .ok();
+            self.store.record_mobile_adhoc_done(&tid, passed).await.ok();
             Ok(())
         })
     }

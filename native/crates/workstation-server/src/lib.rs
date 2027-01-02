@@ -84,7 +84,7 @@ pub struct AppState {
     pub gitlab: gitlab::GitlabClient,
     pub auth: Arc<auth::AuthManager>,
     pub app_runtime: Arc<app_runtime::AppRuntime>,
-    pub workspace_roots_cache: workspace::WorkspaceRootsCache,
+    pub workspace_roots_cache: Arc<workspace::WorkspaceRootsCache>,
     pub started_at: i64,
     pub shutdown_tx: watch::Sender<bool>,
 }
@@ -177,9 +177,13 @@ impl AppState {
         );
         let (shutdown_tx, _) = watch::channel(false);
         let workspace_roots_cache = workspace::WorkspaceRootsCache::new(&config);
+        let workspace_roots_cache = Arc::new(workspace_roots_cache);
         let state = Arc::new_cyclic(|weak| {
             let app_runtime = Arc::new(app_runtime::AppRuntime::new(
                 weak.clone(),
+                &config,
+                &gitlab,
+                workspace_roots_cache.clone(),
                 store.clone(),
                 hub.clone(),
             ));

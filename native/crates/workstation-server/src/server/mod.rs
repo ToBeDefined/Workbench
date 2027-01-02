@@ -107,9 +107,13 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     let (shutdown_tx, _) = watch::channel(false);
 
     let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&config);
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
     let state = Arc::new_cyclic(|weak| {
         let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
             weak.clone(),
+            &config,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
             hub.clone(),
         ));
