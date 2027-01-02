@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::types::{GitLabProject, MRItem, PrCheckItem, PrCommentItem, RepoEntry};
 use crate::ui_kit as k;
@@ -20,13 +20,13 @@ pub fn mr_view(st: Store) -> View {
         .gap(px(10.0))
         .child(mr_header(st.clone()))
         .child(when(
-            move || st_gl_row.mr.mr_provider.get() == "gitlab",
+            move || st_gl_row.mr_provider().get() == "gitlab",
             move || mr_search_projects_row(st_gl_row_body.clone()).into_element(),
         ))
         .child(when(
             move || {
-                st_gh_err.mr.mr_provider.get() == "github"
-                    && !st_gh_err.mr.mr_gh_auth_error.get().is_empty()
+                st_gh_err.mr_provider().get() == "github"
+                    && !st_gh_err.mr_gh_auth_error().get().is_empty()
             },
             move || gh_auth_recovery_banner(st_gh_err_body.clone()).into_element(),
         ))
@@ -59,17 +59,17 @@ fn mr_header(st: Store) -> View {
                         .child(k::heading("Pull & Merge Requests", 15.0))
                         .child(k::select_pills(
                             MR_PROVIDERS,
-                            st.mr.mr_provider,
+                            st.mr_provider(),
                             move |v| st_prov.switch_mr_provider(&v),
                             "mr-provider-",
                         )),
                 )
                 .child(k::text_label_dyn(
                     move || {
-                        if st_cfg.mr.mr_provider.get() == "github" {
-                            let repo = st_cfg.mr.mr_gh_repo.get();
+                        if st_cfg.mr_provider().get() == "github" {
+                            let repo = st_cfg.mr_gh_repo().get();
                             let repo_lbl = if repo.trim().is_empty() {
-                                let cwd = st_cfg.mission.ledger.get().task.effective_cwd.clone();
+                                let cwd = st_cfg.ledger().get().task.effective_cwd.clone();
                                 if cwd.trim().is_empty() {
                                     "Active workspace".to_string()
                                 } else {
@@ -78,14 +78,14 @@ fn mr_header(st: Store) -> View {
                             } else {
                                 repo
                             };
-                            let status = if !st_cfg.mr.mr_gh_auth_error.get().is_empty() {
+                            let status = if !st_cfg.mr_gh_auth_error().get().is_empty() {
                                 "gh auth required"
                             } else {
                                 "gh authenticated"
                             };
                             k::sh(format!("{repo_lbl} · {status}"))
                         } else {
-                            let c = st_cfg.mr.gitlab_config.get();
+                            let c = st_cfg.gitlab_config().get();
                             k::sh(format!(
                                 "{} · Token: {}（{}）",
                                 c.base_url,
@@ -108,7 +108,7 @@ fn mr_header(st: Store) -> View {
                 .items_center()
                 .gap(px(8.0))
                 .child(when(
-                    move || st_gl_input.mr.mr_provider.get() == "gitlab",
+                    move || st_gl_input.mr_provider().get() == "gitlab",
                     move || {
                         k::labeled_text_field_inline(
                             "项目",
@@ -123,27 +123,22 @@ fn mr_header(st: Store) -> View {
                 ))
                 .child(k::select_pills(
                     crate::ui_copy::MR_STATE_FILTERS,
-                    st.mr.mr_state_filter,
+                    st.mr_state_filter(),
                     move |v| {
-                        st_state.mr.mr_state_filter.set(v);
-                        if st_state.mr.mr_provider.get() == "github"
-                            || !st_state.mr.mr_project_id.get().trim().is_empty()
-                        {
-                            st_state.refresh_mr_view();
-                        }
+                        st_state.dispatch(DesktopIntent::SetMrStateFilter(v));
                     },
                     "mr-state-",
                 ))
                 .child(k::btn_loading(
                     "Refresh",
                     "加载中…",
-                    st.mr.mr_loading,
+                    st.mr_loading(),
                     k::BtnKind::Primary,
                     "btn-load-mrs",
                     move || st_load.refresh_mr_view(),
                 ))
                 .child(k::btn_small(
-                    if st_draft_lbl.mr.mr_provider.get() == "github" {
+                    if st_draft_lbl.mr_provider().get() == "github" {
                         "+ Create Draft PR"
                     } else {
                         "创建 Draft MR"
@@ -174,7 +169,7 @@ fn gh_auth_recovery_banner(st: Store) -> View {
                 .gap(px(4.0))
                 .child(k::text_label("GitHub CLI Setup Required", 12.5, t::bad()))
                 .child(k::text_label_dyn(
-                    move || k::sh(st_msg.mr.mr_gh_auth_error.get()),
+                    move || k::sh(st_msg.mr_gh_auth_error().get()),
                     11.5,
                     t::text(),
                 ))
@@ -214,7 +209,7 @@ fn mr_search_projects_row(st: Store) -> View {
             k::btn_small_loading(
                 "搜索项目",
                 "搜索中…",
-                st.mr.mr_loading,
+                st.mr_loading(),
                 k::BtnKind::Secondary,
                 "btn-search-projects",
                 move || {
@@ -242,7 +237,7 @@ fn mr_search_projects_row(st: Store) -> View {
 fn each_project_chips(st: Store) -> AnyElement {
     let st_items = st.clone();
     each(
-        move || st_items.mr.mr_projects.get(),
+        move || st_items.mr_projects().get(),
         |p: &GitLabProject| p.id.to_string(),
         move |item: ReadSignal<GitLabProject>, _| -> AnyElement {
             let st_press = st.clone();
@@ -250,8 +245,7 @@ fn each_project_chips(st: Store) -> AnyElement {
             let pid = p.id.to_string();
             let label = format!("{} ({})", p.path_with_namespace, p.id);
             k::interactive_row("", move || {
-                st_press.mr.mr_project_id.set(pid.clone());
-                st_press.load_gitlab_mrs();
+                st_press.dispatch(DesktopIntent::SelectMrProject(pid.clone()));
             })
             .flex_none()
             .flex_row()
@@ -299,7 +293,7 @@ fn mr_body(st: Store) -> View {
                         .justify_between()
                         .child(k::text_label_dyn(
                             move || {
-                                k::sh(if st_hdr.mr.mr_provider.get() == "github" {
+                                k::sh(if st_hdr.mr_provider().get() == "github" {
                                     "PULL REQUESTS"
                                 } else {
                                     "MERGE REQUESTS"
@@ -309,7 +303,7 @@ fn mr_body(st: Store) -> View {
                             t::text_muted(),
                         ))
                         .child(k::text_label_dyn(
-                            move || k::sh(format!("{}", st_cnt.mr.mr_list.get().len())),
+                            move || k::sh(format!("{}", st_cnt.mr_list().get().len())),
                             10.5,
                             t::text_muted(),
                         )),
@@ -322,12 +316,12 @@ fn mr_body(st: Store) -> View {
                             .p(px(8.0))
                             .child(when(
                                 move || {
-                                    !st_empty.mr.mr_loading.get()
-                                        && st_empty.mr.mr_list.get().is_empty()
-                                        && st_empty.mr.mr_gh_auth_error.get().is_empty()
+                                    !st_empty.mr_loading().get()
+                                        && st_empty.mr_list().get().is_empty()
+                                        && st_empty.mr_gh_auth_error().get().is_empty()
                                 },
                                 move || {
-                                    let is_gh = st_empty_msg.mr.mr_provider.get() == "github";
+                                    let is_gh = st_empty_msg.mr_provider().get() == "github";
                                     k::empty_state(
                                         "",
                                         if is_gh {
@@ -345,7 +339,7 @@ fn mr_body(st: Store) -> View {
                                 },
                             ))
                             .child(each(
-                                move || st_list.mr.mr_list.get(),
+                                move || st_list.mr_list().get(),
                                 |m: &MRItem| m.iid.to_string(),
                                 move |item: ReadSignal<MRItem>, _| -> AnyElement {
                                     mr_list_row(st_rows.clone(), &item.get()).into_element()
@@ -391,7 +385,7 @@ fn pr_checks_summary_line(m: &MRItem) -> Option<(String, AdaptiveColor)> {
 fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
     let st_bg = st.clone();
     let st_sel = st.clone();
-    let is_gh = st.mr.mr_provider.get() == "github";
+    let is_gh = st.mr_provider().get() == "github";
     let iid = m.iid;
     let id_badge = if is_gh {
         format!("#{iid}")
@@ -407,9 +401,9 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
         .w_full()
         .p(px(10.0))
         .rounded(px(10.0))
-        .selected(move || st_sel.mr.mr_sel.get() == iid)
+        .selected(move || st_sel.mr_sel().get() == iid)
         .bg(move || {
-            if st_bg.mr.mr_sel.get() == iid {
+            if st_bg.mr_sel().get() == iid {
                 t::seg_active()
             } else {
                 t::hover_tint(0.0)
@@ -469,7 +463,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                         .gap(px(6.0))
                         .child(k::text_label_dyn(
                             move || {
-                                let checks = st_cnt.mr.mr_checks.get();
+                                let checks = st_cnt.mr_checks().get();
                                 let failed = checks.iter().filter(|c| c.status == "fail").count();
                                 let pending =
                                     checks.iter().filter(|c| c.status == "pending").count();
@@ -489,7 +483,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "↻",
                             "…",
-                            st.mr.mr_checks_loading,
+                            st.mr_checks_loading(),
                             k::BtnKind::Ghost,
                             "btn-refresh-pr-checks",
                             move || st_ref.refresh_github_pr_checks(false),
@@ -503,8 +497,8 @@ fn mr_ci_checks_card(st: Store) -> View {
                     .gap(px(4.0))
                     .child(when(
                         move || {
-                            !st_empty.mr.mr_checks_loading.get()
-                                && st_empty.mr.mr_checks.get().is_empty()
+                            !st_empty.mr_checks_loading().get()
+                                && st_empty.mr_checks().get().is_empty()
                         },
                         || {
                             k::text_label(
@@ -518,8 +512,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                     .child(each(
                         move || {
                             st_list
-                                .mr
-                                .mr_checks
+                                .mr_checks()
                                 .get()
                                 .into_iter()
                                 .enumerate()
@@ -599,7 +592,7 @@ fn mr_review_comments_card(st: Store) -> View {
                 .child(k::text_label("Review Comments", 12.2, t::text()))
                 .child(k::text_label_dyn(
                     move || {
-                        let n = st_cnt.mr.mr_comments.get().len();
+                        let n = st_cnt.mr_comments().get().len();
                         k::sh(format!("{n} comments"))
                     },
                     10.8,
@@ -613,8 +606,8 @@ fn mr_review_comments_card(st: Store) -> View {
                     .gap(px(6.0))
                     .child(when(
                         move || {
-                            !st_empty.mr.mr_comments_loading.get()
-                                && st_empty.mr.mr_comments.get().is_empty()
+                            !st_empty.mr_comments_loading().get()
+                                && st_empty.mr_comments().get().is_empty()
                         },
                         || {
                             k::text_label("No reviewer comments yet.", 11.2, t::text_muted())
@@ -624,8 +617,7 @@ fn mr_review_comments_card(st: Store) -> View {
                     .child(each(
                         move || {
                             st_list
-                                .mr
-                                .mr_comments
+                                .mr_comments()
                                 .get()
                                 .into_iter()
                                 .enumerate()
@@ -723,9 +715,9 @@ fn mr_detail_diff(st: Store) -> View {
                         .gap(px(6.0))
                         .child(k::text_label_dyn(
                             move || {
-                                let d = st_num.mr.mr_detail.get();
+                                let d = st_num.mr_detail().get();
                                 if d.iid > 0 {
-                                    let prefix = if st_num.mr.mr_provider.get() == "github" {
+                                    let prefix = if st_num.mr_provider().get() == "github" {
                                         "#"
                                     } else {
                                         "!"
@@ -739,7 +731,7 @@ fn mr_detail_diff(st: Store) -> View {
                             t::text_muted(),
                         ))
                         .child(
-                            text(move || k::sh(st_title.mr.mr_detail.get().title))
+                            text(move || k::sh(st_title.mr_detail().get().title))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(t::text())
@@ -753,7 +745,7 @@ fn mr_detail_diff(st: Store) -> View {
                         k::BtnKind::Secondary,
                         "btn-open-mr-url",
                         move || {
-                            let u = st_open_url.mr.mr_detail.get().web_url;
+                            let u = st_open_url.mr_detail().get().web_url;
                             if !u.trim().is_empty() {
                                 spawn(async move {
                                     let _ = open_url(u).await;
@@ -761,9 +753,9 @@ fn mr_detail_diff(st: Store) -> View {
                             }
                         },
                     )
-                    .disabled(move || st_open_dis.mr.mr_detail.get().web_url.trim().is_empty())
+                    .disabled(move || st_open_dis.mr_detail().get().web_url.trim().is_empty())
                     .opacity(move || {
-                        if st_open_op.mr.mr_detail.get().web_url.trim().is_empty() {
+                        if st_open_op.mr_detail().get().web_url.trim().is_empty() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -775,7 +767,7 @@ fn mr_detail_diff(st: Store) -> View {
             scroll().max_h(px(80.0)).child(
                 text_view()
                     .w_full()
-                    .markdown(move || k::some_sh(st_desc.mr.mr_detail.get().description))
+                    .markdown(move || k::some_sh(st_desc.mr_detail().get().description))
                     .options(MarkdownOptions {
                         streaming: false,
                         math: false,
@@ -791,7 +783,7 @@ fn mr_detail_diff(st: Store) -> View {
         .gap(px(10.0))
         .child(detail_card)
         .child(when(
-            move || st_gh_strip.mr.mr_provider.get() == "github" && st_gh_strip.mr.mr_sel.get() > 0,
+            move || st_gh_strip.mr_provider().get() == "github" && st_gh_strip.mr_sel().get() > 0,
             move || {
                 view()
                     .w_full()
@@ -807,18 +799,19 @@ fn mr_detail_diff(st: Store) -> View {
                 .flex_1()
                 .h_full()
                 .child(super::diff_panel::diff_panel(
-                    st.mr.mr_files,
-                    st.mr.mr_patch,
-                    st.mr.mr_summary,
-                    st.mr.mr_diff_sel,
-                    st.mr.mr_all_files,
-                    st.mr.mr_diff_layout,
-                    st.mr.mr_diff_loading,
-                    st.mr.mr_diff_error,
+                    st.mr_files(),
+                    st.mr_patch(),
+                    st.mr_summary(),
+                    st.mr_diff_sel(),
+                    st.mr_all_files(),
+                    st.mr_diff_layout(),
+                    st.mr_diff_loading(),
+                    st.mr_diff_error(),
+                    DiffTarget::Mr,
                     "该 Merge Request 暂无文件差异",
                     "选择左侧 Merge Request 或点击刷新以加载远端代码变更",
                     move || {
-                        let iid = st_ref.mr.mr_sel.get();
+                        let iid = st_ref.mr_sel().get();
                         if iid != 0 {
                             st_ref.select_mr(iid);
                         } else {
@@ -862,7 +855,7 @@ pub fn code_view(st: Store) -> View {
                         .gap(px(8.0))
                         .child(super::task_workspace::path_launcher_control(
                             st_path,
-                            st.diff.code_path_menu_open,
+                            st.code_path_menu_open(),
                             move || st_path_toggle.toggle_code_path_menu(),
                             move || st_path_target.active_code_target_path(),
                             "code-",
@@ -871,7 +864,7 @@ pub fn code_view(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "打开当前任务目录",
                             "加载中…",
-                            st.code.code_loading,
+                            st.code_loading(),
                             k::BtnKind::Secondary,
                             "btn-code-task-cwd",
                             move || {
@@ -898,7 +891,7 @@ pub fn code_view(st: Store) -> View {
                 .child(k::btn_loading(
                     "打开工程",
                     "加载中…",
-                    st.code.code_loading,
+                    st.code_loading(),
                     k::BtnKind::Primary,
                     "btn-code-open-root",
                     move || {
@@ -931,7 +924,7 @@ fn code_breadcrumb(st: Store) -> View {
             k::BtnKind::Secondary,
             "btn-code-up",
             move || {
-                let sub = st_up.code.code_subdir.get();
+                let sub = st_up.code_subdir().get();
                 if sub.is_empty() {
                     return;
                 }
@@ -944,7 +937,7 @@ fn code_breadcrumb(st: Store) -> View {
         ))
         .child(
             text(move || {
-                let sub = st_crumb.code.code_subdir.get();
+                let sub = st_crumb.code_subdir().get();
                 k::sh(if sub.is_empty() {
                     "/ (仓库根目录)".to_string()
                 } else {
@@ -968,8 +961,7 @@ fn code_tree_pane(st: Store) -> View {
                 .p(px(8.0))
                 .child(when(
                     move || {
-                        !st_empty.code.code_loading.get()
-                            && st_empty.code.code_entries.get().is_empty()
+                        !st_empty.code_loading().get() && st_empty.code_entries().get().is_empty()
                     },
                     || {
                         k::empty_state(
@@ -981,7 +973,7 @@ fn code_tree_pane(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_list.code.code_entries.get(),
+                    move || st_list.code_entries().get(),
                     |e: &RepoEntry| e.path.clone(),
                     {
                         let st_row = st.clone();
@@ -1024,12 +1016,12 @@ fn code_tree_pane(st: Store) -> View {
 }
 
 fn code_file_pane(st: Store) -> View {
-    let st_path = st.code.code_sel_path;
-    let st_content = st.code.code_file_content;
-    let st_lang = st.code.code_sel_path;
-    let st_info = st.code.code_file_info;
-    let st_err = st.code.code_err;
-    let st_err_txt = st.code.code_err;
+    let st_path = st.code_sel_path();
+    let st_content = st.code_file_content();
+    let st_lang = st.code_sel_path();
+    let st_info = st.code_file_info();
+    let st_err = st.code_err();
+    let st_err_txt = st.code_err();
 
     view()
         .flex_1()

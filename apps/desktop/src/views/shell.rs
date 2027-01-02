@@ -1,29 +1,9 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
-
-fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
-    crate::store_logic::ShellModalState {
-        cancel_modal_open: st.gates.cancel_modal_open.get(),
-        shortcuts_modal_open: st.conn.shortcuts_modal_open.get(),
-        theme_modal_open: st.conn.theme_modal_open.get(),
-        omni_open: st.omni.omni_open.get(),
-        composer_open: st.launch.composer_open.get(),
-        step_up_open: st.settings.step_up_open.get(),
-        mr_draft_open: st.mr.mr_draft_open.get(),
-        shot_zoom_open: st.mobile.shot_zoom_open.get(),
-        wf_node_modal_open: st.wf.wf_node_modal_open.get(),
-        wf_remove_open: st.wf.wf_remove_open.get(),
-        rewind_modal_open: st.gates.rewind_modal_open.get(),
-        fork_modal_open: st.gates.fork_modal_open.get(),
-        diff_discard_open: !st.diff.diff_discard_target.get().is_empty(),
-        workflow_studio_active: st.nav.active_tab.get() == "workflow_studio",
-        studio_blocking_modal: st.studio_has_blocking_modal_in_window("main"),
-    }
-}
 
 pub fn app_shell(st: Store) -> AnyElement {
     let st_k = st.clone();
@@ -39,37 +19,15 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            use crate::store_logic::EnterAction;
-            let action = crate::store_logic::resolve_mod_enter_action(
-                st_enter.omni.omni_open.get() && st_enter.omni.omni_dispatch_mode.get(),
-                st_enter.launch.composer_open.get(),
-                &st_enter.nav.active_tab.get(),
-                !st_enter.nav.selected_id.get().is_empty(),
-            );
-            match action {
-                EnterAction::OmniLaunch => st_enter.launch_omni(),
-                EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
-                EnterAction::SteerSubmit => {
-                    let other_modal_open = shell_modal_state(&st_enter).has_blocking_modal();
-                    if !other_modal_open && !st_enter.mission.steer_text.get().trim().is_empty() {
-                        st_enter.submit_steer();
-                    }
-                }
-                EnterAction::None => {}
-            }
+            st_enter.dispatch(DesktopIntent::HandleShellModEnter);
         },
     );
 
     on_key("mod+k", move |_| {
-        if st_k.omni.omni_open.get() {
-            st_k.close_omni_palette();
-        } else {
-            st_k.open_omni_palette();
-        }
+        st_k.dispatch(DesktopIntent::ToggleOmni);
     });
     on_key("mod+b", move |_| {
-        let open = !st_b.nav.sidebar_open.get();
-        st_b.nav.sidebar_open.set(open);
+        st_b.dispatch(DesktopIntent::ToggleSidebar);
     });
     on_key("mod+n", move |_| {
         st_n.open_composer();
@@ -95,32 +53,7 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            use crate::store_logic::EscapeAction;
-            match crate::store_logic::resolve_escape_action(shell_modal_state(&st_esc)) {
-                EscapeAction::DismissCancelModal => st_esc.dismiss_cancel_modal(),
-                EscapeAction::CloseShortcutsModal => st_esc.close_shortcuts_modal(),
-                EscapeAction::CloseThemeModal => st_esc.conn.theme_modal_open.set(false),
-                EscapeAction::CloseOmni => {
-                    if st_esc.omni.omni_dispatch_mode.get() {
-                        st_esc.exit_omni_dispatch_mode();
-                    } else {
-                        st_esc.close_omni_palette();
-                    }
-                }
-                EscapeAction::CloseComposer => st_esc.close_composer(),
-                EscapeAction::CloseStepUp => st_esc.settings.step_up_open.set(false),
-                EscapeAction::CloseMrDraft => st_esc.close_draft_pr_modal(),
-                EscapeAction::CloseShotZoom => st_esc.mobile.shot_zoom_open.set(false),
-                EscapeAction::CloseWfNodeModal => st_esc.wf.wf_node_modal_open.set(false),
-                EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
-                EscapeAction::CancelRewind => st_esc.cancel_rewind(),
-                EscapeAction::CancelFork => st_esc.cancel_fork(),
-                EscapeAction::CancelDiscardDiffFile => st_esc.cancel_discard_diff_file(),
-                EscapeAction::WorkflowStudio => {
-                    st_esc.studio_escape_action_in_window("main");
-                }
-                EscapeAction::None => {}
-            }
+            st_esc.dispatch(DesktopIntent::HandleShellEscape);
         },
     );
 
@@ -133,7 +66,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         };
         let st_help_q = st.clone();
         on_key_with("shift+/", key_opts_ne(), move |_| {
-            if !shell_modal_state(&st_help_q).has_blocking_modal() {
+            if !st_help_q.shell_modal_state().has_blocking_modal() {
                 st_help_q.open_shortcuts_modal();
             }
         });
@@ -143,8 +76,8 @@ pub fn app_shell(st: Store) -> AnyElement {
                 if let Some(detail_tab) = crate::store_logic::resolve_detail_tab_shortcut(
                     key,
                     &st_d.effective_tab(),
-                    !st_d.nav.selected_id.get().is_empty(),
-                    shell_modal_state(&st_d),
+                    !st_d.selected_id().get().is_empty(),
+                    st_d.shell_modal_state(),
                 ) {
                     st_d.set_detail_tab(detail_tab);
                 }
@@ -176,8 +109,8 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .overflow_hidden()
                 .child(when(
                     move || {
-                        st_sb_cond.nav.sidebar_open.get()
-                            && st_sb_cond.nav.active_tab.get() != "workflow_studio"
+                        st_sb_cond.sidebar_open().get()
+                            && st_sb_cond.active_tab().get() != "workflow_studio"
                     },
                     move || {
                         let m = motion().entering(MotionPreset::FadeInLeft);
@@ -429,7 +362,7 @@ pub(crate) fn capability_unavailable_card(
 pub(crate) fn driver_picker(
     st: Store,
     options_fn: impl Fn() -> Vec<workstation_desktop_core::DriverOption> + Clone + 'static,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_select: impl Fn(String) + 'static,
     prefix: &str,
 ) -> View {
@@ -567,7 +500,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             )
                                             .child(
                                                 text(move || {
-                                                    if st_title.conn.conn_mode.get() == "wss" {
+                                                    if st_title.conn_mode().get() == "wss" {
                                                         k::sh(crate::ui_copy::STATUS_REMOTE_DISCONNECTED)
                                                     } else {
                                                         k::sh(crate::ui_copy::STATUS_LOCAL_DISCONNECTED)
@@ -580,15 +513,14 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             )
                                             .child(
                                                 text(move || {
-                                                    let mode_lbl =
-                                                        if st_ep.conn.conn_mode.get() == "wss" {
-                                                            "远程"
-                                                        } else {
-                                                            "本地"
-                                                        };
+                                                    let mode_lbl = if st_ep.conn_mode().get() == "wss" {
+                                                        "远程"
+                                                    } else {
+                                                        "本地"
+                                                    };
                                                     k::sh(format!(
                                                         "{mode_lbl} · {}",
-                                                        st_ep.conn.conn_endpoint.get()
+                                                        st_ep.conn_endpoint().get()
                                                     ))
                                                 })
                                                 .text_size(px(11.5))
@@ -604,9 +536,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             .items_center()
                                             .gap(px(6.0))
                                             .child(when(
-                                                move || {
-                                                    st_local_btn_cond.conn.conn_mode.get() != "wss"
-                                                },
+                                                move || st_local_btn_cond.conn_mode().get() != "wss",
                                                 move || {
                                                     let sc = st_copy.clone();
                                                     k::btn_small(
@@ -631,9 +561,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                                 },
                                             ))
                                             .child(when(
-                                                move || {
-                                                    st_remote_btn_cond.conn.conn_mode.get() == "wss"
-                                                },
+                                                move || st_remote_btn_cond.conn_mode().get() == "wss",
                                                 move || {
                                                     let sl = st_switch_local.clone();
                                                     k::btn_small(
@@ -674,13 +602,13 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                     .justify_between()
                                     .gap(px(12.0))
                                     .child(view().flex_1().child(when(
-                                        move || !st_err_cond.conn.last_conn_error.get().is_empty(),
+                                        move || !st_err_cond.last_conn_error().get().is_empty(),
                                         move || {
                                             let st_et = st_err_txt.clone();
                                             text(move || {
                                                 k::sh(format!(
                                                     "错误详情：{}",
-                                                    st_et.conn.last_conn_error.get()
+                                                    st_et.last_conn_error().get()
                                                 ))
                                             })
                                             .text_size(px(11.2))
@@ -690,7 +618,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                         },
                                     )))
                                     .child(when(
-                                        move || st_cmd_cond.conn.conn_mode.get() != "wss",
+                                        move || st_cmd_cond.conn_mode().get() != "wss",
                                         move || {
                                             let st_c = st_cmd_txt.clone();
                                             text(move || {
@@ -749,7 +677,7 @@ fn status_strip(st: Store) -> View {
                         }))
                         .child(
                             text(move || {
-                                let is_remote = st_txt.conn.conn_mode.get() == "wss";
+                                let is_remote = st_txt.conn_mode().get() == "wss";
                                 match st_txt.effective_connection_state() {
                                     workstation_desktop_core::ConnectionState::Connected => {
                                         if is_remote {
@@ -798,14 +726,14 @@ fn status_strip(st: Store) -> View {
                 )),
         )
         .child(when(
-            move || st_diag_cond.settings.dev_diagnostics.get(),
+            move || st_diag_cond.dev_diagnostics().get(),
             move || {
                 let s = st_diag_body.clone();
                 text(move || {
                     k::sh(format!(
                         "{} · {}",
-                        s.conn.conn_mode.get().to_uppercase(),
-                        s.conn.conn_endpoint.get()
+                        s.conn_mode().get().to_uppercase(),
+                        s.conn_endpoint().get()
                     ))
                 })
                 .text_size(px(10.2))
@@ -824,7 +752,7 @@ fn toast_overlay(st: Store) -> AnyElement {
     let st_col = st.clone();
     let st_tone = st.clone();
     let st_top = st.clone();
-    k::live_region_for_tone(move || k::is_assertive_tone(&st_tone.conn.notice_tone.get()))
+    k::live_region_for_tone(move || k::is_assertive_tone(&st_tone.notice_tone().get()))
         .absolute()
         .top(move || {
             if st_top.effective_connection_state()
@@ -842,7 +770,7 @@ fn toast_overlay(st: Store) -> AnyElement {
         .max_w(px(560.0))
         .test_id("toast-live-region")
         .child(when(
-            move || st_cond.conn.toast_visible.get(),
+            move || st_cond.toast_visible().get(),
             move || {
                 let st_t = st_txt.clone();
                 let st_c = st_close.clone();
@@ -865,7 +793,7 @@ fn toast_overlay(st: Store) -> AnyElement {
                             .py(px(9.0))
                             .bg(t::modal_bg())
                             .border_color(move || {
-                                t::tone_color(&st_d.conn.notice_tone.get()).opacity(0.45)
+                                t::tone_color(&st_d.notice_tone().get()).opacity(0.45)
                             })
                             .shadow_lg()
                             .child(
@@ -875,29 +803,29 @@ fn toast_overlay(st: Store) -> AnyElement {
                                     .px(px(7.0))
                                     .py(px(2.0))
                                     .rounded_full()
-                                    .bg(move || t::tone_bg(&st_badge_bg.conn.notice_tone.get()))
+                                    .bg(move || t::tone_bg(&st_badge_bg.notice_tone().get()))
                                     .border(px(1.0))
                                     .border_color(move || {
-                                        t::tone_color(&st_badge_bd.conn.notice_tone.get())
+                                        t::tone_color(&st_badge_bd.notice_tone().get())
                                             .opacity(0.28)
                                     })
                                     .flex_none()
                                     .child(
                                         text(move || {
                                             k::sh(k::notice_tone_prefix(
-                                                &st_badge_txt.conn.notice_tone.get(),
+                                                &st_badge_txt.notice_tone().get(),
                                             ))
                                         })
                                         .text_size(px(10.8))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
-                                            t::tone_color(&st_badge_col.conn.notice_tone.get())
+                                            t::tone_color(&st_badge_col.notice_tone().get())
                                         })
                                         .number_of_lines(1),
                                     ),
                             )
                             .child(
-                                text(move || k::sh(st_t.conn.notice.get()))
+                                text(move || k::sh(st_t.notice().get()))
                                     .text_size(px(12.0))
                                     .text_color(t::text())
                                     .max_w(px(400.0)),
@@ -939,7 +867,7 @@ fn detached_windows(st: Store) -> AnyElement {
 
     view()
         .child(when(
-            move || st_d_c.windows.diff_window_open.get(),
+            move || st_d_c.diff_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-diff")
@@ -948,7 +876,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_d_sync.clone();
-                        move |e| s.windows.diff_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetDiffWindowOpen(e.open))
                     })
                     .content({
                         let st_ref_cb = st_d_ref.clone();
@@ -962,14 +890,15 @@ fn detached_windows(st: Store) -> AnyElement {
                                 .bg(t::bg())
                                 .p(px(12.0))
                                 .child(super::diff_panel::diff_panel(
-                                    st_s.diff.diff_files,
-                                    st_s.diff.diff_patch,
-                                    st_s.diff.diff_summary,
-                                    st_s.diff.diff_sel,
-                                    st_s.diff.diff_all_files,
-                                    st_s.diff.diff_layout,
-                                    st_s.diff.diff_loading,
-                                    st_s.diff.diff_error,
+                                    st_s.diff_files(),
+                                    st_s.diff_patch(),
+                                    st_s.diff_summary(),
+                                    st_s.diff_sel(),
+                                    st_s.diff_all_files(),
+                                    st_s.diff_layout(),
+                                    st_s.diff_loading(),
+                                    st_s.diff_error(),
+                                    DiffTarget::Task,
                                     "工作区干净 · 暂无文件差异",
                                     "任务产生代码改动或修改文件后，可在此查看 Split / Unified Diff 并执行暂存与评审",
                                     move || st_cb.load_diff(),
@@ -985,7 +914,7 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_t_c.windows.term_window_open.get(),
+            move || st_t_c.term_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-term")
@@ -994,7 +923,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_t_sync.clone();
-                        move |e| s.windows.term_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetTermWindowOpen(e.open))
                     })
                     .content({
                         let st_b = st_t_b.clone();
@@ -1015,7 +944,7 @@ fn detached_windows(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_b_c.windows.board_window_open.get(),
+            move || st_b_c.board_window_open().get(),
             move || {
                 app_window()
                     .id("nsh-detached-board")
@@ -1024,7 +953,7 @@ fn detached_windows(st: Store) -> AnyElement {
                     .open(true)
                     .on_open_change({
                         let s = st_b_sync.clone();
-                        move |e| s.windows.board_window_open.set(e.open)
+                        move |e| s.dispatch(DesktopIntent::SetBoardWindowOpen(e.open))
                     })
                     .content({
                         let st_bb = st_b_b.clone();
@@ -1056,7 +985,7 @@ fn detached_windows(st: Store) -> AnyElement {
                         .open(true)
                         .on_open_change({
                             let s = c_sync.clone();
-                            move |e| s.wf_studio.window_open.set(e.open)
+                            move |e| s.dispatch(DesktopIntent::SetStudioWindowOpen(e.open))
                         })
                         .content({
                             let sb = c_b.clone();
@@ -1138,7 +1067,7 @@ fn detached_windows(st: Store) -> AnyElement {
 
 fn can_handle_studio_shortcut(st: &Store, window_id: &str) -> bool {
     let active = if window_id == "main" {
-        st.nav.active_tab.get() == "workflow_studio"
+        st.active_tab().get() == "workflow_studio"
     } else {
         st.wf_studio.window_open.get()
     };

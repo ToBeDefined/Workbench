@@ -192,7 +192,7 @@ fn MockInputPolicyRoot() -> impl IntoElement {
         Arc::new(MockInputAndPolicyTransport { calls, rules }),
         paths,
     );
-    st.settings.dev_diagnostics.set(false);
+    st.set_dev_diagnostics_for_test(false);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     app_shell(st)
@@ -476,8 +476,8 @@ fn MockAttentionRoutingRoot() -> impl IntoElement {
     let (calls, paths): (CallsLog, DesktopPaths) = common::take_fixture();
     let st =
         Store::with_transport_and_paths(Arc::new(MockAttentionRoutingTransport { calls }), paths);
-    st.settings.dev_diagnostics.set(false);
-    st.nav.active_tab.set("board".to_string());
+    st.set_dev_diagnostics_for_test(false);
+    st.set_tab("board");
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     app_shell(st)

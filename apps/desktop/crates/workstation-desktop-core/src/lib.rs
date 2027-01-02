@@ -106,6 +106,7 @@ pub use workflow_studio::{
     is_timeout_input_invalid, is_valid_on_failure, normalize_max_parallel_input,
     normalize_optional_text,
 };
+pub use workstation_domain::MergeConflictKind;
 
 #[cfg(test)]
 mod tests {
