@@ -15,6 +15,9 @@ const METHODS: &[&str] = &[
     "repo.stage",
     "repo.unstage",
     "repo.discard",
+    "repo.stageHunk",
+    "repo.unstageHunk",
+    "repo.discardHunk",
     "repo.commit",
     "repo.push",
     "repo.applyToBase",
@@ -215,6 +218,36 @@ impl RpcCapabilityModule for GitopsCapability {
                         .app_runtime
                         .gitops
                         .repo_discard(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.stageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_stage_hunk(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.unstageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_unstage_hunk(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.discardHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_discard_hunk(params, &actor)
                         .await
                         .map_err(RpcError::from)
                 }

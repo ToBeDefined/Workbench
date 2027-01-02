@@ -143,6 +143,150 @@ pub fn format_review_comments_prompt(comments: &[DiffReviewComment]) -> String {
     out
 }
 
+fn split_lines_with_eol(text: &str) -> Vec<(&str, bool)> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            out.push((&text[start..idx], true));
+            start = idx + 1;
+        }
+    }
+    if start < text.len() {
+        out.push((&text[start..], false));
+    }
+    out
+}
+
+pub fn format_hunk_header(
+    old_start_0: u32,
+    old_lines: u32,
+    new_start_0: u32,
+    new_lines: u32,
+) -> String {
+    let old_s = if old_lines == 0 {
+        old_start_0
+    } else {
+        old_start_0.saturating_add(1)
+    };
+    let new_s = if new_lines == 0 {
+        new_start_0
+    } else {
+        new_start_0.saturating_add(1)
+    };
+    format!("@@ -{old_s},{old_lines} +{new_s},{new_lines} @@")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_single_hunk_patch(
+    path: &str,
+    old_content: &str,
+    new_content: &str,
+    old_start_0: u32,
+    old_lines: u32,
+    new_start_0: u32,
+    new_lines: u32,
+    context_lines: usize,
+) -> Option<String> {
+    let clean_path = path.trim().trim_start_matches("./");
+    if clean_path.is_empty() || (old_lines == 0 && new_lines == 0) {
+        return None;
+    }
+
+    let old_arr = split_lines_with_eol(old_content);
+    let new_arr = split_lines_with_eol(new_content);
+
+    let o_start = (old_start_0 as usize).min(old_arr.len());
+    let o_end = o_start
+        .saturating_add(old_lines as usize)
+        .min(old_arr.len());
+    let n_start = (new_start_0 as usize).min(new_arr.len());
+    let n_end = n_start
+        .saturating_add(new_lines as usize)
+        .min(new_arr.len());
+
+    let mut lead = 0usize;
+    let max_lead = context_lines.min(o_start).min(n_start);
+    while lead < max_lead && old_arr[o_start - 1 - lead] == new_arr[n_start - 1 - lead] {
+        lead += 1;
+    }
+
+    let mut trail = 0usize;
+    let max_trail = context_lines
+        .min(old_arr.len().saturating_sub(o_end))
+        .min(new_arr.len().saturating_sub(n_end));
+    while trail < max_trail && old_arr[o_end + trail] == new_arr[n_end + trail] {
+        trail += 1;
+    }
+
+    let c_old_start = o_start - lead;
+    let c_old_len = lead + (o_end - o_start) + trail;
+    let c_new_start = n_start - lead;
+    let c_new_len = lead + (n_end - n_start) + trail;
+
+    let mut out = String::new();
+    out.push_str(&format!("diff --git a/{clean_path} b/{clean_path}\n"));
+    if old_arr.is_empty() && old_lines == 0 {
+        out.push_str("new file mode 100644\n");
+        out.push_str("--- /dev/null\n");
+        out.push_str(&format!("+++ b/{clean_path}\n"));
+    } else if new_arr.is_empty() && new_lines == 0 {
+        out.push_str("deleted file mode 100644\n");
+        out.push_str(&format!("--- a/{clean_path}\n"));
+        out.push_str("+++ /dev/null\n");
+    } else {
+        out.push_str(&format!("--- a/{clean_path}\n"));
+        out.push_str(&format!("+++ b/{clean_path}\n"));
+    }
+
+    let header = format_hunk_header(
+        c_old_start as u32,
+        c_old_len as u32,
+        c_new_start as u32,
+        c_new_len as u32,
+    );
+    out.push_str(&header);
+    out.push('\n');
+
+    for &(line, has_nl) in &old_arr[c_old_start..o_start] {
+        out.push(' ');
+        out.push_str(line);
+        out.push('\n');
+        if !has_nl {
+            out.push_str("\\ No newline at end of file\n");
+        }
+    }
+    for &(line, has_nl) in &old_arr[o_start..o_end] {
+        out.push('-');
+        out.push_str(line);
+        out.push('\n');
+        if !has_nl {
+            out.push_str("\\ No newline at end of file\n");
+        }
+    }
+    for &(line, has_nl) in &new_arr[n_start..n_end] {
+        out.push('+');
+        out.push_str(line);
+        out.push('\n');
+        if !has_nl {
+            out.push_str("\\ No newline at end of file\n");
+        }
+    }
+    for &(line, has_nl) in &old_arr[o_end..o_end + trail] {
+        out.push(' ');
+        out.push_str(line);
+        out.push('\n');
+        if !has_nl {
+            out.push_str("\\ No newline at end of file\n");
+        }
+    }
+
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +411,30 @@ mod tests {
             format_review_comments_prompt(&comments),
             "[Diff Code Review Feedback]\nPlease address the following review comments:\n\n1. `a.rs`:\n   first\n\n2. `b.rs` (lines 42):\n   second\n"
         );
+    }
+
+    #[test]
+    fn format_hunk_header_formats_normal_and_zero_count_hunks() {
+        assert_eq!(format_hunk_header(0, 3, 0, 4), "@@ -1,3 +1,4 @@");
+        assert_eq!(format_hunk_header(0, 0, 0, 2), "@@ -0,0 +1,2 @@");
+        assert_eq!(format_hunk_header(5, 0, 5, 2), "@@ -5,0 +6,2 @@");
+        assert_eq!(format_hunk_header(4, 2, 4, 0), "@@ -5,2 +4,0 @@");
+    }
+
+    #[test]
+    fn build_single_hunk_patch_builds_context_and_handles_new_files() {
+        let old = "l1\nl2\nl3\nl4\nl5\n";
+        let new = "l1\nl2_mod\nl3\nl4\nl5\n";
+        let patch = build_single_hunk_patch("src/a.rs", old, new, 1, 1, 1, 1, 1).unwrap();
+        assert_eq!(
+            patch,
+            "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,3 +1,3 @@\n l1\n-l2\n+l2_mod\n l3\n"
+        );
+
+        let added =
+            build_single_hunk_patch("new.txt", "", "hello\nworld\n", 0, 0, 0, 2, 3).unwrap();
+        assert!(added.contains(
+            "new file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n"
+        ));
     }
 }

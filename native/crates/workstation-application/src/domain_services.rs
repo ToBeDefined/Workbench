@@ -1038,6 +1038,30 @@ impl GitOpsAppService {
         self.port.repo_discard(params, actor).await
     }
 
+    pub async fn repo_stage_hunk(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.repo_stage_hunk(params, actor).await
+    }
+
+    pub async fn repo_unstage_hunk(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.repo_unstage_hunk(params, actor).await
+    }
+
+    pub async fn repo_discard_hunk(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.repo_discard_hunk(params, actor).await
+    }
+
     pub async fn repo_tree(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
         self.port.repo_tree(params, actor).await
     }
