@@ -321,7 +321,8 @@ impl Supervisor {
                 .to_string_lossy()
                 .into_owned(),
             resume_thread_id: resume_id,
-            model: None,
+            model: task.model.clone(),
+            thinking_level: task.reasoning_effort.clone(),
             autonomy_profile: task.autonomy_profile.clone(),
             budget_usd: task.budget_usd,
             max_time: None,
@@ -498,9 +499,11 @@ impl Supervisor {
             );
         state
             .store
-            .patch_task(
+            .transition_task_status_with_patch(
                 task_id,
-                json!({ "threadId": Value::Null, "status": "ready", "activeRunId": Value::Null }),
+                workstation_domain::TaskStatus::Ready,
+                json!({ "threadId": Value::Null, "activeRunId": Value::Null }),
+                None,
             )
             .await
             .ok();

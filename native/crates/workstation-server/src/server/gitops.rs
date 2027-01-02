@@ -1,7 +1,8 @@
+use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(super) struct GitopsCapability;
 
@@ -14,11 +15,20 @@ const METHODS: &[&str] = &[
     "repo.stage",
     "repo.unstage",
     "repo.discard",
+    "repo.stageHunk",
+    "repo.unstageHunk",
+    "repo.discardHunk",
     "repo.commit",
     "repo.push",
+    "repo.applyToBase",
     "repo.tree",
     "repo.file",
     "github.createDraftPr",
+    "github.listPrs",
+    "github.getPr",
+    "github.getPrDiff",
+    "github.getPrChecks",
+    "github.getPrComments",
     "gitlab.listMrs",
     "gitlab.getMrDiff",
     "gitlab.createDraftMr",
@@ -29,139 +39,6 @@ const METHODS: &[&str] = &[
     "gitlab.getMr",
     "mr.list",
 ];
-
-fn is_truthy_setting(val: Option<String>) -> bool {
-    val.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false)
-}
-
-fn require_str_param<'a>(
-    params: &'a Value,
-    primary: &str,
-    alias: Option<&str>,
-    msg: &str,
-) -> RpcResult<&'a str> {
-    params
-        .get(primary)
-        .or_else(|| alias.and_then(|a| params.get(a)))
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid(msg))
-}
-
-fn require_i64_param(params: &Value, key: &str, msg: &str) -> RpcResult<i64> {
-    params
-        .get(key)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RpcError::invalid(msg))
-}
-
-fn parse_repo_tree_params(params: &Value) -> RpcResult<(&str, &str, i64)> {
-    let cwd = require_str_param(params, "cwd", Some("repoPath"), "cwd required")?;
-    let sub = params.get("subdir").and_then(Value::as_str).unwrap_or("");
-    let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(300);
-    Ok((cwd, sub, lim))
-}
-
-fn parse_repo_file_params(params: &Value) -> RpcResult<(&str, &str)> {
-    let cwd = require_str_param(params, "cwd", Some("repoPath"), "cwd required")?;
-    let rel = require_str_param(params, "path", None, "path required")?;
-    Ok((cwd, rel))
-}
-
-#[derive(Debug)]
-struct GitlabDraftMrParams<'a> {
-    project_id: &'a str,
-    source_branch: &'a str,
-    target_branch: &'a str,
-    title: &'a str,
-    description: &'a str,
-}
-
-fn parse_gitlab_create_draft_mr_params(params: &Value) -> RpcResult<GitlabDraftMrParams<'_>> {
-    let project_id = require_str_param(params, "projectId", None, "projectId required")?;
-    let source_branch = require_str_param(params, "sourceBranch", None, "sourceBranch required")?;
-    let target_branch = params
-        .get("targetBranch")
-        .and_then(Value::as_str)
-        .unwrap_or("main");
-    let title = params
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Workstation 交付");
-    let description = params
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    Ok(GitlabDraftMrParams {
-        project_id,
-        source_branch,
-        target_branch,
-        title,
-        description,
-    })
-}
-
-fn check_gitlab_set_config_auth(auth: &super::ConnAuth) -> RpcResult<()> {
-    if !auth.full {
-        return Err(RpcError::forbidden(
-            "GitLab credentials can only be configured from local UDS",
-        )
-        .with_reason("local_only"));
-    }
-    Ok(())
-}
-
-async fn resolve_git_trust_options(state: &crate::AppState) -> crate::gitops::GitTrustOptions {
-    let allow_hooks = state.config.git_allow_hooks
-        || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
-    let allow_custom_ssh_command = state.config.git_allow_custom_ssh_command
-        || is_truthy_setting(state.store.meta_get("git.allowCustomSshCommand").await);
-    crate::gitops::GitTrustOptions {
-        allow_hooks,
-        allow_custom_ssh_command,
-    }
-}
-
-async fn resolve_gitops_target(
-    ctx: &RpcContext<'_>,
-    params: &Value,
-) -> RpcResult<(std::path::PathBuf, Option<String>)> {
-    let tid = params
-        .get("taskId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    if let Some(ref task_id) = tid {
-        let task = ctx
-            .state
-            .store
-            .get_task(task_id)
-            .await?
-            .ok_or_else(|| RpcError::not_found("task not found"))?;
-        let eff = task.effective_cwd.trim();
-        let wt_root = ctx.state.config.home.join("worktrees");
-        if let (Ok(canon_eff), Ok(canon_wt)) =
-            (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
-            && canon_eff.starts_with(&canon_wt)
-            && !crate::drivers::has_sensitive_dir_component(&canon_eff)
-        {
-            return Ok((canon_eff, tid));
-        }
-        let canon =
-            crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, eff).await?;
-        return Ok((canon, tid));
-    }
-    let cwd = params
-        .get("cwd")
-        .or_else(|| params.get("repoPath"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| RpcError::invalid("taskId or cwd required"))?;
-    let canon = crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, cwd).await?;
-    Ok((canon, None))
-}
 
 impl RpcCapabilityModule for GitopsCapability {
     fn id(&self) -> &'static str {
@@ -193,170 +70,335 @@ impl RpcCapabilityModule for GitopsCapability {
         Box::pin(async move {
             let state = ctx.state;
             let auth = ctx.auth;
+            let actor = actor_from_auth(auth);
             match method {
                 "repo.diff" => {
                     need_scope(auth, "repo:read")?;
-                    handle_repo_diff(state, auth, &params).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_diff(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.diffFile" => {
                     need_scope(auth, "repo:read")?;
-                    handle_repo_diff_file(ctx, &params).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_diff_file(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.branchInfo" => {
                     need_scope(auth, "repo:read")?;
-                    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
-                    let info = crate::gitops::repo_branch_info(&canon_cwd, tid.as_deref()).await?;
-                    serde_json::to_value(info).map_err(RpcError::internal)
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_branch_info(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.commit" => {
                     need_scope(auth, "local:control")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    let req: RepoCommitRequest = serde_json::from_value(params).map_err(|e| {
-                        RpcError::invalid(format!("invalid repo.commit params: {}", e))
-                    })?;
-                    let trust = resolve_git_trust_options(state).await;
-                    let resp =
-                        crate::gitops::repo_commit_with_options(&canon_cwd, &req, trust).await?;
-                    serde_json::to_value(resp).map_err(RpcError::internal)
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_commit(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.push" => {
                     need_scope(auth, "local:control")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    let req: RepoPushRequest = serde_json::from_value(params).map_err(|e| {
-                        RpcError::invalid(format!("invalid repo.push params: {}", e))
-                    })?;
-                    let trust = resolve_git_trust_options(state).await;
-                    let resp =
-                        crate::gitops::repo_push_with_options(&canon_cwd, &req, trust).await?;
-                    serde_json::to_value(resp).map_err(RpcError::internal)
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_push(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.applyToBase" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_apply_to_base(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "github.createDraftPr" => {
                     need_scope(auth, "local:control")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    let req: GithubCreateDraftPrRequest =
-                        serde_json::from_value(params).map_err(|e| {
-                            RpcError::invalid(format!("invalid github.createDraftPr params: {}", e))
-                        })?;
-                    let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req).await?;
-                    serde_json::to_value(resp).map_err(RpcError::internal)
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_create_draft_pr(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.listPrs" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_list_prs(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPr" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrDiff" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_diff(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrChecks" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_checks(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrComments" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_comments(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.stage" => {
                     need_scope(auth, "local:control")?;
-                    let path = require_str_param(&params, "path", None, "path required")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    crate::gitops::repo_stage(&canon_cwd, path).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_stage(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.unstage" => {
                     need_scope(auth, "local:control")?;
-                    let path = require_str_param(&params, "path", None, "path required")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    crate::gitops::repo_unstage(&canon_cwd, path).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_unstage(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.discard" => {
                     need_scope(auth, "local:control")?;
-                    let path = require_str_param(&params, "path", None, "path required")?;
-                    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
-                    let protected_paths = if let Some(ref task_id) = tid {
-                        state
-                            .store
-                            .get_task(task_id)
-                            .await?
-                            .map(|t| t.protected_paths)
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    crate::gitops::repo_discard(&canon_cwd, path, &protected_paths).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_discard(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.stageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_stage_hunk(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.unstageHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_unstage_hunk(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.discardHunk" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_discard_hunk(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "repo.tree" => {
                     need_scope(auth, "repo:read")?;
-                    let (cwd, sub, lim) = parse_repo_tree_params(&params)?;
-                    let canon_cwd =
-                        crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
-                    crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_tree(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "repo.file" => {
                     need_scope(auth, "repo:read")?;
-                    let (cwd, rel) = parse_repo_file_params(&params)?;
-                    let canon_cwd =
-                        crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
-                    crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home).await
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_file(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "gitlab.listMrs" => {
                     need_scope(auth, "gitlab:read")?;
-                    let pid = require_str_param(
-                        &params,
-                        "projectId",
-                        Some("project"),
-                        "projectId required",
-                    )?;
+                    let pid = params
+                        .get("projectId")
+                        .or_else(|| params.get("project"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("projectId required"))?;
+                    let st = params
+                        .get("state")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     state
-                        .gitlab
-                        .list_mrs(pid, params.get("state").and_then(Value::as_str))
+                        .app_runtime
+                        .gitops
+                        .gitlab_list_mrs(pid, st)
                         .await
+                        .map_err(RpcError::from)
                 }
 
                 "gitlab.getMrDiff" => {
                     need_scope(auth, "gitlab:read")?;
-                    let pid = require_str_param(&params, "projectId", None, "projectId required")?;
-                    let iid = require_i64_param(&params, "iid", "iid required")?;
-                    let (files, patch, summary) = state.gitlab.get_mr_diff(pid, iid).await?;
-                    Ok(
-                        json!({ "files": files, "count": files.len(), "patch": patch, "summary": summary }),
-                    )
+                    let (pid, iid) = req_project_and_iid(&params)?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_get_mr_diff(pid, iid)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "gitlab.createDraftMr" => {
                     need_scope(auth, "local:control")?;
-                    handle_gitlab_create_draft_mr(state, &params).await
+                    let mr = parse_draft_mr(&params)?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_create_draft_mr(
+                            mr.project_id,
+                            mr.source_branch,
+                            mr.target_branch,
+                            mr.title,
+                            mr.description,
+                            mr.task_id,
+                        )
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "gitlab.getConfig" => {
                     need_scope(auth, "gitlab:read")?;
-                    Ok(state.gitlab.public_config().await)
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_get_config()
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "gitlab.setConfig" => {
                     need_scope(auth, "local:control")?;
-                    handle_gitlab_set_config(state, auth, &params).await
+                    let base_url = params
+                        .get("baseUrl")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let token = params
+                        .get("token")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_set_config(base_url, token, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "gitlab.testConnection" => {
                     need_scope(auth, "gitlab:read")?;
-                    state.gitlab.test_connection().await
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_test_connection()
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "gitlab.listProjects" => {
                     need_scope(auth, "gitlab:read")?;
+                    let search = params
+                        .get("search")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     state
-                        .gitlab
-                        .list_projects(params.get("search").and_then(Value::as_str))
+                        .app_runtime
+                        .gitops
+                        .gitlab_list_projects(search)
                         .await
+                        .map_err(RpcError::from)
                 }
+
                 "gitlab.getMr" => {
                     need_scope(auth, "gitlab:read")?;
-                    let pid = require_str_param(&params, "projectId", None, "projectId required")?;
-                    let iid = require_i64_param(&params, "iid", "iid required")?;
-                    state.gitlab.get_mr(pid, iid).await
+                    let (pid, iid) = req_project_and_iid(&params)?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .gitlab_get_mr(pid, iid)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "mr.list" => {
                     need_scope(auth, "gitlab:read")?;
-                    if let Some(pid) = params.get("projectId").and_then(Value::as_str) {
-                        return state
-                            .gitlab
-                            .list_mrs(pid, params.get("state").and_then(Value::as_str))
-                            .await;
-                    }
-                    Ok(
-                        json!({ "mrs": [], "note": "pass projectId to query GitLab via gitlab.listMrs" }),
-                    )
+                    let pid = params
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let st = params
+                        .get("state")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state
+                        .app_runtime
+                        .gitops
+                        .mr_list(pid, st)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 _ => Err(
@@ -368,96 +410,62 @@ impl RpcCapabilityModule for GitopsCapability {
     }
 }
 
-async fn handle_repo_diff(
-    state: &crate::AppState,
-    auth: &super::ConnAuth,
-    params: &Value,
-) -> RpcResult<Value> {
-    let mode = crate::gitops::RepoDiffMode::parse(params.get("mode").and_then(Value::as_str))?;
-    let cwd_str = params
-        .get("cwd")
-        .or_else(|| params.get("repoPath"))
+fn req_project_and_iid(params: &Value) -> RpcResult<(&str, i64)> {
+    let pid = params
+        .get("projectId")
         .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let cwd = if let Some(c) = cwd_str {
-        c
-    } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
-        state
-            .store
-            .get_task(tid)
-            .await?
-            .ok_or_else(|| RpcError::not_found("task not found"))?
-            .effective_cwd
-    } else {
-        ".".into()
-    };
-    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
-    let selected_path = match params
-        .get("selectedPath")
+        .ok_or_else(|| RpcError::invalid("projectId required"))?;
+    let iid = params
+        .get("iid")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| RpcError::invalid("iid required"))?;
+    Ok((pid, iid))
+}
+
+struct DraftMrParams<'a> {
+    project_id: &'a str,
+    source_branch: &'a str,
+    target_branch: &'a str,
+    title: &'a str,
+    description: &'a str,
+    task_id: Option<String>,
+}
+
+fn parse_draft_mr(params: &Value) -> RpcResult<DraftMrParams<'_>> {
+    let project_id = params
+        .get("projectId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("projectId required"))?;
+    let source_branch = params
+        .get("sourceBranch")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("sourceBranch required"))?;
+    let target_branch = params
+        .get("targetBranch")
+        .and_then(Value::as_str)
+        .unwrap_or("main");
+    let title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Workstation 交付");
+    let description = params
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let task_id = params
+        .get("taskId")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
-        Some(raw) => {
-            let norm = crate::gitops::validate_repo_rel_path(&canon_cwd, raw)?;
-            if crate::drivers::has_sensitive_dir_component(std::path::Path::new(&norm)) {
-                return Err(
-                    RpcError::forbidden("sensitive path rejected").with_reason("sensitive_path")
-                );
-            }
-            Some(norm)
-        }
-        None => None,
-    };
-    let (files, patch, summary) =
-        crate::gitops::repo_diff_with_options(&canon_cwd, mode, selected_path.as_deref()).await?;
-    Ok(json!({ "files": files, "patch": patch, "summary": summary }))
-}
-
-async fn handle_repo_diff_file(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
-    let path = params
-        .get("path")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid("path required"))?;
-    let (canon_cwd, _) = resolve_gitops_target(ctx, params).await?;
-    let entry = crate::gitops::repo_diff_file(&canon_cwd, path).await?;
-    serde_json::to_value(entry).map_err(RpcError::internal)
-}
-
-async fn handle_gitlab_create_draft_mr(
-    state: &crate::AppState,
-    params: &Value,
-) -> RpcResult<Value> {
-    let p = parse_gitlab_create_draft_mr_params(params)?;
-    state
-        .gitlab
-        .create_draft_mr(
-            p.project_id,
-            p.source_branch,
-            p.target_branch,
-            p.title,
-            p.description,
-        )
-        .await
-}
-
-async fn handle_gitlab_set_config(
-    state: &crate::AppState,
-    auth: &super::ConnAuth,
-    params: &Value,
-) -> RpcResult<Value> {
-    check_gitlab_set_config_auth(auth)?;
-    if let Some(u) = params
-        .get("baseUrl")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        state.gitlab.set_base_url(u).await?;
-    }
-    if let Some(t) = params.get("token").and_then(Value::as_str) {
-        state.gitlab.save_token(t).await?;
-    }
-    Ok(state.gitlab.public_config().await)
+        .map(str::to_string);
+    Ok(DraftMrParams {
+        project_id,
+        source_branch,
+        target_branch,
+        title,
+        description,
+        task_id,
+    })
 }
 
 #[cfg(test)]
@@ -465,6 +473,7 @@ mod tests {
     use super::*;
     use crate::AppState;
     use crate::server::registry::{local_test_auth, remote_test_auth};
+    use serde_json::json;
 
     #[tokio::test]
     async fn gitlab_config_and_mr_list_handlers_work_without_network() {
@@ -481,7 +490,6 @@ mod tests {
             .unwrap();
         assert_eq!(initial["hasToken"], false);
 
-        // Rejects non-https non-loopback URL.
         let bad_url = GITOPS_CAPABILITY
             .dispatch(
                 &local_ctx,
@@ -492,7 +500,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(bad_url.code, "INVALID_INPUT");
 
-        // Accepts valid https URL and persists to store meta.
         GITOPS_CAPABILITY
             .dispatch(
                 &local_ctx,
@@ -507,7 +514,6 @@ mod tests {
             .unwrap();
         assert_eq!(updated["baseUrl"], "https://gitlab.internal.example");
 
-        // mr.list without projectId returns empty list note without hitting network.
         let remote_read = remote_test_auth(&["gitlab:read"]);
         let remote_ctx = RpcContext {
             state: &state,
@@ -519,7 +525,6 @@ mod tests {
             .unwrap();
         assert_eq!(mrs["mrs"].as_array().unwrap().len(), 0);
 
-        // Missing gitlab:read scope is rejected.
         let no_scope = remote_test_auth(&["task:read"]);
         let denied_ctx = RpcContext {
             state: &state,
@@ -554,91 +559,91 @@ mod tests {
         assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
 
-    #[test]
-    fn gitops_pure_helpers_parse_params_and_truthy_settings() {
-        for truthy in ["1", "true", "TRUE", " yes ", "Yes"] {
-            assert!(
-                is_truthy_setting(Some(truthy.into())),
-                "{truthy} should be truthy"
-            );
-        }
-        for falsy in ["", "0", "false", "no", "maybe"] {
-            assert!(
-                !is_truthy_setting(Some(falsy.into())),
-                "{falsy} should be falsy"
-            );
-        }
-        assert!(!is_truthy_setting(None));
+    #[tokio::test]
+    async fn repo_apply_to_base_enforces_scope_and_worktree_mode() {
+        let (_dir, state) = AppState::for_test().await;
 
-        let p1 = json!({ "repoPath": "/tmp/r", "subdir": "src", "limit": 50 });
-        let (cwd, sub, lim) = parse_repo_tree_params(&p1).unwrap();
-        assert_eq!((cwd, sub, lim), ("/tmp/r", "src", 50));
-        let p2 = json!({ "cwd": "/tmp/r2" });
-        let (cwd2, sub2, lim2) = parse_repo_tree_params(&p2).unwrap();
-        assert_eq!((cwd2, sub2, lim2), ("/tmp/r2", "", 300));
-        assert_eq!(
-            parse_repo_tree_params(&json!({})).unwrap_err().code,
-            "INVALID_INPUT"
-        );
+        // Missing local:control scope is rejected.
+        let read_only = remote_test_auth(&["repo:read"]);
+        let read_ctx = RpcContext {
+            state: &state,
+            auth: &read_only,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&read_ctx, "repo.applyToBase", json!({ "taskId": "t_1" }))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
 
-        assert_eq!(
-            parse_repo_file_params(&json!({ "repoPath": "/tmp/r", "path": "a.rs" })).unwrap(),
-            ("/tmp/r", "a.rs")
-        );
-        assert_eq!(
-            parse_repo_file_params(&json!({ "cwd": "/tmp/r" }))
-                .unwrap_err()
-                .code,
-            "INVALID_INPUT"
-        );
+        // Non-worktree task is rejected cleanly.
+        let repo_dir = tempfile::tempdir().unwrap();
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "in-place task",
+            "cwd": repo_dir.path().to_string_lossy(),
+            "isolationMode": "in-place"
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
 
-        let mr_params = json!({
-            "projectId": "grp/proj",
-            "sourceBranch": "feat/x"
-        });
-        let mr = parse_gitlab_create_draft_mr_params(&mr_params).unwrap();
-        assert_eq!(mr.project_id, "grp/proj");
-        assert_eq!(mr.source_branch, "feat/x");
-        assert_eq!(mr.target_branch, "main");
-        assert_eq!(mr.title, "Workstation 交付");
-        assert_eq!(mr.description, "");
-        assert_eq!(
-            parse_gitlab_create_draft_mr_params(&json!({ "projectId": "grp/proj" }))
-                .unwrap_err()
-                .code,
-            "INVALID_INPUT"
-        );
-
-        let local = local_test_auth();
-        let remote = remote_test_auth(&["local:control"]);
-        assert!(check_gitlab_set_config_auth(&local).is_ok());
-        let err = check_gitlab_set_config_auth(&remote).unwrap_err();
-        assert_eq!(err.code, "POLICY_DENIED");
-        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let err = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "repo.applyToBase", json!({ "taskId": task.id }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_worktree_task"));
     }
 
     #[tokio::test]
-    async fn resolve_git_trust_options_reads_store_meta() {
+    async fn github_read_rpcs_enforce_repo_read_scope_and_validate_inputs() {
         let (_dir, state) = AppState::for_test().await;
-        let initial = resolve_git_trust_options(&state).await;
-        assert!(!initial.allow_hooks);
-        assert!(!initial.allow_custom_ssh_command);
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        for method in [
+            "github.listPrs",
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&denied_ctx, method, json!({}))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "POLICY_DENIED",
+                "expected scope denial for {method}"
+            );
+        }
 
-        state
-            .store
-            .meta_set("git.allowHooks", "true")
-            .await
-            .unwrap();
-        state
-            .store
-            .meta_set("git.allowCustomSshCommand", "yes")
-            .await
-            .unwrap();
-        let updated = resolve_git_trust_options(&state).await;
-        assert!(updated.allow_hooks);
-        assert!(updated.allow_custom_ssh_command);
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        for method in [
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&local_ctx, method, json!({ "number": 0 }))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "INVALID_INPUT",
+                "expected invalid input for {method} with number=0"
+            );
+        }
     }
-
     #[tokio::test]
     async fn gitops_methods_enforce_scopes_validation_not_found_and_fs_handlers() {
         use crate::server::registry::{
@@ -651,7 +656,7 @@ mod tests {
         std::fs::create_dir_all(ws_dir.join("src")).unwrap();
         std::fs::write(ws_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
 
-        // Table-driven scope enforcement across all 19 gitops methods.
+        // Table-driven scope enforcement across all 20 gitops methods.
         let scope_cases: Vec<(&str, Value, &[&str])> = vec![
             ("repo.diff", json!({}), &["gitlab:read"]),
             ("repo.branchInfo", json!({}), &["gitlab:read"]),
@@ -660,6 +665,7 @@ mod tests {
             ("repo.discard", json!({}), &["repo:read"]),
             ("repo.commit", json!({}), &["repo:read"]),
             ("repo.push", json!({}), &["repo:read"]),
+            ("repo.applyToBase", json!({}), &["repo:read"]),
             ("repo.tree", json!({}), &["gitlab:read"]),
             ("repo.file", json!({}), &["gitlab:read"]),
             ("github.createDraftPr", json!({}), &["repo:read"]),

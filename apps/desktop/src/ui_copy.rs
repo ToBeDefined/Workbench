@@ -1,9 +1,14 @@
+use crate::rpc::RpcError;
 use crate::types::GateChoice;
 use crate::ui_kit::BtnKind;
 
 pub const STATUS_LOCAL_CONNECTED: &str = "本地服务已连接";
 pub const STATUS_REMOTE_CONNECTED: &str = "远程服务已连接";
-pub const STATUS_CONNECTING: &str = "正在连接本地服务…";
+pub const STATUS_LOCAL_CONNECTING: &str = "正在连接本地服务…";
+pub const STATUS_REMOTE_CONNECTING: &str = "正在连接远程服务…";
+pub const STATUS_LOCAL_DISCONNECTED: &str = "本地服务未连接";
+pub const STATUS_REMOTE_DISCONNECTED: &str = "远程服务连接已断开";
+pub const STATUS_CONNECTING: &str = STATUS_LOCAL_CONNECTING;
 pub const STATUS_SHORTCUTS: &str = "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务";
 
 pub const STEER_INPUT_PLACEHOLDER: &str = "给 Agent 输入补充指令或纠偏…";
@@ -160,6 +165,81 @@ pub fn mr_state_tone(state: &str) -> &'static str {
     }
 }
 
+pub fn policy_add_rule_error_message(reason_code: &str, raw_message: &str) -> String {
+    match reason_code.trim() {
+        "policy_prefix_bare_program" => {
+            "命令前缀需包含子命令，例如 cargo test 或 pnpm lint".to_string()
+        }
+        "policy_prefix_flag_only" => {
+            "命令前缀不能仅包含参数标志，需包含子命令，例如 git status 或 cargo test".to_string()
+        }
+        "policy_prefix_empty" => "请输入命令前缀，例如 cargo test 或 pnpm lint".to_string(),
+        "policy_prefix_compound" => {
+            "单条规则仅支持单条命令前缀，不支持 &&、|、; 等组合语法".to_string()
+        }
+        "policy_prefix_unsafe_signal" => {
+            "该命令包含高风险或危险参数，无法加入自动放行白名单".to_string()
+        }
+        _ => {
+            let trimmed = raw_message.trim();
+            if trimmed.is_empty() {
+                "添加规则失败，请检查命令前缀格式".to_string()
+            } else {
+                format!("添加规则失败: {trimmed}")
+            }
+        }
+    }
+}
+
+pub fn gitlab_token_source_label(source: &str) -> String {
+    match source.trim().to_ascii_lowercase().as_str() {
+        "db" | "database" | "sqlite" | "store" | "config" => "本机已保存配置".to_string(),
+        "env" | "environment" => "环境变量".to_string(),
+        "keychain" => "系统钥匙串".to_string(),
+        "none" | "" => "未配置".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn format_verify_run_notice(status: &str, summary: &str) -> (String, &'static str) {
+    let short = crate::timeline::truncate_chars(summary.trim(), 90);
+    match status.trim().to_ascii_lowercase().as_str() {
+        "passed" => (
+            if short.is_empty() {
+                "验证已通过".to_string()
+            } else {
+                format!("验证已通过：{short}")
+            },
+            "ok",
+        ),
+        "none_configured" => ("未配置独立验证命令".to_string(), "warn"),
+        "cancelled" | "canceled" => (
+            if short.is_empty() {
+                "验证已取消".to_string()
+            } else {
+                format!("验证已取消：{short}")
+            },
+            "warn",
+        ),
+        "failed" => (
+            if short.is_empty() {
+                "验证未通过".to_string()
+            } else {
+                format!("验证未通过：{short}")
+            },
+            "bad",
+        ),
+        _ => (
+            if short.is_empty() {
+                "验证未通过（未知结果）".to_string()
+            } else {
+                format!("验证未通过：{short}")
+            },
+            "bad",
+        ),
+    }
+}
+
 fn known_gate_choice_label(choice_id: &str) -> Option<&'static str> {
     match choice_id.trim().to_ascii_lowercase().as_str() {
         "allow_once" | "allow" | "approve" | "approve_once" | "yes" => Some("批准一次"),
@@ -174,6 +254,8 @@ fn known_gate_choice_label(choice_id: &str) -> Option<&'static str> {
         "cancel" | "abort" => Some("取消"),
         "submit_input" | "submit" => Some("提交输入"),
         "provide_and_retry" => Some("补充命令后重验"),
+        "approve_implement" => Some("批准并开始实现"),
+        "revise_plan" => Some("修改计划"),
         "skip_verify" => Some("跳过验证"),
         "continue_more" | "continue" => Some("继续执行"),
         "stop" => Some("停止"),
@@ -308,6 +390,7 @@ pub struct GateChoiceAction {
     pub label: String,
     pub kind: BtnKind,
     pub scope_hint: Option<&'static str>,
+    pub rule_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,10 +410,12 @@ pub fn partition_gate_choices(
             GateChoice {
                 id: "allow_once".into(),
                 label: "批准一次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "deny".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ];
     }
@@ -367,6 +452,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Danger,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else if is_broad_auto_allow(&ch.id, &label) {
                 let hint = gate_choice_scope_hint(&ch.id);
@@ -375,6 +461,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Secondary,
                     scope_hint: Some(hint),
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else if is_single_use_allow(&ch.id, &label) && single_allow.is_none() {
                 single_allow = Some(GateChoiceAction {
@@ -382,6 +469,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Primary,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             } else {
                 others.push(GateChoiceAction {
@@ -389,6 +477,7 @@ pub fn partition_gate_choices(
                     label,
                     kind: BtnKind::Secondary,
                     scope_hint: None,
+                    rule_prefixes: ch.rule_prefixes,
                 });
             }
         }
@@ -432,6 +521,21 @@ pub fn partition_gate_choices(
 
         for ch in choices {
             let label = gate_choice_label(&ch.id, Some(&ch.label));
+            let id_low = ch.id.trim().to_ascii_lowercase();
+            let is_workspace_rule_choice =
+                matches!(id_low.as_str(), "allow_workspace" | "allow_project")
+                    || !ch.rule_prefixes.is_empty();
+            if is_workspace_rule_choice && !is_deny_choice(&ch.id, &label) {
+                let hint = gate_choice_scope_hint(&ch.id);
+                disclosure.push(GateChoiceAction {
+                    id: ch.id,
+                    label,
+                    kind: BtnKind::Secondary,
+                    scope_hint: Some(hint),
+                    rule_prefixes: ch.rule_prefixes,
+                });
+                continue;
+            }
             let kind = if is_deny_choice(&ch.id, &label) {
                 BtnKind::Danger
             } else if is_broad_auto_allow(&ch.id, &label) {
@@ -447,6 +551,7 @@ pub fn partition_gate_choices(
                 label,
                 kind,
                 scope_hint: None,
+                rule_prefixes: ch.rule_prefixes,
             });
         }
     }
@@ -454,6 +559,98 @@ pub fn partition_gate_choices(
     GateChoiceGroups {
         immediate,
         disclosure,
+    }
+}
+
+pub fn transport_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "uds" => "本地 UDS",
+        "wss" => "远程 WSS",
+        _ => "未知连接",
+    }
+}
+
+pub fn format_connection_error(raw: &str) -> String {
+    if raw == "TLS_KEY_CONFIG_ERROR" {
+        return "TLS/DPoP 密钥配置错误（敏感内容已隐藏）".to_string();
+    }
+    if raw == "UDS_DISCONNECTED" {
+        return "UDS 连接已断开".to_string();
+    }
+    if raw == "CLIENT_CLOSED" {
+        return "客户端已关闭".to_string();
+    }
+    if let Some(rest) = raw.strip_prefix("UDS_CONNECT_FAILED ") {
+        return format!("UDS 连接失败 {rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("CA_PEM_PARSE_ERROR: ") {
+        return format!("解析 CA PEM 失败: {rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("INVALID_CA_CERT: ") {
+        return format!("无效 CA 证书: {rest}");
+    }
+    raw.to_string()
+}
+
+pub fn format_rpc_error(err: &RpcError) -> String {
+    let method = err
+        .details
+        .get("method")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let detail_err = err
+        .details
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let socket = err
+        .details
+        .get("socket")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+
+    match (err.code.as_str(), err.reason_code.as_str()) {
+        ("DECODE_ERROR", "RESPONSE_DECODE_FAILED") if !method.is_empty() => {
+            format!("{method} 响应解析失败: {detail_err}")
+        }
+        ("BRIDGE_EXIT", "CONNECTION_CLOSED") => "连接已断开".to_string(),
+        ("CLOSED", "CLIENT_CLOSED") if !method.is_empty() => format!("{method}: 客户端已关闭"),
+        ("CLOSED", "CLIENT_CLOSED") => "客户端已关闭".to_string(),
+        ("CLOSED", "WSS_WORKER_EXITED") => "WSS 工作线程已退出".to_string(),
+        ("BRIDGE_UNAVAILABLE", "UDS_NOT_CONNECTED") if !socket.is_empty() => {
+            format!("无法连接 Core Server ({socket})")
+        }
+        ("BRIDGE_UNAVAILABLE", "SERVER_NOT_CONNECTED") => "未连接到 Server".to_string(),
+        ("BRIDGE_UNAVAILABLE", "WSS_RECONNECTING") if !method.is_empty() => {
+            format!("{method}: WSS 尚未连接或正在重连")
+        }
+        ("BRIDGE_UNAVAILABLE", "WSS_NOT_AUTHENTICATED") if !method.is_empty() => {
+            format!("{method}: WSS 尚未连接或未完成鉴权")
+        }
+        ("BRIDGE_UNAVAILABLE", "WSS_AUTHENTICATING") if !method.is_empty() => {
+            format!("{method}: WSS 鉴权中")
+        }
+        ("TIMEOUT", "REQUEST_TIMEOUT") if !method.is_empty() => {
+            format!("请求 {method} 超时")
+        }
+        ("TIMEOUT", "WSS_TIMEOUT_OR_DISCONNECTED") if !method.is_empty() => {
+            format!("{method} 请求超时或未连接")
+        }
+        ("INVALID_URL", "INVALID_WS_SCHEME") => "地址必须以 wss:// 或 ws:// 开头".to_string(),
+        ("INVALID_URL", "INVALID_DPOP_HTU") => "无法从连接地址推导合法的 DPoP htu".to_string(),
+        ("STEP_UP_FAILED", "EMPTY_STEP_UP_TOKEN") => "auth.stepUp 返回空 token".to_string(),
+        ("BRIDGE_WRITE_FAILED", "WSS_SEND_FAILED") => "WSS 发送失败".to_string(),
+        ("DISCONNECTED", "WSS_DISCONNECTED") => "WSS 连接已断开".to_string(),
+        ("UNKNOWN_ERROR", _) if err.message.is_empty() => "未知错误".to_string(),
+        _ => {
+            if !err.message.is_empty() {
+                err.message.clone()
+            } else if !err.code.is_empty() {
+                err.code.clone()
+            } else {
+                "未知错误".to_string()
+            }
+        }
     }
 }
 
@@ -465,6 +662,7 @@ mod tests {
         GateChoice {
             id: id.into(),
             label: label.into(),
+            rule_prefixes: Vec::new(),
         }
     }
 
@@ -572,6 +770,157 @@ mod tests {
         assert_eq!(risk_class_label("critical"), "严重风险操作");
         assert_eq!(risk_class_label("medium"), "中风险操作");
         assert_eq!(risk_class_label("low"), "低风险操作");
+    }
+
+    #[test]
+    fn format_rpc_error_maps_all_transport_codes_to_chinese() {
+        use serde_json::json;
+
+        let e_decode = RpcError::transport(
+            "DECODE_ERROR",
+            "RESPONSE_DECODE_FAILED",
+            json!({"method": "system.health", "error": "eof"}),
+        );
+        assert_eq!(
+            format_rpc_error(&e_decode),
+            "system.health 响应解析失败: eof"
+        );
+
+        let e_closed = RpcError::transport("CLOSED", "CLIENT_CLOSED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_closed), "客户端已关闭");
+
+        let e_worker = RpcError::transport("CLOSED", "WSS_WORKER_EXITED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_worker), "WSS 工作线程已退出");
+
+        let e_uds = RpcError::transport(
+            "BRIDGE_UNAVAILABLE",
+            "UDS_NOT_CONNECTED",
+            json!({"socket": "/tmp/ws.sock"}),
+        );
+        assert_eq!(
+            format_rpc_error(&e_uds),
+            "无法连接 Core Server (/tmp/ws.sock)"
+        );
+
+        let e_timeout =
+            RpcError::transport("TIMEOUT", "REQUEST_TIMEOUT", json!({"method": "task.list"}));
+        assert_eq!(format_rpc_error(&e_timeout), "请求 task.list 超时");
+
+        let e_scheme =
+            RpcError::transport("INVALID_URL", "INVALID_WS_SCHEME", serde_json::Value::Null);
+        assert_eq!(
+            format_rpc_error(&e_scheme),
+            "地址必须以 wss:// 或 ws:// 开头"
+        );
+
+        let e_htu = RpcError::transport("INVALID_URL", "INVALID_DPOP_HTU", serde_json::Value::Null);
+        assert_eq!(
+            format_rpc_error(&e_htu),
+            "无法从连接地址推导合法的 DPoP htu"
+        );
+
+        let e_step_up = RpcError::transport(
+            "STEP_UP_FAILED",
+            "EMPTY_STEP_UP_TOKEN",
+            serde_json::Value::Null,
+        );
+        assert_eq!(format_rpc_error(&e_step_up), "auth.stepUp 返回空 token");
+
+        let e_disc =
+            RpcError::transport("DISCONNECTED", "WSS_DISCONNECTED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_disc), "WSS 连接已断开");
+
+        assert_eq!(transport_kind_label("uds"), "本地 UDS");
+        assert_eq!(transport_kind_label("wss"), "远程 WSS");
+        assert_eq!(
+            format_connection_error("TLS_KEY_CONFIG_ERROR"),
+            "TLS/DPoP 密钥配置错误（敏感内容已隐藏）"
+        );
+        assert_eq!(
+            format_connection_error("CA_PEM_PARSE_ERROR: bad pem"),
+            "解析 CA PEM 失败: bad pem"
+        );
+        assert_eq!(
+            format_connection_error("INVALID_CA_CERT: bad der"),
+            "无效 CA 证书: bad der"
+        );
+        assert_eq!(
+            format_connection_error("UDS_CONNECT_FAILED (/tmp/a.sock): refused"),
+            "UDS 连接失败 (/tmp/a.sock): refused"
+        );
+    }
+
+    #[test]
+    fn policy_error_and_gitlab_token_source_map_to_localized_chinese() {
+        assert_eq!(
+            policy_add_rule_error_message("policy_prefix_bare_program", "raw"),
+            "命令前缀需包含子命令，例如 cargo test 或 pnpm lint"
+        );
+        assert!(
+            policy_add_rule_error_message("policy_prefix_flag_only", "raw").contains("参数标志")
+        );
+        assert!(policy_add_rule_error_message("policy_prefix_compound", "raw").contains("组合"));
+        assert_eq!(gitlab_token_source_label("db"), "本机已保存配置");
+        assert_eq!(gitlab_token_source_label("env"), "环境变量");
+        assert_eq!(gitlab_token_source_label("none"), "未配置");
+    }
+
+    #[test]
+    fn allow_workspace_choice_routes_to_disclosure_with_rule_prefixes() {
+        let choices = vec![
+            choice("allow_once", "批准一次"),
+            GateChoice {
+                id: "allow_workspace".into(),
+                label: "当前工程内自动允许".into(),
+                rule_prefixes: vec!["cargo test".into()],
+            },
+            choice("deny", "拒绝"),
+        ];
+        let groups = partition_gate_choices("medium", &choices, None);
+        assert_eq!(groups.immediate.len(), 2);
+        assert_eq!(groups.disclosure.len(), 1);
+        assert_eq!(groups.disclosure[0].id, "allow_workspace");
+        assert_eq!(groups.disclosure[0].rule_prefixes, vec!["cargo test"]);
+    }
+
+    #[test]
+    fn format_verify_run_notice_returns_plain_chinese_without_raw_enums() {
+        let cases = [
+            ("passed", "", "验证已通过", "ok"),
+            (
+                "passed",
+                "  all 12 tests ok ",
+                "验证已通过：all 12 tests ok",
+                "ok",
+            ),
+            ("none_configured", "", "未配置独立验证命令", "warn"),
+            ("cancelled", "", "验证已取消", "warn"),
+            ("cancelled", "用户中断", "验证已取消：用户中断", "warn"),
+            ("failed", "", "验证未通过", "bad"),
+            (
+                "failed",
+                "2 tests failed",
+                "验证未通过：2 tests failed",
+                "bad",
+            ),
+            ("unexpected_status", "", "验证未通过（未知结果）", "bad"),
+            (
+                "unexpected_status",
+                "超时退出",
+                "验证未通过：超时退出",
+                "bad",
+            ),
+        ];
+
+        for (status, summary, expected_msg, expected_tone) in cases {
+            let (msg, tone) = format_verify_run_notice(status, summary);
+            assert_eq!(msg, expected_msg);
+            assert_eq!(tone, expected_tone);
+            assert!(!msg.contains("passed"));
+            assert!(!msg.contains("none_configured"));
+            assert!(!msg.contains("cancelled"));
+            assert!(!msg.contains("unexpected_status"));
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
-use super::{StudioSnapshot, StudioViewport};
+use super::StudioSnapshot;
 use crate::state::*;
 use crate::studio_model as m;
-use workstation_desktop_core::ModalKind;
+use workstation_desktop_core::{ModalKind, filter_selection_after_snapshot, is_studio_doc_dirty};
 
 impl Store {
     pub(super) fn snapshot_studio_doc(&self) -> StudioSnapshot {
@@ -15,103 +15,66 @@ impl Store {
     }
 
     pub(super) fn clear_studio_history(&self) {
-        {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            h.undo.clear();
-            h.redo.clear();
-        }
-        *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
+        self.infra.studio_history.lock().unwrap().clear();
         self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
     pub(crate) fn push_studio_undo(&self, tag: &str) {
         let now = now_ms();
-        if tag.starts_with("field:") {
-            let mut cz = self.infra.studio_coalesce.lock().unwrap();
-            if cz.0 == tag && now - cz.1 < 1000 {
-                cz.1 = now;
-                return;
-            }
-            *cz = (tag.to_string(), now);
-        } else {
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
-        }
         let snap = self.snapshot_studio_doc();
-        {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            h.undo.push(snap);
-            if h.undo.len() > 50 {
-                h.undo.remove(0);
-            }
-            h.redo.clear();
+        let pushed = self
+            .infra
+            .studio_history
+            .lock()
+            .unwrap()
+            .push(tag, now, snap);
+        if pushed {
+            self.wf_studio.undo_epoch.update(|n| *n += 1);
         }
-        self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
     pub fn studio_can_undo(&self) -> bool {
-        !self.infra.studio_history.lock().unwrap().undo.is_empty()
+        self.infra.studio_history.lock().unwrap().can_undo()
     }
 
     pub fn studio_can_redo(&self) -> bool {
-        !self.infra.studio_history.lock().unwrap().redo.is_empty()
+        self.infra.studio_history.lock().unwrap().can_redo()
     }
 
     pub fn studio_undo(&self) {
         let cur = self.snapshot_studio_doc();
-        let prev = {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            match h.undo.pop() {
-                Some(p) => {
-                    h.redo.push(cur);
-                    Some(p)
-                }
-                None => None,
-            }
-        };
+        let prev = self.infra.studio_history.lock().unwrap().undo(cur);
         if let Some(p) = prev {
             self.apply_studio_snapshot(p);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
         }
     }
 
     pub fn studio_redo(&self) {
         let cur = self.snapshot_studio_doc();
-        let next = {
-            let mut h = self.infra.studio_history.lock().unwrap();
-            match h.redo.pop() {
-                Some(n) => {
-                    h.undo.push(cur);
-                    Some(n)
-                }
-                None => None,
-            }
-        };
+        let next = self.infra.studio_history.lock().unwrap().redo(cur);
         if let Some(n) = next {
             self.apply_studio_snapshot(n);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
-            *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
         }
     }
 
     pub(super) fn apply_studio_snapshot(&self, snap: StudioSnapshot) {
         let s = &self.wf_studio;
-        s.nodes.set(snap.nodes.clone());
+        let (next_node, next_edge) = filter_selection_after_snapshot(
+            &snap.nodes,
+            &s.selected_node.get(),
+            s.selected_edge.get().as_ref(),
+        );
+        s.nodes.set(snap.nodes);
         s.positions.set(snap.positions);
         s.graph_name.set(snap.name);
         s.max_parallel.set(snap.max_parallel);
-        if !s.selected_node.get().is_empty() && !m::node_exists(&snap.nodes, &s.selected_node.get())
-        {
-            s.selected_node.set(String::new());
-        }
-        if let Some((f, t)) = s.selected_edge.get() {
-            let still = snap
-                .nodes
-                .iter()
-                .any(|n| n.id == t && n.depends_on.contains(&f));
-            if !still {
-                s.selected_edge.set(None);
-            }
+        if s.selected_node.get() != next_node || s.selected_edge.get() != next_edge {
+            self.studio_mutate_ui(|c| {
+                c.selected_node = next_node;
+                c.selected_edge = next_edge;
+            });
         }
         self.sync_selected_form();
         self.after_studio_doc_change(false);
@@ -119,11 +82,14 @@ impl Store {
 
     pub(super) fn recompute_studio_dirty(&self) {
         let s = &self.wf_studio;
-        let nodes = s.nodes.get();
-        let base = s.baseline_nodes.get();
-        let dirty = nodes != base
-            || s.graph_name.get() != s.baseline_name.get()
-            || s.max_parallel.get() != s.baseline_max_parallel.get();
+        let dirty = is_studio_doc_dirty(
+            &s.nodes.get(),
+            &s.baseline_nodes.get(),
+            &s.graph_name.get(),
+            &s.baseline_name.get(),
+            &s.max_parallel.get(),
+            &s.baseline_max_parallel.get(),
+        );
         s.graph_dirty.set(dirty);
     }
 
@@ -280,11 +246,6 @@ impl Store {
         s.nodes.set(nodes.clone());
         self.bump_studio_topology_and_cards();
         s.positions.set(pos);
-        s.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
         s.graph_name.set(name.clone());
         s.current_tpl_name.set(name.clone());
         s.max_parallel.set(max_parallel.clone());
@@ -293,9 +254,14 @@ impl Store {
             s.baseline_name.set(name);
             s.baseline_max_parallel.set(max_parallel);
         }
-        s.selected_node.set(String::new());
-        s.selected_edge.set(None);
-        s.connect_from.set(String::new());
+        self.studio_mutate_ui(|c| {
+            c.pan_x = px;
+            c.pan_y = py;
+            c.zoom = z;
+            c.selected_node.clear();
+            c.selected_edge = None;
+            c.connect_from.clear();
+        });
         s.graph_dirty.set(false);
         s.draft_dirty.set(false);
         s.layout_dirty.set(false);
@@ -321,11 +287,7 @@ impl Store {
         let s = &self.wf_studio;
         let (px, py, z) =
             m::fit_viewport(&s.positions.get(), s.viewport_w.get(), s.viewport_h.get());
-        s.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
+        self.studio_set_viewport_canonical(px, py, z);
         s.layout_dirty.set(true);
         self.schedule_studio_layout_save();
     }
@@ -436,7 +398,7 @@ impl Store {
             let tid = if !self.wf_studio.instance_task_id.get().is_empty() {
                 self.wf_studio.instance_task_id.get()
             } else {
-                self.selected_id.get()
+                self.nav.selected_id.get()
             };
             if !tid.is_empty() {
                 self.load_studio_instance(&tid);
@@ -462,7 +424,7 @@ impl Store {
     }
 
     pub fn studio_open_template_mode(&self) {
-        self.active_tab.set("workflow_studio".to_string());
+        self.nav.active_tab.set("workflow_studio".to_string());
         self.refresh_studio_templates();
         if self.wf_studio.mode.get() == "template" && !self.has_studio_unsaved_work() {
             if !self.wf_studio.current_tpl_id.get().is_empty() {
@@ -477,13 +439,13 @@ impl Store {
     }
 
     pub fn studio_open_instance_for_task(&self, task_id: &str) {
-        self.active_tab.set("workflow_studio".to_string());
+        self.nav.active_tab.set("workflow_studio".to_string());
         self.refresh_studio_templates();
         self.run_guarded_studio_action(&format!("open_instance:{}", task_id));
     }
 
     pub fn studio_open_instance_current(&self) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             self.set_notice("请先在左侧选择一个工作流任务", "warn");
             return;

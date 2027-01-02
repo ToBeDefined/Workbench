@@ -12,7 +12,15 @@ pub enum SupervisorLifecycleError {
 }
 
 pub fn pause_target_status(mode: &str) -> &'static str {
-    if mode == "session" { "ready" } else { "paused" }
+    pause_target_task_status(mode).as_str()
+}
+
+pub fn pause_target_task_status(mode: &str) -> workstation_domain::TaskStatus {
+    if mode == "session" {
+        workstation_domain::TaskStatus::Ready
+    } else {
+        workstation_domain::TaskStatus::Paused
+    }
 }
 
 pub fn validate_pause_transition(
@@ -143,6 +151,35 @@ pub fn build_turn_prompt(
     } else {
         next_prompt.to_string()
     }
+}
+
+pub fn is_plan_write_blocked(plan_mode: bool, plan_phase: Option<&str>) -> bool {
+    plan_mode && matches!(plan_phase, Some("planning" | "awaiting_plan_approval"))
+}
+
+pub fn is_in_planning_phase(plan_mode: bool, plan_phase: Option<&str>) -> bool {
+    plan_mode && plan_phase == Some("planning")
+}
+
+pub fn build_plan_mode_prompt(base_prompt: &str, revision_feedback: Option<&str>) -> String {
+    let header = "[只读规划模式 / READ-ONLY PLAN MODE]\n\
+当前任务处于只读方案规划阶段。在用户明确批准计划之前，Supervisor 会拒绝所有文件写入与变更类 Shell 命令。\n\
+请只使用只读工具/命令调研代码库，产出清晰的分步实施计划（涉及模块、改动点、风险与验证方案），不要尝试修改工作区文件。";
+    if let Some(fb) = revision_feedback.map(str::trim).filter(|s| !s.is_empty()) {
+        format!(
+            "{header}\n\n用户对上一版计划提出了以下修改意见，请据此重新审视并更新分步计划（仍保持只读，不修改文件）：\n{fb}\n\n原始任务目标：\n{}",
+            truncate_chars(base_prompt, 4000)
+        )
+    } else {
+        format!("{header}\n\n任务目标：\n{base_prompt}")
+    }
+}
+
+pub fn build_plan_approved_prompt(objective: &str) -> String {
+    format!(
+        "用户已批准上述执行计划，只读写入限制现已解除。请按照已确认的计划开始实施代码改动并完成验证。\n\n原始任务目标：\n{}",
+        truncate_chars(objective, 3000)
+    )
 }
 
 pub fn is_stagnated(repeat_fail: i64, tree_same: bool) -> bool {
@@ -299,57 +336,37 @@ pub fn classify_ui_dialog_is_permission(
 pub fn build_omp_permission_choices(
     method: &str,
     risk_class: &str,
-    can_allow_workspace: bool,
+    allow_workspace_prefixes: &[String],
 ) -> Vec<GateChoice> {
+    let can_allow_workspace = !allow_workspace_prefixes.is_empty();
     if matches!(risk_class, "high" | "critical") {
         return vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "仅批准本次".to_string(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".to_string(),
-            },
+            GateChoice::new("allow_once", "仅批准本次"),
+            GateChoice::new("reject_once", "拒绝"),
         ];
     }
     if method == "confirm" {
-        let mut choices = vec![GateChoice {
-            id: "allow_once".into(),
-            label: "确认".to_string(),
-        }];
+        let mut choices = vec![GateChoice::new("allow_once", "确认")];
         if can_allow_workspace {
-            choices.push(GateChoice {
-                id: "allow_workspace".into(),
-                label: "当前工作区始终允许".to_string(),
-            });
+            choices.push(
+                GateChoice::new("allow_workspace", "当前工作区始终允许")
+                    .with_rule_prefixes(allow_workspace_prefixes.to_vec()),
+            );
         }
-        choices.push(GateChoice {
-            id: "reject_once".into(),
-            label: "取消".to_string(),
-        });
+        choices.push(GateChoice::new("reject_once", "取消"));
         return choices;
     }
     let mut choices = vec![
-        GateChoice {
-            id: "allow_once".into(),
-            label: "批准一次".to_string(),
-        },
-        GateChoice {
-            id: "allow_session".into(),
-            label: "本任务内允许同类低风险操作".to_string(),
-        },
+        GateChoice::new("allow_once", "批准一次"),
+        GateChoice::new("allow_session", "本任务内允许同类低风险操作"),
     ];
     if can_allow_workspace {
-        choices.push(GateChoice {
-            id: "allow_workspace".into(),
-            label: "当前工作区始终允许".to_string(),
-        });
+        choices.push(
+            GateChoice::new("allow_workspace", "当前工作区始终允许")
+                .with_rule_prefixes(allow_workspace_prefixes.to_vec()),
+        );
     }
-    choices.push(GateChoice {
-        id: "reject_once".into(),
-        label: "拒绝".to_string(),
-    });
+    choices.push(GateChoice::new("reject_once", "拒绝"));
     choices
 }
 
@@ -409,10 +426,12 @@ pub fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
                 GateChoice {
                     id: "allow_once".into(),
                     label: "批准".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "reject_once".into(),
                     label: "拒绝".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             json!({
@@ -459,7 +478,11 @@ pub fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
             id.clone(),
             json!({ "optionId": oid, "kind": kind, "isAllow": is_allow }),
         );
-        out.push(GateChoice { id, label });
+        out.push(GateChoice {
+            id,
+            label,
+            rule_prefixes: Vec::new(),
+        });
     }
     (out, Value::Object(map))
 }
@@ -610,5 +633,35 @@ mod tests {
             first_command_token("\"/usr/local/bin/omp\" --rpc"),
             "/usr/local/bin/omp"
         );
+    }
+
+    #[test]
+    fn plan_mode_phase_guards_and_prompt_wrappers() {
+        assert!(is_plan_write_blocked(true, Some("planning")));
+        assert!(is_plan_write_blocked(true, Some("awaiting_plan_approval")));
+        assert!(!is_plan_write_blocked(true, Some("implementing")));
+        assert!(!is_plan_write_blocked(true, None));
+        assert!(!is_plan_write_blocked(false, Some("planning")));
+
+        assert!(is_in_planning_phase(true, Some("planning")));
+        assert!(!is_in_planning_phase(true, Some("awaiting_plan_approval")));
+        assert!(!is_in_planning_phase(true, Some("implementing")));
+        assert!(!is_in_planning_phase(false, Some("planning")));
+
+        let initial = build_plan_mode_prompt("Refactor auth middleware", None);
+        assert!(initial.contains("READ-ONLY PLAN MODE"));
+        assert!(initial.contains("Refactor auth middleware"));
+
+        let revised = build_plan_mode_prompt(
+            "Refactor auth middleware",
+            Some("Keep backward compatibility with legacy JWTs"),
+        );
+        assert!(revised.contains("READ-ONLY PLAN MODE"));
+        assert!(revised.contains("Keep backward compatibility with legacy JWTs"));
+        assert!(revised.contains("Refactor auth middleware"));
+
+        let approved = build_plan_approved_prompt("Refactor auth middleware");
+        assert!(approved.contains("只读写入限制现已解除"));
+        assert!(approved.contains("Refactor auth middleware"));
     }
 }

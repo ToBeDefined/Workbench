@@ -76,6 +76,57 @@ impl ActorContext {
             scopes: Vec::new(),
         }
     }
+
+    pub fn from_transport(
+        principal: impl Into<String>,
+        is_local_full: bool,
+        scopes: Vec<String>,
+    ) -> Self {
+        Self {
+            actor_id: principal.into(),
+            kind: if is_local_full {
+                ActorKind::LocalUser
+            } else {
+                ActorKind::RemoteUser
+            },
+            scopes,
+        }
+    }
+
+    pub fn with_requested_actor(&self, requested: Option<&str>) -> Self {
+        if self.kind == ActorKind::RemoteUser {
+            return self.clone();
+        }
+        match requested.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(req) => {
+                let mut ctx = Self::from_actor_id(req);
+                ctx.scopes = self.scopes.clone();
+                ctx
+            }
+            None => self.clone(),
+        }
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.kind == ActorKind::RemoteUser
+    }
+
+    pub fn is_local_full(&self) -> bool {
+        !self.is_remote()
+    }
+
+    pub fn has_scope(&self, required: &str) -> bool {
+        if self.is_local_full() {
+            return true;
+        }
+        self.has_explicit_scope(required)
+    }
+
+    pub fn has_explicit_scope(&self, required: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|s| s == required || s == "local:all")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,23 +242,53 @@ fn shell_quote_token(token: &str) -> String {
     format!("'{}'", token.replace('\'', "'\\''"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyRuleValidationError {
+    pub reason_code: &'static str,
+    pub message: String,
+}
+
+impl PolicyRuleValidationError {
+    pub fn new(reason_code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            reason_code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for PolicyRuleValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// Validate and normalize `(program, prefix_tokens)` for persistent policy allowlist rules.
 /// Rejects empty/whitespace programs, empty-prefix wildcard rules for script interpreters or
 /// shell wrappers, and any prefix that triggers unsafe allowlist signals in `cmd-guard`.
-pub fn validate_policy_rule_spec(
+pub fn validate_policy_rule_spec_detailed(
     program: &str,
     prefix_tokens: &[String],
-) -> Result<(String, Vec<String>), String> {
+) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
     let prog_trimmed = program.trim();
     if prog_trimmed.is_empty() {
-        return Err("program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "program must not be empty",
+        ));
     }
     if prog_trimmed.chars().any(char::is_whitespace) {
-        return Err("program must be a single executable name without whitespace".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_program_whitespace",
+            "program must be a single executable name without whitespace",
+        ));
     }
     let prog_norm = workstation_cmd_guard::normalize_program_name(prog_trimmed).to_string();
     if prog_norm.is_empty() {
-        return Err("program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "program must not be empty",
+        ));
     }
     let tokens_clean: Vec<String> = prefix_tokens
         .iter()
@@ -215,9 +296,12 @@ pub fn validate_policy_rule_spec(
         .filter(|t| !t.is_empty())
         .collect();
     if is_wildcard_restricted_interpreter(&prog_norm) && tokens_clean.is_empty() {
-        return Err(format!(
-            "interpreter or shell wrapper '{}' requires non-empty prefixTokens",
-            prog_norm
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_bare_program",
+            format!(
+                "interpreter or shell wrapper '{}' requires non-empty prefixTokens",
+                prog_norm
+            ),
         ));
     }
 
@@ -228,14 +312,25 @@ pub fn validate_policy_rule_spec(
     }
     let analysis = workstation_cmd_guard::analyze(&synthetic);
     if !analysis.parse_ok || analysis.invocations.len() != 1 {
-        return Err(
-            "policy rule must represent a single valid command prefix (no pipes or chains)".into(),
-        );
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_compound",
+            "policy rule must represent a single valid command prefix (no pipes or chains)",
+        ));
     }
     if has_unsafe_allowlist_signal(&analysis.risk_signals) {
-        return Err("policy rule contains unsafe shell signals and cannot be allowlisted".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_unsafe_signal",
+            "policy rule contains unsafe shell signals and cannot be allowlisted",
+        ));
     }
     Ok((prog_norm, tokens_clean))
+}
+
+pub fn validate_policy_rule_spec(
+    program: &str,
+    prefix_tokens: &[String],
+) -> Result<(String, Vec<String>), String> {
+    validate_policy_rule_spec_detailed(program, prefix_tokens).map_err(|e| e.message)
 }
 
 pub fn invocation_matches_rule(
@@ -354,32 +449,76 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
 }
 
 /// Parse a user-entered command prefix string (e.g. `cargo test` or `pnpm lint`) into
-/// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands.
-pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+/// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands,
+/// bare program names without a subcommand, and flag-only prefixes.
+pub fn parse_command_prefix_rule_detailed(
+    command_prefix: &str,
+) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
     let trimmed = command_prefix.trim();
     if trimmed.is_empty() {
-        return Err("commandPrefix must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "commandPrefix must not be empty",
+        ));
     }
     let analysis = workstation_cmd_guard::analyze(trimmed);
     if !analysis.parse_ok || analysis.invocations.len() != 1 {
-        return Err(
-            "commandPrefix must be a single valid command prefix (no pipes or chains)".into(),
-        );
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_compound",
+            "commandPrefix must be a single valid command prefix (no pipes or chains)",
+        ));
     }
     if has_unsafe_allowlist_signal(&analysis.risk_signals) {
-        return Err("commandPrefix contains unsafe shell signals and cannot be allowlisted".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_unsafe_signal",
+            "commandPrefix contains unsafe shell signals and cannot be allowlisted",
+        ));
     }
     let inv = &analysis.invocations[0];
     let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_string();
     if prog.is_empty() {
-        return Err("commandPrefix program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "commandPrefix program must not be empty",
+        ));
     }
-    let tokens = if inv.argv.len() > 1 {
-        inv.argv[1..].to_vec()
+    let tokens: Vec<String> = if inv.argv.len() > 1 {
+        inv.argv[1..]
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
     } else {
         Vec::new()
     };
-    validate_policy_rule_spec(&prog, &tokens)
+    if tokens.is_empty() {
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_bare_program",
+            format!(
+                "commandPrefix '{}' must include a subcommand or argument prefix (for example 'cargo test')",
+                prog
+            ),
+        ));
+    }
+    if !tokens.iter().any(|t| !t.starts_with('-')) {
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_flag_only",
+            "commandPrefix cannot contain only flags; include a subcommand (for example 'cargo test')",
+        ));
+    }
+    validate_policy_rule_spec_detailed(&prog, &tokens)
+}
+
+pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+    parse_command_prefix_rule_detailed(command_prefix).map_err(|e| e.message)
+}
+
+pub fn format_rule_prefix(program: &str, prefix_tokens: &[String]) -> String {
+    if prefix_tokens.is_empty() {
+        program.to_string()
+    } else {
+        format!("{program} {}", prefix_tokens.join(" "))
+    }
 }
 
 fn is_safe_readonly_git_signal(sig: &str) -> bool {
@@ -405,6 +544,103 @@ fn is_safe_readonly_git_signal(sig: &str) -> bool {
             | "git:version"
             | "git:help"
     )
+}
+
+fn is_readonly_plan_invocation(inv: &ShellInvocation) -> bool {
+    let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_ascii_lowercase();
+    let args: &[String] = if inv.argv.len() > 1 {
+        &inv.argv[1..]
+    } else {
+        &[]
+    };
+    match prog.as_str() {
+        "git" => {
+            let sub = inv.subcommand.as_deref().map(str::trim).unwrap_or("");
+            if sub == "branch" {
+                return args.iter().skip_while(|a| *a != "branch").skip(1).all(|a| {
+                    matches!(
+                        a.as_str(),
+                        "-a" | "--all"
+                            | "-r"
+                            | "--remotes"
+                            | "-v"
+                            | "-vv"
+                            | "--verbose"
+                            | "--list"
+                            | "--show-current"
+                            | "--merged"
+                            | "--no-merged"
+                    )
+                });
+            }
+            let sig = format!("git:{}", sub);
+            if !is_safe_readonly_git_signal(&sig) {
+                return false;
+            }
+            !args.iter().any(|a| {
+                a == "-o" || a == "--output" || a.starts_with("--output=") || a == "--ext-diff"
+            })
+        }
+        "find" => !args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "-delete"
+                    | "-exec"
+                    | "-execdir"
+                    | "-ok"
+                    | "-okdir"
+                    | "-fprint"
+                    | "-fprint0"
+                    | "-fprintf"
+                    | "-fls"
+            )
+        }),
+        "sed" => !args.iter().any(|a| {
+            a == "-i" || a == "--in-place" || a.starts_with("-i") || a.starts_with("--in-place=")
+        }),
+        "sort" => !args
+            .iter()
+            .any(|a| a == "-o" || a == "--output" || a.starts_with("--output=")),
+        "fd" | "fdfind" => !args.iter().any(|a| {
+            matches!(a.as_str(), "-x" | "--exec" | "-X" | "--exec-batch")
+                || a.starts_with("--exec=")
+                || a.starts_with("--exec-batch=")
+        }),
+        "yq" => !args
+            .iter()
+            .any(|a| a == "-i" || a == "--inplace" || a.starts_with("--inplace=")),
+        "ls" | "cat" | "head" | "tail" | "rg" | "ripgrep" | "grep" | "egrep" | "fgrep" | "wc"
+        | "pwd" | "tree" | "file" | "stat" | "which" | "type" | "dirname" | "basename"
+        | "realpath" | "readlink" | "du" | "df" | "uname" | "id" | "whoami" | "env"
+        | "printenv" | "echo" | "printf" | "true" | "false" | "test" | "[" | "nl" | "cut"
+        | "uniq" | "tr" | "diff" | "cmp" | "comm" | "xxd" | "hexdump" | "od" | "strings" | "jq"
+        | "ag" | "ack" | "bat" => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` iff `command` is a statically verifiable read-only inspection command
+/// safe to run during supervisor-enforced read-only plan mode.
+pub fn is_readonly_plan_shell_command(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let analysis = workstation_cmd_guard::analyze(trimmed);
+    if !analysis.parse_ok || analysis.invocations.is_empty() {
+        return false;
+    }
+    if !analysis.redirect_targets.is_empty() || !analysis.network_urls.is_empty() {
+        return false;
+    }
+    if analysis
+        .risk_signals
+        .iter()
+        .any(|s| !is_safe_readonly_git_signal(s) && s != "git:branch")
+    {
+        return false;
+    }
+    analysis.invocations.iter().all(is_readonly_plan_invocation)
 }
 
 pub fn classify_analysis(
@@ -593,28 +829,34 @@ pub fn gate_choices_for(risk_class: &str) -> Vec<GateChoice> {
             GateChoice {
                 id: "allow_once".into(),
                 label: "仅批准本次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "reject_once".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ],
         _ => vec![
             GateChoice {
                 id: "allow_once".into(),
                 label: "批准一次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "allow_session".into(),
                 label: "本任务内允许同类操作".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "allow_workspace".into(),
                 label: "当前工作区始终允许".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "reject_once".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ],
     }
@@ -1428,6 +1670,77 @@ mod tests {
     }
 
     #[test]
+    fn parse_command_prefix_rule_detailed_rejects_bare_and_flag_only_with_reason_codes() {
+        let empty = parse_command_prefix_rule_detailed("   ").unwrap_err();
+        assert_eq!(empty.reason_code, "policy_prefix_empty");
+
+        for bare in ["cargo", "pnpm", "git", "python3"] {
+            let err = parse_command_prefix_rule_detailed(bare).unwrap_err();
+            assert_eq!(
+                err.reason_code, "policy_prefix_bare_program",
+                "expected bare program rejection for `{bare}`, got: {err:?}"
+            );
+        }
+
+        for flag_only in ["cargo --version", "git -v", "ls -la"] {
+            let err = parse_command_prefix_rule_detailed(flag_only).unwrap_err();
+            assert_eq!(
+                err.reason_code, "policy_prefix_flag_only",
+                "expected flag-only rejection for `{flag_only}`, got: {err:?}"
+            );
+        }
+
+        let compound = parse_command_prefix_rule_detailed("cargo test && echo ok").unwrap_err();
+        assert_eq!(compound.reason_code, "policy_prefix_compound");
+
+        let unsafe_sig = parse_command_prefix_rule_detailed("python3 -c 'print(1)'").unwrap_err();
+        assert_eq!(unsafe_sig.reason_code, "policy_prefix_unsafe_signal");
+
+        assert_eq!(
+            parse_command_prefix_rule_detailed("cargo test").unwrap(),
+            ("cargo".to_string(), vec!["test".to_string()])
+        );
+        assert_eq!(
+            parse_command_prefix_rule_detailed("python3 -m pytest").unwrap(),
+            (
+                "python3".to_string(),
+                vec!["-m".to_string(), "pytest".to_string()]
+            )
+        );
+        assert_eq!(
+            format_rule_prefix("cargo", &["test".to_string()]),
+            "cargo test"
+        );
+        assert_eq!(format_rule_prefix("cargo", &[]), "cargo");
+        assert_eq!(format!("{empty}"), empty.message);
+
+        assert_eq!(
+            validate_policy_rule_spec_detailed("  ", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_empty"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("cargo test", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_program_whitespace"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_bare_program"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &["-c".to_string(), "1".to_string()])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_unsafe_signal"
+        );
+    }
+
+    #[test]
     fn legacy_empty_prefix_rules_cannot_wildcard_match_arbitrary_arguments() {
         let legacy_rules = vec![
             mk_rule("python3", &[], "medium"),
@@ -1447,6 +1760,58 @@ mod tests {
             assert!(
                 !dec.allowed_without_gate,
                 "legacy empty-prefix rule must not auto-allow `{cmd}`"
+            );
+        }
+    }
+
+    #[test]
+    fn readonly_plan_shell_command_allows_inspection_and_blocks_mutations() {
+        for allowed in [
+            "git status",
+            "git diff HEAD~1",
+            "git log -n 10 --oneline",
+            "git show HEAD:Cargo.toml",
+            "git branch --list",
+            "git branch --show-current",
+            "rg plan_mode native/crates",
+            "cat README.md",
+            "ls -la apps/desktop",
+            "head -n 30 native/Cargo.toml",
+            "find src -name '*.rs'",
+            "sed -n '1,20p' Cargo.toml",
+            "grep -rn foo src/ | wc -l",
+        ] {
+            assert!(
+                is_readonly_plan_shell_command(allowed),
+                "expected read-only plan command to be allowed: `{allowed}`"
+            );
+        }
+
+        for blocked in [
+            "",
+            "rm -rf /tmp/foo",
+            "touch new_file.txt",
+            "mkdir -p tmp_dir",
+            "echo hi > out.txt",
+            "cat a >> b",
+            "sed -i 's/a/b/g' Cargo.toml",
+            "find . -name '*.tmp' -delete",
+            "find . -exec rm {} \\;",
+            "git commit -m 'wip'",
+            "git checkout -b feat",
+            "git reset --hard",
+            "git branch -D old-branch",
+            "git diff -o patch.diff",
+            "cargo build",
+            "cargo test",
+            "python3 -c 'open(\"x\", \"w\").write(\"1\")'",
+            "ls && touch evil.txt",
+            "echo $(rm evil.txt)",
+            "curl -s https://example.com",
+        ] {
+            assert!(
+                !is_readonly_plan_shell_command(blocked),
+                "expected mutating/unsafe command to be blocked during planning: `{blocked}`"
             );
         }
     }

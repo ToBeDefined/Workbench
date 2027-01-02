@@ -1,36 +1,35 @@
-use super::null_to_default as nd;
+use super::{DeviceLease, PoolSlot};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct PoolSlot {
-    #[serde(default, deserialize_with = "nd")]
-    pub id: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub root_path: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub label: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub state: String,
+pub struct WorktreeEntry {
     #[serde(default)]
-    pub holder_task_id: Option<String>,
-    #[serde(default, deserialize_with = "nd")]
-    pub project_mode: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceLease {
-    #[serde(default, deserialize_with = "nd")]
-    pub device_id: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub platform: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub name: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub state: String,
+    pub path: String,
     #[serde(default)]
-    pub holder_task_id: Option<String>,
+    pub repo_root: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub task_title: Option<String>,
+    #[serde(default)]
+    pub task_status: Option<String>,
+    #[serde(default)]
+    pub orphan: bool,
+    #[serde(default)]
+    pub exists: bool,
+    #[serde(default)]
+    pub dirty_count: i64,
+    #[serde(default)]
+    pub untracked_count: i64,
+    #[serde(default)]
+    pub ahead_of_repo_head: i64,
+    #[serde(default)]
+    pub clean: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -40,6 +39,8 @@ pub struct Resources {
     pub pool_slots: Vec<PoolSlot>,
     #[serde(default)]
     pub devices: Vec<DeviceLease>,
+    #[serde(default)]
+    pub worktrees: Vec<WorktreeEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -47,15 +48,15 @@ pub struct Resources {
 pub struct MobileStepResult {
     #[serde(default)]
     pub index: i64,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub action: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub label: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub status: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub detail: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub screenshot_path: String,
     #[serde(default)]
     pub duration_ms: i64,
@@ -64,19 +65,19 @@ pub struct MobileStepResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileRun {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub task_id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub platform: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub device_id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub passed: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub summary: String,
     #[serde(default)]
     pub steps: Vec<MobileStepResult>,
@@ -91,25 +92,25 @@ pub struct MobileRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileDevice {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub udid: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub serial: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub avd_name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub platform: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub runtime: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub state: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub lease_key: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub lease_state: String,
     #[serde(default)]
     pub holder_task_id: Option<String>,
@@ -132,11 +133,11 @@ pub struct MobileRunsResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DoctorCheck {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub ok: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub path: String,
 }
 
@@ -154,9 +155,9 @@ pub struct DoctorReport {
 pub struct SystemHealth {
     #[serde(default)]
     pub ok: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub engine: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub version: String,
     #[serde(default)]
     pub pid: u64,
@@ -164,18 +165,18 @@ pub struct SystemHealth {
     pub uptime_ms: i64,
     #[serde(default)]
     pub connected_clients: i64,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub socket_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerEntry {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub transport: String,
     #[serde(default)]
     pub enabled: bool,
@@ -207,45 +208,45 @@ pub struct McpServerListResp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerSummaryItem {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub transport: String,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub workspace_root: Option<String>,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub target: String,
     #[serde(default)]
     pub secret_count: usize,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InstructionFileItem {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub relative_path: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub kind: String,
     #[serde(default)]
     pub size_bytes: u64,
     #[serde(default)]
     pub truncated: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub preview: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskInstructionsResp {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub task_id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub effective_cwd: String,
     #[serde(default)]
     pub files: Vec<InstructionFileItem>,
@@ -256,7 +257,7 @@ pub struct TaskInstructionsResp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCommandsResp {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub task_id: String,
     #[serde(default)]
     pub commands: Vec<workstation_desktop_core::SlashCommandMeta>,

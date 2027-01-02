@@ -6,10 +6,15 @@ pub mod patch;
 
 pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
-    ApplyGraphRequest, CheckpointRecord, DeviceLease, GateChoice, GetGraphResp, MobileRunResult,
-    MobileStepResult, NodeViewDto, NodeViewRuntime, PolicyRuleRecord, SaveLayoutRequest,
-    SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery, ValidationIssue,
-    WorkflowDiffRequest, WorkflowMutateRequest, WorkflowStats, WorkflowValidateRequest,
+    ApplyGraphRequest, ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput,
+    DecisionRecord, DeviceLease, DiffFileEntry, GateChoice, GateRecord, GateResolveRequest,
+    GetGraphResp, HypothesisRecord, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed,
+    MissionSnapshot, MobileRunResult, MobileStepResult, NodeViewDto, NodeViewRuntime,
+    OverviewSnapshot, PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, PromptAttachment,
+    QueuedSteerItem, RepoBranchInfo, RunRecord, SaveLayoutRequest, SaveLayoutResponse, TaskRecord,
+    TemplateInput, TemplateListQuery, TemplateSeedOwned, ValidationIssue, VerificationRecord,
+    VerifiedAuthToken, WorkUnitRecord, WorkflowDiffRequest, WorkflowGraphSnapshot,
+    WorkflowMutateRequest, WorkflowNodesSnapshot, WorkflowStats, WorkflowValidateRequest,
     WorkflowValidation, build_node_view_dto,
 };
 pub use error::WireErrorPayload;

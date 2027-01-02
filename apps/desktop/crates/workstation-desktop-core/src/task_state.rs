@@ -210,6 +210,60 @@ pub fn task_mode_label_zh(mode: &str) -> &str {
     }
 }
 
+pub fn format_model_reasoning_badge(
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
+) -> Option<String> {
+    let model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let effort = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    match (model, effort) {
+        (Some(m), Some(e)) => Some(format!("{m} · {e}")),
+        (Some(m), None) => Some(m.to_string()),
+        (None, Some(e)) => Some(format!("thinking:{e}")),
+        (None, None) => None,
+    }
+}
+
+pub fn model_presets_for_driver(driver: &str) -> Vec<(String, String)> {
+    let d = driver.trim();
+    if d == "codex-acp" || d.contains("codex") {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("o3".into(), "o3".into()),
+            ("gpt-4.1".into(), "gpt-4.1".into()),
+        ]
+    } else if d == "claude-code-acp" || d.contains("claude") {
+        vec![
+            ("".into(), "默认".into()),
+            ("sonnet".into(), "sonnet".into()),
+            ("opus".into(), "opus".into()),
+            ("haiku".into(), "haiku".into()),
+        ]
+    } else if d == "omp-rpc" || d.is_empty() || d.contains("omp") {
+        vec![
+            ("".into(), "默认".into()),
+            (
+                "anthropic/claude-sonnet-4-5".into(),
+                "claude-sonnet-4-5".into(),
+            ),
+            ("anthropic/claude-opus-4-1".into(), "claude-opus-4-1".into()),
+            ("openai/gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+        ]
+    } else {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("claude-sonnet-4-5".into(), "claude-sonnet-4-5".into()),
+            ("opus".into(), "opus".into()),
+        ]
+    }
+}
+
 pub fn format_task_header_meta(
     attempt: i64,
     max_attempts: i64,
@@ -342,7 +396,7 @@ pub fn derive_gate_input_spec(
     prefill: Option<&str>,
 ) -> GateInputFieldSpec {
     let is_secret = kind == "input_request" && is_secret == Some(true);
-    let is_multiline = if kind == "verify_required" {
+    let is_multiline = if matches!(kind, "verify_required" | "plan_approval") {
         true
     } else if is_secret {
         false
@@ -353,6 +407,8 @@ pub fn derive_gate_input_spec(
     let has_prefill = use_prefill && prefill.is_some_and(|s| !s.is_empty());
     let label = if kind == "verify_required" {
         "补充验收命令"
+    } else if kind == "plan_approval" {
+        "修改计划意见（可选，点击「修改计划」时提交）"
     } else if is_secret {
         "敏感输入（已掩码，不落盘）"
     } else if is_multiline {
@@ -362,6 +418,8 @@ pub fn derive_gate_input_spec(
     };
     let placeholder = if kind == "verify_required" {
         "每行一条，如 cargo test 或 ./verify.sh"
+    } else if kind == "plan_approval" {
+        "输入需要调整的模块、边界条件或约束，Agent 将保持只读重新规划…"
     } else if is_secret {
         "输入敏感内容（不会保存到日志或数据库）"
     } else if has_prefill {
@@ -369,7 +427,7 @@ pub fn derive_gate_input_spec(
     } else {
         "输入回复文本"
     };
-    let height = if kind == "verify_required" {
+    let height = if matches!(kind, "verify_required" | "plan_approval") {
         54.0
     } else if is_multiline {
         72.0
@@ -894,5 +952,42 @@ mod tests {
         assert_eq!(v_pass.title, "第 2 次验收 · 通过");
         assert_eq!(v_pass.summary, "passed");
         assert_eq!(v_pass.commands_joined, "cargo fmt && cargo test");
+
+        let plan_gate_spec = derive_gate_input_spec("plan_approval", None, None, None);
+        assert!(!plan_gate_spec.is_secret);
+        assert!(plan_gate_spec.is_multiline);
+        assert!(plan_gate_spec.label.contains("修改计划"));
+    }
+
+    #[test]
+    fn model_reasoning_badge_and_presets() {
+        assert_eq!(format_model_reasoning_badge(None, None), None);
+        assert_eq!(
+            format_model_reasoning_badge(Some(""), Some("default")),
+            None
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("gpt-5.3-codex"), Some("high")),
+            Some("gpt-5.3-codex · high".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("sonnet"), Some("default")),
+            Some("sonnet".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(None, Some("medium")),
+            Some("thinking:medium".to_string())
+        );
+
+        let codex = model_presets_for_driver("codex-acp");
+        assert_eq!(codex[0].0, "");
+        assert!(codex.iter().any(|(id, _)| id == "gpt-5.3-codex"));
+        let claude = model_presets_for_driver("claude-code-acp");
+        assert!(claude.iter().any(|(id, _)| id == "sonnet"));
+        let omp = model_presets_for_driver("omp-rpc");
+        assert!(
+            omp.iter()
+                .any(|(id, _)| id == "anthropic/claude-sonnet-4-5")
+        );
     }
 }

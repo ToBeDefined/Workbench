@@ -1,4 +1,3 @@
-use super::dyn_btn;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
@@ -49,7 +48,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                 )
                 .child(view().flex_none().child(k::select_pills(
                     &[("template", "模板工坊"), ("instance", "实例编排")],
-                    sw.mode,
+                    sw.mode.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_request_switch_mode(&v)
@@ -504,10 +503,15 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                             .px(px(7.0))
                             .py(px(4.0)),
                         )
-                        .child(dyn_btn("适应", k::BtnKind::Ghost, "btn-studio-fit", {
-                            let c = st.clone();
-                            move || c.studio_fit_canvas()
-                        })),
+                        .child(k::btn_small(
+                            "适应",
+                            k::BtnKind::Ghost,
+                            "btn-studio-fit",
+                            {
+                                let c = st.clone();
+                                move || c.studio_fit_canvas()
+                            },
+                        )),
                 ),
         )
         .child(
@@ -516,7 +520,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(dyn_btn(
+                .child(k::btn_small_dyn(
                     preflight_label,
                     k::BtnKind::Secondary,
                     "btn-studio-preflight-jump",

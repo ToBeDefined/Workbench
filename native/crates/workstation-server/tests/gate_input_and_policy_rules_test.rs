@@ -3,7 +3,6 @@ mod common;
 use base64::Engine;
 use ed25519_dalek::SigningKey;
 use futures::SinkExt;
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -323,27 +322,21 @@ async fn secret_input_request_delivers_in_memory_and_never_persists_in_sqlite_or
     );
 
     // SQLite gate_notes and events must NOT contain the secret value.
-    let db_path = handle.state.store.db.path().to_path_buf();
-    let conn = Connection::open(&db_path).unwrap();
-    let note_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM gate_notes WHERE note LIKE ?1",
-            [format!("%{secret_value}%")],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        note_count, 0,
+    let stored_note = handle.state.store.get_gate_note(gate_id).await;
+    assert!(
+        !stored_note.as_deref().unwrap_or("").contains(secret_value),
         "secret must never be persisted in gate_notes"
     );
 
-    let event_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM events WHERE payload_json LIKE ?1",
-            [format!("%{secret_value}%")],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let event_count = handle
+        .state
+        .store
+        .events_after(None, 0, 5000)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.payload.to_string().contains(secret_value))
+        .count();
     assert_eq!(event_count, 0, "secret must never appear in events");
 
     handle.shutdown().await;
@@ -1011,15 +1004,14 @@ async fn remote_ws_with_local_control_cannot_mutate_policy_rules_and_inline_scri
 
     // Even if a legacy SQLite row exists for python3 with empty prefix_tokens,
     // inline script execution under A2 must stay gated.
-    let db_path = handle.state.store.db.path().to_path_buf();
-    let conn = Connection::open(&db_path).unwrap();
-    conn.execute(
-        "INSERT INTO policy_rules(id, scope, workspace_root, program, prefix_tokens_json, max_risk_class, created_at, created_by) \
-         VALUES ('pr_legacy_py', 'global', '', 'python3', '[]', 'medium', 1, 'legacy')",
-        [],
-    )
-    .unwrap();
-    drop(conn);
+    {
+        use workstation_application::PolicyRuleRepository;
+        let repo =
+            workstation_infrastructure::SqlitePolicyRuleRepo::new(handle.state.store.db.clone());
+        repo.upsert_policy_rule("global", "", "python3", vec![], "medium", "legacy")
+            .await
+            .unwrap();
+    }
 
     let analyzed = ws_call(
         &mut ws,
@@ -1406,10 +1398,12 @@ async fn empty_gate_resolve_rejected_for_input_request_and_verify_required_witho
                 workstation_server::types::GateChoice {
                     id: "provide_and_retry".into(),
                     label: "补充命令后重验".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 workstation_server::types::GateChoice {
                     id: "abort".into(),
                     label: "终止任务".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             Some("provide_and_retry".into()),

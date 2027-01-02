@@ -1,7 +1,7 @@
 use crate::error::AppError;
 use crate::ports::{
-    BoxFuture, Clock, GraphVersionInsert, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork,
-    UnitOfWorkFn, UnitOfWorkTx,
+    BackgroundJob, BackgroundJobPort, BoxFuture, Clock, GraphVersionInsert, OutboxEvent,
+    TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkFn, UnitOfWorkTx,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -377,5 +377,35 @@ impl UnitOfWork for FakeUnitOfWork {
             *guard = tx.state;
         }
         Box::pin(std::future::ready(result))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FakeBackgroundJobPort {
+    names: Mutex<Vec<String>>,
+    jobs: Mutex<Vec<BackgroundJob>>,
+}
+
+impl FakeBackgroundJobPort {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn scheduled_names(&self) -> Vec<String> {
+        self.names.lock().unwrap().clone()
+    }
+
+    pub(crate) fn run_all(&self) {
+        let jobs = std::mem::take(&mut *self.jobs.lock().unwrap());
+        for job in jobs {
+            block_on(job);
+        }
+    }
+}
+
+impl BackgroundJobPort for FakeBackgroundJobPort {
+    fn spawn(&self, name: &'static str, job: BackgroundJob) {
+        self.names.lock().unwrap().push(name.to_string());
+        self.jobs.lock().unwrap().push(job);
     }
 }

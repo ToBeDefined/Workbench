@@ -43,12 +43,16 @@ async fn setup_workflow_store() -> (
         parent_task_id: None,
         pool_slot_id: None,
         driver_command: None,
+        model: None,
+        reasoning_effort: None,
         mobile: None,
         workflow_spec: None,
         template_id: None,
         mcp_servers: vec![],
         template_version: None,
         workflow_layout: None,
+        plan_mode: false,
+        attachments: vec![],
     };
     let (task, _) = store.create_task(&req, "workflow").await.unwrap();
     let spec = base_spec();
@@ -510,4 +514,203 @@ async fn system_capabilities_rpc_reports_modules_and_drivers_over_uds() {
     assert_eq!(drivers[1]["kind"], json!("acp-v1"));
 
     handle.shutdown().await;
+}
+
+#[test]
+fn server_rpc_adapters_are_thin_and_delegate_to_app_runtime() {
+    let server_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/server");
+    let dispatch_files = [
+        "workflow.rs",
+        "task.rs",
+        "mobile.rs",
+        "system.rs",
+        "gitops.rs",
+    ];
+
+    for file in dispatch_files {
+        let path = server_dir.join(file);
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(&src);
+
+        assert!(
+            !prod.contains("state.store"),
+            "{} non-test code must not access state.store directly",
+            file
+        );
+        assert!(
+            !prod.contains("tokio::spawn"),
+            "{} non-test code must not call tokio::spawn directly",
+            file
+        );
+
+        let lines: Vec<&str> = prod.lines().collect();
+        let match_idx = lines
+            .iter()
+            .position(|l| l.trim().starts_with("match method {"))
+            .unwrap_or_else(|| panic!("{} missing `match method {{` block", file));
+
+        let mut i = match_idx + 1;
+        let mut arm_count = 0usize;
+        let mut depth: i32 = 1;
+        while i < lines.len() && depth > 0 {
+            let trimmed = lines[i].trim();
+            if depth == 1 && trimmed.starts_with('"') && trimmed.contains("=>") {
+                arm_count += 1;
+                let arm_header = trimmed;
+                let mut non_empty = 0usize;
+                let mut arm_body = String::new();
+                loop {
+                    let cur = lines[i].trim();
+                    if !cur.is_empty() {
+                        non_empty += 1;
+                    }
+                    arm_body.push_str(cur);
+                    arm_body.push('\n');
+                    for ch in cur.chars() {
+                        match ch {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
+                        }
+                    }
+                    let ends_arm = depth == 1 && (cur.ends_with(',') || cur.ends_with('}'));
+                    i += 1;
+                    if ends_arm || i >= lines.len() || depth == 0 {
+                        break;
+                    }
+                }
+                assert!(
+                    non_empty <= 18,
+                    "{} arm `{}` has {} non-empty lines (max 18)",
+                    file,
+                    arm_header,
+                    non_empty
+                );
+                assert!(
+                    arm_body.contains("app_runtime"),
+                    "{} arm `{}` must delegate to state.app_runtime",
+                    file,
+                    arm_header
+                );
+            } else {
+                for ch in trimmed.chars() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                i += 1;
+            }
+        }
+        assert!(
+            arm_count > 0,
+            "{} must have at least one RPC method arm",
+            file
+        );
+    }
+
+    let bridge_path = server_dir.join("bridge_subscriptions.rs");
+    let bridge_src = std::fs::read_to_string(&bridge_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {}", bridge_path.display(), e));
+    let bridge_prod = bridge_src
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or(&bridge_src);
+    assert!(
+        !bridge_prod.contains("state.store"),
+        "bridge_subscriptions.rs non-test code must not access state.store directly"
+    );
+    assert!(
+        !bridge_prod.contains("tokio::spawn"),
+        "bridge_subscriptions.rs non-test code must not call tokio::spawn directly"
+    );
+    assert!(
+        bridge_prod.contains("app_runtime"),
+        "bridge_subscriptions.rs must delegate snapshot/replay queries to state.app_runtime"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_local() {
+    let (_tmp, store, hub, tid) = setup_workflow_store().await;
+    let svc = make_service(&store, &hub);
+    let local = ActorContext::from_transport("local-user", true, vec!["local:all".into()]);
+    let remote = ActorContext::from_transport("remote-user", false, vec!["task:submit".into()]);
+
+    // v1 has `command` nodes (`a` and `b`). Apply a safe v2 with only an `agent` node.
+    let mut safe_node = node("safe_agent");
+    safe_node.kind = "agent".into();
+    safe_node.command = None;
+    safe_node.goal = Some("summarize repo".into());
+    let v2_spec = WorkflowSpec {
+        name: Some("safe-v2".into()),
+        max_parallel: Some(1),
+        graph_version: 2,
+        nodes: vec![safe_node],
+    };
+    let applied = svc
+        .apply_spec(
+            ApplyGraphRequest {
+                task_id: tid.clone(),
+                spec: v2_spec,
+                expected_graph_version: Some(1),
+                idempotency_key: Some("apply-safe-v2".into()),
+                actor: Some("local-user".into()),
+                reason: Some("move to safe agent node".into()),
+                layout: None,
+                start: false,
+                reset_done_node_ids: vec![],
+                reset_changed_done: false,
+                force_locked: false,
+                cancel_node_ids: vec![],
+                detach_removed: false,
+            },
+            &local,
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.result["graphVersion"], json!(2));
+
+    // Remote actor must NOT be able to roll back to v1 because v1 contains `command` nodes.
+    let err = svc
+        .rollback(
+            workstation_application::WorkflowRollbackRequest {
+                task_id: tid.clone(),
+                target_graph_version: 1,
+                expected_graph_version: Some(2),
+                start: false,
+                reset_done_node_ids: vec![],
+                force_locked: false,
+            },
+            &remote,
+        )
+        .await
+        .expect_err("remote rollback to command-node snapshot must be denied");
+    assert_eq!(err.rpc_code(), "POLICY_DENIED");
+    assert_eq!(err.reason_code(), Some("local_only"));
+    assert_eq!(
+        store.get_workflow_graph_version(&tid).await,
+        2,
+        "denied remote rollback must not advance graphVersion"
+    );
+
+    // Local actor CAN roll back to v1.
+    let rolled = svc
+        .rollback(
+            workstation_application::WorkflowRollbackRequest {
+                task_id: tid.clone(),
+                target_graph_version: 1,
+                expected_graph_version: Some(2),
+                start: false,
+                reset_done_node_ids: vec![],
+                force_locked: false,
+            },
+            &local,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rolled.result["graphVersion"], json!(3));
+    assert_eq!(store.get_workflow_graph_version(&tid).await, 3);
 }

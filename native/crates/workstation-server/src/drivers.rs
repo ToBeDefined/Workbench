@@ -1,3 +1,4 @@
+use crate::attachments::{ResolvedAttachment, format_context_attachments_for_text};
 use crate::tail_buffer::TailBuffer;
 use crate::types::{RpcError, RpcResult, new_id, now_ms};
 use base64::Engine;
@@ -193,20 +194,33 @@ pub enum AgentEvent {
         error: Option<String>,
         prompt_id: Option<String>,
     },
+    SystemNotice {
+        kind: String,
+        message: String,
+        metadata: Value,
+    },
     Exited {
         code: i64,
         stderr_tail: String,
     },
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AcpPromptCapabilities {
+    pub image: bool,
+    pub embedded_context: bool,
+}
+
 pub enum DriverCmd {
     Prompt {
         id: String,
         text: String,
+        attachments: Vec<ResolvedAttachment>,
         reply: oneshot::Sender<RpcResult<Value>>,
     },
     Steer {
         text: String,
+        attachments: Vec<ResolvedAttachment>,
         reply: oneshot::Sender<RpcResult<bool>>,
     },
     Interrupt {
@@ -239,11 +253,21 @@ pub struct DriverHandle {
 
 impl DriverHandle {
     pub async fn prompt(&self, id: &str, text: &str) -> RpcResult<Value> {
+        self.prompt_with_attachments(id, text, Vec::new()).await
+    }
+
+    pub async fn prompt_with_attachments(
+        &self,
+        id: &str,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<Value> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(DriverCmd::Prompt {
                 id: id.to_string(),
                 text: text.to_string(),
+                attachments,
                 reply: tx,
             })
             .map_err(|_| RpcError::new("DRIVER_EXITED", "agent driver is closed"))?;
@@ -253,11 +277,20 @@ impl DriverHandle {
             .map_err(|_| RpcError::new("DRIVER_EXITED", "prompt reply dropped"))?
     }
 
-    pub async fn steer(&self, text: &str) -> RpcResult<bool> {
+    pub fn cmd_sender(&self) -> mpsc::UnboundedSender<DriverCmd> {
+        self.tx.clone()
+    }
+
+    pub async fn send_steer_via_tx(
+        cmd_tx: &mpsc::UnboundedSender<DriverCmd>,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<bool> {
         let (tx, rx) = oneshot::channel();
-        self.tx
+        cmd_tx
             .send(DriverCmd::Steer {
                 text: text.to_string(),
+                attachments,
                 reply: tx,
             })
             .map_err(|_| RpcError::new("DRIVER_EXITED", "agent driver is closed"))?;
@@ -265,6 +298,18 @@ impl DriverHandle {
             .await
             .map_err(|_| RpcError::new("TIMEOUT", "steer rpc timed out"))?
             .map_err(|_| RpcError::new("DRIVER_EXITED", "steer reply dropped"))?
+    }
+
+    pub async fn steer(&self, text: &str) -> RpcResult<bool> {
+        self.steer_with_attachments(text, Vec::new()).await
+    }
+
+    pub async fn steer_with_attachments(
+        &self,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<bool> {
+        Self::send_steer_via_tx(&self.tx, text, attachments).await
     }
 
     pub async fn interrupt(&self) -> RpcResult<()> {
@@ -378,6 +423,7 @@ pub struct SpawnDriverSpec {
     pub session_dir: String,
     pub resume_thread_id: Option<String>,
     pub model: Option<String>,
+    pub thinking_level: Option<String>,
     pub autonomy_profile: String,
     pub budget_usd: Option<f64>,
     pub max_time: Option<String>,
@@ -891,6 +937,67 @@ pub async fn spawn_driver(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<Driv
     }
 }
 
+pub(crate) fn build_omp_args(
+    spec: &SpawnDriverSpec,
+    overlay_path: &Path,
+    session_id: &str,
+    is_resume: bool,
+    session_dir: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--mode".into(),
+        "rpc".into(),
+        "--cwd".into(),
+        spec.cwd.clone(),
+        "--config".into(),
+        overlay_path.to_string_lossy().into_owned(),
+    ];
+    if is_resume {
+        let looks_uuid = session_id.len() == 36 && session_id.matches('-').count() == 4;
+        if looks_uuid {
+            args.push("--session-id".into());
+            args.push(session_id.to_lowercase());
+        } else {
+            args.push("--resume".into());
+            args.push(session_id.to_string());
+        }
+    } else {
+        args.push("--session-id".into());
+        args.push(session_id.to_string());
+    }
+    if !session_dir.as_os_str().is_empty() {
+        args.push("--session-dir".into());
+        args.push(session_dir.to_string_lossy().into_owned());
+    }
+    if let Some(m) = spec
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        args.push("--model".into());
+        args.push(m.to_string());
+    }
+    if let Some(level) = spec
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        args.push("--thinking".into());
+        args.push(level.to_string());
+    }
+    if let Some(b) = spec.budget_usd.filter(|v| *v > 0.0) {
+        args.push("--max-cost".into());
+        args.push(b.to_string());
+    }
+    if let Some(mt) = &spec.max_time {
+        args.push("--max-time".into());
+        args.push(mt.clone());
+    }
+    args
+}
+
 async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
     validate_driver_binary(
         "omp-rpc",
@@ -915,43 +1022,7 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
         uuid::Uuid::new_v4().to_string()
     };
 
-    let mut args: Vec<String> = vec![
-        "--mode".into(),
-        "rpc".into(),
-        "--cwd".into(),
-        spec.cwd.clone(),
-        "--config".into(),
-        overlay_path.to_string_lossy().into_owned(),
-    ];
-    if is_resume {
-        let looks_uuid = session_id.len() == 36 && session_id.matches('-').count() == 4;
-        if looks_uuid {
-            args.push("--session-id".into());
-            args.push(session_id.to_lowercase());
-        } else {
-            args.push("--resume".into());
-            args.push(session_id.clone());
-        }
-    } else {
-        args.push("--session-id".into());
-        args.push(session_id.clone());
-    }
-    if !session_dir.as_os_str().is_empty() {
-        args.push("--session-dir".into());
-        args.push(session_dir.to_string_lossy().into_owned());
-    }
-    if let Some(m) = &spec.model {
-        args.push("--model".into());
-        args.push(m.clone());
-    }
-    if let Some(b) = spec.budget_usd.filter(|v| *v > 0.0) {
-        args.push("--max-cost".into());
-        args.push(b.to_string());
-    }
-    if let Some(mt) = &spec.max_time {
-        args.push("--max-time".into());
-        args.push(mt.clone());
-    }
+    let args = build_omp_args(spec, &overlay_path, &session_id, is_resume, &session_dir);
 
     let mut child = make_command(&omp_bin, &args, &cwd, &spec.env_extra)
         .spawn()
@@ -1150,9 +1221,19 @@ where
     tokio::spawn(async move {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
-                DriverCmd::Prompt { id, text, reply } => {
+                DriverCmd::Prompt {
+                    id,
+                    text,
+                    attachments,
+                    reply,
+                } => {
                     turn_epoch_w.fetch_add(1, Ordering::SeqCst);
-                    let f = json!({ "type": "prompt", "id": id, "message": text });
+                    let message = format_context_attachments_for_text(&text, &attachments);
+                    let images = build_omp_images_array(&attachments);
+                    let mut f = json!({ "type": "prompt", "id": id, "message": message });
+                    if !images.is_empty() {
+                        f["images"] = Value::Array(images);
+                    }
                     let r = call_rpc(&stdin_w, &pending_w, f, 30_000).await;
                     match r {
                         Ok(v) if v.get("success").and_then(Value::as_bool) == Some(false) => {
@@ -1184,8 +1265,17 @@ where
                         }
                     }
                 }
-                DriverCmd::Steer { text, reply } => {
-                    let f = json!({ "type": "steer", "message": text });
+                DriverCmd::Steer {
+                    text,
+                    attachments,
+                    reply,
+                } => {
+                    let message = format_context_attachments_for_text(&text, &attachments);
+                    let images = build_omp_images_array(&attachments);
+                    let mut f = json!({ "type": "steer", "message": message });
+                    if !images.is_empty() {
+                        f["images"] = Value::Array(images);
+                    }
                     let r = call_rpc(&stdin_w, &pending_w, f, 10_000).await;
                     let injected = r
                         .as_ref()
@@ -1565,6 +1655,8 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
             cwd: spec.cwd.clone(),
             resume_thread_id: spec.resume_thread_id.clone(),
             driver_kind: spec.driver_kind.clone(),
+            model: spec.model.clone(),
+            thinking_level: spec.thinking_level.clone(),
             pgid,
             mcp_servers: spec.mcp_servers.clone(),
         },
@@ -1594,6 +1686,8 @@ struct AcpStartConfig {
     cwd: String,
     resume_thread_id: Option<String>,
     driver_kind: String,
+    model: Option<String>,
+    thinking_level: Option<String>,
     pgid: i32,
     mcp_servers: Vec<Value>,
 }
@@ -1612,6 +1706,8 @@ where
         cwd,
         resume_thread_id,
         driver_kind,
+        model,
+        thinking_level,
         pgid,
         mcp_servers,
     } = config;
@@ -1620,6 +1716,7 @@ where
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DriverCmd>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
+    let ev_tx_w = ev_tx.clone();
     let active_prompt: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let parent_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let acp_usage_baseline = Arc::new(Mutex::new(AcpUsageBaseline::default()));
@@ -1848,7 +1945,7 @@ where
         });
     });
 
-    let thread_id: String = async {
+    let (thread_id, session_result, prompt_caps): (String, Value, AcpPromptCapabilities) = async {
         let init = json!({ "jsonrpc": "2.0", "method": "initialize", "params": {
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "terminal": false }
@@ -1857,24 +1954,56 @@ where
         if let Some(err) = init_r.get("error") {
             return Err(RpcError::new("INFRA_ERROR", format!("ACP initialize failed: {}", err)));
         }
+        let caps_val = init_r
+            .get("result")
+            .and_then(|r| r.get("agentCapabilities"))
+            .and_then(|c| c.get("promptCapabilities"));
+        let prompt_caps = AcpPromptCapabilities {
+            image: caps_val
+                .and_then(|p| p.get("image"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            embedded_context: caps_val
+                .and_then(|p| p.get("embeddedContext"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
 
-        if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
+        let (sid, session_result) = if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
             let load = json!({ "jsonrpc": "2.0", "method": "session/load", "params": { "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers } });
             match call_rpc(&stdin_shared, &pending, load, 30_000).await {
-                Ok(r) if r.get("error").is_none() => Ok(sid),
+                Ok(r) if r.get("error").is_none() => {
+                    let result = r.get("result").cloned().unwrap_or(Value::Null);
+                    (sid, result)
+                }
                 _ => {
                     let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": mcp_servers } });
                     let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
-                    Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
+                    let result = r.get("result").cloned().unwrap_or(Value::Null);
+                    let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
+                    (sid, result)
                 }
             }
         } else {
             let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": mcp_servers } });
             let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
-            Ok(r.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string())
-        }
+            let result = r.get("result").cloned().unwrap_or(Value::Null);
+            let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
+            (sid, result)
+        };
+        Ok((sid, session_result, prompt_caps))
     }.await?;
     *parent_session_id.lock().await = Some(thread_id.clone());
+
+    apply_acp_initial_model_and_thinking(
+        &stdin_shared,
+        &pending,
+        &thread_id,
+        &session_result,
+        model.as_deref(),
+        thinking_level.as_deref(),
+    )
+    .await;
 
     // Writer + prompt forwarder
     {
@@ -1884,9 +2013,27 @@ where
         tokio::spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
                 match cmd {
-                    DriverCmd::Prompt { text, reply, .. } => {
+                    DriverCmd::Prompt {
+                        text,
+                        attachments,
+                        reply,
+                        ..
+                    } => {
                         let rid = Value::String(new_id("acp_p"));
-                        let mut f_c = json!({ "jsonrpc": "2.0", "method": "session/prompt", "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] } });
+                        let (blocks, downgrade_notes) =
+                            build_acp_content_blocks(&text, &attachments, prompt_caps);
+                        if !downgrade_notes.is_empty() {
+                            let _ = ev_tx_w.send(AgentEvent::SystemNotice {
+                                kind: "acp_capability_downgrade".into(),
+                                message: downgrade_notes.join("; "),
+                                metadata: json!({
+                                    "imageSupported": prompt_caps.image,
+                                    "embeddedContextSupported": prompt_caps.embedded_context,
+                                    "notes": downgrade_notes,
+                                }),
+                            });
+                        }
+                        let mut f_c = json!({ "jsonrpc": "2.0", "method": "session/prompt", "params": { "sessionId": session_id, "prompt": blocks } });
                         f_c.as_object_mut()
                             .unwrap()
                             .insert("id".into(), rid.clone());
@@ -1903,7 +2050,11 @@ where
                             }
                         }
                     }
-                    DriverCmd::Steer { text: _, reply } => {
+                    DriverCmd::Steer {
+                        text: _,
+                        attachments: _,
+                        reply,
+                    } => {
                         // ACP v1 has no mid-turn steer primitive; do NOT write a duplicate session/prompt here.
                         // Return Ok(false) so Supervisor enqueues the message as a follow-up prompt for the next turn.
                         let _ = reply.send(Ok(false));
@@ -1943,6 +2094,262 @@ where
         driver_kind,
         closing: Arc::new(AtomicBool::new(false)),
     })
+}
+
+pub(crate) fn find_acp_config_id_by_category(
+    config_options: &[Value],
+    category: &str,
+) -> Option<String> {
+    config_options.iter().find_map(|opt| {
+        let cat = opt.get("category").and_then(Value::as_str)?;
+        if cat == category {
+            opt.get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        } else {
+            None
+        }
+    })
+}
+
+async fn apply_acp_initial_model_and_thinking<W: AsyncWrite + Unpin>(
+    stdin_shared: &StdinShared<W>,
+    pending: &PendingMap,
+    session_id: &str,
+    session_result: &Value,
+    model: Option<&str>,
+    thinking_level: Option<&str>,
+) {
+    let model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let thinking = thinking_level
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    if model.is_none() && thinking.is_none() {
+        return;
+    }
+
+    let mut config_options = session_result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    if !config_options.is_empty() {
+        if let Some(m) = model
+            && let Some(config_id) = find_acp_config_id_by_category(&config_options, "model")
+        {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "method": "session/set_config_option",
+                "params": {
+                    "sessionId": session_id,
+                    "configId": config_id,
+                    "value": m,
+                }
+            });
+            match call_rpc(stdin_shared, pending, req, 15_000).await {
+                Ok(resp) if resp.get("error").is_none() => {
+                    if let Some(updated) = resp
+                        .get("result")
+                        .and_then(|r| r.get("configOptions"))
+                        .and_then(Value::as_array)
+                    {
+                        config_options = updated.clone();
+                    }
+                }
+                Ok(resp) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(model) returned error for session {} (model={}): {}",
+                        session_id,
+                        m,
+                        resp.get("error").cloned().unwrap_or(Value::Null)
+                    );
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(model) failed for session {} (model={}): {}",
+                        session_id, m, e.message
+                    );
+                }
+            }
+        }
+        if let Some(level) = thinking
+            && let Some(config_id) =
+                find_acp_config_id_by_category(&config_options, "thought_level")
+        {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "method": "session/set_config_option",
+                "params": {
+                    "sessionId": session_id,
+                    "configId": config_id,
+                    "value": level,
+                }
+            });
+            match call_rpc(stdin_shared, pending, req, 15_000).await {
+                Ok(resp) if resp.get("error").is_none() => {}
+                Ok(resp) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(thought_level) returned error for session {} (level={}): {}",
+                        session_id,
+                        level,
+                        resp.get("error").cloned().unwrap_or(Value::Null)
+                    );
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[workstation-server] ACP session/set_config_option(thought_level) failed for session {} (level={}): {}",
+                        session_id, level, e.message
+                    );
+                }
+            }
+        }
+    } else if session_result.get("models").is_some_and(Value::is_object)
+        && let Some(m) = model
+    {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "method": "session/set_model",
+            "params": {
+                "sessionId": session_id,
+                "modelId": m,
+            }
+        });
+        match call_rpc(stdin_shared, pending, req, 15_000).await {
+            Ok(resp) if resp.get("error").is_none() => {}
+            Ok(resp) => {
+                eprintln!(
+                    "[workstation-server] ACP legacy session/set_model returned error for session {} (model={}): {}",
+                    session_id,
+                    m,
+                    resp.get("error").cloned().unwrap_or(Value::Null)
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "[workstation-server] ACP legacy session/set_model failed for session {} (model={}): {}",
+                    session_id, m, e.message
+                );
+            }
+        }
+    }
+}
+
+fn build_omp_images_array(attachments: &[ResolvedAttachment]) -> Vec<Value> {
+    attachments
+        .iter()
+        .filter_map(|att| match att {
+            ResolvedAttachment::Image {
+                data, mime_type, ..
+            } => Some(json!({
+                "type": "image",
+                "data": data,
+                "mimeType": mime_type,
+            })),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn build_acp_content_blocks(
+    text: &str,
+    attachments: &[ResolvedAttachment],
+    caps: AcpPromptCapabilities,
+) -> (Vec<Value>, Vec<String>) {
+    let mut blocks = Vec::new();
+    let mut downgrade_notes = Vec::new();
+    if !text.is_empty() || attachments.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    for att in attachments {
+        match att {
+            ResolvedAttachment::Image {
+                name,
+                mime_type,
+                data,
+                byte_size,
+            } => {
+                if caps.image {
+                    blocks.push(json!({
+                        "type": "image",
+                        "data": data,
+                        "mimeType": mime_type,
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support image attachments; downgraded '{}' ({}, {} bytes) to text summary",
+                        name, mime_type, byte_size
+                    );
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Image attachment omitted: {} ({}, {} bytes) — agent lacks image capability]", name, mime_type, byte_size),
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+            ResolvedAttachment::File {
+                path,
+                name,
+                uri,
+                mime_type,
+                content,
+                ..
+            } => {
+                if caps.embedded_context {
+                    blocks.push(json!({
+                        "type": "resource",
+                        "resource": {
+                            "uri": uri,
+                            "mimeType": mime_type,
+                            "text": content,
+                        }
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support embeddedContext; downgraded '{}' to resource_link",
+                        path
+                    );
+                    blocks.push(json!({
+                        "type": "resource_link",
+                        "uri": uri,
+                        "name": name,
+                        "mimeType": mime_type,
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+            ResolvedAttachment::Diff {
+                label, uri, patch, ..
+            } => {
+                if caps.embedded_context {
+                    blocks.push(json!({
+                        "type": "resource",
+                        "resource": {
+                            "uri": uri,
+                            "mimeType": "text/x-diff",
+                            "text": patch,
+                        }
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support embeddedContext; downgraded diff '{}' to text summary",
+                        label
+                    );
+                    let preview = crate::types::truncate_chars(patch, 2000);
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Diff attachment summary: {}]\n{}", label, preview),
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+        }
+    }
+    (blocks, downgrade_notes)
 }
 
 pub fn read_workspace_file(root_cwd: &str, req_path: &str) -> Result<String, String> {
@@ -2798,6 +3205,8 @@ mod tests {
                 cwd: workspace_dir.to_string_lossy().into_owned(),
                 resume_thread_id: Some("stale-session-id".into()),
                 driver_kind: "acp-v1".into(),
+                model: None,
+                thinking_level: None,
                 pgid: 0,
                 mcp_servers: Vec::new(),
             },
@@ -2884,6 +3293,275 @@ mod tests {
         }
 
         agent_task.await.unwrap();
+    }
+
+    #[test]
+    fn build_omp_args_includes_model_and_thinking_only_when_set() {
+        let mut spec = SpawnDriverSpec {
+            driver_kind: "omp-rpc".into(),
+            cwd: "/tmp/ws".into(),
+            session_dir: "/tmp/sessions".into(),
+            resume_thread_id: None,
+            model: Some("anthropic/claude-opus-4-1".into()),
+            thinking_level: Some("high".into()),
+            autonomy_profile: "A2".into(),
+            budget_usd: None,
+            max_time: None,
+            driver_command: None,
+            env_extra: HashMap::new(),
+            allow_custom_binary: true,
+            server_default_omp: None,
+            mcp_servers: Vec::new(),
+        };
+        let args = build_omp_args(
+            &spec,
+            Path::new("/tmp/overlay.yml"),
+            "sess-1",
+            false,
+            Path::new("/tmp/sessions"),
+        );
+        let model_idx = args.iter().position(|a| a == "--model").expect("--model");
+        assert_eq!(args[model_idx + 1], "anthropic/claude-opus-4-1");
+        let thinking_idx = args
+            .iter()
+            .position(|a| a == "--thinking")
+            .expect("--thinking");
+        assert_eq!(args[thinking_idx + 1], "high");
+
+        spec.model = None;
+        spec.thinking_level = Some("default".into());
+        let args_default = build_omp_args(
+            &spec,
+            Path::new("/tmp/overlay.yml"),
+            "sess-1",
+            false,
+            Path::new("/tmp/sessions"),
+        );
+        assert!(!args_default.iter().any(|a| a == "--model"));
+        assert!(!args_default.iter().any(|a| a == "--thinking"));
+    }
+
+    #[tokio::test]
+    async fn start_acp_applies_dynamic_config_options_for_codex_and_omp_and_legacy_set_model_for_claude()
+     {
+        // 1. codex-acp shape: category=thought_level has id="reasoning_effort"
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                assert_eq!(init_req["method"], "initialize");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                assert_eq!(new_req["method"], "session/new");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "codex-sess-1",
+                            "configOptions": [
+                                { "category": "mode", "id": "mode", "type": "select", "currentValue": "auto" },
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "gpt-5.3-codex" },
+                                { "category": "thought_level", "id": "reasoning_effort", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_model = read_json_line(&mut in_reader).await;
+                assert_eq!(set_model["method"], "session/set_config_option");
+                assert_eq!(set_model["params"]["sessionId"], "codex-sess-1");
+                assert_eq!(set_model["params"]["configId"], "model");
+                assert_eq!(set_model["params"]["value"], "o3");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": set_model["id"],
+                        "result": {
+                            "configOptions": [
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "o3" },
+                                { "category": "thought_level", "id": "reasoning_effort", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_think = read_json_line(&mut in_reader).await;
+                assert_eq!(set_think["method"], "session/set_config_option");
+                assert_eq!(set_think["params"]["sessionId"], "codex-sess-1");
+                assert_eq!(set_think["params"]["configId"], "reasoning_effort");
+                assert_eq!(set_think["params"]["value"], "high");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_think["id"], "result": { "configOptions": [] } }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                AcpStartConfig {
+                    cwd: "/tmp".into(),
+                    resume_thread_id: None,
+                    driver_kind: "codex-acp".into(),
+                    model: Some("o3".into()),
+                    thinking_level: Some("high".into()),
+                    pgid: 0,
+                    mcp_servers: Vec::new(),
+                },
+            )
+            .await
+            .expect("codex-acp startup should succeed");
+            assert_eq!(handle.thread_id, "codex-sess-1");
+            agent_task.await.unwrap();
+        }
+
+        // 2. omp-acp shape: category=thought_level has id="thinking"
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "omp-acp-sess-1",
+                            "configOptions": [
+                                { "category": "model", "id": "model", "type": "select", "currentValue": "demo/demo" },
+                                { "category": "thought_level", "id": "thinking", "type": "select", "currentValue": "medium" }
+                            ]
+                        }
+                    }),
+                )
+                .await;
+
+                let set_think = read_json_line(&mut in_reader).await;
+                assert_eq!(set_think["method"], "session/set_config_option");
+                assert_eq!(set_think["params"]["configId"], "thinking");
+                assert_eq!(set_think["params"]["value"], "low");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_think["id"], "result": { "configOptions": [] } }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                AcpStartConfig {
+                    cwd: "/tmp".into(),
+                    resume_thread_id: None,
+                    driver_kind: "acp:omp acp".into(),
+                    model: None,
+                    thinking_level: Some("low".into()),
+                    pgid: 0,
+                    mcp_servers: Vec::new(),
+                },
+            )
+            .await
+            .expect("omp-acp startup should succeed");
+            assert_eq!(handle.thread_id, "omp-acp-sess-1");
+            agent_task.await.unwrap();
+        }
+
+        // 3. claude-code-acp legacy shape: models without configOptions (and no thought_level)
+        {
+            let (client_to_agent, agent_in) = duplex(16 * 1024);
+            let (mut agent_out, agent_to_client) = duplex(16 * 1024);
+            let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(1024)));
+
+            let agent_task = tokio::spawn(async move {
+                let mut in_reader = BufReader::new(agent_in);
+                let init_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": init_req["id"], "result": { "protocolVersion": 1 } }),
+                )
+                .await;
+
+                let new_req = read_json_line(&mut in_reader).await;
+                write_json_line(
+                    &mut agent_out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": new_req["id"],
+                        "result": {
+                            "sessionId": "claude-sess-1",
+                            "models": {
+                                "currentModelId": "default",
+                                "availableModels": [
+                                    { "modelId": "default", "name": "Default" },
+                                    { "modelId": "opus", "name": "Opus" }
+                                ]
+                            }
+                        }
+                    }),
+                )
+                .await;
+
+                let set_model = read_json_line(&mut in_reader).await;
+                assert_eq!(set_model["method"], "session/set_model");
+                assert_eq!(set_model["params"]["sessionId"], "claude-sess-1");
+                assert_eq!(set_model["params"]["modelId"], "opus");
+                write_json_line(
+                    &mut agent_out,
+                    &json!({ "jsonrpc": "2.0", "id": set_model["id"], "result": {} }),
+                )
+                .await;
+                drop(agent_out);
+            });
+
+            let handle = start_acp_on_streams(
+                BufReader::new(agent_to_client),
+                client_to_agent,
+                stderr_tail,
+                AcpStartConfig {
+                    cwd: "/tmp".into(),
+                    resume_thread_id: None,
+                    driver_kind: "claude-code-acp".into(),
+                    model: Some("opus".into()),
+                    thinking_level: Some("high".into()),
+                    pgid: 0,
+                    mcp_servers: Vec::new(),
+                },
+            )
+            .await
+            .expect("claude-code-acp startup should succeed even without thinking option");
+            assert_eq!(handle.thread_id, "claude-sess-1");
+            agent_task.await.unwrap();
+        }
     }
 
     #[test]

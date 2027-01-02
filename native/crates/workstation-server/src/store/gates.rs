@@ -1,72 +1,7 @@
-use super::{GATE_COLS, Store, emit_event_tx, extract_input_gate_metadata, gate_from_row};
+use super::Store;
 use crate::types::*;
-use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
-
-pub(super) fn list_gates_conn(
-    conn: &Connection,
-    status: Option<&str>,
-    task_id: Option<&str>,
-    limit: i64,
-) -> rusqlite::Result<Vec<GateRecord>> {
-    let lim = limit.clamp(1, 500);
-    let mut sql = format!("SELECT {} FROM gates", GATE_COLS);
-    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-    let mut conds = Vec::new();
-    if let Some(st) = status.filter(|s| !s.is_empty() && *s != "all") {
-        conds.push("status = ?");
-        binds.push(Box::new(st.to_string()));
-    }
-    if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-        conds.push("task_id = ?");
-        binds.push(Box::new(tid.to_string()));
-    }
-    if !conds.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conds.join(" AND "));
-    }
-    sql.push_str(if status == Some("open") {
-        " ORDER BY created_at ASC, id ASC LIMIT ?"
-    } else {
-        " ORDER BY created_at DESC, id DESC LIMIT ?"
-    });
-    binds.push(Box::new(lim));
-    let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(refs.as_slice(), gate_from_row)?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
-}
-
-pub(super) fn list_task_open_gates_conn(
-    conn: &Connection,
-    task_id: &str,
-    limit: i64,
-) -> rusqlite::Result<Vec<GateRecord>> {
-    let lim = limit.clamp(1, 500);
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {} FROM gates WHERE task_id = ?1 AND status = 'open' ORDER BY created_at DESC, id DESC LIMIT ?2",
-        GATE_COLS
-    ))?;
-    let rows = stmt.query_map(params![task_id, lim], gate_from_row)?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
-}
-
-pub(super) fn queued_steer_count_conn(conn: &Connection, task_id: &str) -> i64 {
-    conn.query_row(
-        "SELECT COUNT(*) FROM steer_items WHERE task_id=? AND status='queued'",
-        params![task_id],
-        |r| r.get(0),
-    )
-    .unwrap_or(0)
-}
+use serde_json::Value;
+use workstation_protocol::CreateGateInput;
 
 impl Store {
     #[allow(clippy::too_many_arguments)]
@@ -83,38 +18,23 @@ impl Store {
         context: Value,
         idempotency_key: Option<String>,
     ) -> RpcResult<(GateRecord, bool)> {
-        let kd = kind.to_string();
-        let tt = truncate_chars(title, 512);
-        let sm = truncate_chars(summary, 4096);
-        let rc = risk_class.to_string();
-        let cj = serde_json::to_string(&choices).unwrap_or_else(|_| "[]".into());
-        let cx = serde_json::to_string(&context).unwrap_or_else(|_| "{}".into());
-        let ad = action_digest(action);
-        let act = action.clone();
-        let (g, deduped, updated_waiting_gate) = self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool, bool)> {
-            let tx = conn.transaction()?;
-            if let Some(k) = &idempotency_key {
-                let ex: Option<GateRecord> = tx.query_row(&format!("SELECT {} FROM gates WHERE idempotency_key = ?", GATE_COLS), params![k], gate_from_row).optional()?;
-                if let Some(g) = ex {
-                    tx.commit()?;
-                    return Ok((g, true, false));
-                }
-            }
-            let id = new_id("gate");
-            let now = now_ms();
-            tx.execute("INSERT INTO gates(id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,context_json,created_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![id, task_id, kd, "open", tt, sm, rc, ad, cj, recommended, cx, now, idempotency_key])?;
-            let mut updated_waiting_gate = false;
-            if let Some(tid_str) = &task_id {
-                let n = tx.execute("UPDATE tasks SET status='waiting_gate', updated_at=? WHERE id=? AND status IN ('running','verifying','repairing')", params![now, tid_str])?;
-                updated_waiting_gate = n > 0;
-            }
-            let g: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![id], gate_from_row)?;
-            let ev_tx = emit_event_tx(&tx, g.task_id.as_deref(), None, "gate_opened", json!({ "gate": g, "action": act }))?;
-            tx.commit()?;
-            _hub.publish_event(ev_tx.clone());
-            Ok((g, false, updated_waiting_gate))
-        }).await.map_err(RpcError::internal)?;
+        let input = CreateGateInput {
+            task_id,
+            kind: kind.to_string(),
+            title: title.to_string(),
+            summary: summary.to_string(),
+            risk_class: risk_class.to_string(),
+            action: action.clone(),
+            choices,
+            recommended,
+            context,
+            idempotency_key,
+        };
+        let (g, deduped, updated_waiting_gate) = self
+            .gates
+            .create_gate(input)
+            .await
+            .map_err(RpcError::from)?;
         if updated_waiting_gate && let Some(tid) = g.task_id.as_deref() {
             self.notify_status_change(tid, "waiting_gate");
         }
@@ -129,134 +49,35 @@ impl Store {
         &self,
         req: &GateResolveRequest,
     ) -> RpcResult<(GateRecord, bool)> {
-        let r = req.clone();
-        self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool)> {
-            let tx = conn.transaction()?;
-            let g: Option<GateRecord> = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![r.gate_id], gate_from_row).optional()?;
-            let Some(g) = g else {
-                return Err(anyhow::anyhow!("GATE_NOT_FOUND:gate not found"));
-            };
-            if g.status != "open" {
-                if g.choice.as_deref() == Some(r.choice.as_str()) {
-                    tx.commit()?;
-                    return Ok((g, false));
-                }
-                return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already {}", g.id, g.status));
-            }
-            if let Some(exp) = r.expected_revision
-                && exp != g.revision {
-                    return Err(anyhow::anyhow!("VERSION_CONFLICT:gate revision mismatch"));
-                }
-            if let Some(d) = &r.action_digest
-                && d != &g.action_digest {
-                    return Err(anyhow::anyhow!("VERSION_CONFLICT:gate actionDigest mismatch"));
-                }
-            if !g.choices.is_empty() && !g.choices.iter().any(|c| c.id == r.choice) {
-                let allowed: Vec<&str> = g.choices.iter().map(|c| c.id.as_str()).collect();
-                return Err(anyhow::anyhow!("INVALID_INPUT:choice '{}' 不在该门禁允许的选项内（可选: {}）", r.choice, allowed.join(", ")));
-            }
-            let now = now_ms();
-            let changed = tx.execute("UPDATE gates SET status='resolved', choice=?, revision=revision+1, resolved_at=? WHERE id=? AND status='open'",
-                params![r.choice, now, r.gate_id])?;
-            if changed == 0 {
-                return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already resolved", g.id));
-            }
-            let is_secret_input = g.kind == "input_request" && g.is_secret == Some(true);
-            if !is_secret_input && let Some(note) = &r.note {
-                tx.execute("INSERT INTO gate_notes(gate_id,note) VALUES (?,?) ON CONFLICT(gate_id) DO UPDATE SET note=excluded.note", params![r.gate_id, note])?;
-            }
-            let updated: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![r.gate_id], gate_from_row)?;
-            let choice_label = g
-                .choices
-                .iter()
-                .find(|c| c.id == r.choice)
-                .map(|c| c.label.trim())
-                .filter(|lbl| !lbl.is_empty());
-            let mut ev_payload = json!({
-                "gateId": updated.id,
-                "choice": updated.choice,
-                "revision": updated.revision
-            });
-            if let Some(lbl) = choice_label {
-                ev_payload["choiceLabel"] = json!(lbl);
-            }
-            let ev_tx = emit_event_tx(&tx, updated.task_id.as_deref(), None, "gate_resolved", ev_payload)?;
-            tx.commit()?;
-            _hub.publish_event(ev_tx.clone());
-            Ok((updated, true))
-        }).await
+        self.gates
+            .resolve_gate_with_transition(req.clone())
+            .await
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn cancel_gate_from_driver(
         &self,
         gate_id: &str,
     ) -> RpcResult<Option<GateRecord>> {
-        let gid = gate_id.to_string();
-        self.tx(move |conn, hub| -> anyhow::Result<Option<GateRecord>> {
-            let tx = conn.transaction()?;
-            let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now_ms(), gid])?;
-            if changed == 0 {
-                tx.commit()?;
-                return Ok(None);
-            }
-            let g: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![gid], gate_from_row)?;
-            let ev = emit_event_tx(&tx, g.task_id.as_deref(), None, "gate_cancelled", json!({ "gateId": g.id, "revision": g.revision }))?;
-            tx.commit()?;
-            hub.publish_event(ev);
-            Ok(Some(g))
-        }).await
+        self.gates
+            .cancel_gate_from_driver(gate_id)
+            .await
+            .map_err(RpcError::from)
     }
 
-    pub(crate) async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
-        let gid = gate_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<Option<String>> {
-                let s: Option<String> = conn
-                    .query_row(
-                        "SELECT note FROM gate_notes WHERE gate_id=?",
-                        params![gid],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                Ok(s)
-            })
-            .await
-            .ok()
-            .flatten()
+    pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
+        self.gates.get_gate_note(gate_id).await.ok().flatten()
     }
 
     pub async fn get_gate(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
-        let gid = gate_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<Option<GateRecord>> {
-                Ok(conn
-                    .query_row(
-                        &format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS),
-                        params![gid],
-                        gate_from_row,
-                    )
-                    .optional()?)
-            })
-            .await
-            .map_err(RpcError::internal)
+        self.gates.get_gate(gate_id).await.map_err(RpcError::from)
     }
 
     pub(crate) async fn get_gate_context(&self, gate_id: &str) -> Value {
-        let gid = gate_id.to_string();
-        let s = self
-            .db
-            .read(move |conn| -> anyhow::Result<String> {
-                Ok(conn
-                    .query_row(
-                        "SELECT context_json FROM gates WHERE id=?",
-                        params![gid],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or_else(|_| "{}".into()))
-            })
+        self.gates
+            .get_gate_context(gate_id)
             .await
-            .unwrap_or_else(|_| "{}".into());
-        serde_json::from_str(&s).unwrap_or_else(|_| json!({}))
+            .unwrap_or_else(|_| serde_json::json!({}))
     }
 
     pub async fn list_gates(
@@ -265,103 +86,85 @@ impl Store {
         task_id: Option<String>,
         limit: i64,
     ) -> RpcResult<Vec<GateRecord>> {
-        let lim = limit.clamp(1, 500);
-        self.db
-            .read(move |conn| -> anyhow::Result<Vec<GateRecord>> {
-                Ok(list_gates_conn(
-                    conn,
-                    status.as_deref(),
-                    task_id.as_deref(),
-                    lim,
-                )?)
-            })
+        self.gates
+            .list_gates(status, task_id, limit)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> RpcResult<String> {
-        let tid = task_id.to_string();
-        let tx_text = truncate_chars(text, 32768);
-        let m = mode.to_string();
-        self.db.run(move |conn| -> anyhow::Result<String> {
-            let id = new_id("st");
-            conn.execute("INSERT INTO steer_items(id,task_id,text,mode,status,created_at) VALUES (?,?,?,?, 'queued', ?)", params![id, tid, tx_text, m, now_ms()])?;
-            Ok(id)
-        }).await.map_err(RpcError::internal)
+        self.enqueue_steer_with_attachments(task_id, text, mode, &[])
+            .await
     }
 
+    pub async fn enqueue_steer_with_attachments(
+        &self,
+        task_id: &str,
+        text: &str,
+        mode: &str,
+        attachments: &[PromptAttachment],
+    ) -> RpcResult<String> {
+        self.gates
+            .enqueue_steer_with_attachments(task_id, text, mode, attachments.to_vec())
+            .await
+            .map_err(RpcError::from)
+    }
+
+    #[cfg(test)]
     pub(crate) async fn drain_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<(String, String)>> {
-        let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<(String, String)>> {
-            let tx = conn.transaction()?;
-            let mut items = Vec::new();
-            {
-                let mut stmt = tx.prepare("SELECT id,text FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?")?;
-                let rows = stmt.query_map(params![tid, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-                for r in rows { items.push(r?); }
-            }
-            for (id, _) in &items {
-                tx.execute("UPDATE steer_items SET status='consumed', consumed_at=? WHERE id=?", params![now_ms(), id])?;
-            }
-            tx.commit()?;
-            Ok(items)
-        }).await.map_err(RpcError::internal)
+        let items = self.drain_queued_steer_items(task_id, limit).await?;
+        Ok(items.into_iter().map(|i| (i.id, i.text)).collect())
+    }
+
+    pub async fn drain_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<QueuedSteerItem>> {
+        self.gates
+            .drain_queued_steer_items(task_id, limit)
+            .await
+            .map_err(RpcError::from)
     }
 
     /// Read-only view of queued steer items. Items stay 'queued' until explicitly acknowledged via
     /// consume_steer_ids, so a workflow tick that does not start any agent node never drops user directives.
+    #[cfg(test)]
     pub(crate) async fn peek_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
     ) -> Vec<(String, String)> {
-        let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<Vec<(String, String)>> {
-            let mut stmt = conn.prepare("SELECT id,text FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2")?;
-            let rows = stmt.query_map(params![tid, limit.clamp(1, 200)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.unwrap_or_default()
+        self.peek_queued_steer_items(task_id, limit)
+            .await
+            .into_iter()
+            .map(|i| (i.id, i.text))
+            .collect()
+    }
+
+    pub async fn peek_queued_steer_items(&self, task_id: &str, limit: i64) -> Vec<QueuedSteerItem> {
+        self.gates
+            .peek_queued_steer_items(task_id, limit)
+            .await
+            .unwrap_or_default()
     }
 
     pub(crate) async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let ids_c = ids.to_vec();
-        self.db.run(move |conn| -> anyhow::Result<usize> {
-            let now = now_ms();
-            let mut n = 0usize;
-            for id in &ids_c {
-                n += conn.execute("UPDATE steer_items SET status='consumed', consumed_at=?1 WHERE id=?2 AND status='queued'", params![now, id])?;
-            }
-            Ok(n)
-        }).await.map_err(RpcError::internal)
+        self.gates
+            .consume_steer_ids(ids.to_vec())
+            .await
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let ids_c = ids.to_vec();
-        self.db
-            .run(move |conn| -> anyhow::Result<()> {
-                let now = now_ms();
-                for id in &ids_c {
-                    conn.execute(
-                        "UPDATE gates SET consumed_at=?1 WHERE id=?2 AND consumed_at IS NULL",
-                        params![now, id],
-                    )?;
-                }
-                Ok(())
-            })
+        self.gates
+            .mark_gates_consumed(ids.to_vec())
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn list_unconsumed_resolved_gates(
@@ -369,82 +172,34 @@ impl Store {
         task_id: &str,
         kinds: &[&str],
     ) -> Vec<(GateRecord, Value)> {
-        if kinds.is_empty() {
-            return Vec::new();
-        }
-        let tid = task_id.to_string();
-        let ks: Vec<String> = kinds.iter().map(|s| s.to_string()).collect();
-        self.db.read(move |conn| -> anyhow::Result<Vec<(GateRecord, Value)>> {
-            let placeholders: Vec<String> = (1..=ks.len()).map(|i| format!("?{}", i + 1)).collect();
-            let sql = format!(
-                "SELECT id, task_id, kind, status, title, summary, risk_class, action_digest, choices_json, recommended, revision, choice, created_at, resolved_at, context_json \
-                 FROM gates WHERE task_id=?1 AND status='resolved' AND consumed_at IS NULL AND kind IN ({}) ORDER BY resolved_at ASC, created_at ASC, rowid ASC LIMIT 100",
-                placeholders.join(",")
-            );
-            let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(ks.len() + 1);
-            binds.push(Box::new(tid));
-            for k in &ks { binds.push(Box::new(k.clone())); }
-            let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(refs.as_slice(), |r| {
-                let kind: String = r.get(2)?;
-                let cj: String = r.get(8)?;
-                let cx: String = r.get(14)?;
-                let (is_secret, prefill, multiline) = extract_input_gate_metadata(&kind, &cx);
-                Ok((GateRecord {
-                    id: r.get(0)?, task_id: r.get(1)?, kind, status: r.get(3)?, title: r.get(4)?,
-                    summary: r.get(5)?, risk_class: r.get(6)?, action_digest: r.get(7)?,
-                    choices: serde_json::from_str(&cj).unwrap_or_default(), recommended: r.get(9)?,
-                    revision: r.get(10)?, choice: r.get(11)?, created_at: r.get(12)?, resolved_at: r.get(13)?,
-                    is_secret, prefill, multiline,
-                }, serde_json::from_str::<Value>(&cx).unwrap_or_else(|_| json!({}))))
-            })?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.unwrap_or_default()
+        let kinds_owned: Vec<String> = kinds.iter().map(|s| (*s).to_string()).collect();
+        self.gates
+            .list_unconsumed_resolved_gates(task_id, kinds_owned)
+            .await
+            .unwrap_or_default()
     }
 
     pub async fn open_workflow_gate_node_ids(
         &self,
         task_id: &str,
     ) -> std::collections::HashSet<String> {
-        let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<std::collections::HashSet<String>> {
-            let mut stmt = conn.prepare(
-                "SELECT DISTINCT json_extract(context_json, '$.nodeId') FROM gates WHERE task_id=?1 AND status='open' AND kind IN ('workflow_node_failed','workflow_approval')"
-            )?;
-            let rows = stmt.query_map(params![tid], |r| r.get::<_, Option<String>>(0))?;
-            let mut out = std::collections::HashSet::new();
-            for r in rows.flatten().flatten() { out.insert(r); }
-            Ok(out)
-        }).await.unwrap_or_default()
+        self.gates
+            .open_workflow_gate_node_ids(task_id)
+            .await
+            .unwrap_or_default()
     }
 
     #[cfg(test)]
     pub(crate) async fn has_open_gates(&self, task_id: &str) -> bool {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<bool> {
-                Ok(conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM gates WHERE task_id=?1 AND status='open')",
-                    params![tid],
-                    |r| r.get::<_, i64>(0),
-                )? != 0)
-            })
-            .await
-            .unwrap_or(false)
+        self.gates.has_open_gates(task_id).await.unwrap_or(false)
     }
 
     pub(crate) async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
-        let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<Option<f64>> {
-            let cx: Option<String> = conn.query_row(
-                "SELECT context_json FROM gates WHERE task_id=?1 AND kind='budget' AND json_extract(context_json, '$.workflowBudget')=1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                params![tid], |r| r.get(0),
-            ).optional()?;
-            Ok(cx.and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.get("budgetBase").and_then(Value::as_f64)))
-        }).await.ok().flatten()
+        self.gates
+            .last_workflow_budget_gate_base(task_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub(crate) async fn cancel_open_workflow_gates(
@@ -452,35 +207,15 @@ impl Store {
         task_id: &str,
         reason: &str,
     ) -> RpcResult<usize> {
-        let tid = task_id.to_string();
-        let rsn = truncate_chars(reason, 300).to_string();
-        self.tx(move |conn, hub| -> anyhow::Result<usize> {
-            let tx = conn.transaction()?;
-            let ids: Vec<String> = {
-                let mut stmt = tx.prepare("SELECT id FROM gates WHERE task_id=?1 AND status='open' AND kind IN ('workflow_node_failed','workflow_approval','budget')")?;
-                let rs = stmt.query_map(params![tid], |r| r.get::<_, String>(0))?;
-                rs.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            let now = now_ms();
-            for gid in &ids {
-                let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=?1 WHERE id=?2 AND status='open'", params![now, gid])?;
-                if changed > 0 {
-                    let ev = emit_event_tx(&tx, Some(&tid), None, "gate_cancelled", json!({ "gateId": gid, "reason": rsn }))?;
-                    hub.publish_event(ev);
-                }
-            }
-            tx.commit()?;
-            Ok(ids.len())
-        }).await
+        self.gates
+            .cancel_open_workflow_gates(task_id, reason)
+            .await
+            .map_err(RpcError::from)
     }
 
     #[cfg(test)]
     pub(crate) async fn queued_steer_count(&self, task_id: &str) -> i64 {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| -> anyhow::Result<i64> { Ok(queued_steer_count_conn(conn, &tid)) })
-            .await
-            .unwrap_or(0)
+        self.gates.queued_steer_count(task_id).await.unwrap_or(0)
     }
 }
 
@@ -488,16 +223,19 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::{test_launch_req, test_store};
+    use serde_json::json;
 
     fn allow_deny_choices() -> Vec<GateChoice> {
         vec![
             GateChoice {
                 id: "allow".into(),
                 label: "Allow".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "deny".into(),
                 label: "Deny".into(),
+                rule_prefixes: Vec::new(),
             },
         ]
     }
@@ -510,7 +248,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
 
@@ -665,6 +403,7 @@ mod tests {
                 vec![GateChoice {
                     id: "submit".into(),
                     label: "Submit".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({ "isSecret": true, "prefill": "should-hide" }),
@@ -843,6 +582,7 @@ mod tests {
                 vec![GateChoice {
                     id: "submit".into(),
                     label: "Submit".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 ctx_2.clone(),

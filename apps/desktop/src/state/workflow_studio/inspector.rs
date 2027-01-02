@@ -63,15 +63,10 @@ impl Store {
     }
 
     pub fn studio_set_max_parallel(&self, mp: &str) {
-        if mp
-            .trim()
-            .parse::<usize>()
-            .map(|v| !(1..=16).contains(&v))
-            .unwrap_or(true)
-        {
+        let Some(normalized) = workstation_desktop_core::normalize_max_parallel_input(mp) else {
             return;
-        }
-        self.wf_studio.max_parallel.set(mp.trim().to_string());
+        };
+        self.wf_studio.max_parallel.set(normalized);
         self.after_studio_doc_change(true);
     }
 
@@ -133,48 +128,26 @@ impl Store {
 
     pub fn studio_set_sel_goal(&self, v: &str) {
         self.wf_studio.sel_goal.set(v.to_string());
-        let owned = v.to_string();
-        self.studio_edit_selected_canvas_field("field:goal", move |n| {
-            n.goal = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
-        });
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
+        self.studio_edit_selected_canvas_field("field:goal", move |n| n.goal = normalized);
     }
 
     pub fn studio_insert_goal_placeholder(&self) {
-        let cur = self.wf_studio.sel_goal.get();
-        let next = if cur.trim().is_empty() {
-            "{{goal}}".to_string()
-        } else {
-            format!("{}\n任务目标：{{{{goal}}}}", cur.trim_end())
-        };
+        let next =
+            workstation_desktop_core::insert_goal_placeholder(&self.wf_studio.sel_goal.get());
         self.studio_set_sel_goal(&next);
     }
 
     pub fn studio_set_sel_notes(&self, v: &str) {
         self.wf_studio.sel_notes.set(v.to_string());
-        let owned = v.to_string();
-        self.studio_edit_selected_inspector_only("field:notes", move |n| {
-            n.notes = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
-        });
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
+        self.studio_edit_selected_inspector_only("field:notes", move |n| n.notes = normalized);
     }
 
     pub fn studio_set_sel_command(&self, v: &str) {
         self.wf_studio.sel_command.set(v.to_string());
-        let owned = v.to_string();
-        self.studio_edit_selected_canvas_field("field:command", move |n| {
-            n.command = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
-        });
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
+        self.studio_edit_selected_canvas_field("field:command", move |n| n.command = normalized);
     }
 
     pub fn studio_set_sel_verify(&self, v: &str) {
@@ -187,38 +160,24 @@ impl Store {
 
     pub fn studio_set_sel_driver(&self, v: &str) {
         self.wf_studio.sel_driver_kind.set(v.to_string());
-        let owned = v.to_string();
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
         self.studio_edit_selected_inspector_only("field:driver", move |n| {
-            n.driver_kind = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
+            n.driver_kind = normalized
         });
     }
 
     pub fn studio_set_sel_autonomy(&self, v: &str) {
         self.wf_studio.sel_autonomy.set(v.to_string());
-        let owned = v.to_string();
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
         self.studio_edit_selected_inspector_only("field:autonomy", move |n| {
-            n.autonomy_profile = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
+            n.autonomy_profile = normalized
         });
     }
 
     pub fn studio_set_sel_cwd(&self, v: &str) {
         self.wf_studio.sel_cwd.set(v.to_string());
-        let owned = v.to_string();
-        self.studio_edit_selected_inspector_only("field:cwd", move |n| {
-            n.cwd = if owned.trim().is_empty() {
-                None
-            } else {
-                Some(owned)
-            }
-        });
+        let normalized = workstation_desktop_core::normalize_optional_text(v);
+        self.studio_edit_selected_inspector_only("field:cwd", move |n| n.cwd = normalized);
     }
 
     pub fn studio_set_sel_timeout(&self, v: &str) {
@@ -233,14 +192,7 @@ impl Store {
     }
 
     pub fn timeout_input_invalid(text: &str) -> bool {
-        let t = text.trim();
-        if t.is_empty() {
-            return false;
-        }
-        match t.parse::<u64>() {
-            Ok(v) => !(10..=14_400).contains(&v),
-            Err(_) => true,
-        }
+        workstation_desktop_core::is_timeout_input_invalid(text)
     }
 
     pub fn studio_set_sel_protected(&self, v: &str) {
@@ -266,15 +218,15 @@ impl Store {
 
     pub fn studio_set_sel_auto_retry(&self, val: &str) {
         self.wf_studio.sel_auto_retry.set(val.to_string());
-        if let Ok(v) = val.trim().parse::<u32>() {
+        if let Some(clamped) = workstation_desktop_core::clamp_auto_retry_input(val) {
             self.studio_edit_selected_canvas_field("autoRetry", move |n| {
-                n.auto_retry = Some(v.min(5))
+                n.auto_retry = Some(clamped)
             });
         }
     }
 
     pub fn studio_set_sel_on_failure(&self, val: &str) {
-        if !matches!(val, "gate" | "skip" | "fail") {
+        if !workstation_desktop_core::is_valid_on_failure(val) {
             return;
         }
         self.wf_studio.sel_on_failure.set(val.to_string());
@@ -419,16 +371,18 @@ impl Store {
                 p.insert(new_id.clone(), pos);
             }
         });
-        s.selected_node.set(new_id.clone());
-        if s.connect_from.get() == old_id {
-            s.connect_from.set(new_id.clone());
-        }
-        if let Some((f, t)) = s.selected_edge.get() {
-            s.selected_edge.set(Some((
-                if f == old_id { new_id.clone() } else { f },
-                if t == old_id { new_id } else { t },
-            )));
-        }
+        self.studio_mutate_ui(|c| {
+            c.selected_node = new_id.clone();
+            if c.connect_from == old_id {
+                c.connect_from = new_id.clone();
+            }
+            if let Some((f, t)) = c.selected_edge.take() {
+                c.selected_edge = Some((
+                    if f == old_id { new_id.clone() } else { f },
+                    if t == old_id { new_id.clone() } else { t },
+                ));
+            }
+        });
         self.after_studio_doc_change(true);
         self.sync_selected_form();
         self.set_notice("节点 ID 已重命名，所有依赖引用同步更新", "ok");
