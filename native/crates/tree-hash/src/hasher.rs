@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use sha1::Digest;
+use sha1::Digest as _;
+use sha2::Digest as _;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
