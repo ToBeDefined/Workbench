@@ -819,7 +819,7 @@ def check_guard4_server(
                 "of workstation_application::policy"
             )
 
-    allowed_libc_kill_files = {"drivers.rs", "verify.rs"}
+    allowed_libc_kill_files = {"drivers/mod.rs", "verify.rs"}
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
         prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
