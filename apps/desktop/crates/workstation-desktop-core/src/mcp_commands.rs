@@ -189,15 +189,14 @@ pub fn filter_slash_commands<'a>(
 }
 
 pub fn resolve_slash_command_text(cmd: &SlashCommandMeta) -> String {
-    if cmd.source == "workspace" {
-        if let Some(tpl) = cmd
+    if cmd.source == "workspace"
+        && let Some(tpl) = cmd
             .template
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            return tpl.to_string();
-        }
+    {
+        return tpl.to_string();
     }
     cmd.command.clone()
 }

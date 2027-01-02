@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod board;
 pub mod context_panel;
 pub mod diff_panel;
