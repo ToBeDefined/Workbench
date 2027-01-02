@@ -28,9 +28,9 @@ pub use capabilities::{
     DriverOption, reduce_capabilities,
 };
 pub use diff_review::{
-    DiffReviewComment, PreparedReviewSubmission, add_review_comment, clear_review_comments,
-    format_diff_summary, format_review_comments_prompt, null_to_default, prepare_review_submission,
-    remove_review_comment, sort_diff_items_and_select,
+    DiffReviewComment, PreparedReviewSubmission, add_review_comment, build_single_hunk_patch,
+    clear_review_comments, format_diff_summary, format_hunk_header, format_review_comments_prompt,
+    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
 };
 pub use gates::{
     GateEffect, GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError,

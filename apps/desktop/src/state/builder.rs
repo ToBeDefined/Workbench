@@ -242,6 +242,8 @@ impl Store {
                 diff_mutating: signal(false),
                 diff_discard_target: signal(String::new()),
                 diff_discard_untracked: signal(false),
+                diff_discard_hunk_header: signal(String::new()),
+                diff_discard_hunk_patch: signal(String::new()),
                 diff_review_open: signal(false),
                 diff_review_confirm_clear: signal(false),
                 diff_review_line_range: signal(String::new()),

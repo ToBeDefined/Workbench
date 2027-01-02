@@ -780,6 +780,256 @@ echo \"https://github.com/ToBeDefined/Workstation/pull/88\"\n",
 }
 
 #[tokio::test]
+async fn repo_hunk_stage_unstage_discard_and_security_guards() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+
+    // Create a multi-hunk file with 20 lines so two edits produce two distinct hunks.
+    let mut base_lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+    std::fs::write(
+        repo.join("multi.rs"),
+        format!("{}\n", base_lines.join("\n")),
+    )
+    .unwrap();
+    git(&repo, &["add", "multi.rs"]);
+    git(&repo, &["commit", "-m", "add multi.rs"]);
+
+    // Edit line 2 (hunk 1) and line 19 (hunk 2) in working tree.
+    base_lines[1] = "line 2 modified".to_string();
+    base_lines[18] = "line 19 modified".to_string();
+    std::fs::write(
+        repo.join("multi.rs"),
+        format!("{}\n", base_lines.join("\n")),
+    )
+    .unwrap();
+
+    // Also modify protected.sh for protected-path hunk discard test.
+    std::fs::write(repo.join("protected.sh"), "#!/bin/sh\necho changed\n").unwrap();
+
+    let sock =
+        std::env::temp_dir().join(format!("workstation-hunk-ops-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let cwd_s = repo.to_string_lossy().to_string();
+
+    let hunk1_patch = "\
+diff --git a/multi.rs b/multi.rs
+--- a/multi.rs
++++ b/multi.rs
+@@ -1,3 +1,3 @@
+ line 1
+-line 2
++line 2 modified
+ line 3
+";
+
+    let hunk2_patch = "\
+diff --git a/multi.rs b/multi.rs
+--- a/multi.rs
++++ b/multi.rs
+@@ -18,3 +18,3 @@
+ line 18
+-line 19
++line 19 modified
+ line 20
+";
+
+    // 1. Stage only hunk 1 -> staged=true, unstaged=true; index has hunk 1 only.
+    let stage_res = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stage_res["ok"], true);
+    assert_eq!(stage_res["action"], "stageHunk");
+
+    let diff_after_stage = rpc
+        .request("repo.diff", json!({ "cwd": cwd_s }), 10_000)
+        .await
+        .unwrap();
+    let multi_entry = diff_after_stage["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "multi.rs")
+        .unwrap();
+    assert_eq!(multi_entry["staged"], true);
+    assert_eq!(multi_entry["unstaged"], true);
+
+    let staged_diff = Command::new("git")
+        .args(["-C", &cwd_s, "diff", "--cached", "--", "multi.rs"])
+        .output()
+        .unwrap();
+    let staged_txt = String::from_utf8_lossy(&staged_diff.stdout);
+    assert!(staged_txt.contains("+line 2 modified"));
+    assert!(!staged_txt.contains("+line 19 modified"));
+
+    // 2. Unstage hunk 1 -> staged=false, unstaged=true; working tree keeps both edits.
+    let unstage_res = rpc
+        .request(
+            "repo.unstageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unstage_res["ok"], true);
+    assert_eq!(unstage_res["action"], "unstageHunk");
+
+    let diff_after_unstage = rpc
+        .request("repo.diff", json!({ "cwd": cwd_s }), 10_000)
+        .await
+        .unwrap();
+    let multi_entry2 = diff_after_unstage["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "multi.rs")
+        .unwrap();
+    assert_eq!(multi_entry2["staged"], false);
+    assert_eq!(multi_entry2["unstaged"], true);
+    let wt_after_unstage = std::fs::read_to_string(repo.join("multi.rs")).unwrap();
+    assert!(wt_after_unstage.contains("line 2 modified"));
+    assert!(wt_after_unstage.contains("line 19 modified"));
+
+    // 3. Stage hunk 1 again, then discard hunk 2 -> working tree keeps hunk 1 and reverts hunk 2.
+    rpc.request(
+        "repo.stageHunk",
+        json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+        10_000,
+    )
+    .await
+    .unwrap();
+    let discard_res = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk2_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(discard_res["ok"], true);
+    assert_eq!(discard_res["action"], "discardHunk");
+
+    let wt_after_discard = std::fs::read_to_string(repo.join("multi.rs")).unwrap();
+    assert!(wt_after_discard.contains("line 2 modified"));
+    assert!(wt_after_discard.contains("line 19\n"));
+    assert!(!wt_after_discard.contains("line 19 modified"));
+
+    // 4. Stale patch rejection -> WORKSPACE_ERROR from git apply --check.
+    let stale_err = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk2_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("applying already-reverted hunk must fail as stale");
+    assert_eq!(stale_err.code, "WORKSPACE_ERROR");
+
+    // 5. Protected-path denial on repo.discardHunk -> POLICY_DENIED / protected_path.
+    let launched = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "test protected hunk discard",
+                "cwd": cwd_s,
+                "isolationMode": "in-place",
+                "protectedPaths": ["protected.sh"],
+                "autoStart": false
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    let tid = launched["taskId"].as_str().unwrap().to_string();
+    let protected_patch = "\
+diff --git a/protected.sh b/protected.sh
+--- a/protected.sh
++++ b/protected.sh
+@@ -1,2 +1,2 @@
+ #!/bin/sh
+-exit 0
++echo changed
+";
+    let err_prot = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "taskId": tid, "path": "protected.sh", "patch": protected_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("discarding hunk in protected.sh must be forbidden");
+    assert_eq!(err_prot.code, "POLICY_DENIED");
+    assert_eq!(err_prot.reason_code.as_deref(), Some("protected_path"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("protected.sh")).unwrap(),
+        "#!/bin/sh\necho changed\n"
+    );
+
+    // 6. Reject multi-file patch, path traversal header, and binary patch.
+    let multi_file_patch = format!("{hunk1_patch}{protected_patch}");
+    let err_multi = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": multi_file_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("multi-file patch must be rejected");
+    assert_eq!(err_multi.code, "INVALID_INPUT");
+
+    let traversal_patch = "\
+diff --git a/../escape.rs b/../escape.rs
+--- a/../escape.rs
++++ b/../escape.rs
+@@ -1 +1 @@
+-a
++b
+";
+    let err_trav = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": traversal_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("path traversal patch header must be rejected");
+    assert_eq!(err_trav.code, "POLICY_DENIED");
+    assert_eq!(err_trav.reason_code.as_deref(), Some("path_traversal"));
+
+    let binary_patch = "\
+diff --git a/multi.rs b/multi.rs
+GIT binary patch
+literal 4
+LcmZQzU|<0R00031
+";
+    let err_bin = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": binary_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("binary patch must be rejected");
+    assert_eq!(err_bin.code, "INVALID_INPUT");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test]
 async fn repo_diff_summary_and_patch_modes_and_diff_file_rpc() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");

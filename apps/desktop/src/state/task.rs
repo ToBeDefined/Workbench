@@ -504,6 +504,9 @@ impl Store {
         self.infra.diff_patch_loaded.store(false, Ordering::SeqCst);
         self.diff.diff_discard_target.set(String::new());
         self.diff.diff_discard_untracked.set(false);
+        self.diff.diff_discard_hunk_header.set(String::new());
+        self.diff.diff_discard_hunk_patch.set(String::new());
+        self.diff.diff_review_confirm_clear.set(false);
         self.diff.diff_review_line_range.set(String::new());
         self.diff.diff_review_input.set(String::new());
         self.diff.diff_review_queue.set(Vec::new());
