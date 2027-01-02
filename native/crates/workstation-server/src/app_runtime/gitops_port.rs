@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use workstation_application::{
-    ActorContext, AppError, BoxFuture, CodeHostRegistry, CodeHostTarget, GitOpsPort,
+    ActorContext, AppError, BoxFuture, CodeHostRegistry, CodeHostTarget, CreateDraftReviewRequest,
+    GitOpsPort,
 };
 
 fn is_truthy_setting(val: Option<String>) -> bool {
@@ -267,10 +268,22 @@ impl GitOpsPort for ServerGitOpsPort {
             let req: GithubCreateDraftPrRequest = serde_json::from_value(params).map_err(|e| {
                 AppError::invalid(format!("invalid github.createDraftPr params: {}", e))
             })?;
-            let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req)
-                .await
-                .map_err(app_err_from_rpc)?;
+            let resp = self
+                .hosts
+                .require("github")?
+                .create_draft_review(
+                    &CodeHostTarget::Workspace(canon_cwd.clone()),
+                    CreateDraftReviewRequest {
+                        title: req.title,
+                        body: req.body.unwrap_or_default(),
+                        base: req.target_branch,
+                        head: Some(req.source_branch),
+                    },
+                )
+                .await?;
             if let Some(ref task_id) = tid {
+                let url = resp.get("url").and_then(Value::as_str).unwrap_or_default();
+                let number = resp.get("number").and_then(Value::as_i64);
                 let (code, head_out, _) =
                     crate::gitops::run_git(&canon_cwd, &["rev-parse", "HEAD"], 5_000).await;
                 let head_sha = (code == 0)
@@ -281,14 +294,14 @@ impl GitOpsPort for ServerGitOpsPort {
                     .set_task_pr_link(
                         task_id,
                         "github",
-                        &resp.url,
-                        resp.number,
+                        url,
+                        number,
                         head_sha.as_deref(),
                         Some("pending"),
                     )
                     .await;
             }
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(resp)
         })
     }
 
@@ -309,26 +322,30 @@ impl GitOpsPort for ServerGitOpsPort {
         Box::pin(async move {
             let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
-            let resp = crate::gitops::github_get_pr(&canon_cwd, number)
-                .await
-                .map_err(app_err_from_rpc)?;
+            let resp = self
+                .hosts
+                .require("github")?
+                .get_review(&CodeHostTarget::Workspace(canon_cwd), number)
+                .await?;
+            let pr: GithubPrItem = serde_json::from_value(resp.clone())
+                .map_err(|e| AppError::internal(e.to_string()))?;
             if let Some(ref task_id) = tid
                 && let Ok(Some(task)) = self.store.get_task(task_id).await
                 && task.pr_provider.as_deref() == Some("github")
                 && task.pr_number == Some(number)
-                && !resp.ci_status.is_empty()
-                && resp.ci_status != "none"
+                && !pr.ci_status.is_empty()
+                && pr.ci_status != "none"
             {
                 let _ = self
                     .store
                     .set_task_ci_status(
                         task_id,
-                        &resp.ci_status,
-                        (!resp.head_sha.is_empty()).then_some(resp.head_sha.as_str()),
+                        &pr.ci_status,
+                        (!pr.head_sha.is_empty()).then_some(pr.head_sha.as_str()),
                     )
                     .await;
             }
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(resp)
         })
     }
 
@@ -348,9 +365,13 @@ impl GitOpsPort for ServerGitOpsPort {
         Box::pin(async move {
             let (canon_cwd, tid) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
-            let resp = crate::gitops::github_get_pr_checks(&canon_cwd, number)
-                .await
-                .map_err(app_err_from_rpc)?;
+            let resp = self
+                .hosts
+                .require("github")?
+                .get_review_checks(&CodeHostTarget::Workspace(canon_cwd), number)
+                .await?;
+            let checks: GithubPrChecksResponse = serde_json::from_value(resp.clone())
+                .map_err(|e| AppError::internal(e.to_string()))?;
             if let Some(ref task_id) = tid
                 && let Ok(Some(task)) = self.store.get_task(task_id).await
                 && task.pr_provider.as_deref() == Some("github")
@@ -358,10 +379,10 @@ impl GitOpsPort for ServerGitOpsPort {
             {
                 let _ = self
                     .store
-                    .set_task_ci_status(task_id, &resp.summary.ci_status, None)
+                    .set_task_ci_status(task_id, &checks.summary.ci_status, None)
                     .await;
             }
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(resp)
         })
     }
 
@@ -664,7 +685,21 @@ mod tests {
             allow_hooks: false,
             allow_custom_ssh_command: false,
         };
+        let dir = tempfile::tempdir().unwrap();
+        let actor = ActorContext::from_transport("local-user", true, vec![]);
+        let gh_params = serde_json::json!({
+            "cwd": dir.path().to_string_lossy(),
+            "number": 1,
+            "sourceBranch": "feature",
+            "title": "title",
+        });
         for result in [
+            port.github_create_draft_pr(gh_params.clone(), &actor).await,
+            port.github_list_prs(gh_params.clone(), &actor).await,
+            port.github_get_pr(gh_params.clone(), &actor).await,
+            port.github_get_pr_diff(gh_params.clone(), &actor).await,
+            port.github_get_pr_checks(gh_params.clone(), &actor).await,
+            port.github_get_pr_comments(gh_params, &actor).await,
             port.gitlab_list_mrs("project", None).await,
             port.gitlab_get_mr_diff("project", 1).await,
             port.gitlab_get_mr("project", 1).await,
