@@ -1,7 +1,5 @@
 {
   "guard3_view_signal_mutations": {},
   "guard4_oversized_rpc_arms": {},
-  "guard4_non_server_append_event": {
-    "store/events.rs": 2
-  }
+  "guard4_non_server_append_event": {}
 }

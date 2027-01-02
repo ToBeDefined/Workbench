@@ -11,10 +11,20 @@ impl Store {
         kind: &str,
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
-        self.events
-            .append_event(task_id, run_id, kind, payload)
-            .await
-            .map_err(RpcError::from)
+        let event = OutboxEvent {
+            task_id,
+            run_id,
+            kind: kind.to_owned(),
+            payload,
+        };
+        let [envelope] = self
+            .append_events_batch(vec![event], true)
+            .await?
+            .try_into()
+            .map_err(|_: Vec<EventEnvelope>| {
+                RpcError::internal("expected exactly one outbox envelope")
+            })?;
+        Ok(envelope)
     }
 
     pub async fn append_events_batch(
@@ -26,16 +36,6 @@ impl Store {
             .append_events_batch(events, broadcast)
             .await
             .map_err(RpcError::from)
-    }
-
-    pub async fn append_event(
-        &self,
-        task_id: Option<String>,
-        run_id: Option<String>,
-        kind: &str,
-        payload: Value,
-    ) -> RpcResult<EventEnvelope> {
-        self.emit_event(task_id, run_id, kind, payload).await
     }
 
     /// Persists a domain event through the single Store event gateway.
