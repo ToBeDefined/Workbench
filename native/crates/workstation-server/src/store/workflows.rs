@@ -686,7 +686,12 @@ mod tests {
         c1_req.parent_task_id = Some(parent.id.clone());
         let (c1, _) = store.create_task(&c1_req, "autonomy").await.unwrap();
         store
-            .patch_task(&c1.id, json!({ "status": "paused", "spentUsd": 1.5 }))
+            .transition_task_status_with_patch(
+                &c1.id,
+                workstation_domain::TaskStatus::Paused,
+                json!({ "spentUsd": 1.5 }),
+                None,
+            )
             .await
             .unwrap();
 
@@ -694,7 +699,12 @@ mod tests {
         c2_req.parent_task_id = Some(parent.id.clone());
         let (c2, _) = store.create_task(&c2_req, "autonomy").await.unwrap();
         store
-            .patch_task(&c2.id, json!({ "status": "running", "spentUsd": 2.25 }))
+            .transition_task_status_with_patch(
+                &c2.id,
+                workstation_domain::TaskStatus::Running,
+                json!({ "spentUsd": 2.25 }),
+                None,
+            )
             .await
             .unwrap();
         store
