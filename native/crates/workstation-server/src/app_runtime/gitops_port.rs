@@ -302,10 +302,15 @@ impl GitOpsPort for ServerGitOpsPort {
             let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
             let pr_state = params.get("state").and_then(Value::as_str);
             let limit = params.get("limit").and_then(Value::as_i64);
-            let resp = crate::gitops::github_list_prs(&canon_cwd, pr_state, limit)
-                .await
-                .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
+                state.gitlab.clone(),
+            ))
+            .require("github")?;
+            let target = workstation_application::CodeHostTarget {
+                cwd: Some(canon_cwd),
+                project_id: None,
+            };
+            host.list_reviews(&target, pr_state, limit).await
         })
     }
 
@@ -346,15 +351,15 @@ impl GitOpsPort for ServerGitOpsPort {
             let state = upgrade_state(&weak)?;
             let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
-            let (files, patch, summary) = crate::gitops::github_get_pr_diff(&canon_cwd, number)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({
-                "files": files,
-                "count": files.len(),
-                "patch": patch,
-                "summary": summary,
-            }))
+            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
+                state.gitlab.clone(),
+            ))
+            .require("github")?;
+            let target = workstation_application::CodeHostTarget {
+                cwd: Some(canon_cwd),
+                project_id: None,
+            };
+            host.get_review_diff(&target, number).await
         })
     }
 
@@ -684,11 +689,11 @@ impl GitOpsPort for ServerGitOpsPort {
         let weak = self.state.clone();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            state
-                .gitlab
-                .test_connection()
-                .await
-                .map_err(app_err_from_rpc)
+            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
+                state.gitlab.clone(),
+            ))
+            .require("gitlab")?;
+            host.test_connection().await
         })
     }
 
@@ -696,11 +701,11 @@ impl GitOpsPort for ServerGitOpsPort {
         let weak = self.state.clone();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            state
-                .gitlab
-                .list_projects(search.as_deref())
-                .await
-                .map_err(app_err_from_rpc)
+            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
+                state.gitlab.clone(),
+            ))
+            .require("gitlab")?;
+            host.list_projects(search.as_deref()).await
         })
     }
 
@@ -709,11 +714,15 @@ impl GitOpsPort for ServerGitOpsPort {
         let pid = project_id.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            state
-                .gitlab
-                .get_mr(&pid, iid)
-                .await
-                .map_err(app_err_from_rpc)
+            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
+                state.gitlab.clone(),
+            ))
+            .require("gitlab")?;
+            let target = workstation_application::CodeHostTarget {
+                cwd: None,
+                project_id: Some(pid),
+            };
+            host.get_review(&target, iid).await
         })
     }
 }

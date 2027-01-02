@@ -111,7 +111,7 @@ pub(super) fn auth_from_actor(actor: &ActorContext) -> ConnAuth {
     }
 }
 
-pub(super) fn app_err_from_rpc(e: RpcError) -> AppError {
+pub(crate) fn app_err_from_rpc(e: RpcError) -> AppError {
     AppError::Wire {
         code: e.code,
         domain_code: e.domain_code,

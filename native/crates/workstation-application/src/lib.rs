@@ -31,16 +31,17 @@ pub use policy::{
 };
 pub use ports::{
     AuthRepository, BackgroundJob, BackgroundJobPort, BoxFuture, CheckpointRepository, Clock,
-    CommandOutcome, EngineControlPort, EventBroadcaster, EventRepository, EventsHistoryQuery,
-    ForkTaskInput, GateInfo, GateRepository, GateResolveInput, GitOpsPort, GraphVersionInsert,
-    IdempotencyRepository, LeaseRepository, MaintenanceRepository, MetaRepository, MobileClock,
-    MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence,
-    MobileShellRunner, MobileStore, MobileTaskContext, MobileToolBins, MobileVerifyExecRequest,
-    MobileVerifyExecResult, MobileVerifyPort, MobileVerifyRequest, OutboxEvent,
-    PolicyRuleRepository, PortFuture, SystemOpsPort, TaskGatePort, TaskHeader, TaskRepository,
-    TemplateGateway, TemplateRepository, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
-    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRepository, WorkflowRollbackRequest,
-    WorktreeCleanupInput,
+    CodeHostCapabilities, CodeHostPort, CodeHostRegistry, CodeHostTarget, CommandOutcome,
+    CreateDraftReviewRequest, EngineControlPort, EventBroadcaster, EventRepository,
+    EventsHistoryQuery, ForkTaskInput, GateInfo, GateRepository, GateResolveInput, GitOpsPort,
+    GraphVersionInsert, IdempotencyRepository, LeaseRepository, MaintenanceRepository,
+    MetaRepository, MobileClock, MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv,
+    MobileRunPersistence, MobileShellRunner, MobileStore, MobileTaskContext, MobileToolBins,
+    MobileVerifyExecRequest, MobileVerifyExecResult, MobileVerifyPort, MobileVerifyRequest,
+    OutboxEvent, PolicyRuleRepository, PortFuture, SystemOpsPort, TaskGatePort, TaskHeader,
+    TaskRepository, TemplateGateway, TemplateRepository, ToolRawOutput, ToolTextOutput, UnitOfWork,
+    UnitOfWorkFn, UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRepository,
+    WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,

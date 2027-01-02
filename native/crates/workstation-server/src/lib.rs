@@ -5,6 +5,7 @@ pub mod auth;
 pub mod bridge;
 pub mod capsule;
 pub mod cli_output;
+pub mod code_host;
 pub mod db;
 pub mod drivers;
 pub mod editor;

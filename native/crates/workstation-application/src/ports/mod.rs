@@ -6,10 +6,12 @@ use std::pin::Pin;
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
 use workstation_protocol::{EventEnvelope, TemplateInput};
 
+mod code_host;
 mod mobile;
 mod repositories;
 mod services;
 
+pub use code_host::*;
 pub use mobile::*;
 pub use repositories::*;
 pub use services::*;
