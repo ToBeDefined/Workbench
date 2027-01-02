@@ -652,10 +652,12 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
                 GateChoice {
                     id: "approve".into(),
                     label: "Approve".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "deny".into(),
                     label: "Deny".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             Some("deny".into()),
@@ -676,6 +678,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
             vec![GateChoice {
                 id: "approve".into(),
                 label: "Approve".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("approve".into()),
             json!({ "command": "cat ~/.ssh/id_ed25519" }),
@@ -1018,10 +1021,12 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
                 GateChoice {
                     id: "approve".into(),
                     label: "Approve".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "deny".into(),
                     label: "Deny".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             Some("approve".into()),

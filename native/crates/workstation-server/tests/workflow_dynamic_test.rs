@@ -1531,6 +1531,7 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
                 vec![workstation_server::types::GateChoice {
                     id: "allow_once".into(),
                     label: "允许".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow_once".into()),
                 json!({}),

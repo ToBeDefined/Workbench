@@ -2,6 +2,37 @@ use super::*;
 use workstation_desktop_core::{build_mint_remote_token_payload, reduce_mint_remote_token_result};
 
 impl Store {
+    pub fn select_settings_section(&self, section: &str) {
+        self.settings_section.set(section.to_string());
+        if section == "allowlist" {
+            self.load_policy_rules();
+        } else if section == "gitlab" {
+            self.load_gitlab_settings();
+        } else if section == "mcp" {
+            self.load_mcp_servers();
+        }
+    }
+
+    pub fn open_settings_section(&self, section: &str) {
+        self.settings_section.set(section.to_string());
+        self.set_tab("settings");
+    }
+
+    pub fn toggle_settings_advanced_protocol(&self) {
+        let cur = self.settings_advanced_protocol_open.get();
+        self.settings_advanced_protocol_open.set(!cur);
+    }
+
+    pub fn open_omni(&self) {
+        self.omni_open.set(true);
+        self.close_composer();
+    }
+
+    pub fn open_pool_import(&self) {
+        self.pool_subtab.set("pool".to_string());
+        self.set_tab("pool");
+    }
+
     pub fn run_doctor(&self) {
         if self.doctor_busy.get() {
             return;
@@ -37,9 +68,19 @@ impl Store {
     pub fn load_gitlab_settings(&self) {
         self.rpc_silent::<GitLabConfig, _>("gitlab.getConfig", json!({}), 15, |st, res| {
             if let Ok(cfg) = res {
+                let token_state = if cfg.has_token {
+                    "已配置"
+                } else {
+                    "未配置"
+                };
+                let source_label = crate::ui_copy::gitlab_token_source_label(&cfg.token_source);
+                let base_display = if cfg.base_url.trim().is_empty() {
+                    "未设置"
+                } else {
+                    cfg.base_url.trim()
+                };
                 let status = format!(
-                    "当前状态：baseUrl={}，已配置 Token={}（来源 {}）",
-                    cfg.base_url, cfg.has_token, cfg.token_source
+                    "当前地址：{base_display} · 访问令牌：{token_state}（来源：{source_label}）"
                 );
                 st.gl_base_url.set(cfg.base_url.clone());
                 st.gl_status.set(status);
@@ -194,6 +235,7 @@ impl Store {
                     st.policy_rules.set(resp.rules);
                 }
                 Err(e) => {
+                    st.policy_rule_status_tone.set("bad".to_string());
                     st.policy_rule_status
                         .set(format!("加载白名单规则失败: {e}"));
                 }
@@ -214,16 +256,19 @@ impl Store {
         let workspace_root = self.policy_rule_workspace.get().trim().to_string();
         let command_prefix = self.policy_rule_command.get().trim().to_string();
         if command_prefix.is_empty() {
+            self.policy_rule_status_tone.set("bad".to_string());
             self.policy_rule_status
                 .set("请输入命令前缀，例如 cargo test 或 pnpm lint".to_string());
             return;
         }
         if scope == "workspace" && workspace_root.is_empty() {
+            self.policy_rule_status_tone.set("bad".to_string());
             self.policy_rule_status
                 .set("工作区规则需要填写工作区目录路径".to_string());
             return;
         }
         self.policy_rule_busy.set(true);
+        self.policy_rule_status_tone.set("muted".to_string());
         self.policy_rule_status.set("正在保存规则…".to_string());
         let mut payload = json!({
             "scope": scope,
@@ -238,14 +283,18 @@ impl Store {
             match res {
                 Ok(_) => {
                     st.policy_rule_command.set(String::new());
+                    st.policy_rule_status_tone.set("ok".to_string());
                     st.policy_rule_status
                         .set("已添加命令白名单规则".to_string());
                     st.set_notice("已添加命令白名单规则", "ok");
                     st.load_policy_rules();
                 }
                 Err(e) => {
-                    st.policy_rule_status.set(format!("添加规则失败: {e}"));
-                    st.set_notice(format!("添加规则失败: {e}"), "bad");
+                    let msg =
+                        crate::ui_copy::policy_add_rule_error_message(&e.reason_code, &e.message);
+                    st.policy_rule_status_tone.set("bad".to_string());
+                    st.policy_rule_status.set(msg.clone());
+                    st.set_notice(msg, "bad");
                 }
             }
         });
@@ -257,15 +306,18 @@ impl Store {
             return;
         }
         self.policy_rule_busy.set(true);
+        self.policy_rule_status_tone.set("muted".to_string());
         self.rpc_silent::<Value, _>("policy.deleteRule", json!({ "id": rid }), 15, |st, res| {
             st.policy_rule_busy.set(false);
             match res {
                 Ok(_) => {
+                    st.policy_rule_status_tone.set("ok".to_string());
                     st.policy_rule_status.set("已删除白名单规则".to_string());
                     st.set_notice("已删除白名单规则", "ok");
                     st.load_policy_rules();
                 }
                 Err(e) => {
+                    st.policy_rule_status_tone.set("bad".to_string());
                     st.policy_rule_status.set(format!("删除规则失败: {e}"));
                     st.set_notice(format!("删除规则失败: {e}"), "bad");
                 }

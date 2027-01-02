@@ -196,10 +196,12 @@ mod tests {
             GateChoice {
                 id: "allow".into(),
                 label: "Allow".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "deny".into(),
                 label: "Deny".into(),
+                rule_prefixes: Vec::new(),
             },
         ]
     }
@@ -367,6 +369,7 @@ mod tests {
                 vec![GateChoice {
                     id: "submit".into(),
                     label: "Submit".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({ "isSecret": true, "prefill": "should-hide" }),
@@ -545,6 +548,7 @@ mod tests {
                 vec![GateChoice {
                     id: "submit".into(),
                     label: "Submit".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 ctx_2.clone(),

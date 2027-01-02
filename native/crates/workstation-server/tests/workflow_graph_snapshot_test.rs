@@ -315,10 +315,12 @@ async fn seed_workflow_task(
                             workstation_server::types::GateChoice {
                                 id: "approve".into(),
                                 label: "approve".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             workstation_server::types::GateChoice {
                                 id: "reject".into(),
                                 label: "reject".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         None,

@@ -280,18 +280,22 @@ pub fn decide_node_failure_policy(
                 GateChoice {
                     id: "retry_node".into(),
                     label: "重试此节点".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "skip_node".into(),
                     label: "人工跳过并继续下游".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "fail_workflow".into(),
                     label: "标记失败并终止工作流".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "abort".into(),
                     label: "取消整个工作流".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ];
             NodeFailureDecision::OpenFailureGate {

@@ -147,6 +147,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             vec![GateChoice {
                 id: "approve".into(),
                 label: "Approve".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("approve".into()),
             json!({}),
@@ -167,6 +168,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
                 vec![GateChoice {
                     id: "ok".into(),
                     label: "OK".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("ok".into()),
                 json!({}),

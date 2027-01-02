@@ -939,6 +939,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow_once".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow_once".into()),
                 json!({}),

@@ -192,10 +192,12 @@ impl Store {
                             GateChoice {
                                 id: "resume_interrupted".into(),
                                 label: "恢复继续执行".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "abort".into(),
                                 label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         Some("resume_interrupted".into()),
@@ -436,6 +438,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow".into()),
                 json!({}),
@@ -497,6 +500,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({}),
