@@ -413,7 +413,7 @@ impl Store {
                 summary_md,
                 est_tokens,
                 omitted,
-                capsule.clone(),
+                capsule.into(),
             )
             .await
             .map_err(RpcError::from)

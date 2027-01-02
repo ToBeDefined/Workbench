@@ -2,10 +2,11 @@ use super::SqliteWorkflowRepo;
 use crate::outbox::now_ms;
 use crate::util::map_repo_anyhow;
 use rusqlite::{OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::json;
 use workstation_application::BoxFuture;
 use workstation_domain::MobileVerifySpec;
 use workstation_domain::model::truncate_chars;
+use workstation_protocol::WorkflowLayoutJson;
 
 impl SqliteWorkflowRepo {
     pub(super) fn set_task_mobile_spec_impl(
@@ -70,7 +71,7 @@ impl SqliteWorkflowRepo {
             .map_err(map_repo_anyhow)
         })
     }
-    pub(super) fn get_workflow_spec_impl(&self, task_id: &str) -> BoxFuture<'_, Option<Value>> {
+    pub(super) fn get_workflow_spec_impl(&self, task_id: &str) -> BoxFuture<'_, Option<String>> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
@@ -86,17 +87,17 @@ impl SqliteWorkflowRepo {
                 })
                 .await
                 .map_err(map_repo_anyhow)?;
-            Ok(row.and_then(|s| serde_json::from_str(&s).ok()))
+            Ok(row)
         })
     }
     pub(super) fn save_workflow_layout_impl(
         &self,
         task_id: &str,
-        layout: Value,
+        layout: WorkflowLayoutJson,
     ) -> BoxFuture<'_, i64> {
         let db = self.db.clone();
         let tid = task_id.to_string();
-        let js = truncate_chars(&layout.to_string(), 256 * 1024);
+        let js = truncate_chars(&layout.as_value().to_string(), 256 * 1024);
         Box::pin(async move {
             db.run(move |conn| -> anyhow::Result<i64> {
                 let now = now_ms();
@@ -113,12 +114,12 @@ impl SqliteWorkflowRepo {
     pub(super) fn get_workflow_layout_and_origin_impl(
         &self,
         task_id: &str,
-    ) -> BoxFuture<'_, (Value, Option<String>, Option<i64>)> {
+    ) -> BoxFuture<'_, (WorkflowLayoutJson, Option<String>, Option<i64>)> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             db.read(
-                move |conn| -> anyhow::Result<(Value, Option<String>, Option<i64>)> {
+                move |conn| -> anyhow::Result<(WorkflowLayoutJson, Option<String>, Option<i64>)> {
                     let row: Option<(Option<String>, Option<String>, Option<i64>)> = conn
                         .query_row(
                             "SELECT layout_json, source_template_id, source_template_version FROM task_specs WHERE task_id=?1",
@@ -128,12 +129,14 @@ impl SqliteWorkflowRepo {
                         .optional()?;
                     Ok(match row {
                         Some((lj, sid, sver)) => (
-                            lj.and_then(|s| serde_json::from_str(&s).ok())
-                                .unwrap_or_else(|| json!({})),
+                            WorkflowLayoutJson::from(
+                                lj.and_then(|s| serde_json::from_str(&s).ok())
+                                    .unwrap_or_else(|| json!({})),
+                            ),
                             sid,
                             sver,
                         ),
-                        None => (json!({}), None, None),
+                        None => (WorkflowLayoutJson::default(), None, None),
                     })
                 },
             )
@@ -146,12 +149,12 @@ impl SqliteWorkflowRepo {
         task_id: &str,
         template_id: Option<String>,
         template_version: Option<i64>,
-        layout: Option<Value>,
+        layout: Option<WorkflowLayoutJson>,
     ) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         let sid = template_id.map(|s| truncate_chars(&s, 80));
-        let lj = layout.map(|l| truncate_chars(&l.to_string(), 256 * 1024));
+        let lj = layout.map(|l| truncate_chars(&l.as_value().to_string(), 256 * 1024));
         Box::pin(async move {
             db.run(move |conn| -> anyhow::Result<()> {
                 let now = now_ms();

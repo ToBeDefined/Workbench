@@ -146,6 +146,7 @@ impl Store {
             .maintenance
             .db_stats()
             .await
+            .map(|stats| stats.to_value())
             .unwrap_or_else(|_| json!({}))
     }
 

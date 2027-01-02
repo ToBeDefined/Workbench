@@ -1,6 +1,7 @@
 use super::Store;
 use crate::types::*;
 use serde_json::Value;
+use workstation_protocol::{MobileRunEvidence, WorkflowLayoutJson};
 
 impl Store {
     pub async fn child_runtime_map(
@@ -49,6 +50,7 @@ impl Store {
             .await
             .ok()
             .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -62,17 +64,11 @@ impl Store {
         summary: &str,
         evidence: &Value,
     ) -> RpcResult<()> {
+        let evidence = serde_json::from_value::<MobileRunEvidence>(evidence.clone())
+            .map_err(RpcError::internal)?;
         self.repos
             .workflows
-            .insert_mobile_run(
-                id,
-                task_id,
-                platform,
-                device_id,
-                status,
-                summary,
-                evidence.clone(),
-            )
+            .insert_mobile_run(id, task_id, platform, device_id, status, summary, evidence)
             .await
             .map_err(RpcError::from)
     }
@@ -83,6 +79,9 @@ impl Store {
             .list_mobile_runs(task_id, limit)
             .await
             .unwrap_or_default()
+            .into_iter()
+            .filter_map(|run| serde_json::to_value(run).ok())
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -137,6 +136,7 @@ impl Store {
             )
             .await
             .map_err(RpcError::from)
+            .map(|rows| rows.into_iter().map(|row| row.to_value()).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -171,6 +171,9 @@ impl Store {
             .list_workflow_nodes(parent_id)
             .await
             .unwrap_or_default()
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 
     pub async fn list_child_open_gates(&self, parent_id: &str) -> Vec<GateRecord> {
@@ -213,7 +216,7 @@ impl Store {
     ) -> RpcResult<i64> {
         self.repos
             .workflows
-            .save_workflow_layout(task_id, layout.clone())
+            .save_workflow_layout(task_id, layout.into())
             .await
             .map_err(RpcError::from)
     }
@@ -226,6 +229,7 @@ impl Store {
             .workflows
             .get_workflow_layout_and_origin(task_id)
             .await
+            .map(|(layout, sid, sver)| (layout.into_value(), sid, sver))
             .unwrap_or_else(|_| (serde_json::json!({}), None, None))
     }
 
@@ -242,7 +246,7 @@ impl Store {
                 task_id,
                 template_id.map(str::to_string),
                 template_version,
-                layout.cloned(),
+                layout.map(WorkflowLayoutJson::from),
             )
             .await
             .map_err(RpcError::from)

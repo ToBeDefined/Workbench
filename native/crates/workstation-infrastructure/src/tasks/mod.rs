@@ -1,11 +1,10 @@
 use crate::db::Db;
-use serde_json::Value;
 use std::sync::Arc;
 use workstation_application::ports::TaskPatch;
 use workstation_application::{BoxFuture, EventBroadcaster, TaskRepository};
 use workstation_domain::TaskStatus;
 use workstation_protocol::{
-    ArchiveFilter, CapsuleInputs, DecisionRecord, HypothesisRecord, LaunchRequest,
+    ArchiveFilter, CapsuleInputs, CapsulePayload, DecisionRecord, HypothesisRecord, LaunchRequest,
     LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, RunRecord, TaskRecord, VerificationRecord,
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
@@ -249,7 +248,7 @@ impl TaskRepository for SqliteTaskRepo {
         summary_md: &str,
         est_tokens: i64,
         omitted: i64,
-        capsule: Value,
+        capsule: CapsulePayload,
     ) -> BoxFuture<'_, String> {
         self.save_capsule_impl(records::SaveCapsuleArgs {
             task_id,

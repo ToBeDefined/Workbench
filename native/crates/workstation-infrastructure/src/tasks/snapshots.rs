@@ -81,8 +81,8 @@ impl super::SqliteTaskRepo {
                 let queued_steer_count = queued_steer_count_conn(&tx, &tid);
                 let checkpoints = list_checkpoints_conn(&tx, &tid, 50)?;
                 let child_open_gates = list_child_open_gates_conn(&tx, &tid)?;
-                let workflow_nodes = list_wfn_conn(&tx, &tid);
-                let mobile_runs = list_mobile_runs_conn(&tx, Some(&tid), 20)?;
+                let workflow_nodes = list_wfn_conn(&tx, &tid).into_iter().filter_map(|row| serde_json::to_value(row).ok()).collect();
+                let mobile_runs = list_mobile_runs_conn(&tx, Some(&tid), 20)?.into_iter().filter_map(|row| serde_json::to_value(row).ok()).collect();
                 let total_tokens: i64 = tx
                     .query_row(
                         "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
@@ -170,7 +170,10 @@ impl super::SqliteTaskRepo {
                         }));
                     }
                     let specs = get_workflow_task_specs_conn(&tx, &tid)?;
-                    let runtime_nodes = list_wfn_conn(&tx, &tid);
+                    let runtime_nodes = list_wfn_conn(&tx, &tid)
+                        .into_iter()
+                        .filter_map(|row| serde_json::to_value(row).ok())
+                        .collect();
                     let child_runtime_map = child_runtime_map_conn(&tx, &tid)?;
                     tx.commit()?;
                     Ok(Some(WorkflowGraphSnapshot {
@@ -201,7 +204,10 @@ impl super::SqliteTaskRepo {
             db.read(move |conn| -> anyhow::Result<WorkflowNodesSnapshot> {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
                 let graph_version = get_workflow_graph_version_conn(&tx, &tid)?;
-                let nodes = list_wfn_conn(&tx, &tid);
+                let nodes = list_wfn_conn(&tx, &tid)
+                    .into_iter()
+                    .filter_map(|row| serde_json::to_value(row).ok())
+                    .collect();
                 let spec = get_workflow_spec_conn(&tx, &tid)?;
                 tx.commit()?;
                 Ok(WorkflowNodesSnapshot {

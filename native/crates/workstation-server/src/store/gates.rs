@@ -195,6 +195,9 @@ impl Store {
             .list_unconsumed_resolved_gates(task_id, kinds_owned)
             .await
             .unwrap_or_default()
+            .into_iter()
+            .map(|(gate, ctx)| (gate, ctx.into_value()))
+            .collect()
     }
 
     pub async fn open_workflow_gate_node_ids(

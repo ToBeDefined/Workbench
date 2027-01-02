@@ -5,6 +5,7 @@ mod launch;
 mod mobile_verify;
 #[cfg(test)]
 mod mobile_verify_tests;
+mod repository;
 mod system;
 mod system_mcp;
 #[cfg(test)]
@@ -46,6 +47,9 @@ pub use launch::{
 pub use mobile_verify::{
     MobileArtifactResponse, MobileDeviceInfo, MobileDeviceListResponse, MobileRunEvidence,
     MobileRunListResponse, MobileToolPaths, MobileVerifyCompletedEvent, MobileVerifyPayload,
+};
+pub use repository::{
+    CapsulePayload, DbStats, GateContextPayload, WorkflowLayoutJson, WorkflowNodeRowData,
 };
 pub use system::{
     AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceListResponse,

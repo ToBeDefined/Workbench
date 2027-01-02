@@ -2,7 +2,7 @@ mod artifacts;
 mod lifecycle;
 mod runs;
 
-use serde_json::Value;
+use workstation_protocol::CapsulePayload;
 
 pub(super) struct FinishRunArgs<'a> {
     pub(super) run_id: &'a str,
@@ -23,5 +23,5 @@ pub(super) struct SaveCapsuleArgs<'a> {
     pub(super) summary_md: &'a str,
     pub(super) est_tokens: i64,
     pub(super) omitted: i64,
-    pub(super) capsule: Value,
+    pub(super) capsule: CapsulePayload,
 }

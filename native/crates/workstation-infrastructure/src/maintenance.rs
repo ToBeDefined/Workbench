@@ -3,10 +3,11 @@ use crate::idempotency::{IDEMPOTENCY_TTL_MS, prune_expired_idempotency_conn};
 use crate::outbox::now_ms;
 use crate::util::map_repo_anyhow;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workstation_application::{BoxFuture, MaintenanceRepository};
+use workstation_protocol::DbStats;
 
 pub struct SqliteMaintenanceRepo {
     pub db: Db,
@@ -34,7 +35,7 @@ impl MaintenanceRepository for SqliteMaintenanceRepo {
         })
     }
 
-    fn db_stats(&self) -> BoxFuture<'_, Value> {
+    fn db_stats(&self) -> BoxFuture<'_, DbStats> {
         let db = self.db.clone();
         Box::pin(async move {
             let path = db.path().to_path_buf();
@@ -45,7 +46,7 @@ impl MaintenanceRepository for SqliteMaintenanceRepo {
     }
 }
 
-pub fn db_stats_conn(conn: &Connection, db_path: &Path) -> Value {
+pub fn db_stats_conn(conn: &Connection, db_path: &Path) -> DbStats {
     let max_seq: i64 = conn
         .query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0))
         .unwrap_or(0);
@@ -69,13 +70,13 @@ pub fn db_stats_conn(conn: &Connection, db_path: &Path) -> Value {
         )
         .unwrap_or(0);
     let size = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
-    json!({
-        "eventsMaxSeq": max_seq,
-        "maxTaskEventSeq": max_task_seq,
-        "openGates": open_gates,
-        "activeTasks": active_tasks,
-        "dbFileBytes": size,
-    })
+    DbStats {
+        events_max_seq: max_seq,
+        max_task_event_seq: max_task_seq,
+        open_gates,
+        active_tasks,
+        db_file_bytes: size,
+    }
 }
 
 pub fn sweep_storage_conn(
@@ -191,6 +192,7 @@ pub fn sweep_storage_conn(
 mod tests {
     use super::*;
     use crate::db::Db;
+    use serde_json::json;
 
     #[tokio::test]
     async fn db_stats_and_sweep_storage_run_cleanly_on_fresh_db() {
@@ -202,9 +204,19 @@ mod tests {
             .read(move |conn| Ok(db_stats_conn(conn, &p)))
             .await
             .unwrap();
-        assert_eq!(stats["eventsMaxSeq"], 0);
-        assert_eq!(stats["openGates"], 0);
-        assert_eq!(stats["activeTasks"], 0);
+        assert_eq!(stats.events_max_seq, 0);
+        assert_eq!(stats.open_gates, 0);
+        assert_eq!(stats.active_tasks, 0);
+        assert_eq!(
+            serde_json::to_value(stats).unwrap(),
+            serde_json::json!({
+                "eventsMaxSeq": 0,
+                "maxTaskEventSeq": 0,
+                "openGates": 0,
+                "activeTasks": 0,
+                "dbFileBytes": stats.db_file_bytes,
+            })
+        );
 
         let (deleted, paths) = db
             .run(|conn| sweep_storage_conn(conn, 1000, 1_000_000_000))

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use workstation_application::{BoxFuture, EventBroadcaster, GateRepository};
 use workstation_domain::model::truncate_chars;
 use workstation_protocol::{
-    CreateGateInput, EventEnvelope, GateRecord, GateResolveRequest, PromptAttachment,
-    QueuedSteerItem,
+    CreateGateInput, EventEnvelope, GateContextPayload, GateRecord, GateResolveRequest,
+    PromptAttachment, QueuedSteerItem,
 };
 
 mod rows;
@@ -280,14 +280,14 @@ impl GateRepository for SqliteGateRepo {
         &self,
         task_id: &str,
         kinds: Vec<String>,
-    ) -> BoxFuture<'_, Vec<(GateRecord, Value)>> {
+    ) -> BoxFuture<'_, Vec<(GateRecord, GateContextPayload)>> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             if kinds.is_empty() {
                 return Ok(Vec::new());
             }
-            db.read(move |conn| -> anyhow::Result<Vec<(GateRecord, Value)>> {
+            db.read(move |conn| -> anyhow::Result<Vec<(GateRecord, GateContextPayload)>> {
                 let placeholders: Vec<String> =
                     (1..=kinds.len()).map(|i| format!("?{}", i + 1)).collect();
                 let sql = format!(
@@ -327,7 +327,7 @@ impl GateRepository for SqliteGateRepo {
                             prefill,
                             multiline,
                         },
-                        serde_json::from_str::<Value>(&cx).unwrap_or_else(|_| json!({})),
+                        GateContextPayload(serde_json::from_str::<Value>(&cx).unwrap_or_else(|_| json!({}))),
                     ))
                 })?;
                 let mut out = Vec::new();

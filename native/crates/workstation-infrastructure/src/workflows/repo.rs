@@ -12,7 +12,10 @@ use std::sync::Arc;
 use workstation_application::{BoxFuture, EventBroadcaster, WorkflowRepository};
 use workstation_domain::MobileVerifySpec;
 use workstation_domain::model::truncate_chars;
-use workstation_protocol::{EventEnvelope, GateRecord, LaunchRequest, TaskRecord};
+use workstation_protocol::{
+    EventEnvelope, GateRecord, LaunchRequest, MobileRunEvidence, TaskRecord, WorkflowLayoutJson,
+    WorkflowNodeRowData,
+};
 
 pub struct SqliteWorkflowRepo {
     pub db: Db,
@@ -48,18 +51,22 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         self.set_task_workflow_spec_impl(task_id, spec_json)
     }
 
-    fn get_workflow_spec(&self, task_id: &str) -> BoxFuture<'_, Option<Value>> {
+    fn get_workflow_spec(&self, task_id: &str) -> BoxFuture<'_, Option<String>> {
         self.get_workflow_spec_impl(task_id)
     }
 
-    fn save_workflow_layout(&self, task_id: &str, layout: Value) -> BoxFuture<'_, i64> {
+    fn save_workflow_layout(
+        &self,
+        task_id: &str,
+        layout: WorkflowLayoutJson,
+    ) -> BoxFuture<'_, i64> {
         self.save_workflow_layout_impl(task_id, layout)
     }
 
     fn get_workflow_layout_and_origin(
         &self,
         task_id: &str,
-    ) -> BoxFuture<'_, (Value, Option<String>, Option<i64>)> {
+    ) -> BoxFuture<'_, (WorkflowLayoutJson, Option<String>, Option<i64>)> {
         self.get_workflow_layout_and_origin_impl(task_id)
     }
 
@@ -68,7 +75,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         task_id: &str,
         template_id: Option<String>,
         template_version: Option<i64>,
-        layout: Option<Value>,
+        layout: Option<WorkflowLayoutJson>,
     ) -> BoxFuture<'_, ()> {
         self.set_task_workflow_origin_and_layout_impl(
             task_id,
@@ -86,7 +93,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         device_id: &str,
         status: &str,
         summary: &str,
-        evidence: Value,
+        evidence: MobileRunEvidence,
     ) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
         let (id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c) = (
@@ -96,7 +103,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
             device_id.to_string(),
             status.to_string(),
             truncate_chars(summary, 4000),
-            evidence.to_string(),
+            serde_json::to_string(&evidence).unwrap_or_else(|_| "{}".into()),
         );
         Box::pin(async move {
             db.run(move |conn| -> anyhow::Result<()> {
@@ -111,7 +118,11 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         })
     }
 
-    fn list_mobile_runs(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Vec<Value>> {
+    fn list_mobile_runs(
+        &self,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> BoxFuture<'_, Vec<MobileRunEvidence>> {
         let db = self.db.clone();
         let lim = limit.clamp(1, 100);
         Box::pin(async move {
@@ -166,7 +177,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         child_task_id: Option<String>,
         summary: &str,
         attempt: i64,
-    ) -> BoxFuture<'_, Vec<Value>> {
+    ) -> BoxFuture<'_, Vec<WorkflowNodeRowData>> {
         let db = self.db.clone();
         let bus = self.bus.clone();
         let p = parent_id.to_string();
@@ -186,7 +197,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         Box::pin(async move {
             let (rows, ev_hyp, ev_done) = db
                 .run(
-                    move |conn| -> anyhow::Result<(Vec<Value>, EventEnvelope, EventEnvelope)> {
+                    move |conn| -> anyhow::Result<(Vec<WorkflowNodeRowData>, EventEnvelope, EventEnvelope)> {
                         let tx = conn.transaction()?;
                         let now = now_ms();
                         tx.execute(
@@ -357,7 +368,7 @@ impl WorkflowRepository for SqliteWorkflowRepo {
         })
     }
 
-    fn list_workflow_nodes(&self, parent_id: &str) -> BoxFuture<'_, Vec<Value>> {
+    fn list_workflow_nodes(&self, parent_id: &str) -> BoxFuture<'_, Vec<WorkflowNodeRowData>> {
         let db = self.db.clone();
         let p = parent_id.to_string();
         Box::pin(async move {

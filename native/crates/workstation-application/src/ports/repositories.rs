@@ -1,6 +1,5 @@
 use super::TaskPatch;
 use super::{BoxFuture, OutboxEvent, TemplateGateway};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use workstation_domain::{MobileVerifySpec, TaskStatus, WorkflowSpec};
@@ -14,6 +13,8 @@ use workstation_protocol::{
     WorkflowNodesSnapshot, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
     WorkflowTemplateVersionListResponse, WorkflowTemplateVersionResponse,
 };
+pub use workstation_protocol::{CapsulePayload, DbStats, GateContextPayload};
+pub use workstation_protocol::{MobileRunEvidence, WorkflowLayoutJson, WorkflowNodeRowData};
 
 pub trait TaskRepository: Send + Sync {
     fn create_task(&self, req: LaunchRequest, mode: String) -> BoxFuture<'_, (TaskRecord, bool)>;
@@ -135,7 +136,7 @@ pub trait TaskRepository: Send + Sync {
         summary_md: &str,
         est_tokens: i64,
         omitted: i64,
-        capsule: Value,
+        capsule: CapsulePayload,
     ) -> BoxFuture<'_, String>;
     fn set_task_driver_kind(&self, task_id: &str, driver_kind: &str) -> BoxFuture<'_, ()>;
     fn get_overview_snapshot(
@@ -212,7 +213,7 @@ pub trait GateRepository: Send + Sync {
         &self,
         task_id: &str,
         kinds: Vec<String>,
-    ) -> BoxFuture<'_, Vec<(GateRecord, Value)>>;
+    ) -> BoxFuture<'_, Vec<(GateRecord, GateContextPayload)>>;
     fn open_workflow_gate_node_ids(&self, task_id: &str) -> BoxFuture<'_, HashSet<String>>;
     fn has_open_gates(&self, task_id: &str) -> BoxFuture<'_, bool>;
     fn last_workflow_budget_gate_base(&self, task_id: &str) -> BoxFuture<'_, Option<f64>>;
@@ -273,7 +274,7 @@ pub trait WorkflowRepository: Send + Sync {
     fn set_task_mobile_spec(&self, task_id: &str, spec_json: &str) -> BoxFuture<'_, ()>;
     fn get_task_mobile_spec(&self, task_id: &str) -> BoxFuture<'_, Option<MobileVerifySpec>>;
     fn set_task_workflow_spec(&self, task_id: &str, spec_json: &str) -> BoxFuture<'_, ()>;
-    fn get_workflow_spec(&self, task_id: &str) -> BoxFuture<'_, Option<Value>>;
+    fn get_workflow_spec(&self, task_id: &str) -> BoxFuture<'_, Option<String>>;
     #[allow(clippy::too_many_arguments)]
     fn insert_mobile_run(
         &self,
@@ -283,9 +284,13 @@ pub trait WorkflowRepository: Send + Sync {
         device_id: &str,
         status: &str,
         summary: &str,
-        evidence: Value,
+        evidence: MobileRunEvidence,
     ) -> BoxFuture<'_, ()>;
-    fn list_mobile_runs(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Vec<Value>>;
+    fn list_mobile_runs(
+        &self,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> BoxFuture<'_, Vec<MobileRunEvidence>>;
     #[allow(clippy::too_many_arguments)]
     fn upsert_workflow_node(
         &self,
@@ -308,7 +313,7 @@ pub trait WorkflowRepository: Send + Sync {
         child_task_id: Option<String>,
         summary: &str,
         attempt: i64,
-    ) -> BoxFuture<'_, Vec<Value>>;
+    ) -> BoxFuture<'_, Vec<WorkflowNodeRowData>>;
     #[allow(clippy::too_many_arguments)]
     fn create_workflow_child_task(
         &self,
@@ -320,22 +325,23 @@ pub trait WorkflowRepository: Send + Sync {
         attempt: i64,
         mark_local_trusted: bool,
     ) -> BoxFuture<'_, (TaskRecord, bool)>;
-    fn list_workflow_nodes(&self, parent_id: &str) -> BoxFuture<'_, Vec<Value>>;
+    fn list_workflow_nodes(&self, parent_id: &str) -> BoxFuture<'_, Vec<WorkflowNodeRowData>>;
     fn list_child_open_gates(&self, parent_id: &str) -> BoxFuture<'_, Vec<GateRecord>>;
     fn sum_child_spent(&self, parent_id: &str) -> BoxFuture<'_, f64>;
     fn list_child_paused_tasks(&self, parent_id: &str) -> BoxFuture<'_, Vec<String>>;
     fn get_workflow_graph_version(&self, task_id: &str) -> BoxFuture<'_, i64>;
-    fn save_workflow_layout(&self, task_id: &str, layout: Value) -> BoxFuture<'_, i64>;
+    fn save_workflow_layout(&self, task_id: &str, layout: WorkflowLayoutJson)
+    -> BoxFuture<'_, i64>;
     fn get_workflow_layout_and_origin(
         &self,
         task_id: &str,
-    ) -> BoxFuture<'_, (Value, Option<String>, Option<i64>)>;
+    ) -> BoxFuture<'_, (WorkflowLayoutJson, Option<String>, Option<i64>)>;
     fn set_task_workflow_origin_and_layout(
         &self,
         task_id: &str,
         template_id: Option<String>,
         template_version: Option<i64>,
-        layout: Option<Value>,
+        layout: Option<WorkflowLayoutJson>,
     ) -> BoxFuture<'_, ()>;
 }
 
@@ -484,5 +490,5 @@ pub trait MetaRepository: Send + Sync {
 
 pub trait MaintenanceRepository: Send + Sync {
     fn sweep_storage(&self, max_events_per_task: i64) -> BoxFuture<'_, (u64, Vec<PathBuf>)>;
-    fn db_stats(&self) -> BoxFuture<'_, Value>;
+    fn db_stats(&self) -> BoxFuture<'_, DbStats>;
 }

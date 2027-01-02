@@ -71,6 +71,8 @@ pub use ports::{
     VerifyTaskInfo, WorkflowPort, WorkflowRepository, WorkflowRollbackRequest,
     WorktreeCleanupInput,
 };
+pub use ports::{CapsulePayload, DbStats, GateContextPayload};
+pub use ports::{MobileRunEvidence, WorkflowLayoutJson, WorkflowNodeRowData};
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,
     is_readable_setting_key, is_writable_setting_key, reject_remote_driver_overrides,

@@ -1,10 +1,10 @@
 use crate::gates::{GATE_COLS, gate_from_row};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use workstation_application::workflow_policy::node_kind_label;
 use workstation_domain::MobileVerifySpec;
-use workstation_protocol::GateRecord;
+use workstation_protocol::{GateRecord, MobileRunEvidence, WorkflowNodeRowData};
 
 pub struct WorkflowTaskSpecsRow {
     pub workflow_spec: Option<Value>,
@@ -18,7 +18,7 @@ pub fn list_mobile_runs_conn(
     conn: &Connection,
     task_id: Option<&str>,
     limit: i64,
-) -> rusqlite::Result<Vec<Value>> {
+) -> rusqlite::Result<Vec<MobileRunEvidence>> {
     let lim = limit.clamp(1, 100);
     let mut out = Vec::new();
     if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
@@ -27,7 +27,7 @@ pub fn list_mobile_runs_conn(
         )?;
         let rows = stmt.query_map(params![tid, lim], |r| r.get::<_, String>(0))?;
         for r in rows.flatten() {
-            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+            if let Ok(v) = serde_json::from_str::<MobileRunEvidence>(&r) {
                 out.push(v);
             }
         }
@@ -37,7 +37,7 @@ pub fn list_mobile_runs_conn(
         )?;
         let rows = stmt.query_map(params![lim], |r| r.get::<_, String>(0))?;
         for r in rows.flatten() {
-            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+            if let Ok(v) = serde_json::from_str::<MobileRunEvidence>(&r) {
                 out.push(v);
             }
         }
@@ -140,7 +140,7 @@ pub fn child_runtime_map_conn(
     Ok(out)
 }
 
-pub fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
+pub fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<WorkflowNodeRowData> {
     let mut stmt = match conn.prepare(
         "SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 AND status != 'removed' ORDER BY rowid ASC LIMIT 200",
     ) {
@@ -148,28 +148,30 @@ pub fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
         Err(_) => return Vec::new(),
     };
     let rows = stmt.query_map(params![parent_id], |r| {
+        let node_id: String = r.get(0)?;
         let kind: String = r.get(2)?;
         let kl = node_kind_label(&kind);
-        Ok(json!({
-            "nodeId": r.get::<_, String>(0)?,
-            "id": r.get::<_, String>(0)?,
-            "title": r.get::<_, String>(1)?,
-            "kind": kind,
-            "kindLabel": kl,
-            "status": r.get::<_, String>(3)?,
-            "childTaskId": r.get::<_, Option<String>>(4)?,
-            "childStatus": Value::Null,
-            "childOpenGates": 0,
-            "blockedByChildGate": false,
-            "attempt": r.get::<_, i64>(5)?,
-            "summary": r.get::<_, String>(6)?,
-            "updatedAt": r.get::<_, i64>(7)?,
-            "dependsOn": [],
-            "verifyCommands": [],
-            "optional": false,
-            "locked": false,
-            "protectedPaths": [],
-        }))
+        Ok(WorkflowNodeRowData {
+            node_id: node_id.clone(),
+            id: node_id,
+            title: r.get(1)?,
+            kind,
+            kind_label: kl.to_string(),
+            status: r.get(3)?,
+            child_task_id: r.get(4)?,
+            child_status: None,
+            child_open_gates: 0,
+            blocked_by_child_gate: false,
+            attempt: r.get(5)?,
+            summary: r.get(6)?,
+            updated_at: r.get(7)?,
+            depends_on: Vec::new(),
+            verify_commands: Vec::new(),
+            optional: false,
+            locked: false,
+            protected_paths: Vec::new(),
+            extra: BTreeMap::new(),
+        })
     });
     match rows {
         Ok(rs) => rs.flatten().collect(),
