@@ -14,6 +14,7 @@ pub mod workflow_apply;
 
 pub use capabilities::{
     reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
+    ConnectionState, DesktopFeature, DriverOption,
 };
 pub use diff_review::{
     add_review_comment, build_single_hunk_patch, clear_review_comments, format_diff_summary,

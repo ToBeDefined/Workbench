@@ -311,6 +311,23 @@ pub struct WorkflowValidation {
 pub struct GateChoice {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_prefixes: Vec<String>,
+}
+
+impl GateChoice {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            rule_prefixes: Vec::new(),
+        }
+    }
+
+    pub fn with_rule_prefixes(mut self, rule_prefixes: Vec<String>) -> Self {
+        self.rule_prefixes = rule_prefixes;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -606,5 +623,24 @@ mod tests {
 
         let none = TemplateInput::default();
         assert_eq!(none.resolved_id(), None);
+    }
+
+    #[test]
+    fn gate_choice_builders_and_rule_prefixes_serde_roundtrip() {
+        let plain = GateChoice::new("allow_once", "批准一次");
+        assert_eq!(plain.id, "allow_once");
+        assert_eq!(plain.label, "批准一次");
+        assert!(plain.rule_prefixes.is_empty());
+
+        let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json.get("rulePrefixes").is_none());
+
+        let with_prefixes = GateChoice::new("allow_workspace", "当前工作区始终允许")
+            .with_rule_prefixes(vec!["cargo test".into()]);
+        let with_json = serde_json::to_value(&with_prefixes).unwrap();
+        assert_eq!(with_json["rulePrefixes"], json!(["cargo test"]));
+
+        let decoded: GateChoice = serde_json::from_value(with_json).unwrap();
+        assert_eq!(decoded, with_prefixes);
     }
 }
