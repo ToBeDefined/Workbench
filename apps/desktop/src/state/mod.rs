@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod attachments;
 mod builder;
 mod connection;
 mod diff_code;
@@ -143,6 +144,7 @@ pub struct StoreInfra {
     pub diff_patch_loaded: AtomicBool,
     pub diff_req_seq: AtomicU64,
     pub diff_file_req_seq: AtomicU64,
+    pub mention_loaded_key: Mutex<String>,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_autosave_due_ms: AtomicU64,

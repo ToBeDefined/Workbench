@@ -307,32 +307,63 @@ impl Store {
     }
 
     pub async fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> RpcResult<String> {
+        self.enqueue_steer_with_attachments(task_id, text, mode, &[])
+            .await
+    }
+
+    pub async fn enqueue_steer_with_attachments(
+        &self,
+        task_id: &str,
+        text: &str,
+        mode: &str,
+        attachments: &[PromptAttachment],
+    ) -> RpcResult<String> {
         let tid = task_id.to_string();
         let tx_text = truncate_chars(text, 32768);
         let m = mode.to_string();
+        let att_json = serde_json::to_string(attachments).unwrap_or_else(|_| "[]".to_string());
         self.db.run(move |conn| -> anyhow::Result<String> {
             let id = new_id("st");
-            conn.execute("INSERT INTO steer_items(id,task_id,text,mode,status,created_at) VALUES (?,?,?,?, 'queued', ?)", params![id, tid, tx_text, m, now_ms()])?;
+            conn.execute(
+                "INSERT INTO steer_items(id,task_id,text,mode,status,created_at,attachments_json) VALUES (?,?,?,?, 'queued', ?, ?)",
+                params![id, tid, tx_text, m, now_ms(), att_json],
+            )?;
             Ok(id)
         }).await.map_err(RpcError::internal)
     }
 
+    #[cfg(test)]
     pub(crate) async fn drain_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<(String, String)>> {
+        let items = self.drain_queued_steer_items(task_id, limit).await?;
+        Ok(items.into_iter().map(|i| (i.id, i.text)).collect())
+    }
+
+    pub async fn drain_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<QueuedSteerItem>> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<(String, String)>> {
+        self.db.run(move |conn| -> anyhow::Result<Vec<QueuedSteerItem>> {
             let tx = conn.transaction()?;
             let mut items = Vec::new();
             {
-                let mut stmt = tx.prepare("SELECT id,text FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?")?;
-                let rows = stmt.query_map(params![tid, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                let mut stmt = tx.prepare("SELECT id,text,attachments_json FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?")?;
+                let rows = stmt.query_map(params![tid, limit], |r| {
+                    let id: String = r.get(0)?;
+                    let text: String = r.get(1)?;
+                    let att_json: String = r.get::<_, Option<String>>(2)?.unwrap_or_else(|| "[]".into());
+                    let attachments: Vec<PromptAttachment> = serde_json::from_str(&att_json).unwrap_or_default();
+                    Ok(QueuedSteerItem { id, text, attachments })
+                })?;
                 for r in rows { items.push(r?); }
             }
-            for (id, _) in &items {
-                tx.execute("UPDATE steer_items SET status='consumed', consumed_at=? WHERE id=?", params![now_ms(), id])?;
+            for item in &items {
+                tx.execute("UPDATE steer_items SET status='consumed', consumed_at=? WHERE id=?", params![now_ms(), item.id])?;
             }
             tx.commit()?;
             Ok(items)
@@ -341,15 +372,30 @@ impl Store {
 
     /// Read-only view of queued steer items. Items stay 'queued' until explicitly acknowledged via
     /// consume_steer_ids, so a workflow tick that does not start any agent node never drops user directives.
+    #[cfg(test)]
     pub(crate) async fn peek_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
     ) -> Vec<(String, String)> {
+        self.peek_queued_steer_items(task_id, limit)
+            .await
+            .into_iter()
+            .map(|i| (i.id, i.text))
+            .collect()
+    }
+
+    pub async fn peek_queued_steer_items(&self, task_id: &str, limit: i64) -> Vec<QueuedSteerItem> {
         let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<Vec<(String, String)>> {
-            let mut stmt = conn.prepare("SELECT id,text FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2")?;
-            let rows = stmt.query_map(params![tid, limit.clamp(1, 200)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        self.db.read(move |conn| -> anyhow::Result<Vec<QueuedSteerItem>> {
+            let mut stmt = conn.prepare("SELECT id,text,attachments_json FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2")?;
+            let rows = stmt.query_map(params![tid, limit.clamp(1, 200)], |r| {
+                let id: String = r.get(0)?;
+                let text: String = r.get(1)?;
+                let att_json: String = r.get::<_, Option<String>>(2)?.unwrap_or_else(|| "[]".into());
+                let attachments: Vec<PromptAttachment> = serde_json::from_str(&att_json).unwrap_or_default();
+                Ok(QueuedSteerItem { id, text, attachments })
+            })?;
             let mut out = Vec::new();
             for r in rows { out.push(r?); }
             Ok(out)

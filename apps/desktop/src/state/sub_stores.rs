@@ -47,6 +47,11 @@ pub struct MissionStore {
     pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
+    pub steer_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub steer_mention_open: Signal<bool>,
+    pub mention_files: Signal<Vec<String>>,
+    pub mention_diffs: Signal<Vec<String>>,
+    pub mention_loading: Signal<bool>,
     pub task_commands: Signal<Vec<workstation_desktop_core::SlashCommandMeta>>,
 }
 
@@ -160,6 +165,8 @@ pub struct LaunchComposerStore {
     pub composer_advanced_open: Signal<bool>,
     pub launch_goal: Signal<String>,
     pub launch_cwd: Signal<String>,
+    pub launch_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub launch_mention_open: Signal<bool>,
     pub recent_repos: Signal<Vec<String>>,
     pub launch_verify: Signal<String>,
     pub launch_protected: Signal<String>,
@@ -183,6 +190,8 @@ pub struct OmniboxStore {
     pub omni_goal: Signal<String>,
     pub omni_mode: Signal<String>,
     pub omni_warroom: Signal<bool>,
+    pub omni_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub omni_mention_open: Signal<bool>,
 }
 
 #[derive(Clone)]

@@ -49,6 +49,14 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
+                .child(super::attachments::composer_attachment_chips(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
+                .child(super::attachments::composer_mention_picker(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
                 .child(k::labeled_text_field_with(
                     "任务目标 Goal *",
                     st_m.launch.launch_goal,
@@ -57,6 +65,10 @@ fn new_task_composer(st: Store) -> AnyElement {
                     true,
                     90.0,
                     |i| i.auto_focus(true),
+                ))
+                .child(super::attachments::composer_attachment_toolbar(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
                 ))
                 .child(k::labeled_text_field(
                     "工程目录 CWD（留空默认当前目录）",
@@ -439,8 +451,8 @@ fn omni_modal(st: Store) -> AnyElement {
     k::modal_card(
         st.omni.omni_open,
         "modal-omni",
-        580.0,
-        540.0,
+        600.0,
+        590.0,
         move || st_dismiss.omni.omni_open.set(false),
         move || {
             let st_c = st.clone();
@@ -451,9 +463,76 @@ fn omni_modal(st: Store) -> AnyElement {
             let st_w_set = st.clone();
             let st_m = st.clone();
             let st_repos = st.clone();
+            let body = view()
+                .flex_col()
+                .gap(px(12.0))
+                .p(px(20.0))
+                .child(super::attachments::composer_attachment_chips(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(super::attachments::composer_mention_picker(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(k::labeled_text_field_with(
+                    "任务目标",
+                    st.omni.omni_goal,
+                    "例如：把结算模块超时重试逻辑修好并通过所有测试…",
+                    "input-omni-goal",
+                    true,
+                    74.0,
+                    |i| i.auto_focus(true),
+                ))
+                .child(super::attachments::composer_attachment_toolbar(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::field_label("模式"))
+                        .child(k::select_pills(
+                            &[
+                                ("autonomy", "自主闭环"),
+                                ("workflow", "工作流"),
+                                ("session", "会话"),
+                            ],
+                            st.omni.omni_mode,
+                            move |v| st_m.omni.omni_mode.set(v),
+                            "omni-mode-",
+                        )),
+                )
+                .child(k::labeled_text_field(
+                    "工程目录（可选）",
+                    st.launch.launch_cwd,
+                    "留空继承当前任务或默认目录",
+                    "input-omni-cwd",
+                    false,
+                    34.0,
+                ))
+                .child(recent_repo_picker(st_repos, "omni-repo-"))
+                .child(view().flex_row().child(k::toggle_btn(
+                    move || {
+                        if st_w_lbl.omni.omni_warroom.get() {
+                            "✓ 同时提示 Tern 作战室命令".to_string()
+                        } else {
+                            "＋ 同时提示 Tern 作战室命令".to_string()
+                        }
+                    },
+                    move || st_w_bg.omni.omni_warroom.get(),
+                    "toggle-omni-warroom",
+                    move || {
+                        let v = st_w_set.omni.omni_warroom.get();
+                        st_w_set.omni.omni_warroom.set(!v);
+                    },
+                )));
+
             view()
                 .flex_col()
-                .h(px(480.0))
+                .h(px(550.0))
                 .child(k::modal_header(
                     "⌘K 快速派发",
                     "一句话交给 Super-agent，自动进入自主验收闭环",
@@ -464,83 +543,37 @@ fn omni_modal(st: Store) -> AnyElement {
                 ))
                 .child(
                     view()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .p(px(20.0))
-                        .child(k::labeled_text_field_with(
-                            "任务目标",
-                            st.omni.omni_goal,
-                            "例如：把结算模块超时重试逻辑修好并通过所有测试…",
-                            "input-omni-goal",
-                            true,
-                            74.0,
-                            |i| i.auto_focus(true),
-                        ))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .child(k::field_label("模式"))
-                                .child(k::select_pills(
-                                    &[
-                                        ("autonomy", "自主闭环"),
-                                        ("workflow", "工作流"),
-                                        ("session", "会话"),
-                                    ],
-                                    st.omni.omni_mode,
-                                    move |v| st_m.omni.omni_mode.set(v),
-                                    "omni-mode-",
-                                )),
-                        )
-                        .child(k::labeled_text_field(
-                            "工程目录（可选）",
-                            st.launch.launch_cwd,
-                            "留空继承当前任务或默认目录",
-                            "input-omni-cwd",
-                            false,
-                            34.0,
-                        ))
-                        .child(recent_repo_picker(st_repos, "omni-repo-"))
-                        .child(view().flex_row().child(k::toggle_btn(
+                        .flex_1()
+                        .h_full()
+                        .child(scroll().w_full().h_full().child(body)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(k::btn_small(
+                            "取消",
+                            k::BtnKind::Secondary,
+                            "btn-cancel-omni",
                             move || {
-                                if st_w_lbl.omni.omni_warroom.get() {
-                                    "✓ 同时提示 Tern 作战室命令".to_string()
-                                } else {
-                                    "＋ 同时提示 Tern 作战室命令".to_string()
-                                }
+                                st_cancel.omni.omni_open.set(false);
                             },
-                            move || st_w_bg.omni.omni_warroom.get(),
-                            "toggle-omni-warroom",
+                        ))
+                        .child(k::btn_loading(
+                            "立即派发",
+                            "派发中…",
+                            st.launch.launch_busy,
+                            k::BtnKind::Primary,
+                            "btn-launch-omni",
                             move || {
-                                let v = st_w_set.omni.omni_warroom.get();
-                                st_w_set.omni.omni_warroom.set(!v);
+                                st_go.launch_omni();
                             },
-                        )))
-                        .child(
-                            view()
-                                .flex_row()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(k::btn_small(
-                                    "取消",
-                                    k::BtnKind::Secondary,
-                                    "btn-cancel-omni",
-                                    move || {
-                                        st_cancel.omni.omni_open.set(false);
-                                    },
-                                ))
-                                .child(k::btn_loading(
-                                    "立即派发",
-                                    "派发中…",
-                                    st.launch.launch_busy,
-                                    k::BtnKind::Primary,
-                                    "btn-launch-omni",
-                                    move || {
-                                        st_go.launch_omni();
-                                    },
-                                )),
-                        ),
+                        )),
                 )
                 .into_element()
         },

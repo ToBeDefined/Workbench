@@ -233,6 +233,10 @@ pub struct TaskRecord {
     pub workspace_mode: String,
     #[serde(default, deserialize_with = "nd")]
     pub isolation_mode: String,
+    #[serde(default)]
+    pub worktree_repo_root: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
     #[serde(default, deserialize_with = "nd")]
     pub autonomy_profile: String,
     #[serde(default)]
