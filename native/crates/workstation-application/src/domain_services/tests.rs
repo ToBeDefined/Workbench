@@ -892,8 +892,8 @@ fn gate_resolve_enforces_step_up_and_cleans_up_ephemeral_secrets_on_failure() {
         &remote_elevated,
     ))
     .unwrap();
-    assert_eq!(ok["gateId"], json!("g-high"));
-    assert_eq!(ok["status"], json!("resolved"));
+    assert_eq!(ok.gate_id, "g-high");
+    assert_eq!(ok.status, "resolved");
     assert_eq!(
         *port.followups.lock().unwrap(),
         vec![("g-high".to_string(), true)]

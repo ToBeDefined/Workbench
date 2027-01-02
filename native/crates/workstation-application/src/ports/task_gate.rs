@@ -3,10 +3,11 @@ use workstation_protocol::{EventEnvelope, GateRecord};
 
 pub use workstation_protocol::{
     ArchiveTaskResponse, ContextCommandsResponse, ContextInstructionsResponse,
-    ContextPreviewResponse, DeleteTaskResponse, ForkTaskResponse, GateListResponse,
-    InterruptTurnResponse, ListCheckpointsResponse, MissionResponse, OverviewPushPayload,
-    PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse, SwitchDriverResponse,
-    TaskListParams, TaskListResponse, TaskSearchResponse, TaskStatusResponse, ThreadListResponse,
+    ContextPreviewResponse, DeleteTaskResponse, EventsHistoryResponse, ForkTaskResponse,
+    GateListResponse, GateResolveResponse, InterruptTurnResponse, ListCheckpointsResponse,
+    MissionResponse, OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse,
+    RewindTaskResponse, SwitchDriverResponse, TaskListParams, TaskListResponse, TaskSearchResponse,
+    TaskStatusResponse, ThreadListResponse,
 };
 
 #[derive(Debug, Clone)]

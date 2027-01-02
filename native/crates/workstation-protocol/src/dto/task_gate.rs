@@ -321,3 +321,36 @@ pub struct SwitchDriverResponse {
     pub mode: String,
     pub estimated_tokens: i64,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GateResolveResponse {
+    pub gate_id: String,
+    pub status: String,
+    pub choice: Option<String>,
+    pub revision: i64,
+    pub resolution: GateRecord,
+}
+
+/// Wire event item for `events.history` / `context.events`（保留历史 `type` 别名）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsHistoryItem {
+    pub seq: i64,
+    pub task_seq: i64,
+    pub task_id: Option<String>,
+    pub run_id: Option<String>,
+    pub kind: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub ts: i64,
+    pub schema_version: i64,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsHistoryResponse {
+    pub events: Vec<EventsHistoryItem>,
+    pub has_more: bool,
+}

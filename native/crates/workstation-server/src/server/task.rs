@@ -3,7 +3,12 @@ use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::hub::has_scope;
 use crate::types::*;
+use serde::Serialize;
 use serde_json::Value;
+
+fn encode_dto<T: Serialize>(value: T) -> RpcResult<Value> {
+    serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()))
+}
 
 pub(super) struct TaskCapability;
 
@@ -70,11 +75,15 @@ impl RpcCapabilityModule for TaskCapability {
             match method {
                 "task.list" => {
                     need_scope(auth, "task:read")?;
-                    app_runtime
-                        .task_gate()
-                        .task_list(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let list_params =
+                        workstation_protocol::TaskListParams::from_rpc_params(&params);
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_list(list_params, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.search" => {
@@ -86,11 +95,13 @@ impl RpcCapabilityModule for TaskCapability {
                         .unwrap_or("")
                         .to_string();
                     let limit = params.get("limit").and_then(Value::as_i64);
-                    app_runtime
-                        .task_gate()
-                        .task_search(query, limit, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_search(query, limit, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "thread.list" => {
@@ -100,31 +111,37 @@ impl RpcCapabilityModule for TaskCapability {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(20);
-                    app_runtime
-                        .task_gate()
-                        .thread_list(tid, limit)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .thread_list(tid, limit)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.get" => {
                     need_scope(auth, "task:read")?;
                     let tid = req_task_id(&params)?;
-                    app_runtime
-                        .task_gate()
-                        .task_get(tid, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_get(tid, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "turn.interrupt" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
-                    app_runtime
-                        .task_gate()
-                        .turn_interrupt(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .turn_interrupt(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.cancel" => {
@@ -133,52 +150,62 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("taskId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    app_runtime
-                        .task_gate()
-                        .task_cancel(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_cancel(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.pause" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
-                    app_runtime
-                        .task_gate()
-                        .task_pause(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_pause(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.resume" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
-                    app_runtime
-                        .task_gate()
-                        .task_resume(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_resume(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.retry" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
-                    app_runtime
-                        .task_gate()
-                        .task_retry(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_retry(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.checkpoints" => {
                     need_scope(auth, "task:read")?;
                     let tid = req_task_id(&params)?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
-                    app_runtime
-                        .task_gate()
-                        .task_checkpoints(tid, limit)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_checkpoints(tid, limit)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.rewind" => {
@@ -188,11 +215,13 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("checkpointId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("checkpointId required"))?;
-                    app_runtime
-                        .task_gate()
-                        .task_rewind(tid, cid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_rewind(tid, cid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.fork" => {
@@ -200,11 +229,13 @@ impl RpcCapabilityModule for TaskCapability {
                     let tid = req_task_id(&params)?;
                     let cid = req_checkpoint_id(&params)?;
                     let input = parse_fork_task_input(&params);
-                    app_runtime
-                        .task_gate()
-                        .task_fork(tid, cid, input, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_fork(tid, cid, input, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.archive" => {
@@ -215,44 +246,56 @@ impl RpcCapabilityModule for TaskCapability {
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
                     let cleanup = parse_worktree_cleanup(&params);
-                    app_runtime
-                        .task_gate()
-                        .task_archive(tid, archived, cleanup)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_archive(tid, archived, cleanup)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "task.delete" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
                     let cleanup = parse_worktree_cleanup(&params);
-                    app_runtime
-                        .task_gate()
-                        .task_delete(tid, cleanup)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .task_delete(tid, cleanup)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "prompt.submit" => {
                     need_scope(auth, "task:submit")?;
-                    app_runtime
-                        .task_gate()
-                        .prompt_submit(params)
-                        .await
-                        .map_err(RpcError::from)
+                    let submit: workstation_protocol::PromptSubmitParams =
+                        serde_json::from_value(params).map_err(|e| {
+                            RpcError::invalid(format!("invalid prompt.submit: {}", e))
+                        })?;
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .prompt_submit(submit)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "gate.list" => {
                     need_scope(auth, "gate:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
                     let svc = &app_runtime.task_gate();
-                    svc.gate_list(
-                        opt_str(&params, "status"),
-                        opt_str(&params, "taskId"),
-                        limit,
+                    encode_dto(
+                        svc.gate_list(
+                            opt_str(&params, "status"),
+                            opt_str(&params, "taskId"),
+                            limit,
+                        )
+                        .await
+                        .map_err(RpcError::from)?,
                     )
-                    .await
-                    .map_err(RpcError::from)
                 }
 
                 "gate.resolve" => {
@@ -260,55 +303,68 @@ impl RpcCapabilityModule for TaskCapability {
                         return Err(RpcError::forbidden("missing scope gate:resolve"));
                     }
                     let req = parse_gate_resolve_input(params)?;
-                    app_runtime
-                        .task_gate()
-                        .gate_resolve(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .gate_resolve(req, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "context.preview" => {
                     need_scope(auth, "task:read")?;
                     let target = target_driver(&params).unwrap_or("omp-rpc");
                     let svc = &app_runtime.task_gate();
-                    svc.context_preview(
-                        opt_str(&params, "taskId"),
-                        opt_str(&params, "threadId"),
-                        target,
+                    encode_dto(
+                        svc.context_preview(
+                            opt_str(&params, "taskId"),
+                            opt_str(&params, "threadId"),
+                            target,
+                        )
+                        .await
+                        .map_err(RpcError::from)?,
                     )
-                    .await
-                    .map_err(RpcError::from)
                 }
 
                 "context.events" | "events.history" => {
                     need_scope(auth, "task:read")?;
                     let q = parse_events_history_query(&params);
-                    app_runtime
-                        .task_gate()
-                        .events_history(q, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .events_history(q, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "context.instructions" => {
                     need_scope(auth, "task:read")?;
-                    app_runtime
-                        .task_gate()
-                        .context_instructions(
-                            opt_str(&params, "taskId"),
-                            opt_str(&params, "threadId"),
-                        )
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .context_instructions(
+                                opt_str(&params, "taskId"),
+                                opt_str(&params, "threadId"),
+                            )
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "context.commands" => {
                     need_scope(auth, "task:read")?;
-                    app_runtime
-                        .task_gate()
-                        .context_commands(opt_str(&params, "taskId"), opt_str(&params, "threadId"))
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        app_runtime
+                            .task_gate()
+                            .context_commands(
+                                opt_str(&params, "taskId"),
+                                opt_str(&params, "threadId"),
+                            )
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "thread.switchDriver" => {
@@ -316,15 +372,17 @@ impl RpcCapabilityModule for TaskCapability {
                     let target = target_driver(&params)
                         .ok_or_else(|| RpcError::invalid("targetDriverKind required"))?;
                     let svc = &app_runtime.task_gate();
-                    svc.thread_switch_driver(
-                        opt_str(&params, "taskId"),
-                        opt_str(&params, "threadId"),
-                        target,
-                        opt_str(&params, "driverCommand"),
-                        &actor,
+                    encode_dto(
+                        svc.thread_switch_driver(
+                            opt_str(&params, "taskId"),
+                            opt_str(&params, "threadId"),
+                            target,
+                            opt_str(&params, "driverCommand"),
+                            &actor,
+                        )
+                        .await
+                        .map_err(RpcError::from)?,
                     )
-                    .await
-                    .map_err(RpcError::from)
                 }
 
                 _ => Err(

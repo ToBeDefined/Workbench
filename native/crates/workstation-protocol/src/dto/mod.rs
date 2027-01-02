@@ -74,11 +74,12 @@ pub use task::{
 pub use task_gate::{
     ArchiveTaskResponse, ContextCommandEntry, ContextCommandsResponse, ContextInstructionFile,
     ContextInstructionsResponse, ContextMcpServer, ContextPreviewResponse, DeleteTaskResponse,
-    ForkTaskResponse, GateListResponse, InterruptTurnResponse, ListCheckpointsResponse,
-    MissionBinding, MissionBudget, MissionPlanItem, MissionResponse, MissionSteerQueue,
-    OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse,
-    SwitchDriverResponse, TaskListCursor, TaskListParams, TaskListResponse, TaskStatusResponse,
-    ThreadListItem, ThreadListResponse,
+    EventsHistoryItem, EventsHistoryResponse, ForkTaskResponse, GateListResponse,
+    GateResolveResponse, InterruptTurnResponse, ListCheckpointsResponse, MissionBinding,
+    MissionBudget, MissionPlanItem, MissionResponse, MissionSteerQueue, OverviewPushPayload,
+    PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse, SwitchDriverResponse,
+    TaskListCursor, TaskListParams, TaskListResponse, TaskStatusResponse, ThreadListItem,
+    ThreadListResponse,
 };
 pub use workflow::{
     ApplyGraphRequest, GetGraphResp, NodeViewDto, NodeViewRuntime, SaveLayoutRequest,
