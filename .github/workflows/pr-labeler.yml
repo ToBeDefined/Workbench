@@ -1,0 +1,87 @@
+name: pr-labeler
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Auto-label pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply path-based labels
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
+        with:
+          configuration-path: .github/labeler.yml
+          dot: true
+
+      - name: Apply Conventional Commits title labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) {
+              core.info('No pull_request payload found; skipping title labeling.');
+              return;
+            }
+
+            const title = (pr.title || '').trim();
+            const match = title.match(/^([a-z]+)(?:\(([^)]+)\))?(!)?:/i);
+            if (!match) {
+              core.info(`PR title "${title}" does not match a Conventional Commits prefix.`);
+              return;
+            }
+
+            const type = match[1].toLowerCase();
+            const scope = (match[2] || '').trim().toLowerCase();
+            const scopeParts = scope
+              ? scope.split(',').map((part) => part.trim()).filter(Boolean)
+              : [];
+
+            const labelsToAdd = [];
+            if (type === 'fix') {
+              labelsToAdd.push('bug');
+            } else if (type === 'feat') {
+              labelsToAdd.push('enhancement');
+            } else if (type === 'refactor') {
+              labelsToAdd.push('refactor');
+            } else if (type === 'docs') {
+              labelsToAdd.push('documentation');
+            } else if (type === 'ci') {
+              labelsToAdd.push('github_actions');
+            } else if (
+              (type === 'build' || type === 'chore') &&
+              scopeParts.some((part) => /^deps(?:[-/].*)?$/i.test(part))
+            ) {
+              labelsToAdd.push('dependencies');
+            }
+
+            if (labelsToAdd.length === 0) {
+              core.info(`No label mapping for Conventional Commits prefix "${match[0]}".`);
+              return;
+            }
+
+            try {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: labelsToAdd,
+              });
+              core.info(`Applied title-based label(s): ${labelsToAdd.join(', ')}`);
+            } catch (error) {
+              const status = error && typeof error === 'object' ? error.status : undefined;
+              const message = error instanceof Error ? error.message : String(error);
+              core.warning(
+                `Could not apply title-based label(s) [${labelsToAdd.join(', ')}] (status: ${status ?? 'unknown'}): ${message}`
+              );
+            }
