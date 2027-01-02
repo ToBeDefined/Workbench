@@ -2496,6 +2496,10 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
     );
 
     // 7. Pool Devices tab (from_all = true) displays global run screenshot chips and updates preview reactively.
+    // Clear calls before switching to Pool because load_recent_mobile_runs eagerly reconciles
+    // and caches the first screenshot in shot_path_cache, so re-clicking the already-selected run
+    // hits memory cache with zero redundant RPCs.
+    calls.lock().unwrap().clear();
     app.press("id:nav-util-pool").expect("switch to Pool tab");
     advance(&mut app, 200);
     app.press("id:pool-sub-devices")
@@ -2505,7 +2509,6 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
         "Pool Devices should show global run; texts={:?}",
         app.screen().texts()
     );
-    calls.lock().unwrap().clear();
     app.press("text:全局池设备验证通过")
         .expect("select global mobile run");
     assert!(

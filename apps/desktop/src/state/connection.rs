@@ -5,6 +5,7 @@ pub struct DesktopPaths {
     pub config_dir: std::path::PathBuf,
     pub default_socket: String,
     pub socket_override: Option<String>,
+    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
 }
 
 impl DesktopPaths {
@@ -12,10 +13,14 @@ impl DesktopPaths {
         let socket_override = std::env::var("WORKSTATION_CORE_SOCKET")
             .ok()
             .filter(|v| !v.trim().is_empty());
+        let detected_editors_override = std::env::var("WORKSTATION_DETECTED_EDITORS")
+            .ok()
+            .map(|raw| crate::editor::parse_detected_editors_override(&raw));
         Self {
             config_dir: default_dpop_dir(),
             default_socket: default_local_socket(),
             socket_override,
+            detected_editors_override,
         }
     }
 
@@ -27,6 +32,7 @@ impl DesktopPaths {
             config_dir: config_dir.into(),
             default_socket: default_socket.into(),
             socket_override: None,
+            detected_editors_override: None,
         }
     }
 
@@ -35,6 +41,11 @@ impl DesktopPaths {
         if !s.trim().is_empty() {
             self.socket_override = Some(s);
         }
+        self
+    }
+
+    pub fn with_detected_editors_csv(mut self, csv: &str) -> Self {
+        self.detected_editors_override = Some(crate::editor::parse_detected_editors_override(csv));
         self
     }
 }

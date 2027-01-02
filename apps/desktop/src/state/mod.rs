@@ -17,6 +17,7 @@ use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -88,6 +89,7 @@ pub type PendingGate = workstation_desktop_core::GatePendingAction;
 pub struct StoreInfra {
     pub config_dir: std::path::PathBuf,
     pub default_socket: String,
+    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
     pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
     pub local_client: Mutex<Option<Arc<UdsClient>>>,
     pub local_socket: Mutex<String>,
@@ -119,7 +121,9 @@ pub struct StoreInfra {
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
+    pub last_all_shot_req: Mutex<String>,
     pub shot_req_seq: AtomicU64,
+    pub all_shot_req_seq: AtomicU64,
     pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<TimelineRawStore>,
@@ -200,6 +204,7 @@ pub struct Store {
     pub rewind_modal_open: Signal<bool>,
     pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     pub rewind_busy: Signal<bool>,
+    pub lifecycle_busy: Signal<BTreeMap<String, &'static str>>,
 
     pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     pub wf_graph_version: Signal<i64>,
@@ -238,6 +243,11 @@ pub struct Store {
     pub diff_review_input: Signal<String>,
     pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
     pub diff_review_sending: Signal<bool>,
+    pub diff_apply_busy: Signal<bool>,
+    pub diff_apply_feedback: Signal<Option<ApplyToBaseFeedback>>,
+    pub workspace_path_menu_open: Signal<bool>,
+    pub code_path_menu_open: Signal<bool>,
+    pub detected_editors: Signal<Vec<crate::editor::DetectedEditor>>,
 
     pub resources: Signal<Resources>,
     pub resources_state: Signal<LoadState<()>>,
@@ -245,13 +255,19 @@ pub struct Store {
     pub pool_subtab: Signal<String>,
 
     pub mobile_devices: Signal<Vec<MobileDevice>>,
+    pub mobile_devices_state: Signal<LoadState<()>>,
+    pub mobile_device_busy: Signal<BTreeMap<String, &'static str>>,
     pub mobile_platform_filter: Signal<String>,
     pub mobile_runs: Signal<Vec<MobileRun>>,
     pub mobile_all_runs: Signal<Vec<MobileRun>>,
+    pub mobile_all_runs_state: Signal<LoadState<()>>,
     pub mobile_sel_run: Signal<usize>,
     pub mobile_sel_shot: Signal<usize>,
     pub mobile_sel_from_all: Signal<bool>,
     pub mobile_shot_uri: Signal<String>,
+    pub mobile_all_sel_run: Signal<usize>,
+    pub mobile_all_sel_shot: Signal<usize>,
+    pub mobile_all_shot_uri: Signal<String>,
     pub shot_zoom_open: Signal<bool>,
     pub mobile_busy: Signal<bool>,
     pub mobile_runs_state: Signal<LoadState<()>>,

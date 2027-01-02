@@ -18,6 +18,9 @@ struct DiffMockState {
     lib_unstaged: bool,
     untracked_present: bool,
     github_pr_error: Option<String>,
+    workspace_mode: String,
+    effective_cwd: String,
+    apply_error: Option<String>,
     include_second_task: bool,
     branch_clean_ahead: bool,
     push_hold: Option<Arc<std::sync::Barrier>>,
@@ -35,6 +38,9 @@ impl DiffMockState {
             lib_unstaged: true,
             untracked_present: true,
             github_pr_error: None,
+            workspace_mode: "in-place".to_string(),
+            effective_cwd: "/tmp/demo".to_string(),
+            apply_error: None,
             include_second_task: false,
             branch_clean_ahead: false,
             push_hold: None,
@@ -69,7 +75,7 @@ impl RpcTransport for DiffMockTransport {
                     "maxAttempts": 4,
                     "updatedAt": 1000,
                     "cwd": "/tmp/demo",
-                    "effectiveCwd": "/tmp/demo",
+                    "effectiveCwd": s.effective_cwd,
                     "phaseText": "执行中"
                 })];
                 if s.include_second_task {
@@ -102,10 +108,15 @@ impl RpcTransport for DiffMockTransport {
                     .get("taskId")
                     .and_then(Value::as_str)
                     .unwrap_or("task_diff_1");
-                let (title, cwd) = if tid == "task_diff_2" {
-                    ("任务 B 修复", "/tmp/demo-b")
+                let (title, cwd, effective_cwd, workspace_mode) = if tid == "task_diff_2" {
+                    ("任务 B 修复", "/tmp/demo-b", "/tmp/demo-b", "in-place")
                 } else {
-                    ("Diff 审阅测试任务", "/tmp/demo")
+                    (
+                        "Diff 审阅测试任务",
+                        "/tmp/demo",
+                        s.effective_cwd.as_str(),
+                        s.workspace_mode.as_str(),
+                    )
                 };
                 Ok(json!({
                     "task": {
@@ -117,8 +128,9 @@ impl RpcTransport for DiffMockTransport {
                         "driverKind": "omp-rpc",
                         "autonomyProfile": "A2",
                         "cwd": cwd,
-                        "effectiveCwd": cwd,
-                        "isolationMode": "in-place",
+                        "effectiveCwd": effective_cwd,
+                        "isolationMode": workspace_mode,
+                        "workspaceMode": workspace_mode,
                         "verifyCommands": [],
                         "spentUsd": 0.05,
                         "attempt": 1,
@@ -196,6 +208,30 @@ impl RpcTransport for DiffMockTransport {
                 }
                 Ok(json!({"ok": true, "action": "discard"}))
             }
+            "repo.applyToBase" => {
+                if let Some(err) = s.apply_error.clone() {
+                    return Err(RpcError::new("APPLY_CONFLICT", err));
+                }
+                Ok(json!({
+                    "ok": true,
+                    "baseCwd": "/tmp/demo",
+                    "worktreeCwd": s.effective_cwd,
+                    "appliedFiles": ["src/lib.rs", "notes.txt"],
+                    "additions": 3,
+                    "deletions": 1,
+                    "worktreeKept": true
+                }))
+            }
+            "repo.tree" => Ok(json!({
+                "root": s.effective_cwd,
+                "subdir": "",
+                "entries": [{
+                    "name": "src",
+                    "path": "src",
+                    "isDir": true,
+                    "size": 0
+                }]
+            })),
             "repo.branchInfo" => {
                 let tid = params
                     .get("taskId")
@@ -758,6 +794,190 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         assert_eq!(mr_call.1["sourceBranch"], "workstation/task_diff_1");
         assert_eq!(mr_call.1["targetBranch"], "main");
     }
+}
+
+#[test]
+fn worktree_path_launcher_menu_and_apply_to_local_flow() {
+    // 1. Verify Apply to Local button is hidden when workspace_mode is in-place.
+    {
+        let guard = common::TestPathsGuard::new("diff-actions-worktree-inplace");
+        let state = DiffMockState::new();
+        let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
+        config.viewport = Size::new(px(1440.0), px(900.0));
+        config.clock = Clock::manual(SystemTime::now());
+        let paths = guard.paths().with_detected_editors_csv("cursor,vscode,zed");
+        let mut app = common::start_with_fixture(config, (state, paths));
+        for _ in 0..20 {
+            advance(&mut app, 100);
+            if app.shows("Diff 审阅测试任务") {
+                break;
+            }
+        }
+        app.press("id:tab-changes").expect("open changes tab");
+        for _ in 0..20 {
+            advance(&mut app, 100);
+            if app.shows("lib.rs") {
+                break;
+            }
+        }
+        assert!(
+            app.press("id:local-btn-apply-to-local").is_err(),
+            "Apply to Local button must be hidden for in-place tasks"
+        );
+    }
+
+    // 2. Verify worktree task: path launcher menu in workspace header & code view,
+    //    plus Apply to Local success and error feedback banners.
+    let guard = common::TestPathsGuard::new("diff-actions-worktree-apply");
+    let state = DiffMockState::new();
+    {
+        let mut s = state.lock().unwrap();
+        s.workspace_mode = "worktree".to_string();
+        s.effective_cwd = "/tmp/worktrees/task_diff_1".to_string();
+    }
+
+    let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let paths = guard.paths().with_detected_editors_csv("cursor,vscode,zed");
+    let mut app = common::start_with_fixture(config, (state.clone(), paths));
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("Diff 审阅测试任务") {
+            break;
+        }
+    }
+
+    // Open path launcher menu in workspace header
+    app.press("id:workspace-btn-path-menu")
+        .expect("open workspace path launcher menu");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("Open in Cursor"),
+        "detected Cursor editor must appear in path menu; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("Open in VS Code"),
+        "detected VS Code editor must appear in path menu"
+    );
+    assert!(
+        app.shows("Open in Zed"),
+        "detected Zed editor must appear in path menu"
+    );
+    assert!(
+        app.shows("Reveal in Finder"),
+        "Reveal in Finder must appear in path menu"
+    );
+    assert!(app.shows("Copy Path"), "Copy Path must appear in path menu");
+
+    // Close path launcher menu
+    app.press("id:workspace-btn-path-menu")
+        .expect("close workspace path launcher menu");
+    advance(&mut app, 100);
+
+    // Open Changes tab and click Apply to Local
+    app.press("id:tab-changes").expect("open changes tab");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("Apply to Local") {
+            break;
+        }
+    }
+    assert!(
+        app.shows("Apply to Local"),
+        "Apply to Local button must be visible for worktree tasks"
+    );
+
+    app.press("id:local-btn-apply-to-local")
+        .expect("click Apply to Local");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Applied 2 files (+3 -1)"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Applied 2 files (+3 -1)") && t.contains("Worktree kept intact")),
+        "inline success banner must show applied summary and worktree intact notice; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("Open Base Repo in Cursor ↗"),
+        "success banner must include quick action to open base repo in preferred editor"
+    );
+    {
+        let s = state.lock().unwrap();
+        assert!(
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.applyToBase" && p["taskId"] == "task_diff_1"),
+            "repo.applyToBase must be called with taskId"
+        );
+    }
+
+    // Dismiss banner
+    app.press("id:local-btn-apply-dismiss")
+        .expect("dismiss apply feedback banner");
+    advance(&mut app, 150);
+
+    // Simulate dirty base / conflict error
+    {
+        let mut s = state.lock().unwrap();
+        s.apply_error = Some("Base checkout has uncommitted changes".to_string());
+    }
+    app.press("id:local-btn-apply-to-local")
+        .expect("click Apply to Local with error");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Base checkout has uncommitted changes"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Base checkout has uncommitted changes")),
+        "inline error banner must surface server error message; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("Open Worktree in Cursor ↗"),
+        "error banner must include quick action to open worktree in preferred editor"
+    );
+
+    // Switch to Code view and open path launcher menu
+    app.press("代码浏览").expect("open Code tab");
+    advance(&mut app, 250);
+    app.press("id:code-btn-path-menu")
+        .expect("open code view path launcher menu");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("Open in Cursor"),
+        "code view path menu must show detected Cursor editor"
+    );
+    assert!(
+        app.shows("Reveal in Finder"),
+        "code view path menu must show Reveal in Finder"
+    );
+    assert!(
+        app.shows("Copy Path"),
+        "code view path menu must show Copy Path"
+    );
 }
 
 #[test]
