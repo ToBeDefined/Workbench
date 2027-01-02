@@ -262,7 +262,12 @@ mod tests {
     async fn specs_mobile_runs_workflow_nodes_and_layout_round_trip() {
         let (dir, store) = test_store().await;
         let (parent, _) = store
-            .create_task(&test_launch_req("workflow parent", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("workflow parent", dir.path()),
+                "workflow".into(),
+            )
             .await
             .unwrap();
 
@@ -356,13 +361,20 @@ mod tests {
     async fn child_runtime_map_gates_spent_and_paused_queries_work() {
         let (dir, store) = test_store().await;
         let (parent, _) = store
-            .create_task(&test_launch_req("parent", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(test_launch_req("parent", dir.path()), "workflow".into())
             .await
             .unwrap();
 
         let mut c1_req = test_launch_req("child 1", dir.path());
         c1_req.parent_task_id = Some(parent.id.clone());
-        let (c1, _) = store.create_task(&c1_req, "autonomy").await.unwrap();
+        let (c1, _) = store
+            .repos
+            .tasks
+            .create_task(c1_req.clone(), "autonomy".into())
+            .await
+            .unwrap();
         store
             .transition_task_status_with_patch(
                 &c1.id,
@@ -375,7 +387,12 @@ mod tests {
 
         let mut c2_req = test_launch_req("child 2", dir.path());
         c2_req.parent_task_id = Some(parent.id.clone());
-        let (c2, _) = store.create_task(&c2_req, "autonomy").await.unwrap();
+        let (c2, _) = store
+            .repos
+            .tasks
+            .create_task(c2_req.clone(), "autonomy".into())
+            .await
+            .unwrap();
         store
             .transition_task_status_with_patch(
                 &c2.id,
@@ -420,7 +437,12 @@ mod tests {
     async fn complete_workflow_node_ok_updates_node_prunes_hypotheses_and_emits_two_events() {
         let (dir, store, hub) = crate::store::test_store_with_hub().await;
         let (parent, _) = store
-            .create_task(&test_launch_req("wf complete", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("wf complete", dir.path()),
+                "workflow".into(),
+            )
             .await
             .unwrap();
 
@@ -485,7 +507,9 @@ mod tests {
     async fn create_workflow_child_task_handles_validation_trust_tagging_and_idempotency() {
         let (dir, store, hub) = crate::store::test_store_with_hub().await;
         let (parent, _) = store
-            .create_task(&test_launch_req("wf parent", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(test_launch_req("wf parent", dir.path()), "workflow".into())
             .await
             .unwrap();
 

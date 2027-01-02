@@ -58,11 +58,14 @@ pub(in crate::workflow) async fn try_complete_workflow(
     );
     state
         .store
-        .append_task_done(
-            task_id,
+        .repos
+        .emit_event(
+            Some(task_id.to_string()),
             None,
+            workstation_protocol::event::TASK_DONE_KIND,
             workstation_protocol::TaskDonePayload::new(summary)
-                .with_graph_version(spec.graph_version),
+                .with_graph_version(spec.graph_version)
+                .to_value(),
         )
         .await
         .ok();

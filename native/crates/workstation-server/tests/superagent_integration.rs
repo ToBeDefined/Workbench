@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use workstation_protocol::ArchiveFilter;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
 use workstation_server::{ServerConfig, types::*};
@@ -721,7 +722,13 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
     let wt_task1 = wt1["taskId"].as_str().unwrap().to_string();
     let repo_clone = env.repo.clone();
     let store_c = env.handle.as_ref().unwrap().state.store.clone();
-    let t_rec = store_c.get_task(&wt_task1).await.unwrap().unwrap();
+    let t_rec = store_c
+        .repos
+        .tasks
+        .get_task(&wt_task1)
+        .await
+        .unwrap()
+        .unwrap();
     let ws1 = workstation_server::workspace::prepare_workspace(&store_c, &t_rec, &env.home)
         .await
         .unwrap();
@@ -1014,7 +1021,12 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             plan_mode: false,
             attachments: vec![],
         };
-        let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
+        let (t, _) = store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
         if i < 5 {
             for j in 0..1000 {
                 store
@@ -1037,7 +1049,15 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     let mut cursor_id: Option<String> = None;
     loop {
         let page = store
-            .list_tasks(None, 17, cursor_ts, cursor_id.clone())
+            .repos
+            .tasks
+            .list_tasks(
+                None,
+                ArchiveFilter::ActiveOnly,
+                17,
+                cursor_ts,
+                cursor_id.clone(),
+            )
             .await
             .unwrap();
         if page.is_empty() {
@@ -1061,7 +1081,12 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     );
 
     // Per-task cursor query via index bounded limit
-    let tid0 = store.list_tasks(None, 60, None, None).await.unwrap();
+    let tid0 = store
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 60, None, None)
+        .await
+        .unwrap();
     let mut found_high = false;
     for t in &tid0 {
         if store

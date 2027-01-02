@@ -252,10 +252,10 @@ impl TaskGatePort for ServerTaskGatePort {
         let store = self.handles.store.clone();
         let th = thread_id.to_string();
         Box::pin(async move {
-            if let Ok(Some(t)) = store.get_task_by_thread(&th).await {
+            if let Ok(Some(t)) = store.repos.tasks.get_task_by_thread(&th).await {
                 return Ok(Some(t.id));
             }
-            if let Ok(Some(t)) = store.get_task(&th).await {
+            if let Ok(Some(t)) = store.repos.tasks.get_task(&th).await {
                 return Ok(Some(t.id));
             }
             Ok(None)

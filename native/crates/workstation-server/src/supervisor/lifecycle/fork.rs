@@ -11,6 +11,8 @@ impl Supervisor {
     ) -> RpcResult<Value> {
         let task = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
@@ -101,7 +103,13 @@ impl Supervisor {
             attachments: vec![],
         };
 
-        let (created_task, _) = state.store.create_task(&launch_req, &fork_mode).await?;
+        let (created_task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(launch_req.clone(), fork_mode.clone())
+            .await
+            .map_err(RpcError::from)?;
         let wt_dir = self.home.join("worktrees").join(&created_task.id);
         let wt_path = match crate::gitops::create_worktree_from_tree(
             &repo_root,
@@ -116,6 +124,8 @@ impl Supervisor {
             Err(err) => {
                 let _ = state
                     .store
+                    .repos
+                    .tasks
                     .archive_or_delete_task(&created_task.id, true)
                     .await;
                 // create_worktree_from_tree 现返回 GitError，转换为 RpcError。
@@ -126,6 +136,8 @@ impl Supervisor {
         let repo_root_str = repo_root.to_string_lossy().into_owned();
         let forked_task = match state
             .store
+            .repos
+            .tasks
             .record_task_forked(
                 &created_task.id,
                 &wt_path,
@@ -145,9 +157,11 @@ impl Supervisor {
                 }
                 let _ = state
                     .store
+                    .repos
+                    .tasks
                     .archive_or_delete_task(&created_task.id, true)
                     .await;
-                return Err(err);
+                return Err(err.into());
             }
         };
 

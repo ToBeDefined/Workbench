@@ -390,6 +390,8 @@ pub(super) async fn process_resolved_gates(
                 }
                 let current_b = state
                     .store
+                    .repos
+                    .tasks
                     .get_task(task_id)
                     .await
                     .ok()

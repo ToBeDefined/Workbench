@@ -8,7 +8,7 @@ use workstation_application::{
     TaskListParams, TaskListResponse, ThreadListResponse,
 };
 use workstation_protocol::{
-    GateRecord, TaskListCursor, TaskRecord, TaskSearchResponse, ThreadListItem,
+    ArchiveFilter, GateRecord, TaskListCursor, TaskRecord, TaskSearchResponse, ThreadListItem,
 };
 
 pub(super) fn list_tasks(
@@ -19,15 +19,16 @@ pub(super) fn list_tasks(
     let store = store.clone();
     Box::pin(async move {
         let tasks = store
-            .list_tasks_with_archive(
+            .repos
+            .tasks
+            .list_tasks(
                 params.status,
                 params.archive_filter,
                 params.limit,
                 params.cursor_updated_at,
                 params.cursor_id,
             )
-            .await
-            .map_err(app_err_from_rpc)?;
+            .await?;
         let next_cursor = tasks.last().map(|t| TaskListCursor {
             cursor_updated_at: t.updated_at,
             cursor_id: t.id.clone(),
@@ -80,12 +81,14 @@ pub(super) fn list_threads(
     Box::pin(async move {
         let mut threads = Vec::new();
         if let Some(tid) = task_id {
-            if let Some(t) = store.get_task(&tid).await.map_err(app_err_from_rpc)? {
+            if let Some(t) = store.repos.tasks.get_task(&tid).await? {
                 threads.push(thread_item(&t));
             }
         } else {
             let ts = store
-                .list_tasks(None, limit, None, None)
+                .repos
+                .tasks
+                .list_tasks(None, ArchiveFilter::ActiveOnly, limit, None, None)
                 .await
                 .unwrap_or_default();
             for t in &ts {
@@ -134,9 +137,10 @@ pub(super) fn list_checkpoints(
     let tid = task_id.to_string();
     Box::pin(async move {
         let task = store
+            .repos
+            .tasks
             .get_task(&tid)
-            .await
-            .map_err(app_err_from_rpc)?
+            .await?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         let checkpoints = store
             .repos

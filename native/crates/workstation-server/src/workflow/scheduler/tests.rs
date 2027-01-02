@@ -41,7 +41,14 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
     // 复用已派生的 LoopCtx，避免同测例反复 from_state。
     finalize_workflow_failed(&Arc::new(ctx.clone()), &task.id, &spec, "a", "boom", &rt).await;
 
-    let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+    let updated = state
+        .store
+        .repos
+        .tasks
+        .get_task(&task.id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(updated.status, "failed");
     let rows = state.store.list_workflow_nodes(&task.id).await;
     let status_of = |id: &str| {

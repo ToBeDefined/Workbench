@@ -48,6 +48,8 @@ impl Supervisor {
             handle.close();
             state
                 .store
+                .repos
+                .tasks
                 .finish_run(
                     &run_id,
                     "cancelled",
@@ -78,6 +80,8 @@ impl Supervisor {
                 rt.driver.lock().await.take();
                 state
                     .store
+                    .repos
+                    .tasks
                     .finish_run(
                         &run_id,
                         "failed",
@@ -106,6 +110,8 @@ impl Supervisor {
                 handle.close();
                 state
                     .store
+                    .repos
+                    .tasks
                     .finish_run(
                         &run_id,
                         "cancelled",
@@ -133,6 +139,8 @@ impl Supervisor {
                 let pause_after = rt.flags.pause_requested.load(Ordering::SeqCst);
                 state
                     .store
+                    .repos
+                    .tasks
                     .finish_run(
                         &run_id,
                         if pause_after {
@@ -199,6 +207,8 @@ impl Supervisor {
                 };
                 state
                     .store
+                    .repos
+                    .tasks
                     .finish_run(
                         &run_id,
                         if error.is_some() {
@@ -218,6 +228,8 @@ impl Supervisor {
                     .ok();
                 let cur_spent = state
                     .store
+                    .repos
+                    .tasks
                     .get_task(task_id)
                     .await
                     .ok()
@@ -240,7 +252,13 @@ impl Supervisor {
                     || pump_res.context_used.is_some()
                     || pump_res.context_size.is_some()
                 {
-                    let total_tokens = state.store.task_total_tokens(task_id).await;
+                    let total_tokens = state
+                        .store
+                        .repos
+                        .tasks
+                        .task_total_tokens(task_id)
+                        .await
+                        .unwrap_or(0);
                     let cost_val = if pump_res.cost_known {
                         Value::from(pump_res.cost_usd)
                     } else {

@@ -57,6 +57,8 @@ impl Supervisor {
         if should_spawn {
             let t = state
                 .store
+                .repos
+                .tasks
                 .get_task(&task_id)
                 .await?
                 .map(|t| t.status)
@@ -154,6 +156,8 @@ impl Supervisor {
 
         let task_now = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;

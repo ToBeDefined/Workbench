@@ -45,6 +45,8 @@ impl LoopCtx {
 
     pub async fn max_attempts(&self, store: &Store, task_id: &str) -> Option<i64> {
         store
+            .repos
+            .tasks
             .get_task(task_id)
             .await
             .ok()

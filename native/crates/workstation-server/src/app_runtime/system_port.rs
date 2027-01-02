@@ -213,7 +213,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let t = store.get_task(&tid).await.map_err(app_err_from_rpc)?;
+            let t = store.repos.tasks.get_task(&tid).await?;
             Ok(t.map(|t| VerifyTaskInfo {
                 id: t.id,
                 effective_cwd: t.effective_cwd,

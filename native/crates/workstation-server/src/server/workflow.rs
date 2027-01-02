@@ -453,12 +453,22 @@ mod tests {
         let (dir, state) = AppState::for_test().await;
         let (wf_task, _) = state
             .store
-            .create_task(&test_launch_req("wf rpc test", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("wf rpc test", dir.path()),
+                "workflow".into(),
+            )
             .await
             .unwrap();
         let (auto_task, _) = state
             .store
-            .create_task(&test_launch_req("autonomy task", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("autonomy task", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
 
@@ -724,7 +734,9 @@ mod tests {
         // Workflow instance graph happy paths: nodes, validate, diff, saveLayout, history, getVersion, applySpec, rollback.
         let (wf_task, _) = state
             .store
-            .create_task(&test_launch_req("wf ops", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(test_launch_req("wf ops", dir.path()), "workflow".into())
             .await
             .unwrap();
         let initial_spec: crate::workflow::WorkflowSpec =

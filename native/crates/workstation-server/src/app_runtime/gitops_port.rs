@@ -66,9 +66,10 @@ pub(super) async fn resolve_gitops_target(
     if let Some(ref task_id) = tid {
         let task = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
-            .await
-            .map_err(app_err_from_rpc)?
+            .await?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         let eff = task.effective_cwd.trim();
         let wt_root = state.home.join("worktrees");

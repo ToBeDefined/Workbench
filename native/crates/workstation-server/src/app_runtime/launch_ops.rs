@@ -374,9 +374,10 @@ pub(super) async fn execute_workstation_launch(
 
     let (task, reused) = state
         .store
+        .repos
+        .tasks
         .create_launched_task_bundle(bundle)
-        .await
-        .map_err(app_err_from_rpc)?;
+        .await?;
     if reused {
         let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
         let mut started = false;

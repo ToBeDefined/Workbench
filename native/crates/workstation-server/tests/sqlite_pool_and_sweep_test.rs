@@ -58,7 +58,12 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         "cwd": dir.path().to_string_lossy().to_string(),
     }))
     .unwrap();
-    let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+    let (task, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "autonomy".into())
+        .await
+        .unwrap();
 
     // Populate hypotheses, decisions, work units, runs, verifications, steer items, mobile runs.
     store
@@ -98,10 +103,14 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .insert_run("run_1", &task.id, 1, "agent", "done")
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .finish_run(
             "run_1",
             "done",
@@ -109,7 +118,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             "completed run",
             "tree1",
             "",
-            Some("passed"),
+            Some("passed".into()),
             0.12,
             0,
         )

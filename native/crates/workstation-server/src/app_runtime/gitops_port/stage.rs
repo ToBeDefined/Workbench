@@ -61,17 +61,16 @@ pub(super) fn repo_discard<'a>(
         let protected_paths = if let Some(ref task_id) = tid {
             state
                 .store
+                .repos
+                .tasks
                 .get_task(task_id)
-                .await
-                .map_err(app_err_from_rpc)?
+                .await?
                 .map(|t| t.protected_paths)
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
-        let raw = crate::gitops::repo_discard(&canon_cwd, &path, &protected_paths)
-            .await
-            .map_err(app_err_from_rpc)?;
+        let raw = crate::gitops::repo_discard(&canon_cwd, &path, &protected_paths).await?;
         from_inner_json(raw)
     })
 }
@@ -141,17 +140,17 @@ pub(super) fn repo_discard_hunk<'a>(
         let protected_paths = if let Some(ref task_id) = tid {
             state
                 .store
+                .repos
+                .tasks
                 .get_task(task_id)
-                .await
-                .map_err(app_err_from_rpc)?
+                .await?
                 .map(|t| t.protected_paths)
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
-        let raw = crate::gitops::repo_discard_hunk(&canon_cwd, &path, &patch, &protected_paths)
-            .await
-            .map_err(app_err_from_rpc)?;
+        let raw =
+            crate::gitops::repo_discard_hunk(&canon_cwd, &path, &patch, &protected_paths).await?;
         from_inner_json(raw)
     })
 }

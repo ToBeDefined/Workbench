@@ -37,13 +37,21 @@ impl Supervisor {
         };
         let prior_spent_usd = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
             .await
             .ok()
             .flatten()
             .map(|t| t.spent_usd)
             .unwrap_or(0.0);
-        let prior_total_tokens = state.store.task_total_tokens(task_id).await;
+        let prior_total_tokens = state
+            .store
+            .repos
+            .tasks
+            .task_total_tokens(task_id)
+            .await
+            .unwrap_or(0);
         let mut fallback_msg_tokens: i64 = 0;
         let mut fallback_msg_cost: f64 = 0.0;
         let mut saw_usage_event = false;

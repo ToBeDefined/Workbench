@@ -494,7 +494,12 @@ mod tests {
         let (dir, state) = AppState::for_test().await;
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("rpc task test", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("rpc task test", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
 
@@ -638,7 +643,12 @@ mod tests {
         // Create a task and exercise SQLite-backed happy paths + remote guards.
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("task rpc happy", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("task rpc happy", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
 

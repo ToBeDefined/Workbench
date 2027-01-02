@@ -118,7 +118,14 @@ pub async fn run_workflow_loop(
 
         // Aggregate child spend onto parent task cost ledger.
         let child_spent = state.store.sum_child_spent(task_id).await;
-        let parent_task_now = state.store.get_task(task_id).await.ok().flatten();
+        let parent_task_now = state
+            .store
+            .repos
+            .tasks
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten();
         if let Some(pt) = &parent_task_now
             && (pt.spent_usd - child_spent).abs() > 1e-9
         {

@@ -169,7 +169,12 @@ mod tests {
             .unwrap();
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("mobile rpc test", ws.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("mobile rpc test", ws.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         state
@@ -320,7 +325,12 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("no mobile spec", ws.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("no mobile spec", ws.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         let no_spec = dispatch_local(

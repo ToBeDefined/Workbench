@@ -22,9 +22,11 @@ pub(super) async fn initialize_workflow_run(
 > {
     let task = state
         .store
+        .repos
+        .tasks
         .get_task(task_id)
         .await
-        .map_err(|e| anyhow::anyhow!(e.message))?
+        .map_err(|e| anyhow::anyhow!("{e}"))?
         .ok_or_else(|| anyhow::anyhow!("workflow task not found"))?;
     let parent_mobile = state.store.get_task_mobile_spec(task_id).await;
 

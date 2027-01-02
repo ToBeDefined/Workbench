@@ -289,7 +289,12 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         plan_mode: false,
         attachments: vec![],
     };
-    let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
+    let (t, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "autonomy".into())
+        .await
+        .unwrap();
     let tid = t.id.clone();
 
     // Seed 1,250 historical events in a single DB transaction (does not depend on live broadcast)
@@ -2256,6 +2261,8 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     let task_after_remote = handle
         .state
         .store
+        .repos
+        .tasks
         .get_task(&gate_task_id)
         .await
         .unwrap()

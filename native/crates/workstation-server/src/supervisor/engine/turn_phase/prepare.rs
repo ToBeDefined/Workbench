@@ -64,7 +64,14 @@ impl Supervisor {
             turn_attachments.extend(normal_attachments);
         }
 
-        let cur_task_snap = state.store.get_task(task_id).await.ok().flatten();
+        let cur_task_snap = state
+            .store
+            .repos
+            .tasks
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten();
         let in_planning = cur_task_snap.as_ref().is_some_and(|t| {
             supervisor_policy::is_in_planning_phase(t.plan_mode, t.plan_phase.as_deref())
         });
@@ -165,6 +172,8 @@ impl Supervisor {
         let task_id = &task.id;
         let eff_cwd = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
             .await
             .ok()
@@ -183,6 +192,8 @@ impl Supervisor {
         let run_id = new_id("run");
         state
             .store
+            .repos
+            .tasks
             .insert_run(&run_id, task_id, attempt, "agent_turn", "running")
             .await
             .ok();
@@ -258,6 +269,8 @@ impl Supervisor {
             Err(e) => {
                 state
                     .store
+                    .repos
+                    .tasks
                     .finish_run(
                         &run_id,
                         "failed",

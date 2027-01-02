@@ -781,7 +781,13 @@ mod tests {
             "cwd": dir.path().to_string_lossy().to_string(),
         }))
         .unwrap();
-        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+        let (task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
 
         // Seed 504 more events (task_created is seq 1 => total seqs 1..=505) to exercise multi-batch replay across the 500-event page boundary
         let seeded: Vec<_> = (2..=505i64)
@@ -1291,9 +1297,11 @@ mod tests {
         let (dir, state) = crate::AppState::for_test().await;
         let (task, _) = state
             .store
+            .repos
+            .tasks
             .create_task(
-                &crate::store::test_launch_req("Searchable task", dir.path()),
-                "autonomy",
+                crate::store::test_launch_req("Searchable task", dir.path()),
+                "autonomy".into(),
             )
             .await
             .unwrap();

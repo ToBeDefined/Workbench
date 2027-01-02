@@ -15,7 +15,7 @@ impl Supervisor {
         tid: &str,
         choice: &str,
     ) {
-        let t_opt = state.store.get_task(tid).await.ok().flatten();
+        let t_opt = state.store.repos.tasks.get_task(tid).await.ok().flatten();
         let objective = t_opt
             .as_ref()
             .map(|t| t.objective.clone())
@@ -132,6 +132,8 @@ impl Supervisor {
         if choice == "retry_new_direction" {
             let ma = state
                 .store
+                .repos
+                .tasks
                 .get_task(tid)
                 .await
                 .ok()

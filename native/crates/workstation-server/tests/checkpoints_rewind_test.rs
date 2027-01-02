@@ -423,7 +423,7 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
     );
 
     let store = &env.handle.as_ref().unwrap().state.store;
-    let task_after = store.get_task(&tid).await.unwrap().unwrap();
+    let task_after = store.repos.tasks.get_task(&tid).await.unwrap().unwrap();
     assert_eq!(task_after.repeat_fail_count, 0);
     assert_eq!(task_after.failure_sig, "");
 

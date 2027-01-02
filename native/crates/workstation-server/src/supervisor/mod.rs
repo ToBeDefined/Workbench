@@ -191,6 +191,8 @@ impl Supervisor {
 
     pub(super) async fn store_task(&self, store: &Store, task_id: &str) -> RpcResult<TaskRecord> {
         store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))
@@ -371,7 +373,13 @@ pub(crate) mod test_support {
             .unwrap_or("task")
             .to_string();
         let req: LaunchRequest = serde_json::from_value(base).unwrap();
-        let (task, _) = state.store.create_task(&req, &mode).await.unwrap();
+        let (task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(req.clone(), mode.clone())
+            .await
+            .unwrap();
         task
     }
 

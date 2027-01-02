@@ -23,6 +23,8 @@ pub(super) async fn execute_worktree_remove(
 
     if let Some(tid) = task_id {
         let task = store
+            .repos
+            .tasks
             .get_task(tid)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
@@ -70,7 +72,9 @@ pub(super) async fn execute_worktree_remove(
 
     // If a task owns this worktree, guard against active turns and clear its metadata after removal.
     let tasks = store
-        .list_tasks_with_archive(
+        .repos
+        .tasks
+        .list_tasks(
             None,
             crate::store::ArchiveFilter::IncludeAll,
             200,
@@ -150,7 +154,9 @@ pub(super) async fn execute_worktree_prune(
         repos.insert(PathBuf::from(rr));
     } else {
         let tasks = store
-            .list_tasks_with_archive(
+            .repos
+            .tasks
+            .list_tasks(
                 None,
                 crate::store::ArchiveFilter::IncludeAll,
                 200,

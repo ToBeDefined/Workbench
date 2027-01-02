@@ -597,38 +597,44 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
     let cwd_str = repo_dir.to_string_lossy().to_string();
 
     let (parent_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Parent task with open gate",
                 "cwd": cwd_str,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
 
     let (child_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Child task with open gate",
                 "cwd": cwd_str,
                 "parentTaskId": parent_task.id,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
 
     let (stagnated_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Stagnated task without gate",
                 "cwd": cwd_str,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
@@ -1003,7 +1009,9 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     let (task, _) = handle
         .state
         .store
-        .create_task(&req, "workflow")
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
         .await
         .unwrap();
 

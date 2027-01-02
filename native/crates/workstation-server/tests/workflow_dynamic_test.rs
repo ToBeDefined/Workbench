@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use workstation_protocol::ArchiveFilter;
 use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
@@ -783,7 +784,9 @@ async fn p0_3_workflow_integration_workspace_shares_artifacts_and_inherits_contr
     // Verify child contract inheritance via tasks in DB/store.
     let store = &env.handle.as_ref().unwrap().state.store;
     let kids = store
-        .list_tasks(None, 50, None, None)
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 50, None, None)
         .await
         .unwrap()
         .into_iter()

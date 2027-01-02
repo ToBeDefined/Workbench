@@ -595,7 +595,12 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
                 "cwd": &repo_str,
             }))
             .unwrap();
-            let (task, _) = store.create_task(&req, "in-place").await.unwrap();
+            let (task, _) = store
+                .repos
+                .tasks
+                .create_task(req.clone(), "in-place".into())
+                .await
+                .unwrap();
             let task_id = task.id;
             let ref_names: Vec<String> = (0..50)
                 .map(|i| gitops::checkpoint_ref_name(&task_id, &format!("run_{i:03}")))

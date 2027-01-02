@@ -18,20 +18,17 @@ async fn resolve_task_for_context_ids(
     // 仅查 Store：context 读路径不经 AppState。
     if let Some(tid) = task_id {
         return store
+            .repos
+            .tasks
             .get_task(tid)
-            .await
-            .map_err(app_err_from_rpc)?
+            .await?
             .ok_or_else(|| AppError::not_found("task not found"));
     }
     if let Some(th) = thread_id {
-        if let Some(t) = store
-            .get_task_by_thread(th)
-            .await
-            .map_err(app_err_from_rpc)?
-        {
+        if let Some(t) = store.repos.tasks.get_task_by_thread(th).await? {
             return Ok(t);
         }
-        if let Some(t) = store.get_task(th).await.map_err(app_err_from_rpc)? {
+        if let Some(t) = store.repos.tasks.get_task(th).await? {
             return Ok(t);
         }
     }
