@@ -20,6 +20,7 @@ pub(super) struct TurnContext {
     pub last_failed_sig: String,
     pub repeat_fail: i64,
     pub attempt: i64,
+    pub in_planning: bool,
 }
 
 impl TurnContext {
@@ -36,6 +37,7 @@ impl TurnContext {
             last_failed_sig: task.failure_sig.clone(),
             repeat_fail: task.repeat_fail_count,
             attempt: task.attempt,
+            in_planning: false,
         }
     }
 }
@@ -113,7 +115,14 @@ impl Supervisor {
             turn_attachments.extend(normal_attachments);
         }
 
-        if ctx.attempt > 0
+        let cur_task_snap = state.store.get_task(task_id).await.ok().flatten();
+        let in_planning = cur_task_snap.as_ref().is_some_and(|t| {
+            supervisor_policy::is_in_planning_phase(t.plan_mode, t.plan_phase.as_deref())
+        });
+        ctx.in_planning = in_planning;
+
+        if !in_planning
+            && ctx.attempt > 0
             && normal_texts.is_empty()
             && let Some(max_a) = state.max_attempts(&state.store, task_id).await
             && ctx.attempt >= max_a
@@ -161,10 +170,10 @@ impl Supervisor {
 
         ctx.attempt += 1;
         let attempt = ctx.attempt;
-        let active_status = if attempt > 1 {
-            TaskStatus::Repairing
-        } else {
+        let active_status = if in_planning || attempt <= 1 {
             TaskStatus::Running
+        } else {
+            TaskStatus::Repairing
         };
         state
             .store
@@ -178,13 +187,20 @@ impl Supervisor {
             .ok();
 
         // Build prompt for this turn
-        let prompt_text = supervisor_policy::build_turn_prompt(
+        let raw_prompt_text = supervisor_policy::build_turn_prompt(
             &task.objective,
             &ctx.next_prompt,
             &interrupt_texts,
             &normal_texts,
             ctx.repair_evidence.as_deref(),
         );
+        let prompt_text = if in_planning
+            && !raw_prompt_text.starts_with("[只读规划模式 / READ-ONLY PLAN MODE]")
+        {
+            supervisor_policy::build_plan_mode_prompt(&raw_prompt_text, None)
+        } else {
+            raw_prompt_text
+        };
 
         let eff_cwd = state
             .store
@@ -383,26 +399,39 @@ impl Supervisor {
         }
 
         rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
-        state
-            .store
-            .upsert_work_unit(
-                task_id,
-                &format!("wu_{}_0", short6(task_id)),
-                "理解与设计",
-                "done",
-            )
-            .await
-            .ok();
-        state
-            .store
-            .upsert_work_unit(
-                task_id,
-                &format!("wu_{}_1", short6(task_id)),
-                "代码实现",
-                "running",
-            )
-            .await
-            .ok();
+        if in_planning {
+            state
+                .store
+                .upsert_work_unit(
+                    task_id,
+                    &format!("wu_{}_0", short6(task_id)),
+                    "理解与设计",
+                    "running",
+                )
+                .await
+                .ok();
+        } else {
+            state
+                .store
+                .upsert_work_unit(
+                    task_id,
+                    &format!("wu_{}_0", short6(task_id)),
+                    "理解与设计",
+                    "done",
+                )
+                .await
+                .ok();
+            state
+                .store
+                .upsert_work_unit(
+                    task_id,
+                    &format!("wu_{}_1", short6(task_id)),
+                    "代码实现",
+                    "running",
+                )
+                .await
+                .ok();
+        }
 
         let pump_res = self
             .pump_turn(state, task_id, &run_id, &mut handle, rt)
@@ -667,6 +696,55 @@ impl Supervisor {
                     return Ok(TurnStepOutcome::ExitLoop);
                 }
             }
+        }
+
+        if ctx.in_planning {
+            state
+                .store
+                .transition_task_status_with_patch(
+                    task_id,
+                    TaskStatus::WaitingGate,
+                    json!({
+                        "planPhase": "awaiting_plan_approval",
+                        "activeRunId": Value::Null,
+                    }),
+                    None,
+                )
+                .await
+                .ok();
+            let plan_summary = if pump_res.last_text.trim().is_empty() {
+                "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。请审阅计划后选择「批准并开始实现」或「修改计划」。".to_string()
+            } else {
+                format!(
+                    "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。\n\n{}",
+                    truncate_chars(&pump_res.last_text, 1200)
+                )
+            };
+            *rt.driver.lock().await = Some(handle);
+            let _ = state
+                .store
+                .create_gate(
+                    Some(task_id.clone()),
+                    "plan_approval",
+                    "只读计划已生成 · 等待确认后开始修改文件",
+                    &plan_summary,
+                    "medium",
+                    &json!({ "kind": "plan_approval", "attempt": attempt }),
+                    vec![
+                        GateChoice::new("approve_implement", "批准并开始实现"),
+                        GateChoice::new("revise_plan", "修改计划"),
+                    ],
+                    Some("approve_implement".into()),
+                    json!({ "attempt": attempt }),
+                    Some(format!("plan-approval:{}:a{}", task_id, attempt)),
+                )
+                .await
+                .ok();
+            state.hub.publish_push(
+                "overview",
+                json!({ "reason": "plan_approval", "taskId": task_id }),
+            );
+            return Ok(TurnStepOutcome::ExitLoop);
         }
 
         if task.mode == "session" {

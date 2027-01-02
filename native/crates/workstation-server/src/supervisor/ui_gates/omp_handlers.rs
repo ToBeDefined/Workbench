@@ -182,6 +182,30 @@ impl Supervisor {
             dlg.prof,
             &active_rules,
         );
+        if let Some(t) = dlg.task
+            && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+        {
+            if policy::is_readonly_plan_shell_command(&best_cmd) {
+                self.reply_omp_allow(responder, dlg.id, dlg.method, dlg.options);
+                self.emit_task_event(
+                    state,
+                    task_id,
+                    "policy_auto_allowed",
+                    json!({ "title": dlg.title, "policy": "plan_mode_readonly" }),
+                )
+                .await;
+                return;
+            }
+            self.emit_task_event(
+                state,
+                task_id,
+                "plan_mode_command_blocked",
+                json!({ "title": dlg.title, "command": best_cmd, "planPhase": t.plan_phase }),
+            )
+            .await;
+            self.reply_omp_reject(responder, dlg.id, dlg.method, dlg.options);
+            return;
+        }
         let sig = command_sig(&best_cmd, dlg.title);
         let session_ok = dec.risk_class != "critical"
             && dec.risk_class != "high"

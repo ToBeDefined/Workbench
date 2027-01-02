@@ -959,6 +959,11 @@ pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
             .unwrap_or_default();
         &status_owned
     };
+    let effective_plan_phase = if l.open_gates.iter().any(|g| g.kind == "plan_approval") {
+        Some("awaiting_plan_approval")
+    } else {
+        l.task.plan_phase.as_deref()
+    };
     if let Some(g) = l.open_gates.first() {
         let mut hint =
             String::with_capacity(l.phase_text.len() + g.title.len() + g.summary.len() + 2);
@@ -967,9 +972,9 @@ pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
         hint.push_str(&g.title);
         hint.push(' ');
         hint.push_str(&g.summary);
-        crate::store_logic::mission_pipeline(status, &hint)
+        crate::store_logic::mission_pipeline_with_plan(status, &hint, effective_plan_phase)
     } else {
-        crate::store_logic::mission_pipeline(status, &l.phase_text)
+        crate::store_logic::mission_pipeline_with_plan(status, &l.phase_text, effective_plan_phase)
     }
 }
 
@@ -2303,7 +2308,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
             move || {
                 matches!(
                     gate.get().kind.as_str(),
-                    "input_request" | "verify_required"
+                    "input_request" | "verify_required" | "plan_approval"
                 )
             },
             move || {

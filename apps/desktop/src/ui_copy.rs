@@ -254,6 +254,8 @@ fn known_gate_choice_label(choice_id: &str) -> Option<&'static str> {
         "cancel" | "abort" => Some("取消"),
         "submit_input" | "submit" => Some("提交输入"),
         "provide_and_retry" => Some("补充命令后重验"),
+        "approve_implement" => Some("批准并开始实现"),
+        "revise_plan" => Some("修改计划"),
         "skip_verify" => Some("跳过验证"),
         "continue_more" | "continue" => Some("继续执行"),
         "stop" => Some("停止"),

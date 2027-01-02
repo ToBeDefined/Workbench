@@ -249,6 +249,7 @@ readonly_signal_getters! {
     gates.focused_gate_id: String,
     gates.gate_input_error_id: String,
     gates.gate_input_error: String,
+    gates.plan_revise_open: bool,
     gates.cancel_modal_open: bool,
     gates.cancel_target_id: String,
     gates.cancel_target_title: String,
@@ -335,6 +336,7 @@ readonly_signal_getters! {
     launch.launch_mention_open: bool,
     launch.recent_repos: Vec<String>,
     launch.launch_mode: String,
+    launch.launch_plan_mode: bool,
     launch.launch_tpl_choice: String,
     launch.launch_iso: String,
     launch.launch_auto: String,
@@ -497,6 +499,10 @@ impl Store {
 
     pub fn windows(&self) -> &WindowControlsStore {
         &self.windows
+    }
+
+    pub fn set_plan_revise_open(&self, open: bool) {
+        self.gates.plan_revise_open.set(open);
     }
 
     pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {

@@ -96,6 +96,32 @@ fn new_task_composer(st: Store) -> AnyElement {
                         "launch-mode-",
                     ),
                 ))
+                .child(option_row("先规划再执行", {
+                    let st_pm_lbl = st.clone();
+                    let st_pm_bg = st.clone();
+                    let st_pm_set = st.clone();
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(k::toggle_btn(
+                            move || {
+                                if st_pm_lbl.launch_plan_mode().get() {
+                                    "✓ Plan First（只读规划，审批后修改）".to_string()
+                                } else {
+                                    "Plan First（关闭 · 直接执行）".to_string()
+                                }
+                            },
+                            move || st_pm_bg.launch_plan_mode().get(),
+                            "btn-launch-plan-mode",
+                            move || st_pm_set.dispatch(DesktopIntent::ToggleLaunchPlanMode),
+                        ))
+                        .child(k::text_label(
+                            "开启后先只读分析并生成计划，经批准后再允许写入文件",
+                            11.0,
+                            t::text_muted(),
+                        ))
+                }))
                 .child(when(
                     {
                         let sig = st.launch_mode();

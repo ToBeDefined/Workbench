@@ -101,6 +101,10 @@ pub struct TaskSummary {
     #[serde(default)]
     pub thread_id: Option<String>,
     #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default)]
+    pub plan_phase: Option<String>,
+    #[serde(default)]
     pub phase_text: String,
     #[serde(default)]
     pub pr_provider: Option<String>,

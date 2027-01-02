@@ -628,6 +628,7 @@ impl Supervisor {
             driver_command: None,
             model: task.model.clone(),
             reasoning_effort: task.reasoning_effort.clone(),
+            plan_mode: false,
             mobile: None,
             workflow_spec: None,
             template_id: None,

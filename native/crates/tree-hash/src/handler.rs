@@ -91,3 +91,60 @@ pub fn handle(params: &Value) -> Value {
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn handle_covers_missing_path_compute_error_sha256_and_git_verify_failure() {
+        let missing = handle(&json!({}));
+        assert_eq!(missing["reasonCode"], json!("missing_worktree"));
+
+        let nonexistent = std::env::temp_dir().join(format!(
+            "workstation-tree-hash-missing-{}",
+            std::process::id()
+        ));
+        let err_out = handle(&json!({
+            "path": nonexistent.to_string_lossy(),
+            "verifyGit": false,
+        }));
+        assert_eq!(err_out["reasonCode"], json!("tree_hash_compute_error"));
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "workstation-tree-hash-handler-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
+        std::fs::write(tmp_dir.join("hello.txt"), b"hello\n").expect("write file");
+        std::fs::write(tmp_dir.join("skip.tmp"), b"skip\n").expect("write excluded file");
+
+        let sha256_out = handle(&json!({
+            "worktreePath": tmp_dir.to_string_lossy(),
+            "excludes": ["skip.tmp"],
+            "objectFormat": "sha256",
+            "writeObjects": false,
+            "verifyGit": false,
+        }));
+        assert_eq!(sha256_out["verified"], json!(false));
+        assert_eq!(sha256_out["fileCount"], json!(1));
+        assert_eq!(
+            sha256_out["treeOid"].as_str().map(|s| s.len()),
+            Some(64),
+            "expected 64-hex sha256 treeOid"
+        );
+
+        let verify_fail = handle(&json!({
+            "worktree": tmp_dir.to_string_lossy(),
+            "verifyGit": true,
+        }));
+        assert_eq!(
+            verify_fail["reasonCode"],
+            json!("git_reference_verification_failed")
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+}
