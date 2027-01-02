@@ -12,7 +12,15 @@ pub enum SupervisorLifecycleError {
 }
 
 pub fn pause_target_status(mode: &str) -> &'static str {
-    if mode == "session" { "ready" } else { "paused" }
+    pause_target_task_status(mode).as_str()
+}
+
+pub fn pause_target_task_status(mode: &str) -> workstation_domain::TaskStatus {
+    if mode == "session" {
+        workstation_domain::TaskStatus::Ready
+    } else {
+        workstation_domain::TaskStatus::Paused
+    }
 }
 
 pub fn validate_pause_transition(

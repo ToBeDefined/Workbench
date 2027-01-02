@@ -3,17 +3,34 @@
 //! child agent tasks (with isolated workspaces & existing self-repair loops), shell command nodes
 //! and mobile verification nodes in topological order with bounded parallelism.
 
+mod executor;
+mod gates;
+mod scheduler;
+
 use crate::AppState;
 use crate::supervisor::Supervisor;
-use crate::types::{LaunchRequest, truncate_chars};
-use crate::verify;
+use crate::workspace::PreparedWorkspace;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tokio::sync::mpsc;
-use workstation_domain::MobileVerifySpec;
+use workstation_application::workflow_policy::compute_parent_workflow_task_status;
+use workstation_domain::TaskStatus;
+
+use executor::WORKFLOW_LOOP_TICKS;
+#[cfg(test)]
+use executor::resolve_node_cwd;
+pub use executor::{
+    ActiveTimeoutClock, NodeExecutionFuture, NodeExecutionRequest, NodeOutcome, ParentContext,
+    WorkflowNodeExecutor, WorkflowWakeupStats, reset_wakeup_stats, wakeup_stats,
+};
+use gates::{GateProcessOutcome, maybe_open_budget_gate, process_resolved_gates};
+use scheduler::{
+    CompletionCheck, DrainOutcome, RunningNode, drain_and_apply_outcomes,
+    handle_workflow_cancellation, schedule_ready_nodes, sync_plan, try_complete_workflow,
+};
 
 pub use workstation_domain::{WorkflowNodeSpec, WorkflowSpec, default_graph_version};
 
@@ -46,11 +63,6 @@ pub(crate) fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
 
 pub use workstation_domain::{topo_layers, validate_dag};
 
-use workstation_application::workflow_policy::{
-    NodeFailureDecision, WorkflowGateAction, build_agent_node_goal, build_plan_work_units,
-    compute_parent_workflow_status, decide_node_failure_policy, decide_workflow_gate_resolution,
-    is_child_hold_status, is_node_ready_to_schedule, should_mark_workflow_done, union_strings,
-};
 pub use workstation_application::workflow_policy::{
     interpolate_text, merge_workflow_nodes_dtos, merge_workflow_nodes_with_children,
     node_kind_label,
@@ -58,620 +70,32 @@ pub use workstation_application::workflow_policy::{
 
 pub use workstation_domain::downstream_closure;
 
-use crate::types::GateChoice;
-use crate::workspace::PreparedWorkspace;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::time::Duration;
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct WorkflowWakeupStats {
-    pub workflow_loop_ticks: u64,
-    pub child_status_wakeups: u64,
-    pub cancel_mirror_wakeups: u64,
-}
-
-static WORKFLOW_LOOP_TICKS: AtomicU64 = AtomicU64::new(0);
-static CHILD_STATUS_WAKEUPS: AtomicU64 = AtomicU64::new(0);
-static CANCEL_MIRROR_WAKEUPS: AtomicU64 = AtomicU64::new(0);
-
-pub fn wakeup_stats() -> WorkflowWakeupStats {
-    WorkflowWakeupStats {
-        workflow_loop_ticks: WORKFLOW_LOOP_TICKS.load(Ordering::Relaxed),
-        child_status_wakeups: CHILD_STATUS_WAKEUPS.load(Ordering::Relaxed),
-        cancel_mirror_wakeups: CANCEL_MIRROR_WAKEUPS.load(Ordering::Relaxed),
-    }
-}
-
-pub fn reset_wakeup_stats() {
-    WORKFLOW_LOOP_TICKS.store(0, Ordering::Relaxed);
-    CHILD_STATUS_WAKEUPS.store(0, Ordering::Relaxed);
-    CANCEL_MIRROR_WAKEUPS.store(0, Ordering::Relaxed);
-}
-
 const WORKFLOW_LOOP_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
-const CHILD_STATUS_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone)]
-pub struct ActiveTimeoutClock {
-    timeout: Duration,
-    active_elapsed: Duration,
-    active_since: Option<tokio::time::Instant>,
-}
-
-impl ActiveTimeoutClock {
-    pub fn new(timeout: Duration) -> Self {
-        Self {
-            timeout,
-            active_elapsed: Duration::ZERO,
-            active_since: None,
-        }
-    }
-
-    pub fn on_status(&mut self, status: &str, now: tokio::time::Instant) {
-        if let Some(started) = self.active_since.take() {
-            self.active_elapsed += now.saturating_duration_since(started);
-        }
-        if !is_child_hold_status(status) {
-            self.active_since = Some(now);
-        }
-    }
-
-    pub fn active_elapsed_at(&self, now: tokio::time::Instant) -> Duration {
-        match self.active_since {
-            Some(started) => self.active_elapsed + now.saturating_duration_since(started),
-            None => self.active_elapsed,
-        }
-    }
-
-    pub fn is_timed_out(&self, now: tokio::time::Instant) -> bool {
-        self.active_elapsed_at(now) >= self.timeout
-    }
-
-    pub fn next_wait(&self, now: tokio::time::Instant, fallback: Duration) -> Duration {
-        if self.active_since.is_some() {
-            let remaining = self.timeout.saturating_sub(self.active_elapsed_at(now));
-            remaining.min(fallback)
-        } else {
-            fallback
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct NodeOutcome {
-    pub node_id: String,
-    pub attempt: i64,
-    pub ok: bool,
-    pub cancelled: bool,
-    pub infra_busy: bool,
-    pub summary: String,
-    pub child_task_id: Option<String>,
-}
-
-#[derive(Clone)]
-pub struct ParentContext {
-    pub verify_commands: Vec<String>,
-    pub protected_paths: Vec<String>,
-    pub autonomy_profile: String,
-    pub driver_kind: String,
-    pub max_attempts: i64,
-    pub mobile: Option<MobileVerifySpec>,
-    pub objective: String,
-    pub base_cwd: String,
-}
-
-#[derive(Clone)]
-pub struct NodeExecutionRequest {
-    pub parent_task_id: String,
-    pub node: WorkflowNodeSpec,
-    pub attempt: i64,
-    pub base_cwd: String,
-    pub upstream_md: String,
-    pub prev_summary: String,
-    pub directives_md: String,
-    pub parent_context: ParentContext,
-    pub cancel: Arc<AtomicBool>,
-    pub cancel_rx: tokio::sync::watch::Receiver<bool>,
-}
-
-pub type NodeExecutionFuture =
-    std::pin::Pin<Box<dyn std::future::Future<Output = NodeOutcome> + Send>>;
-
-/// Injectable workflow node execution seam.
-/// Production uses `AppState`; unit tests can supply an in-memory fake.
-pub trait WorkflowNodeExecutor: Send + Sync {
-    fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture;
-}
-
-impl WorkflowNodeExecutor for AppState {
-    fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture {
-        Box::pin(async move {
-            execute_node_inner(
-                self,
-                req.parent_task_id,
-                req.node,
-                req.attempt,
-                req.base_cwd,
-                req.upstream_md,
-                req.prev_summary,
-                req.directives_md,
-                req.parent_context,
-                req.cancel,
-                req.cancel_rx,
-            )
-            .await
-        })
-    }
-}
-
-pub(crate) fn resolve_node_cwd(node_cwd: Option<&str>, base_cwd: &str) -> Result<PathBuf, String> {
-    let base_pb = PathBuf::from(base_cwd);
-    let canon_base = std::fs::canonicalize(&base_pb).map_err(|e| {
-        format!(
-            "base workspace cwd '{}' cannot be canonicalized: {}",
-            base_cwd, e
-        )
-    })?;
-    let Some(raw) = node_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(canon_base);
-    };
-    let pb = PathBuf::from(raw);
-    let candidate = if pb.is_absolute() {
-        pb
-    } else {
-        if pb.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        }) {
-            return Err(format!(
-                "workflow node cwd '{}' escapes workspace root '{}' (workspace_root_forbidden)",
-                raw,
-                canon_base.display()
-            ));
-        }
-        canon_base.join(pb)
-    };
-    let canon = std::fs::canonicalize(&candidate).map_err(|_| {
-        format!(
-            "workflow node cwd '{}' does not exist or escapes workspace root '{}' (workspace_root_forbidden)",
-            raw,
-            canon_base.display()
-        )
-    })?;
-    if !canon.starts_with(&canon_base) || crate::drivers::has_sensitive_dir_component(&canon) {
-        return Err(format!(
-            "workflow node cwd '{}' escapes workspace root '{}' (workspace_root_forbidden)",
-            raw,
-            canon_base.display()
-        ));
-    }
-    Ok(canon)
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn execute_node_inner(
-    state: Arc<AppState>,
-    parent_task_id: String,
-    node: WorkflowNodeSpec,
-    attempt: i64,
-    base_cwd: String,
-    upstream_md: String,
-    prev_summary: String,
-    directives_md: String,
-    pctx: ParentContext,
-    cancel: Arc<AtomicBool>,
-    mut cancel_rx: tokio::sync::watch::Receiver<bool>,
-) -> NodeOutcome {
-    let cwd_pb = match resolve_node_cwd(node.cwd.as_deref(), &base_cwd) {
-        Ok(p) => p,
-        Err(e) => {
-            return NodeOutcome {
-                node_id: node.id.clone(),
-                attempt,
-                ok: false,
-                cancelled: false,
-                infra_busy: false,
-                summary: e,
-                child_task_id: None,
-            };
-        }
-    };
-    let effective_cwd = cwd_pb.to_string_lossy().into_owned();
-    let timeout_secs = node.effective_timeout_sec().clamp(10, 4 * 60 * 60);
-    let timeout_ms = timeout_secs * 1000;
-
-    match node.kind.as_str() {
-        "agent" => {
-            let verify_commands = if !node.verify_commands.is_empty() {
-                node.verify_commands.clone()
-            } else {
-                pctx.verify_commands.clone()
-            };
-            let mut protected_paths = union_strings(&pctx.protected_paths, &node.protected_paths);
-            for sp in verify::extract_script_protected_paths(&verify_commands, &cwd_pb) {
-                if !protected_paths.contains(&sp) {
-                    protected_paths.push(sp);
-                }
-            }
-            let base_goal = build_agent_node_goal(
-                &node,
-                &pctx.objective,
-                &pctx.base_cwd,
-                attempt,
-                &prev_summary,
-                &upstream_md,
-                &directives_md,
-            );
-
-            let driver_kind = node
-                .driver_kind
-                .clone()
-                .or(Some(pctx.driver_kind.clone()))
-                .filter(|s| !s.trim().is_empty());
-            let iso = node
-                .isolation_mode
-                .clone()
-                .unwrap_or_else(|| "in-place".into());
-            let req = LaunchRequest {
-                goal: base_goal,
-                title: Some(format!("{} · {}", node.title, parent_task_id)),
-                mode: Some("autonomy".into()),
-                cwd: Some(effective_cwd.clone()),
-                driver_kind: driver_kind.clone(),
-                isolation_mode: Some(iso),
-                autonomy_profile: node
-                    .autonomy_profile
-                    .clone()
-                    .or(Some(pctx.autonomy_profile.clone())),
-                verify_commands: verify_commands.clone(),
-                protected_paths,
-                acceptance_contract: None,
-                budget_usd: None,
-                max_attempts: Some(pctx.max_attempts.clamp(1, 50)),
-                idempotency_key: Some(format!("wf:{}:{}:a{}", parent_task_id, node.id, attempt)),
-                auto_start: false,
-                parent_task_id: Some(parent_task_id.clone()),
-                pool_slot_id: None,
-                driver_command: None,
-                mobile: None,
-                workflow_spec: None,
-                template_id: None,
-                mcp_servers: Vec::new(),
-                template_version: None,
-                workflow_layout: None,
-            };
-            let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
-            let (child, _) = match state
-                .store
-                .create_workflow_child_task(
-                    &req,
-                    &parent_task_id,
-                    &node.id,
-                    &node.title,
-                    &node.kind,
-                    attempt,
-                    is_local_trusted,
-                )
-                .await
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    return NodeOutcome {
-                        node_id: node.id.clone(),
-                        attempt,
-                        ok: false,
-                        cancelled: false,
-                        infra_busy: false,
-                        summary: format!("创建子任务失败: {}", e.message),
-                        child_task_id: None,
-                    };
-                }
-            };
-            let child_id = child.id.clone();
-
-            // Propagate per-task driver command override and local trust (e.g. fake omp in tests or custom binary) from parent to child.
-            if is_local_trusted {
-                state.supervisor.authorize_local_task(&child_id);
-            }
-            {
-                let mut extra = state.supervisor.driver_env_extra.lock().unwrap();
-                if let Some(dc) = extra
-                    .get(&format!("__task_driver:{}", parent_task_id))
-                    .cloned()
-                {
-                    extra.insert(format!("__task_driver:{}", child_id), dc);
-                }
-                if let Some(ac) = extra
-                    .get(&format!("__task_acp:{}", parent_task_id))
-                    .cloned()
-                {
-                    extra.insert(format!("__task_acp:{}", child_id), ac);
-                }
-            }
-
-            state.hub.publish_push("overview", json!({ "reason": "workflow_child_started", "taskId": parent_task_id, "childTaskId": child_id, "nodeId": node.id }));
-
-            let child_rt = state.supervisor.get_or_create_rt(&child_id).await;
-            let mut status_rx = child_rt.status_tx.subscribe();
-
-            if state
-                .supervisor
-                .spawn_loop(state.clone(), &child_id, None)
-                .await
-                .is_err()
-            {
-                return NodeOutcome {
-                    node_id: node.id.clone(),
-                    attempt,
-                    ok: false,
-                    cancelled: false,
-                    infra_busy: true,
-                    summary: "启动子任务闭环失败".into(),
-                    child_task_id: Some(child_id),
-                };
-            }
-
-            let mut clock = ActiveTimeoutClock::new(Duration::from_millis(timeout_ms));
-            let mut need_db_refresh = false;
-            loop {
-                if cancel.load(Ordering::SeqCst) || *cancel_rx.borrow() {
-                    state.supervisor.cancel_task(&state, &child_id).await.ok();
-                    return NodeOutcome {
-                        node_id: node.id.clone(),
-                        attempt,
-                        ok: false,
-                        cancelled: true,
-                        infra_busy: false,
-                        summary: "节点已随工作流取消而终止".into(),
-                        child_task_id: Some(child_id),
-                    };
-                }
-
-                let watched_status = status_rx.borrow_and_update().clone();
-                let mut fetched_task: Option<crate::types::TaskRecord> = None;
-                let status = if need_db_refresh || watched_status.is_empty() {
-                    need_db_refresh = false;
-                    match state.store.get_task(&child_id).await {
-                        Ok(Some(t)) => {
-                            let st = t.status.clone();
-                            fetched_task = Some(t);
-                            st
-                        }
-                        _ => watched_status,
-                    }
-                } else {
-                    watched_status
-                };
-
-                let now = tokio::time::Instant::now();
-                clock.on_status(&status, now);
-
-                if status == "done" {
-                    let t = match fetched_task {
-                        Some(t) => Some(t),
-                        None => state.store.get_task(&child_id).await.ok().flatten(),
-                    };
-                    let (t_attempt, t_title) = t
-                        .as_ref()
-                        .map(|t| (t.attempt, t.title.clone()))
-                        .unwrap_or((1, node.title.clone()));
-                    let runs = state
-                        .store
-                        .recent_runs(&child_id, 3)
-                        .await
-                        .unwrap_or_default();
-                    let ver = runs.first().map(|r| r.summary.clone()).unwrap_or_default();
-                    let last_msg = state
-                        .store
-                        .last_agent_message(&child_id)
-                        .await
-                        .unwrap_or(t_title);
-                    let summary = format!(
-                        "子任务 {} 完成（{} 轮，验收：{}）。产出：{}",
-                        child_id,
-                        t_attempt,
-                        truncate_chars(&ver, 400),
-                        truncate_chars(&last_msg, 1200)
-                    );
-                    return NodeOutcome {
-                        node_id: node.id.clone(),
-                        attempt,
-                        ok: true,
-                        cancelled: false,
-                        infra_busy: false,
-                        summary: truncate_chars(&summary, 1400),
-                        child_task_id: Some(child_id),
-                    };
-                }
-                if matches!(status.as_str(), "failed" | "cancelled") {
-                    let t = match fetched_task {
-                        Some(t) => Some(t),
-                        None => state.store.get_task(&child_id).await.ok().flatten(),
-                    };
-                    let (t_attempt, t_failure_sig) = t
-                        .as_ref()
-                        .map(|t| (t.attempt, t.failure_sig.clone()))
-                        .unwrap_or((1, String::new()));
-                    let runs = state
-                        .store
-                        .recent_runs(&child_id, 2)
-                        .await
-                        .unwrap_or_default();
-                    let ver = runs
-                        .iter()
-                        .find(|r| !r.summary.is_empty())
-                        .map(|r| r.summary.clone())
-                        .unwrap_or_default();
-                    let summary = format!(
-                        "子任务 {} 结束于状态 {}（尝试 {} 轮）：{} {}",
-                        child_id,
-                        status,
-                        t_attempt,
-                        truncate_chars(&ver, 700),
-                        truncate_chars(&t_failure_sig, 80)
-                    );
-                    return NodeOutcome {
-                        node_id: node.id.clone(),
-                        attempt,
-                        ok: false,
-                        cancelled: false,
-                        infra_busy: false,
-                        summary: truncate_chars(&summary, 1400),
-                        child_task_id: Some(child_id),
-                    };
-                }
-                if clock.is_timed_out(now) {
-                    state.supervisor.cancel_task(&state, &child_id).await.ok();
-                    return NodeOutcome {
-                        node_id: node.id.clone(),
-                        attempt,
-                        ok: false,
-                        cancelled: false,
-                        infra_busy: false,
-                        summary: format!(
-                            "子任务有效执行超时（{}秒，不含人工门禁挂起时长），已自动取消",
-                            timeout_secs
-                        ),
-                        child_task_id: Some(child_id),
-                    };
-                }
-
-                let wait_dur =
-                    clock.next_wait(tokio::time::Instant::now(), CHILD_STATUS_FALLBACK_INTERVAL);
-                tokio::select! {
-                    res = status_rx.changed() => {
-                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
-                        need_db_refresh = res.is_err();
-                    }
-                    _ = crate::wait_for_true(&mut cancel_rx) => {
-                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
-                    }
-                    _ = state.supervisor.clock.sleep(wait_dur) => {
-                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
-                        need_db_refresh = true;
-                    }
-                }
-            }
-        }
-        "command" => {
-            let cmds: Vec<String> =
-                if let Some(c) = node.command.as_deref().filter(|s| !s.trim().is_empty()) {
-                    vec![c.to_string()]
-                } else if !node.verify_commands.is_empty() {
-                    node.verify_commands.clone()
-                } else if !pctx.verify_commands.is_empty() {
-                    pctx.verify_commands.clone()
-                } else {
-                    verify::detect_verify_commands_async(&cwd_pb).await
-                };
-            if cmds.is_empty() {
-                return NodeOutcome { node_id: node.id.clone(), attempt, ok: false, cancelled: false, infra_busy: false, summary: "命令节点未配置命令（节点 command / verifyCommands / 父级验收命令均为空且未探测到默认命令），拒绝默认放行；请编辑节点命令后重跑或人工跳过".into(), child_task_id: None };
-            }
-            let mut prot = union_strings(&pctx.protected_paths, &node.protected_paths);
-            for sp in verify::extract_script_protected_paths(&cmds, &cwd_pb) {
-                if !prot.contains(&sp) {
-                    prot.push(sp);
-                }
-            }
-            let snap = verify::snapshot_protected_async(&cwd_pb, &prot).await;
-            let policy_profile = state
-                .supervisor
-                .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
-            let res = verify::execute_verification_with_policy(
-                &cmds,
-                &cwd_pb,
-                &snap,
-                timeout_ms,
-                Some(cancel),
-                policy_profile,
-            )
-            .await;
-            let ok = res.status == "passed";
-            let cancelled = res.status == "cancelled";
-            NodeOutcome {
-                node_id: node.id.clone(),
-                attempt,
-                ok,
-                cancelled,
-                infra_busy: false,
-                summary: truncate_chars(&res.summary, 1400),
-                child_task_id: None,
-            }
-        }
-        "mobile" => {
-            let mut ms = node
-                .mobile
-                .clone()
-                .or(pctx.mobile.clone())
-                .unwrap_or_default();
-            if ms.platform.trim().is_empty() {
-                ms.platform = "ios".into();
-            }
-            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
-            let policy_profile = state
-                .supervisor
-                .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
-            let res = crate::app_runtime::mobile_run_verify_with_policy(
-                &state.store,
-                &parent_task_id,
-                &cwd_pb,
-                &ms,
-                &tools,
-                policy_profile,
-            )
-            .await;
-            NodeOutcome {
-                node_id: node.id.clone(),
-                attempt,
-                ok: res.passed,
-                cancelled: false,
-                infra_busy: res.status == "infra_busy",
-                summary: truncate_chars(&res.summary, 1400),
-                child_task_id: None,
-            }
-        }
-        _ => NodeOutcome {
-            node_id: node.id.clone(),
-            attempt,
-            ok: false,
-            cancelled: false,
-            infra_busy: false,
-            summary: format!("未知节点类型 {}", node.kind),
-            child_task_id: None,
-        },
-    }
-}
-
-struct RunningNode {
-    target_cwd: String,
-}
-
-pub async fn run_workflow_loop(
-    sup: &Supervisor,
+async fn initialize_workflow_run(
     state: &Arc<AppState>,
     task_id: &str,
-    rt: &Arc<crate::supervisor::TaskRuntime>,
-    ws_ref: &PreparedWorkspace,
-    first_prompt: Option<String>,
-    executor: Arc<dyn WorkflowNodeExecutor>,
-) -> anyhow::Result<()> {
-    let clock = sup.clock.clone();
+    base_cwd: &str,
+    first_prompt: Option<&str>,
+) -> anyhow::Result<
+    Option<(
+        crate::types::TaskRecord,
+        Option<workstation_domain::MobileVerifySpec>,
+        WorkflowSpec,
+        i64,
+    )>,
+> {
     let task = state
         .store
         .get_task(task_id)
         .await
         .map_err(|e| anyhow::anyhow!(e.message))?
         .ok_or_else(|| anyhow::anyhow!("workflow task not found"))?;
-    let base_cwd = ws_ref.effective_cwd.clone();
     let parent_mobile = state.store.get_task_mobile_spec(task_id).await;
 
     if state.store.get_workflow_spec(task_id).await.is_none() {
         let s = builtin_workflow_with_verify(
-            first_prompt.as_deref().unwrap_or(&task.objective),
+            first_prompt.unwrap_or(&task.objective),
             parent_mobile.clone(),
             &task.verify_commands,
         );
@@ -692,7 +116,7 @@ pub async fn run_workflow_loop(
     if let Err(e) = validate_dag(&initial_spec) {
         state
             .store
-            .patch_task(task_id, json!({ "status": "failed" }))
+            .transition_task_status(task_id, TaskStatus::Failed, None)
             .await
             .ok();
         state
@@ -705,41 +129,53 @@ pub async fn run_workflow_loop(
             )
             .await
             .ok();
-        return Ok(());
+        return Ok(None);
     }
 
     // Initialize rows ONLY for nodes that do not yet have a runtime row: never reset done/skipped/waiting_gate.
-    let existing_rows = state.store.list_workflow_nodes(task_id).await;
-    for n in &initial_spec.nodes {
-        if !existing_rows
-            .iter()
-            .any(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
-        {
-            state
-                .store
-                .upsert_workflow_node(
-                    task_id,
-                    &n.id,
-                    &n.title,
-                    &n.kind,
-                    "pending",
-                    None,
-                    "",
-                    Some(0),
-                )
-                .await
-                .ok();
-        }
-    }
+    ensure_spec_node_rows(state, task_id, &initial_spec).await;
     let rows_sync = state.store.list_workflow_nodes(task_id).await;
     sync_plan(&state.store, task_id, &initial_spec, &rows_sync).await;
     state
         .store
-        .patch_task(task_id, json!({ "status": "running" }))
+        .transition_task_status(task_id, TaskStatus::Running, None)
         .await
         .ok();
     let initial_gv = state.store.get_workflow_graph_version(task_id).await;
-    state.store.append_event(Some(task_id.to_string()), None, "workflow_started", json!({ "name": initial_spec.name, "nodeCount": initial_spec.nodes.len(), "graphVersion": initial_gv, "integrationCwd": base_cwd })).await.ok();
+    state
+        .store
+        .append_event(
+            Some(task_id.to_string()),
+            None,
+            "workflow_started",
+            json!({
+                "name": initial_spec.name,
+                "nodeCount": initial_spec.nodes.len(),
+                "graphVersion": initial_gv,
+                "integrationCwd": base_cwd
+            }),
+        )
+        .await
+        .ok();
+    Ok(Some((task, parent_mobile, initial_spec, initial_gv)))
+}
+
+pub async fn run_workflow_loop(
+    sup: &Supervisor,
+    state: &Arc<AppState>,
+    task_id: &str,
+    rt: &Arc<crate::supervisor::TaskRuntime>,
+    ws_ref: &PreparedWorkspace,
+    first_prompt: Option<String>,
+    executor: Arc<dyn WorkflowNodeExecutor>,
+) -> anyhow::Result<()> {
+    let clock = sup.clock.clone();
+    let base_cwd = ws_ref.effective_cwd.clone();
+    let Some((task, parent_mobile, initial_spec, initial_gv)) =
+        initialize_workflow_run(state, task_id, &base_cwd, first_prompt.as_deref()).await?
+    else {
+        return Ok(());
+    };
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<NodeOutcome>();
     let mut running: HashMap<String, RunningNode> = HashMap::new();
@@ -765,600 +201,60 @@ pub async fn run_workflow_loop(
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             || rt.cancel_signal.load(Ordering::SeqCst)
         {
-            rt.set_cancel(true);
-            for r in state.store.list_workflow_nodes(task_id).await.iter() {
-                if r.get("status").and_then(Value::as_str) == Some("running") {
-                    if let Some(cid) = r.get("childTaskId").and_then(Value::as_str) {
-                        state.supervisor.cancel_task(state, cid).await.ok();
-                    }
-                    let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");
-                    let nt = r.get("title").and_then(Value::as_str).unwrap_or(nid);
-                    let nk = r.get("kind").and_then(Value::as_str).unwrap_or("agent");
-                    if !nid.is_empty() {
-                        state
-                            .store
-                            .upsert_workflow_node(
-                                task_id,
-                                nid,
-                                nt,
-                                nk,
-                                "cancelled",
-                                None,
-                                "工作流已取消",
-                                None,
-                            )
-                            .await
-                            .ok();
-                    }
-                }
-            }
-            state
-                .store
-                .cancel_open_workflow_gates(task_id, "工作流已取消")
-                .await
-                .ok();
-            state
-                .store
-                .update_task_status(task_id, "cancelled", Some("task_cancelled"))
-                .await
-                .ok();
-            state.hub.publish_push(
-                "overview",
-                json!({ "reason": "task_cancelled", "taskId": task_id }),
-            );
+            handle_workflow_cancellation(state, task_id, rt).await;
             return Ok(());
         }
 
-        let cur_gv = state.store.get_workflow_graph_version(task_id).await;
-        if cur_gv != cached_graph_version {
-            let Some(new_spec) = load_spec(state, task_id).await else {
-                state
-                    .store
-                    .patch_task(task_id, json!({ "status": "failed" }))
-                    .await
-                    .ok();
-                state
-                    .store
-                    .append_event(
-                        Some(task_id.to_string()),
-                        None,
-                        "task_failed",
-                        json!({ "error": "工作流 spec 丢失或解析失败" }),
-                    )
-                    .await
-                    .ok();
-                return Ok(());
-            };
-            if let Err(e) = validate_dag(&new_spec) {
-                state
-                    .store
-                    .patch_task(task_id, json!({ "status": "failed" }))
-                    .await
-                    .ok();
-                state
-                    .store
-                    .append_event(
-                        Some(task_id.to_string()),
-                        None,
-                        "task_failed",
-                        json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
-                    )
-                    .await
-                    .ok();
-                return Ok(());
-            }
-            cached_spec_by_id = new_spec
-                .nodes
-                .iter()
-                .map(|n| (n.id.clone(), n.clone()))
-                .collect();
-            cached_spec = new_spec;
-            cached_graph_version = cur_gv;
+        if !refresh_cached_spec(
+            state,
+            task_id,
+            &mut cached_graph_version,
+            &mut cached_spec,
+            &mut cached_spec_by_id,
+        )
+        .await
+        {
+            return Ok(());
         }
         let spec = &cached_spec;
         let spec_by_id = &cached_spec_by_id;
 
         // Insert DB rows for newly added spec nodes without touching existing statuses.
-        let mut rows = state.store.list_workflow_nodes(task_id).await;
-        let mut rows_dirty = false;
-        for n in &spec.nodes {
-            if !rows
-                .iter()
-                .any(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
-            {
-                state
-                    .store
-                    .upsert_workflow_node(
-                        task_id,
-                        &n.id,
-                        &n.title,
-                        &n.kind,
-                        "pending",
-                        None,
-                        "",
-                        Some(0),
-                    )
-                    .await
-                    .ok();
-                rows_dirty = true;
-            }
-        }
+        let (mut rows, mut rows_dirty) = ensure_spec_node_rows(state, task_id, spec).await;
 
-        // Drain node outcomes; ignore stale outcomes (node retried, cancelled or removed meanwhile).
-        let mut outcomes = Vec::new();
-        if let Some(first) = pending_outcome.take() {
-            outcomes.push(first);
-        }
-        while let Ok(out) = out_rx.try_recv() {
-            outcomes.push(out);
-        }
-        for out in outcomes {
-            running.remove(&out.node_id);
-            rt.node_cancels.lock().remove(&out.node_id);
-            let Some(node) = spec_by_id.get(&out.node_id) else {
-                continue;
-            };
-            if rows_dirty {
-                rows = state.store.list_workflow_nodes(task_id).await;
-                rows_dirty = false;
-            }
-            let cur_row = rows
-                .iter()
-                .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(out.node_id.as_str()));
-            let (cur_st, cur_att) = cur_row
-                .as_ref()
-                .map(|r| {
-                    (
-                        r.get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
-                        r.get("attempt").and_then(Value::as_i64).unwrap_or(0),
-                    )
-                })
-                .unwrap_or_default();
-            if cur_st != "running" || cur_att != out.attempt {
-                state.store.append_event(Some(task_id.to_string()), None, "workflow_stale_outcome_ignored", json!({ "nodeId": out.node_id, "outcomeAttempt": out.attempt, "currentStatus": cur_st, "currentAttempt": cur_att })).await.ok();
-                continue;
-            }
-
-            let mut updated_rows: Option<Vec<Value>> = None;
-            if out.cancelled {
-                state
-                    .store
-                    .upsert_workflow_node(
-                        task_id,
-                        &out.node_id,
-                        &node.title,
-                        &node.kind,
-                        "cancelled",
-                        out.child_task_id.as_deref(),
-                        &out.summary,
-                        None,
-                    )
-                    .await
-                    .ok();
-                state
-                    .store
-                    .append_event(
-                        Some(task_id.to_string()),
-                        None,
-                        "workflow_node_cancelled",
-                        json!({ "nodeId": out.node_id, "summary": out.summary }),
-                    )
-                    .await
-                    .ok();
-            } else if out.ok {
-                if let Ok(r) = state
-                    .store
-                    .complete_workflow_node_ok(
-                        task_id,
-                        &out.node_id,
-                        &node.title,
-                        &node.kind,
-                        out.child_task_id.as_deref(),
-                        &out.summary,
-                        out.attempt,
-                    )
-                    .await
-                {
-                    updated_rows = Some(r);
-                }
-            } else {
-                state
-                    .store
-                    .upsert_hypothesis(
-                        task_id,
-                        &format!("wf_{}", out.node_id),
-                        &format!("工作流节点「{}」本轮尝试可达成", node.title),
-                        "rejected",
-                        &out.summary,
-                    )
-                    .await
-                    .ok();
-                state.store.append_event(Some(task_id.to_string()), None, "workflow_node_failed", json!({ "nodeId": out.node_id, "infraBusy": out.infra_busy, "attempt": out.attempt, "summary": out.summary })).await.ok();
-                match apply_node_failure_policy(
-                    state,
-                    task_id,
-                    node,
-                    out.attempt,
-                    out.child_task_id.as_deref(),
-                    &out.summary,
-                    out.infra_busy,
-                )
-                .await
-                {
-                    FailureOutcome::Handled => {}
-                    FailureOutcome::TerminateWorkflow(reason) => {
-                        finalize_workflow_failed(state, task_id, spec, &node.id, &reason, rt).await;
-                        return Ok(());
-                    }
-                }
-            }
-            rows = match updated_rows {
-                Some(r) => r,
-                None => state.store.list_workflow_nodes(task_id).await,
-            };
-            rows_dirty = false;
-            sync_plan(&state.store, task_id, spec, &rows).await;
-            state.hub.publish_push(
-                "overview",
-                json!({ "reason": "workflow_progress", "taskId": task_id }),
-            );
-        }
-
-        // Consume resolved unconsumed gates via SQL consumed_at IS NULL (no meta keys, no history scans).
-        let resolved_gates = state
-            .store
-            .list_unconsumed_resolved_gates(
+        if matches!(
+            drain_and_apply_outcomes(
+                state,
                 task_id,
-                &["workflow_node_failed", "workflow_approval", "budget"],
+                spec,
+                spec_by_id,
+                rt,
+                &mut running,
+                &mut pending_outcome,
+                &mut out_rx,
+                &mut rows,
+                &mut rows_dirty,
             )
-            .await;
-        for (g, ctx) in resolved_gates {
-            if rt.flags.cancel_requested.load(Ordering::SeqCst)
-                || rt.cancel_signal.load(Ordering::SeqCst)
-            {
-                break;
-            }
-            match g.kind.as_str() {
-                "workflow_node_failed" | "workflow_approval" => {
-                    let nid = ctx
-                        .get("nodeId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let Some(n) = spec_by_id.get(&nid).cloned() else {
-                        state
-                            .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
-                            .await
-                            .ok();
-                        continue;
-                    };
-                    if rows_dirty {
-                        rows = state.store.list_workflow_nodes(task_id).await;
-                        rows_dirty = false;
-                    }
-                    let Some(row) = rows
-                        .iter()
-                        .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(nid.as_str()))
-                    else {
-                        state
-                            .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
-                            .await
-                            .ok();
-                        continue;
-                    };
-                    if row.get("status").and_then(Value::as_str) != Some("waiting_gate") {
-                        state
-                            .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
-                            .await
-                            .ok();
-                        continue;
-                    }
-                    let row_att = row.get("attempt").and_then(Value::as_i64).unwrap_or(0);
-                    let ctx_att = ctx
-                        .get("nodeAttempt")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(row_att);
-                    if ctx_att != row_att {
-                        state
-                            .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
-                            .await
-                            .ok();
-                        continue;
-                    }
+            .await,
+            DrainOutcome::TerminatedFailed
+        ) {
+            return Ok(());
+        }
 
-                    let prev = row.get("summary").and_then(Value::as_str).unwrap_or("");
-                    match decide_workflow_gate_resolution(
-                        &g.kind,
-                        g.choice.as_deref().unwrap_or(""),
-                        &n.title,
-                        prev,
-                        0.0,
-                    ) {
-                        WorkflowGateAction::ApproveNode => {
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "done",
-                                    None,
-                                    "人工审批门禁已通过，继续下游",
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .upsert_hypothesis(
-                                    task_id,
-                                    &format!("wf_{}", nid),
-                                    &format!("人工审批节点「{}」已获批准", n.title),
-                                    "supported",
-                                    "人工审批通过",
-                                )
-                                .await
-                                .ok();
-                            state.store.append_event(Some(task_id.to_string()), None, "workflow_node_done", json!({ "nodeId": nid, "kind": n.kind, "attempt": row_att, "approval": true, "summary": "人工审批门禁已通过" })).await.ok();
-                            state
-                                .store
-                                .append_event(
-                                    Some(task_id.to_string()),
-                                    None,
-                                    "workflow_gate_consumed",
-                                    json!({ "gateId": g.id, "nodeId": nid, "action": "approve" }),
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            rows_dirty = true;
-                        }
-                        WorkflowGateAction::SkipApprovalNode => {
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "skipped",
-                                    None,
-                                    "人工知情跳过此审批门禁",
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .append_event(
-                                    Some(task_id.to_string()),
-                                    None,
-                                    "workflow_gate_consumed",
-                                    json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" }),
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            rows_dirty = true;
-                        }
-                        WorkflowGateAction::RejectApprovalNode {
-                            node_summary,
-                            workflow_reason,
-                        } => {
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "failed",
-                                    None,
-                                    &node_summary,
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            finalize_workflow_failed(
-                                state,
-                                task_id,
-                                spec,
-                                &nid,
-                                &workflow_reason,
-                                rt,
-                            )
-                            .await;
-                            return Ok(());
-                        }
-                        WorkflowGateAction::RetryFailedNode => {
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "pending",
-                                    None,
-                                    "人工批准重试此节点",
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "retry_node" })).await.ok();
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            rows_dirty = true;
-                        }
-                        WorkflowGateAction::SkipFailedNode => {
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "skipped",
-                                    None,
-                                    "人工批准跳过此节点继续下游",
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .append_event(
-                                    Some(task_id.to_string()),
-                                    None,
-                                    "workflow_gate_consumed",
-                                    json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" }),
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            rows_dirty = true;
-                        }
-                        WorkflowGateAction::FailWorkflowFromNode { workflow_reason } => {
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &nid,
-                                    &n.title,
-                                    &n.kind,
-                                    "failed",
-                                    None,
-                                    "人工裁决标记失败并终止工作流",
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            finalize_workflow_failed(
-                                state,
-                                task_id,
-                                spec,
-                                &nid,
-                                &workflow_reason,
-                                rt,
-                            )
-                            .await;
-                            return Ok(());
-                        }
-                        WorkflowGateAction::AbortWorkflow {
-                            record_consumed_event,
-                        } => {
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            if record_consumed_event {
-                                state
-                                    .store
-                                    .append_event(
-                                        Some(task_id.to_string()),
-                                        None,
-                                        "workflow_gate_consumed",
-                                        json!({ "gateId": g.id, "nodeId": nid, "action": "abort" }),
-                                    )
-                                    .await
-                                    .ok();
-                            }
-                            rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                            rt.set_cancel(true);
-                            continue 'wf_loop;
-                        }
-                        _ => continue,
-                    }
-                }
-                "budget" => {
-                    if !ctx
-                        .get("workflowBudget")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        state
-                            .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
-                            .await
-                            .ok();
-                        continue;
-                    }
-                    let current_b = state
-                        .store
-                        .get_task(task_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .and_then(|t| t.budget_usd)
-                        .unwrap_or(0.0);
-                    match decide_workflow_gate_resolution(
-                        "budget",
-                        g.choice.as_deref().unwrap_or(""),
-                        "",
-                        "",
-                        current_b,
-                    ) {
-                        WorkflowGateAction::IncreaseBudget { next_budget_usd } => {
-                            state
-                                .store
-                                .patch_task(task_id, json!({ "budgetUsd": next_budget_usd }))
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                        }
-                        WorkflowGateAction::AbortWorkflow { .. } => {
-                            state
-                                .store
-                                .mark_gates_consumed(std::slice::from_ref(&g.id))
-                                .await
-                                .ok();
-                            rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                            rt.set_cancel(true);
-                            continue 'wf_loop;
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
+        match process_resolved_gates(
+            state,
+            task_id,
+            spec,
+            spec_by_id,
+            rt,
+            &mut rows,
+            &mut rows_dirty,
+        )
+        .await
+        {
+            GateProcessOutcome::Continue => {}
+            GateProcessOutcome::AbortRequested => continue 'wf_loop,
+            GateProcessOutcome::TerminatedFailed => return Ok(()),
         }
 
         // Aggregate child spend onto parent task cost ledger.
@@ -1378,21 +274,23 @@ pub async fn run_workflow_loop(
             rows = state.store.list_workflow_nodes(task_id).await;
             rows_dirty = false;
         }
-        let mut status_map: HashMap<String, (String, i64)> = HashMap::new();
-        for r in &rows {
-            let id = r
-                .get("nodeId")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let st = r
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or("pending")
-                .to_string();
-            let att = r.get("attempt").and_then(Value::as_i64).unwrap_or(0);
-            status_map.insert(id, (st, att));
-        }
+        let mut status_map: HashMap<String, (String, i64)> = rows
+            .iter()
+            .map(|r| {
+                let id = r
+                    .get("nodeId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let st = r
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("pending")
+                    .to_string();
+                let att = r.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                (id, (st, att))
+            })
+            .collect();
 
         let open_parent_gates = state
             .store
@@ -1401,11 +299,11 @@ pub async fn run_workflow_loop(
             .unwrap_or_default();
         if let Some(pt) = &parent_task_now
             && let Some(next_status) =
-                compute_parent_workflow_status(&pt.status, !open_parent_gates.is_empty())
+                compute_parent_workflow_task_status(&pt.status, !open_parent_gates.is_empty())
         {
             state
                 .store
-                .patch_task(task_id, json!({ "status": next_status }))
+                .transition_task_status(task_id, next_status, None)
                 .await
                 .ok();
         }
@@ -1420,41 +318,15 @@ pub async fn run_workflow_loop(
                 .unwrap_or(3)
                 .clamp(1, 16),
         };
-        let budget_exceeded = parent_task_now
-            .as_ref()
-            .and_then(|t| t.budget_usd)
-            .map(|b| child_spent >= b)
-            .unwrap_or(false);
-        let has_open_budget_gate = open_parent_gates.iter().any(|g| g.kind == "budget");
-        let mut created_open_gate = false;
-        if budget_exceeded && !has_open_budget_gate {
-            let b = parent_task_now
-                .as_ref()
-                .and_then(|t| t.budget_usd)
-                .unwrap_or(0.0);
-            let last_base = state.store.last_workflow_budget_gate_base(task_id).await;
-            let already_asked_for_b = last_base.map(|lb| (lb - b).abs() < 1e-9).unwrap_or(false);
-            if !already_asked_for_b {
-                let g_res = state.store.create_gate(
-                    Some(task_id.to_string()), "budget", "工作流累计成本已达预算上限",
-                    &format!("当前子任务累计花费 ${:.4}，父工作流预算上限 ${:.4}。已暂停调度新的待执行节点（执行中节点不受影响）。可选择追加预算或终止工作流。", child_spent, b),
-                    "medium", &json!({ "kind": "workflow_budget", "spentUsd": child_spent, "budgetUsd": b }),
-                    vec![
-                        GateChoice { id: "continue_more".into(), label: "追加一倍预算继续".into(), rule_prefixes: Vec::new() },
-                        GateChoice { id: "abort".into(), label: "终止整个工作流".into(), rule_prefixes: Vec::new() },
-                    ], Some("continue_more".into()),
-                    json!({ "workflowBudget": true, "budgetBase": b }),
-                    Some(format!("wf-budget:{}:{:x}", task_id, b.to_bits())),
-                ).await;
-                if let Ok((g, _)) = g_res {
-                    created_open_gate = true;
-                    state.hub.publish_push("overview", json!({ "reason": "workflow_budget_gate", "gateId": g.id, "taskId": task_id }));
-                }
-            }
-        }
+        let (budget_exceeded, mut created_open_gate) = maybe_open_budget_gate(
+            state,
+            task_id,
+            parent_task_now.as_ref(),
+            child_spent,
+            &open_parent_gates,
+        )
+        .await;
 
-        // Peek queued directives WITHOUT consuming them in DB. Only mark consumed once an agent node
-        // is actually spawned with the directive text embedded in its prompt.
         let queued_steer = state.store.peek_queued_steer(task_id, 20).await;
         let mut directives_lines: Vec<String> = Vec::new();
         let mut queued_steer_ids: Vec<String> = Vec::new();
@@ -1467,258 +339,33 @@ pub async fn run_workflow_loop(
         let directives_md = directives_lines.join("\n\n");
         let mut delivered_steer_ids: Vec<String> = Vec::new();
 
-        let pctx = ParentContext {
-            verify_commands: parent_task_now
-                .as_ref()
-                .map(|t| t.verify_commands.clone())
-                .unwrap_or_default(),
-            protected_paths: parent_task_now
-                .as_ref()
-                .map(|t| t.protected_paths.clone())
-                .unwrap_or_default(),
-            autonomy_profile: parent_task_now
-                .as_ref()
-                .map(|t| t.autonomy_profile.clone())
-                .unwrap_or_else(|| "A2".into()),
-            driver_kind: parent_task_now
-                .as_ref()
-                .map(|t| t.driver_kind.clone())
-                .unwrap_or_else(|| "omp-rpc".into()),
-            max_attempts: parent_task_now
-                .as_ref()
-                .map(|t| t.max_attempts)
-                .unwrap_or(4),
-            mobile: parent_mobile.clone(),
-            objective: parent_task_now
-                .as_ref()
-                .map(|t| t.objective.clone())
-                .unwrap_or_else(|| task.objective.clone()),
-            base_cwd: base_cwd.clone(),
-        };
+        let pctx = build_parent_context(
+            parent_task_now.as_ref(),
+            &parent_mobile,
+            &task.objective,
+            &base_cwd,
+        );
 
         if !budget_exceeded {
-            for n in &spec.nodes {
-                if !is_node_ready_to_schedule(n, running.contains_key(&n.id), &status_map) {
-                    continue;
-                }
-                let att = status_map.get(&n.id).map(|x| x.1).unwrap_or(0);
-
-                if n.kind == "gate" {
-                    let new_attempt = att + 1;
-                    let goal_txt = n.goal.clone().unwrap_or_default();
-                    let summary_txt = if goal_txt.trim().is_empty() {
-                        format!(
-                            "请审阅「{}」前置成果后决定是否放行下游。批准后本节点完成并继续；知情跳过将记录审计；驳回将终止工作流并标记失败。",
-                            n.title
-                        )
-                    } else {
-                        interpolate_text(&goal_txt, &pctx.objective, &base_cwd, &n.id, &n.title)
-                    };
-                    // Persist waiting_gate before creating the open gate so concurrent readers
-                    // never observe an open workflow_approval gate while the node is still pending.
-                    state
-                        .store
-                        .upsert_workflow_node(
-                            task_id,
-                            &n.id,
-                            &n.title,
-                            &n.kind,
-                            "waiting_gate",
-                            None,
-                            "等待人工审批门禁裁决",
-                            Some(new_attempt),
-                        )
-                        .await
-                        .ok();
-                    let created = state.store.create_gate(
-                        Some(task_id.to_string()), "workflow_approval", &format!("审批门禁：{}", n.title),
-                        &summary_txt, "medium",
-                        &json!({ "kind": "workflow_approval", "nodeId": n.id }),
-                        vec![
-                            GateChoice { id: "approve".into(), label: "批准通过，继续下游".into(), rule_prefixes: Vec::new() },
-                            GateChoice { id: "skip_node".into(), label: "知情跳过此审批并继续".into(), rule_prefixes: Vec::new() },
-                            GateChoice { id: "reject".into(), label: "驳回并终止工作流（标记失败）".into(), rule_prefixes: Vec::new() },
-                        ], Some("approve".into()),
-                        json!({ "nodeId": n.id, "nodeAttempt": new_attempt, "workflowApproval": true }),
-                        Some(format!("wfap:{}:{}:a{}", task_id, n.id, new_attempt)),
-                    ).await;
-                    match created {
-                        Ok((g, _)) => {
-                            created_open_gate = true;
-                            rows_dirty = true;
-                            status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
-                            state.store.append_event(Some(task_id.to_string()), None, "workflow_approval_requested", json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt })).await.ok();
-                            state.hub.publish_push("overview", json!({ "reason": "workflow_approval_gate", "gateId": g.id, "taskId": task_id, "nodeId": n.id }));
-                        }
-                        Err(e) => {
-                            state
-                                .store
-                                .upsert_workflow_node(
-                                    task_id,
-                                    &n.id,
-                                    &n.title,
-                                    &n.kind,
-                                    "pending",
-                                    None,
-                                    "",
-                                    Some(att),
-                                )
-                                .await
-                                .ok();
-                            eprintln!("workflow approval gate create failed: {}", e.message);
-                        }
-                    }
-                    continue;
-                }
-
-                if running.len() >= max_parallel {
-                    continue;
-                }
-                let target_cwd_s = match resolve_node_cwd(n.cwd.as_deref(), &base_cwd) {
-                    Ok(p) => p.to_string_lossy().into_owned(),
-                    Err(e) => {
-                        let new_attempt = att + 1;
-                        state
-                            .store
-                            .upsert_workflow_node(
-                                task_id,
-                                &n.id,
-                                &n.title,
-                                &n.kind,
-                                "failed",
-                                None,
-                                &e,
-                                Some(new_attempt),
-                            )
-                            .await
-                            .ok();
-                        status_map.insert(n.id.clone(), ("failed".into(), new_attempt));
-                        state
-                            .store
-                            .append_event(
-                                Some(task_id.to_string()),
-                                None,
-                                "workflow_node_finished",
-                                json!({
-                                    "nodeId": n.id,
-                                    "ok": false,
-                                    "summary": e,
-                                    "attempt": new_attempt
-                                }),
-                            )
-                            .await
-                            .ok();
-                        continue;
-                    }
-                };
-                if running.values().any(|r| r.target_cwd == target_cwd_s) {
-                    // Conflict domain: two concurrently executing nodes must not mutate the same target directory.
-                    continue;
-                }
-
-                let mut ups: Vec<String> = Vec::new();
-                for d in &n.depends_on {
-                    if let Some(r) = rows
-                        .iter()
-                        .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(d.as_str()))
-                        && let Some(sm) = r
-                            .get("summary")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                    {
-                        ups.push(format!("- {}: {}", d, truncate_chars(sm, 1600)));
-                    }
-                }
-                let upstream_md = ups.join("\n");
-                let prev_summary = rows
-                    .iter()
-                    .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
-                    .and_then(|r| r.get("summary").and_then(Value::as_str))
-                    .unwrap_or("")
-                    .to_string();
-
-                let new_attempt = att + 1;
-                state
-                    .store
-                    .upsert_workflow_node(
-                        task_id,
-                        &n.id,
-                        &n.title,
-                        &n.kind,
-                        "running",
-                        None,
-                        "",
-                        Some(new_attempt),
-                    )
-                    .await
-                    .ok();
-                rows_dirty = true;
-                running.insert(
-                    n.id.clone(),
-                    RunningNode {
-                        target_cwd: target_cwd_s,
-                    },
-                );
-
-                let exec_c = executor.clone();
-                let n_clone = n.clone();
-                let bcwd = base_cwd.clone();
-                let pctx_c = pctx.clone();
-                let dirs_c = if n.kind == "agent" && !directives_md.is_empty() {
-                    if delivered_steer_ids.is_empty() {
-                        delivered_steer_ids = queued_steer_ids.clone();
-                    }
-                    directives_md.clone()
-                } else {
-                    String::new()
-                };
-                let tx_c = out_tx.clone();
-                let tid_c = task_id.to_string();
-                let (node_cancel_tx, mut node_cancel_rx) = tokio::sync::watch::channel(false);
-                rt.node_cancels.lock().insert(n.id.clone(), node_cancel_tx);
-                let mut parent_cancel_rx = rt.cancel_tx.subscribe();
-                let initial_cancel = rt.cancel_signal.load(Ordering::SeqCst);
-                let eff_cancel = std::sync::Arc::new(AtomicBool::new(initial_cancel));
-                let (eff_cancel_tx, eff_cancel_rx) = tokio::sync::watch::channel(initial_cancel);
-                let eff_c_rel = eff_cancel.clone();
-                let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
-                tokio::spawn(async move {
-                    if eff_c_rel.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    tokio::select! {
-                        _ = &mut done_rx => {}
-                        _ = crate::wait_for_true(&mut parent_cancel_rx) => {
-                            CANCEL_MIRROR_WAKEUPS.fetch_add(1, Ordering::Relaxed);
-                            eff_c_rel.store(true, Ordering::SeqCst);
-                            let _ = eff_cancel_tx.send(true);
-                        }
-                        _ = crate::wait_for_true(&mut node_cancel_rx) => {
-                            CANCEL_MIRROR_WAKEUPS.fetch_add(1, Ordering::Relaxed);
-                            eff_c_rel.store(true, Ordering::SeqCst);
-                            let _ = eff_cancel_tx.send(true);
-                        }
-                    }
-                });
-                tokio::spawn(async move {
-                    let out = exec_c
-                        .execute_node(NodeExecutionRequest {
-                            parent_task_id: tid_c,
-                            node: n_clone,
-                            attempt: new_attempt,
-                            base_cwd: bcwd,
-                            upstream_md,
-                            prev_summary,
-                            directives_md: dirs_c,
-                            parent_context: pctx_c,
-                            cancel: eff_cancel,
-                            cancel_rx: eff_cancel_rx,
-                        })
-                        .await;
-                    let _ = done_tx.send(());
-                    let _ = tx_c.send(out);
-                });
-            }
+            created_open_gate |= schedule_ready_nodes(
+                state,
+                task_id,
+                spec,
+                rt,
+                &executor,
+                &out_tx,
+                &base_cwd,
+                &pctx,
+                max_parallel,
+                &rows,
+                &mut rows_dirty,
+                &mut status_map,
+                &mut running,
+                &directives_md,
+                &queued_steer_ids,
+                &mut delivered_steer_ids,
+            )
+            .await;
         }
 
         if !delivered_steer_ids.is_empty() {
@@ -1729,65 +376,25 @@ pub async fn run_workflow_loop(
                 .ok();
         }
 
-        // Completion check over current active spec and runtime rows.
         if rows_dirty {
             rows = state.store.list_workflow_nodes(task_id).await;
         }
-        let rows_now = &rows;
         let has_open_now = !open_parent_gates.is_empty() || created_open_gate;
-        if should_mark_workflow_done(spec, rows_now, running.len(), has_open_now) {
-            // Re-check graph version and pending reactivation before persisting terminal `done`
-            // so a concurrent workflow.mutate/apply landing during completion evaluation is
-            // executed immediately rather than overwritten with `done`.
-            let latest_gv = state.store.get_workflow_graph_version(task_id).await;
-            if latest_gv != cached_graph_version || rt.has_pending_restart() {
-                continue 'wf_loop;
-            }
-            sync_plan(&state.store, task_id, spec, rows_now).await;
-            let done_cnt = rows_now
-                .iter()
-                .filter(|r| r.get("status").and_then(Value::as_str) == Some("done"))
-                .count();
-            state
-                .store
-                .upsert_work_unit(
-                    task_id,
-                    &format!("wf_{}", task_id),
-                    "工作流编排完成",
-                    "done",
-                )
-                .await
-                .ok();
-            state
-                .store
-                .patch_task(
-                    task_id,
-                    json!({ "status": "done", "activeRunId": Value::Null }),
-                )
-                .await
-                .ok();
-            let summary = format!(
-                "工作流「{}」（图 v{}）已完成：{} 个节点完成，{} 个跳过",
-                spec.name.clone().unwrap_or_default(),
-                spec.graph_version,
-                done_cnt,
-                spec.nodes.len().saturating_sub(done_cnt)
-            );
-            state
-                .store
-                .append_task_done(
-                    task_id,
-                    None,
-                    workstation_protocol::TaskDonePayload::new(summary)
-                        .with_graph_version(spec.graph_version),
-                )
-                .await
-                .ok();
-            state.hub.publish_push(
-                "overview",
-                json!({ "reason": workstation_protocol::event::TASK_DONE_KIND, "taskId": task_id }),
-            );
-            return Ok(());
+        match try_complete_workflow(
+            state,
+            task_id,
+            spec,
+            &rows,
+            running.len(),
+            has_open_now,
+            cached_graph_version,
+            rt,
+        )
+        .await
+        {
+            CompletionCheck::Completed => return Ok(()),
+            CompletionCheck::NeedsReloop => continue 'wf_loop,
+            CompletionCheck::InProgress => {}
         }
 
         tokio::select! {
@@ -1803,197 +410,121 @@ pub async fn run_workflow_loop(
     }
 }
 
-enum FailureOutcome {
-    Handled,
-    TerminateWorkflow(String),
-}
-
-async fn apply_node_failure_policy(
-    state: &Arc<AppState>,
-    task_id: &str,
-    node: &WorkflowNodeSpec,
-    attempt: i64,
-    child_task_id: Option<&str>,
-    summary: &str,
-    infra_busy: bool,
-) -> FailureOutcome {
-    match decide_node_failure_policy(node, attempt, summary, infra_busy) {
-        NodeFailureDecision::AutoRetry {
-            max_auto_retry,
-            message,
-        } => {
-            state
-                .store
-                .upsert_workflow_node(
-                    task_id,
-                    &node.id,
-                    &node.title,
-                    &node.kind,
-                    "pending",
-                    child_task_id,
-                    &message,
-                    None,
-                )
-                .await
-                .ok();
-            state.store.append_event(Some(task_id.to_string()), None, "workflow_node_auto_retry", json!({
-                "nodeId": node.id, "failedAttempt": attempt, "autoRetryIndex": attempt, "maxAutoRetry": max_auto_retry, "summary": summary,
-            })).await.ok();
-            FailureOutcome::Handled
-        }
-        NodeFailureDecision::SkipByPolicy { optional, message } => {
-            state
-                .store
-                .upsert_workflow_node(
-                    task_id,
-                    &node.id,
-                    &node.title,
-                    &node.kind,
-                    "skipped",
-                    child_task_id,
-                    &message,
-                    None,
-                )
-                .await
-                .ok();
-            state
-                .store
-                .append_event(
-                    Some(task_id.to_string()),
-                    None,
-                    "workflow_node_skipped_by_policy",
-                    json!({ "nodeId": node.id, "attempt": attempt, "optional": optional }),
-                )
-                .await
-                .ok();
-            FailureOutcome::Handled
-        }
-        NodeFailureDecision::TerminateWorkflow { reason } => {
-            FailureOutcome::TerminateWorkflow(reason)
-        }
-        NodeFailureDecision::OpenFailureGate {
-            title,
-            risk_class,
-            choices,
-        } => {
-            // Persist waiting_gate before creating the open gate so any concurrent reader
-            // observing the gate immediately sees the node in waiting_gate status.
-            state
-                .store
-                .upsert_workflow_node(
-                    task_id,
-                    &node.id,
-                    &node.title,
-                    &node.kind,
-                    "waiting_gate",
-                    child_task_id,
-                    summary,
-                    None,
-                )
-                .await
-                .ok();
-            let created = state
-                .store
-                .create_gate(
-                    Some(task_id.to_string()),
-                    "workflow_node_failed",
-                    &title,
-                    summary,
-                    risk_class,
-                    &json!({ "kind": "workflow_node_failed", "nodeId": node.id, "attempt": attempt }),
-                    choices,
-                    Some("retry_node".into()),
-                    json!({ "nodeId": node.id, "nodeAttempt": attempt }),
-                    Some(format!("wfnf:{}:{}:a{}", task_id, node.id, attempt)),
-                )
-                .await;
-            if let Ok((g, _)) = created {
-                state.hub.publish_push(
-                    "overview",
-                    json!({ "reason": "workflow_node_failed", "gateId": g.id, "taskId": task_id }),
-                );
-            }
-            FailureOutcome::Handled
-        }
-    }
-}
-
-async fn finalize_workflow_failed(
+async fn ensure_spec_node_rows(
     state: &Arc<AppState>,
     task_id: &str,
     spec: &WorkflowSpec,
-    failed_node_id: &str,
-    reason: &str,
-    rt: &Arc<crate::supervisor::TaskRuntime>,
-) {
-    rt.set_cancel(true);
+) -> (Vec<Value>, bool) {
     let rows = state.store.list_workflow_nodes(task_id).await;
-    for r in &rows {
-        let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");
-        let st = r.get("status").and_then(Value::as_str).unwrap_or("");
-        if nid.is_empty() || matches!(st, "done" | "skipped" | "removed") {
-            continue;
-        }
-        let title = r.get("title").and_then(Value::as_str).unwrap_or(nid);
-        let kind = r.get("kind").and_then(Value::as_str).unwrap_or("command");
-        if nid == failed_node_id {
+    let mut dirty = false;
+    for n in &spec.nodes {
+        if !rows
+            .iter()
+            .any(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
+        {
             state
                 .store
                 .upsert_workflow_node(
                     task_id,
-                    nid,
-                    title,
-                    kind,
-                    "failed",
+                    &n.id,
+                    &n.title,
+                    &n.kind,
+                    "pending",
                     None,
-                    &truncate_chars(reason, 1400),
-                    None,
+                    "",
+                    Some(0),
                 )
                 .await
                 .ok();
-        } else {
-            if st == "running"
-                && let Some(cid) = r.get("childTaskId").and_then(Value::as_str)
-            {
-                state.supervisor.cancel_task(state, cid).await.ok();
-            }
-            state
-                .store
-                .upsert_workflow_node(
-                    task_id,
-                    nid,
-                    title,
-                    kind,
-                    "skipped",
-                    None,
-                    &format!("因工作流失败终止而未执行：{}", truncate_chars(reason, 200)),
-                    None,
-                )
-                .await
-                .ok();
+            dirty = true;
         }
     }
-    state
-        .store
-        .cancel_open_workflow_gates(task_id, "工作流已失败终止")
-        .await
-        .ok();
-    let summary = format!("工作流未通过终止：{}", reason);
-    state
-        .store
-        .patch_task(
-            task_id,
-            json!({ "status": "failed", "activeRunId": Value::Null }),
-        )
-        .await
-        .ok();
-    state.store.append_event(Some(task_id.to_string()), None, "task_failed", json!({
-        "summary": summary, "failedNodeId": failed_node_id, "graphVersion": spec.graph_version,
-    })).await.ok();
-    state.hub.publish_push(
-        "overview",
-        json!({ "reason": "task_failed", "taskId": task_id }),
-    );
+    (rows, dirty)
+}
+
+async fn refresh_cached_spec(
+    state: &Arc<AppState>,
+    task_id: &str,
+    cached_graph_version: &mut i64,
+    cached_spec: &mut WorkflowSpec,
+    cached_spec_by_id: &mut HashMap<String, WorkflowNodeSpec>,
+) -> bool {
+    let cur_gv = state.store.get_workflow_graph_version(task_id).await;
+    if cur_gv == *cached_graph_version {
+        return true;
+    }
+    let Some(new_spec) = load_spec(state, task_id).await else {
+        state
+            .store
+            .transition_task_status(task_id, TaskStatus::Failed, None)
+            .await
+            .ok();
+        state
+            .store
+            .append_event(
+                Some(task_id.to_string()),
+                None,
+                "task_failed",
+                json!({ "error": "工作流 spec 丢失或解析失败" }),
+            )
+            .await
+            .ok();
+        return false;
+    };
+    if let Err(e) = validate_dag(&new_spec) {
+        state
+            .store
+            .transition_task_status(task_id, TaskStatus::Failed, None)
+            .await
+            .ok();
+        state
+            .store
+            .append_event(
+                Some(task_id.to_string()),
+                None,
+                "task_failed",
+                json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
+            )
+            .await
+            .ok();
+        return false;
+    }
+    *cached_spec_by_id = new_spec
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.clone()))
+        .collect();
+    *cached_spec = new_spec;
+    *cached_graph_version = cur_gv;
+    true
+}
+
+fn build_parent_context(
+    parent_task_now: Option<&crate::types::TaskRecord>,
+    parent_mobile: &Option<workstation_domain::MobileVerifySpec>,
+    fallback_objective: &str,
+    base_cwd: &str,
+) -> ParentContext {
+    ParentContext {
+        verify_commands: parent_task_now
+            .map(|t| t.verify_commands.clone())
+            .unwrap_or_default(),
+        protected_paths: parent_task_now
+            .map(|t| t.protected_paths.clone())
+            .unwrap_or_default(),
+        autonomy_profile: parent_task_now
+            .map(|t| t.autonomy_profile.clone())
+            .unwrap_or_else(|| "A2".into()),
+        driver_kind: parent_task_now
+            .map(|t| t.driver_kind.clone())
+            .unwrap_or_else(|| "omp-rpc".into()),
+        max_attempts: parent_task_now.map(|t| t.max_attempts).unwrap_or(4),
+        mobile: parent_mobile.clone(),
+        objective: parent_task_now
+            .map(|t| t.objective.clone())
+            .unwrap_or_else(|| fallback_objective.to_string()),
+        base_cwd: base_cwd.to_string(),
+    }
 }
 
 async fn load_spec(state: &Arc<AppState>, task_id: &str) -> Option<WorkflowSpec> {
@@ -2004,20 +535,11 @@ async fn load_spec(state: &Arc<AppState>, task_id: &str) -> Option<WorkflowSpec>
         .and_then(|v| serde_json::from_value::<WorkflowSpec>(v).ok())
 }
 
-async fn sync_plan(
-    store: &crate::store::Store,
-    parent_id: &str,
-    spec: &WorkflowSpec,
-    rows: &[Value],
-) {
-    let units = build_plan_work_units(spec, rows);
-    store.upsert_work_units_batch(parent_id, units).await.ok();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn resolve_node_cwd_confines_paths_inside_base_cwd() {
