@@ -48,7 +48,7 @@ pub fn task_sidebar(st: Store) -> View {
 
     let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::labeled_text_field(
         "搜索任务",
-        st.task_search,
+        st.nav.task_search,
         "标题、目标或目录…",
         "input-task-search",
         false,
@@ -158,7 +158,7 @@ fn mission_matches_sidebar_filter(m: &TaskSummary, q: &str, f: &str) -> bool {
 
 pub(crate) fn has_matching_mission(st: &Store) -> bool {
     let ov = st.overview().get();
-    let q = st.task_search.get().trim().to_lowercase();
+    let q = st.nav.task_search.get().trim().to_lowercase();
     let f = st.task_filter().get();
     ov.missions
         .iter()
@@ -167,7 +167,7 @@ pub(crate) fn has_matching_mission(st: &Store) -> bool {
 
 pub(crate) fn filter_missions(st: &Store) -> Vec<TaskSummary> {
     let ov = st.overview().get();
-    let q = st.task_search.get().trim().to_lowercase();
+    let q = st.nav.task_search.get().trim().to_lowercase();
     let f = st.task_filter().get();
     let filtered: Vec<TaskSummary> = ov
         .missions

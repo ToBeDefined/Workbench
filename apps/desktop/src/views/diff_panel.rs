@@ -1340,7 +1340,7 @@ fn review_drawer(
         )
         .child(k::labeled_text_field(
             "行号或范围（可选）",
-            st.diff_review_line_range,
+            st.diff.diff_review_line_range,
             "如 42 或 42-58",
             &format!("{prefix_s}input-review-lines"),
             false,
@@ -1348,7 +1348,7 @@ fn review_drawer(
         ))
         .child(k::labeled_text_field(
             "评审意见",
-            st.diff_review_input,
+            st.diff.diff_review_input,
             "输入针对当前文件的评审意见...",
             &format!("{prefix_s}input-review-comment"),
             true,
@@ -1444,6 +1444,7 @@ fn review_drawer(
                                     st_send_op.diff_review_sending().get()
                                         || (st_send_lbl.diff_review_queue().get().is_empty()
                                             && st_send_lbl
+                                                .diff
                                                 .diff_review_input
                                                 .get()
                                                 .trim()

@@ -2630,7 +2630,7 @@ fn steer_composer(st: Store) -> View {
             let st_slash_run = st.clone();
             when(
                 move || {
-                    let input = st_slash_cond.steer_text.get();
+                    let input = st_slash_cond.mission.steer_text.get();
                     if !workstation_desktop_core::is_slash_command_input(&input) {
                         return false;
                     }
@@ -2654,7 +2654,7 @@ fn steer_composer(st: Store) -> View {
                         ))
                         .child(each(
                             move || {
-                                let input = sl.steer_text.get();
+                                let input = sl.mission.steer_text.get();
                                 let cmds = sl.task_commands().get();
                                 workstation_desktop_core::filter_slash_commands(&cmds, &input)
                                     .into_iter()
@@ -2743,7 +2743,7 @@ fn steer_composer(st: Store) -> View {
                 .gap(px(8.0))
                 .child(view().flex_1().child(k::labeled_text_field(
                     "补充指令或纠偏内容",
-                    st_i.steer_text,
+                    st_i.mission.steer_text,
                     crate::ui_copy::STEER_INPUT_PLACEHOLDER,
                     "input-steer",
                     true,

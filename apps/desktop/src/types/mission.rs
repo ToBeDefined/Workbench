@@ -114,6 +114,18 @@ pub struct TaskSummary {
     pub ci_status: Option<String>,
 }
 
+impl workstation_desktop_core::SidebarMissionSortKey for TaskSummary {
+    fn sort_status(&self) -> &str {
+        &self.status
+    }
+    fn sort_updated_at(&self) -> i64 {
+        self.updated_at
+    }
+    fn sort_attempt(&self) -> i64 {
+        self.attempt
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionBlock {

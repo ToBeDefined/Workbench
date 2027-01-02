@@ -188,14 +188,14 @@ fn model_defaults_card(st: Store) -> View {
                         let drv = st_presets.settings_model_driver().get();
                         workstation_desktop_core::model_presets_for_driver(&drv)
                     },
-                    st.settings_default_model.read_only(),
+                    st.settings.settings_default_model.read_only(),
                     move |v| st_model_set.set_settings_default_model(v),
                     "settings-default-model-",
                 )),
         )
         .child(k::labeled_text_field(
             "默认模型 ID（留空使用驱动默认）",
-            st.settings_default_model,
+            st.settings.settings_default_model,
             "例如 anthropic/claude-sonnet-4-5 或 gpt-5.3-codex",
             "input-settings-default-model",
             false,
@@ -339,7 +339,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "本地服务路径",
-                        st.local_socket_input,
+                        st.settings.local_socket_input,
                         "~/.workstation/workstation.sock",
                         "input-local-socket",
                         false,
@@ -352,7 +352,7 @@ fn connection_card(st: Store) -> View {
                     k::BtnKind::Primary,
                     "btn-connect-local",
                     move || {
-                        let sock = st_local.local_socket_input.get();
+                        let sock = st_local.settings.local_socket_input.get();
                         st_local.connect_local(&sock);
                     },
                 )),
@@ -365,7 +365,7 @@ fn connection_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field(
             "远程服务地址",
-            st.remote_url,
+            st.settings.remote_url,
             "wss://your-host.example.com/ws（仅填域名自动补 /ws）",
             "input-remote-url",
             false,
@@ -373,7 +373,7 @@ fn connection_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field_with(
             "远程访问令牌",
-            st.remote_token,
+            st.settings.remote_token,
             "输入访问令牌或点击下方一键签发",
             "input-remote-token",
             false,
@@ -388,7 +388,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "自定义根证书路径（可选）",
-                        st.remote_ca_path,
+                        st.settings.remote_ca_path,
                         "/path/to/ca.pem（留空使用系统根证书）",
                         "input-remote-ca",
                         false,
@@ -776,7 +776,7 @@ fn gitlab_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field(
             "GitLab 服务地址",
-            st.gl_base_url,
+            st.settings.gl_base_url,
             "https://gitlab.example.com",
             "input-gl-base",
             false,
@@ -784,7 +784,7 @@ fn gitlab_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field_with(
             "GitLab 个人访问令牌",
-            st.gl_token,
+            st.settings.gl_token,
             "glpat-…（输入后点保存，不回显）",
             "input-gl-token",
             false,
@@ -978,7 +978,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                         .p(px(20.0))
                         .child(k::labeled_text_field_with(
                             "6 位 TOTP 验证码",
-                            st_cd.step_up_code,
+                            st_cd.settings.step_up_code,
                             "例如 123456",
                             "input-step-up-code",
                             false,
@@ -1074,7 +1074,7 @@ fn allowlist_rules_card(st: Store) -> View {
             move || {
                 k::labeled_text_field(
                     "工作区根目录",
-                    st_ws_field.policy_rule_workspace,
+                    st_ws_field.settings.policy_rule_workspace,
                     "/path/to/workspace",
                     "input-policy-workspace",
                     false,
@@ -1091,7 +1091,7 @@ fn allowlist_rules_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "允许的命令前缀",
-                        st.policy_rule_command,
+                        st.settings.policy_rule_command,
                         "例如 cargo test 或 pnpm lint",
                         "input-policy-command",
                         false,
@@ -1299,7 +1299,7 @@ fn mcp_servers_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "服务器名称",
-                        st.mcp_name,
+                        st.settings.mcp_name,
                         "例如 filesystem 或 docs-mcp",
                         "input-mcp-name",
                         false,
@@ -1310,7 +1310,7 @@ fn mcp_servers_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "工作区作用域（留空为全局）",
-                        st.mcp_workspace,
+                        st.settings.mcp_workspace,
                         "/path/to/workspace",
                         "input-mcp-workspace",
                         false,
@@ -1334,7 +1334,7 @@ fn mcp_servers_card(st: Store) -> View {
                             .child(
                                 k::labeled_text_field(
                                     "启动命令 (command)",
-                                    sf.mcp_command,
+                                    sf.settings.mcp_command,
                                     "例如 npx 或 /usr/local/bin/mcp-server",
                                     "input-mcp-command",
                                     false,
@@ -1345,7 +1345,7 @@ fn mcp_servers_card(st: Store) -> View {
                             .child(
                                 k::labeled_text_field(
                                     "命令参数 (args，空格分隔)",
-                                    sf.mcp_args,
+                                    sf.settings.mcp_args,
                                     "-y @modelcontextprotocol/server-filesystem .",
                                     "input-mcp-args",
                                     false,
@@ -1356,7 +1356,7 @@ fn mcp_servers_card(st: Store) -> View {
                     )
                     .child(k::labeled_text_field(
                         "环境变量（每行 KEY=VALUE，已脱敏值将自动保留）",
-                        sf.mcp_env,
+                        sf.settings.mcp_env,
                         "API_KEY=...",
                         "input-mcp-env",
                         true,
@@ -1374,7 +1374,7 @@ fn mcp_servers_card(st: Store) -> View {
                     .gap(px(8.0))
                     .child(k::labeled_text_field(
                         "服务 URL (http:// 或 https://)",
-                        hf.mcp_url,
+                        hf.settings.mcp_url,
                         "https://mcp.example.com/v1",
                         "input-mcp-url",
                         false,
@@ -1382,7 +1382,7 @@ fn mcp_servers_card(st: Store) -> View {
                     ))
                     .child(k::labeled_text_field(
                         "HTTP 请求头（每行 Header: Value，已脱敏值将自动保留）",
-                        hf.mcp_headers,
+                        hf.settings.mcp_headers,
                         "Authorization: Bearer ...",
                         "input-mcp-headers",
                         true,

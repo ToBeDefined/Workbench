@@ -86,11 +86,11 @@ pub fn App() -> impl IntoElement {
     theme::init_from_storage();
     theme::apply_active_theme();
     let st = Store::from_paths(DesktopPaths::from_env());
-    if st.launch_cwd.get().is_empty() {
+    if st.launch.launch_cwd.get().is_empty() {
         let initial_cwd = st
             .most_recent_valid_repo()
             .unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
-        st.launch_cwd.set(initial_cwd);
+        st.launch.launch_cwd.set(initial_cwd);
     }
     st.start_engine_loops();
 

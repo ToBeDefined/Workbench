@@ -63,7 +63,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field_with(
                     "任务目标 Goal *",
-                    st_m.launch_goal,
+                    st_m.launch.launch_goal,
                     crate::ui_copy::TASK_GOAL_PLACEHOLDER,
                     "input-goal",
                     true,
@@ -76,7 +76,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "工程目录 CWD（留空默认当前目录）",
-                    st_i.launch_cwd,
+                    st_i.launch.launch_cwd,
                     "/Users/you/Git/project",
                     "input-cwd",
                     false,
@@ -113,7 +113,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                     "模型预设",
                     k::select_pills_dynamic(
                         move || {
-                            let acp = st_model_opts.launch_acp_cmd.get();
+                            let acp = st_model_opts.launch.launch_acp_cmd.get();
                             let drv = if !acp.trim().is_empty() {
                                 acp
                             } else {
@@ -121,14 +121,14 @@ fn new_task_composer(st: Store) -> AnyElement {
                             };
                             workstation_desktop_core::model_presets_for_driver(&drv)
                         },
-                        st.launch_model.read_only(),
+                        st.launch.launch_model.read_only(),
                         move |v| st_model_set.set_launch_model(v),
                         "launch-model-",
                     ),
                 ))
                 .child(k::labeled_text_field(
                     "自定义模型 ID（留空沿用驱动默认）",
-                    st.launch_model,
+                    st.launch.launch_model,
                     "例如 anthropic/claude-opus-4-1 或 gpt-5.3-codex",
                     "input-launch-model",
                     false,
@@ -181,7 +181,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             .border_color(t::border())
                             .child(k::labeled_text_field(
                                 "独立验证命令 Verify Commands（每行或 ; 分隔）",
-                                st_adv_body.launch_verify,
+                                st_adv_body.launch.launch_verify,
                                 "./verify.sh\ncargo test --workspace",
                                 "input-verify",
                                 true,
@@ -189,7 +189,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             ))
                             .child(k::labeled_text_field(
                                 "保护路径 Protected Paths（防篡改测试脚本）",
-                                st_adv_body.launch_protected,
+                                st_adv_body.launch.launch_protected,
                                 "verify.sh, guard.spec",
                                 "input-protected",
                                 false,
@@ -231,7 +231,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             }))
                             .child(k::labeled_text_field(
                                 "自定义 ACP 命令（可选）",
-                                st_a.launch_acp_cmd,
+                                st_a.launch.launch_acp_cmd,
                                 "例如 codex-acp（填写后走 acp:<cmd>）",
                                 "input-acp-cmd",
                                 false,
@@ -369,7 +369,7 @@ fn mobile_launch_section(st: Store) -> View {
                     .child(
                         k::labeled_text_field_inline(
                             "断言文本",
-                            st_a.launch_mobile_assert,
+                            st_a.launch.launch_mobile_assert,
                             "留空仅启动并截图",
                             "input-launch-mobile-assert",
                             32.0,
@@ -449,16 +449,18 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                     .py(px(4.0))
                                     .rounded(px(7.0))
                                     .border(px(1.0))
-                                    .selected(move || st_sel.launch_cwd.get().trim() == p_sel)
+                                    .selected(move || {
+                                        st_sel.launch.launch_cwd.get().trim() == p_sel
+                                    })
                                     .bg(move || {
-                                        if st_bg.launch_cwd.get().trim() == p_bg {
+                                        if st_bg.launch.launch_cwd.get().trim() == p_bg {
                                             t::accent().opacity(0.18)
                                         } else {
                                             t::card_alt()
                                         }
                                     })
                                     .border_color(move || {
-                                        if st_bd.launch_cwd.get().trim() == p_bd {
+                                        if st_bd.launch.launch_cwd.get().trim() == p_bd {
                                             t::accent()
                                         } else {
                                             t::border()
@@ -469,7 +471,7 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                             .text_size(px(11.0))
                                             .font_family("SF Mono, Menlo, monospace")
                                             .text_color(move || {
-                                                if st_tx.launch_cwd.get().trim() == p_tx {
+                                                if st_tx.launch.launch_cwd.get().trim() == p_tx {
                                                     t::accent_soft()
                                                 } else {
                                                     t::text_sec()
@@ -518,7 +520,7 @@ fn omni_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field_with(
                     "任务目标",
-                    st.omni_goal,
+                    st.omni.omni_goal,
                     "例如：把结算模块超时重试逻辑修好并通过所有测试…",
                     "input-omni-goal",
                     true,
@@ -548,7 +550,7 @@ fn omni_modal(st: Store) -> AnyElement {
                 )
                 .child(k::labeled_text_field(
                     "工程目录（可选）",
-                    st.launch_cwd,
+                    st.launch.launch_cwd,
                     "留空继承当前任务或默认目录",
                     "input-omni-cwd",
                     false,
@@ -708,7 +710,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .child(
                             view().flex_1().child(k::labeled_text_field_with(
                                 "源分支 Source Branch",
-                                st.mr_draft_source,
+                                st.mr.mr_draft_source,
                                 "workstation/my-feature",
                                 "input-mr-source",
                                 false,
@@ -719,7 +721,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .child(
                             view().flex_1().child(k::labeled_text_field(
                                 "目标分支 Target Branch",
-                                st.mr_draft_target,
+                                st.mr.mr_draft_target,
                                 "main",
                                 "input-mr-target",
                                 false,
@@ -763,7 +765,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                     move || {
                         k::labeled_text_field(
                             "GitLab 项目 ID 或路径 (group/repo)",
-                            st_gl_pid.mr_project_id,
+                            st_gl_pid.mr.mr_project_id,
                             "例如 12345 或 org/project",
                             "input-mr-project-modal",
                             false,
@@ -816,7 +818,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                     move || {
                         k::labeled_text_field(
                             "提交信息 Commit Message",
-                            st_cmt_msg.mr_draft_commit_msg,
+                            st_cmt_msg.mr.mr_draft_commit_msg,
                             "feat: describe your changes",
                             "input-mr-commit-msg",
                             false,
@@ -827,7 +829,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "Draft PR / MR 标题",
-                    st.mr_draft_title,
+                    st.mr.mr_draft_title,
                     "Draft: 优化结算重试逻辑",
                     "input-mr-title",
                     false,
@@ -835,7 +837,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "描述",
-                    st.mr_draft_desc,
+                    st.mr.mr_draft_desc,
                     "变更说明、验证证据与影响面…",
                     "input-mr-desc",
                     true,
@@ -1143,7 +1145,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                     move || {
                         k::labeled_text_field(
                             "节点 ID（留空由 Core 自动生成）",
-                            st_id_f.wf_node_id,
+                            st_id_f.wf.wf_node_id,
                             "例如 sec_scan 或 mobile_verify",
                             "input-wf-node-id",
                             false,
@@ -1167,7 +1169,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "节点标题 *",
-                    st_title_f.wf_node_title,
+                    st_title_f.wf.wf_node_title,
                     "例如 安全扫描 / 单元复验 / 移动端回归",
                     "input-wf-node-title",
                     false,
@@ -1182,7 +1184,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "执行命令（command 类型；留空继承父级验收命令）",
-                    st_cmd_f.wf_node_command,
+                    st_cmd_f.wf.wf_node_command,
                     "例如 cargo test 或 ./verify.sh",
                     "input-wf-node-command",
                     false,
@@ -1190,7 +1192,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "节点目标 Goal（agent 类型职责说明）",
-                    st_goal_f.wf_node_goal,
+                    st_goal_f.wf.wf_node_goal,
                     "说明此节点要完成什么、交付什么证据",
                     "input-wf-node-goal",
                     true,
@@ -1563,7 +1565,7 @@ fn fork_confirm_modal(st: Store) -> AnyElement {
                         ))
                         .child(k::labeled_text_field(
                             "新任务标题（可选）",
-                            st_fields.fork_title,
+                            st_fields.gates.fork_title,
                             "留空则使用默认分叉标题",
                             "input-fork-title",
                             false,
@@ -1571,7 +1573,7 @@ fn fork_confirm_modal(st: Store) -> AnyElement {
                         ))
                         .child(k::labeled_text_field_with(
                             "新指令（可选，填写后将立即启动分叉轮次）",
-                            st_fields.fork_prompt,
+                            st_fields.gates.fork_prompt,
                             "输入新的修复方向或探索思路；留空则仅创建就绪分叉任务",
                             "input-fork-prompt",
                             true,

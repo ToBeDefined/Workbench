@@ -112,7 +112,7 @@ fn mr_header(st: Store) -> View {
                     move || {
                         k::labeled_text_field_inline(
                             "项目",
-                            st_gl_pid.mr_project_id,
+                            st_gl_pid.mr.mr_project_id,
                             "ID 或 group/name",
                             "input-mr-project",
                             34.0,
@@ -197,7 +197,7 @@ fn mr_search_projects_row(st: Store) -> View {
         .child(
             k::labeled_text_field_inline(
                 "搜索项目",
-                st.mr_search,
+                st.mr.mr_search,
                 "输入项目名关键词…",
                 "input-mr-search",
                 32.0,
@@ -881,7 +881,7 @@ pub fn code_view(st: Store) -> View {
                 .child(
                     k::labeled_text_field_inline(
                         "工程根目录",
-                        st.code_root_input,
+                        st.code.code_root_input,
                         "/Users/you/Git/project",
                         "input-code-root",
                         34.0,
@@ -895,7 +895,7 @@ pub fn code_view(st: Store) -> View {
                     k::BtnKind::Primary,
                     "btn-code-open-root",
                     move || {
-                        let p = st_open.code_root_input.get();
+                        let p = st_open.code.code_root_input.get();
                         st_open.open_code_root(&p);
                     },
                 )),

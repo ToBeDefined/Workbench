@@ -149,7 +149,7 @@ fn pool_slots_section(st: Store) -> View {
                         .child(
                             k::labeled_text_field(
                                 "工程目录路径",
-                                st.pool_path,
+                                st.pool.pool_path,
                                 crate::ui_copy::POOL_PATH_PLACEHOLDER,
                                 "input-pool-path",
                                 false,

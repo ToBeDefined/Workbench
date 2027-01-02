@@ -289,10 +289,10 @@ impl Store {
         cwd_override: Option<&str>,
         force_home: bool,
     ) -> TerminalCwdState {
-        let selected_id = self.selected_id.get();
-        let ledger = self.ledger.get();
-        let ledger_state = self.ledger_state.get();
-        let overview = self.overview.get();
+        let selected_id = self.nav.selected_id.get();
+        let ledger = self.mission.ledger.get();
+        let ledger_state = self.mission.ledger_state.get();
+        let overview = self.nav.overview.get();
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
         resolve_terminal_cwd_from_parts(
             cwd_override,

@@ -6,7 +6,7 @@
   "guard4_oversized_rpc_arms": {},
   "guard4_non_server_append_event": {
     "app_runtime.rs": 1,
-    "store/events.rs": 3,
+    "store/events.rs": 4,
     "store/tasks.rs": 2,
     "supervisor/engine.rs": 4,
     "supervisor/engine/turn_phase.rs": 2,

@@ -25,7 +25,7 @@ impl Store {
                 Ok(Ok(v)) => match serde_json::from_value::<T>(v) {
                     Ok(val) => apply(st, val),
                     Err(e) => {
-                        st.connected.set(true);
+                        st.conn.connected.set(true);
                         st.set_notice(format!("{method_err} 响应解析失败: {e}"), "bad");
                     }
                 },

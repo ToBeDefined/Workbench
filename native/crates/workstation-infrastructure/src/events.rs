@@ -1,6 +1,140 @@
+use crate::db::Db;
+use crate::outbox::emit_event_tx;
+use crate::util::map_repo_anyhow;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
+use std::sync::Arc;
+use workstation_application::{BoxFuture, EventBroadcaster, EventRepository, OutboxEvent};
 use workstation_protocol::EventEnvelope;
+
+pub struct SqliteEventRepo {
+    pub db: Db,
+    pub bus: Arc<dyn EventBroadcaster>,
+}
+
+impl SqliteEventRepo {
+    pub fn new(db: Db, bus: Arc<dyn EventBroadcaster>) -> Arc<Self> {
+        Arc::new(Self { db, bus })
+    }
+}
+
+impl EventRepository for SqliteEventRepo {
+    fn append_event(
+        &self,
+        task_id: Option<String>,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) -> BoxFuture<'_, EventEnvelope> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let k = kind.to_string();
+        Box::pin(async move {
+            let ev = db
+                .run(move |conn| -> anyhow::Result<EventEnvelope> {
+                    let tx = conn.transaction()?;
+                    let ev =
+                        emit_event_tx(&tx, task_id.as_deref(), run_id.as_deref(), &k, payload)?;
+                    tx.commit()?;
+                    Ok(ev)
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            bus.broadcast(&ev);
+            Ok(ev)
+        })
+    }
+
+    fn append_events_batch(
+        &self,
+        events: Vec<OutboxEvent>,
+        broadcast: bool,
+    ) -> BoxFuture<'_, Vec<EventEnvelope>> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        Box::pin(async move {
+            if events.is_empty() {
+                return Ok(Vec::new());
+            }
+            let envelopes = db
+                .run(move |conn| -> anyhow::Result<Vec<EventEnvelope>> {
+                    let tx = conn.transaction()?;
+                    let mut out = Vec::with_capacity(events.len());
+                    for ev in events {
+                        out.push(emit_event_tx(
+                            &tx,
+                            ev.task_id.as_deref(),
+                            ev.run_id.as_deref(),
+                            &ev.kind,
+                            ev.payload,
+                        )?);
+                    }
+                    tx.commit()?;
+                    Ok(out)
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            if broadcast {
+                for ev in &envelopes {
+                    bus.broadcast(ev);
+                }
+            }
+            Ok(envelopes)
+        })
+    }
+
+    fn events_after_page(
+        &self,
+        task_id: Option<String>,
+        after_seq: i64,
+        limit: i64,
+    ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.read(move |conn| {
+                Ok(events_after_page_conn(
+                    conn,
+                    task_id.as_deref(),
+                    after_seq,
+                    limit,
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn recent_events_page(
+        &self,
+        task_id: Option<String>,
+        before_seq: Option<i64>,
+        limit: i64,
+    ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.read(move |conn| {
+                Ok(recent_events_page_conn(
+                    conn,
+                    task_id.as_deref(),
+                    before_seq,
+                    limit,
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn last_agent_message(&self, task_id: &str) -> BoxFuture<'_, Option<String>> {
+        let db = self.db.clone();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            db.read(move |conn| Ok(last_agent_message_conn(conn, &tid)?))
+                .await
+                .map_err(map_repo_anyhow)
+        })
+    }
+}
 
 pub fn event_from_row(r: &Row) -> rusqlite::Result<EventEnvelope> {
     let pj: String = r.get(6)?;

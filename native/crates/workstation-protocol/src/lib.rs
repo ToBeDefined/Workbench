@@ -6,13 +6,16 @@ pub mod patch;
 
 pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
-    ApplyGraphRequest, CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry, GateChoice,
-    GateRecord, GetGraphResp, HypothesisRecord, MobileRunResult, MobileStepResult, NodeViewDto,
-    NodeViewRuntime, PolicyRuleRecord, PoolSlot, PromptAttachment, RepoBranchInfo,
-    SaveLayoutRequest, SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery,
-    ValidationIssue, VerificationRecord, WorkUnitRecord, WorkflowDiffRequest,
-    WorkflowMutateRequest, WorkflowStats, WorkflowValidateRequest, WorkflowValidation,
-    build_node_view_dto,
+    ApplyGraphRequest, ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput,
+    DecisionRecord, DeviceLease, DiffFileEntry, GateChoice, GateRecord, GateResolveRequest,
+    GetGraphResp, HypothesisRecord, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed,
+    MissionSnapshot, MobileRunResult, MobileStepResult, NodeViewDto, NodeViewRuntime,
+    OverviewSnapshot, PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, PromptAttachment,
+    QueuedSteerItem, RepoBranchInfo, RunRecord, SaveLayoutRequest, SaveLayoutResponse, TaskRecord,
+    TemplateInput, TemplateListQuery, TemplateSeedOwned, ValidationIssue, VerificationRecord,
+    VerifiedAuthToken, WorkUnitRecord, WorkflowDiffRequest, WorkflowGraphSnapshot,
+    WorkflowMutateRequest, WorkflowNodesSnapshot, WorkflowStats, WorkflowValidateRequest,
+    WorkflowValidation, build_node_view_dto,
 };
 pub use error::WireErrorPayload;
 pub use event::{EventEnvelope, TaskDonePayload};

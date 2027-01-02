@@ -82,19 +82,19 @@ pub enum DesktopIntent {
 impl Store {
     pub fn shell_modal_state(&self) -> ShellModalState {
         ShellModalState {
-            cancel_modal_open: self.cancel_modal_open.get(),
-            theme_modal_open: self.theme_modal_open.get(),
-            omni_open: self.omni_open.get(),
-            composer_open: self.composer_open.get(),
-            step_up_open: self.step_up_open.get(),
-            mr_draft_open: self.mr_draft_open.get(),
-            shot_zoom_open: self.shot_zoom_open.get(),
-            wf_node_modal_open: self.wf_node_modal_open.get(),
-            wf_remove_open: self.wf_remove_open.get(),
-            rewind_modal_open: self.rewind_modal_open.get(),
-            fork_modal_open: self.fork_modal_open.get(),
-            diff_discard_open: !self.diff_discard_target.get().is_empty(),
-            workflow_studio_active: self.active_tab.get() == "workflow_studio",
+            cancel_modal_open: self.gates.cancel_modal_open.get(),
+            theme_modal_open: self.conn.theme_modal_open.get(),
+            omni_open: self.omni.omni_open.get(),
+            composer_open: self.launch.composer_open.get(),
+            step_up_open: self.settings.step_up_open.get(),
+            mr_draft_open: self.mr.mr_draft_open.get(),
+            shot_zoom_open: self.mobile.shot_zoom_open.get(),
+            wf_node_modal_open: self.wf.wf_node_modal_open.get(),
+            wf_remove_open: self.wf.wf_remove_open.get(),
+            rewind_modal_open: self.gates.rewind_modal_open.get(),
+            fork_modal_open: self.gates.fork_modal_open.get(),
+            diff_discard_open: !self.diff.diff_discard_target.get().is_empty(),
+            workflow_studio_active: self.nav.active_tab.get() == "workflow_studio",
             studio_blocking_modal: self.studio_has_blocking_modal_in_window("main"),
         }
     }
@@ -163,33 +163,33 @@ impl Store {
     fn apply_shell_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::ToggleOmni => {
-                let open = !self.omni_open.get();
-                self.omni_open.set(open);
+                let open = !self.omni.omni_open.get();
+                self.omni.omni_open.set(open);
                 if open {
                     self.close_composer();
                 }
             }
             DesktopIntent::OpenOmni => {
-                self.omni_goal.set(String::new());
-                self.omni_open.set(true);
+                self.omni.omni_goal.set(String::new());
+                self.omni.omni_open.set(true);
             }
             DesktopIntent::CloseOmni => {
-                self.omni_open.set(false);
+                self.omni.omni_open.set(false);
             }
             DesktopIntent::ToggleSidebar => {
-                let open = !self.sidebar_open.get();
-                self.sidebar_open.set(open);
+                let open = !self.nav.sidebar_open.get();
+                self.nav.sidebar_open.set(open);
             }
             DesktopIntent::HandleShellEscape => {
                 match resolve_escape_action(self.shell_modal_state()) {
                     EscapeAction::DismissCancelModal => self.dismiss_cancel_modal(),
-                    EscapeAction::CloseThemeModal => self.theme_modal_open.set(false),
-                    EscapeAction::CloseOmni => self.omni_open.set(false),
+                    EscapeAction::CloseThemeModal => self.conn.theme_modal_open.set(false),
+                    EscapeAction::CloseOmni => self.omni.omni_open.set(false),
                     EscapeAction::CloseComposer => self.close_composer(),
-                    EscapeAction::CloseStepUp => self.step_up_open.set(false),
+                    EscapeAction::CloseStepUp => self.settings.step_up_open.set(false),
                     EscapeAction::CloseMrDraft => self.close_draft_pr_modal(),
-                    EscapeAction::CloseShotZoom => self.shot_zoom_open.set(false),
-                    EscapeAction::CloseWfNodeModal => self.wf_node_modal_open.set(false),
+                    EscapeAction::CloseShotZoom => self.mobile.shot_zoom_open.set(false),
+                    EscapeAction::CloseWfNodeModal => self.wf.wf_node_modal_open.set(false),
                     EscapeAction::CancelWfRemove => self.cancel_wf_remove(),
                     EscapeAction::CancelRewind => self.cancel_rewind(),
                     EscapeAction::CancelFork => self.cancel_fork(),
@@ -202,17 +202,17 @@ impl Store {
             }
             DesktopIntent::HandleShellModEnter => {
                 let action = resolve_mod_enter_action(
-                    self.omni_open.get(),
-                    self.composer_open.get(),
-                    &self.active_tab.get(),
-                    !self.selected_id.get().is_empty(),
+                    self.omni.omni_open.get(),
+                    self.launch.composer_open.get(),
+                    &self.nav.active_tab.get(),
+                    !self.nav.selected_id.get().is_empty(),
                 );
                 match action {
                     EnterAction::OmniLaunch => self.launch_omni(),
                     EnterAction::ComposerLaunch => self.launch_from_composer(),
                     EnterAction::SteerSubmit => {
                         let other_modal_open = self.shell_modal_state().has_blocking_modal();
-                        if !other_modal_open && !self.steer_text.get().trim().is_empty() {
+                        if !other_modal_open && !self.mission.steer_text.get().trim().is_empty() {
                             self.submit_steer();
                         }
                     }
@@ -220,16 +220,16 @@ impl Store {
                 }
             }
             DesktopIntent::CloseThemeModal => {
-                self.theme_modal_open.set(false);
+                self.conn.theme_modal_open.set(false);
             }
             DesktopIntent::SetDiffWindowOpen(open) => {
-                self.diff_window_open.set(open);
+                self.windows.diff_window_open.set(open);
             }
             DesktopIntent::SetTermWindowOpen(open) => {
-                self.term_window_open.set(open);
+                self.windows.term_window_open.set(open);
             }
             DesktopIntent::SetBoardWindowOpen(open) => {
-                self.board_window_open.set(open);
+                self.windows.board_window_open.set(open);
             }
             DesktopIntent::SetStudioWindowOpen(open) => {
                 self.wf_studio.window_open.set(open);
@@ -246,22 +246,22 @@ impl Store {
         match intent {
             DesktopIntent::SetDiffShowAll { target, show_all } => match target {
                 DiffTarget::Task => self.set_diff_all_files(show_all),
-                DiffTarget::Mr => self.mr_all_files.set(show_all),
+                DiffTarget::Mr => self.mr.mr_all_files.set(show_all),
             },
             DesktopIntent::SetDiffLayout { target, layout } => match target {
-                DiffTarget::Task => self.diff_layout.set(layout),
-                DiffTarget::Mr => self.mr_diff_layout.set(layout),
+                DiffTarget::Task => self.diff.diff_layout.set(layout),
+                DiffTarget::Mr => self.mr.mr_diff_layout.set(layout),
             },
             DesktopIntent::SelectDiffFile { target, index } => match target {
                 DiffTarget::Task => self.select_diff_file(index),
                 DiffTarget::Mr => {
-                    self.mr_all_files.set(false);
-                    self.mr_diff_sel.set(index);
+                    self.mr.mr_all_files.set(false);
+                    self.mr.mr_diff_sel.set(index);
                 }
             },
             DesktopIntent::CloseDiffReview => {
-                self.diff_review_open.set(false);
-                self.diff_review_confirm_clear.set(false);
+                self.diff.diff_review_open.set(false);
+                self.diff.diff_review_confirm_clear.set(false);
             }
             _ => {}
         }
@@ -270,12 +270,12 @@ impl Store {
     fn apply_filter_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::SetBoardFilter(filter) => {
-                self.board_filter.set(filter);
+                self.nav.board_filter.set(filter);
             }
             DesktopIntent::SetCtxSubtab(subtab) => {
                 let is_dag = subtab == "dag";
                 let is_rules = subtab == "rules";
-                self.ctx_subtab.set(subtab);
+                self.capsule.ctx_subtab.set(subtab);
                 if is_dag {
                     self.refresh_workflow_graph();
                 } else if is_rules {
@@ -283,31 +283,32 @@ impl Store {
                 }
             }
             DesktopIntent::SetCapsuleDriver(driver) => {
-                self.capsule_driver.set(driver);
+                self.capsule.capsule_driver.set(driver);
             }
             DesktopIntent::SetMrStateFilter(state_filter) => {
-                self.mr_state_filter.set(state_filter);
-                if self.mr_provider.get() == "github" || !self.mr_project_id.get().trim().is_empty()
+                self.mr.mr_state_filter.set(state_filter);
+                if self.mr.mr_provider.get() == "github"
+                    || !self.mr.mr_project_id.get().trim().is_empty()
                 {
                     self.refresh_mr_view();
                 }
             }
             DesktopIntent::SelectMrProject(project_id) => {
-                self.mr_project_id.set(project_id);
+                self.mr.mr_project_id.set(project_id);
                 self.load_gitlab_mrs();
             }
             DesktopIntent::SetPoolSubtab(subtab) => {
-                self.pool_subtab.set(subtab);
+                self.pool.pool_subtab.set(subtab);
             }
             DesktopIntent::SetMobilePlatformFilter(platform) => {
-                self.mobile_platform_filter.set(platform);
+                self.mobile.mobile_platform_filter.set(platform);
             }
             DesktopIntent::RunMobileVerifyForPlatform(platform) => {
-                self.mobile_platform_filter.set(platform);
+                self.mobile.mobile_platform_filter.set(platform);
                 self.run_mobile_for_task();
             }
             DesktopIntent::SetSteerMode(mode) => {
-                self.steer_mode.set(mode);
+                self.mission.steer_mode.set(mode);
             }
             _ => {}
         }
@@ -316,72 +317,72 @@ impl Store {
     fn apply_modal_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::SetLaunchMode(mode) => {
-                self.launch_mode.set(mode);
+                self.launch.launch_mode.set(mode);
             }
             DesktopIntent::ToggleComposerAdvanced => {
-                let cur = self.composer_advanced_open.get();
-                self.composer_advanced_open.set(!cur);
+                let cur = self.launch.composer_advanced_open.get();
+                self.launch.composer_advanced_open.set(!cur);
             }
             DesktopIntent::SetLaunchIso(iso) => {
-                self.launch_iso.set(iso);
+                self.launch.launch_iso.set(iso);
             }
             DesktopIntent::SetLaunchAuto(auto) => {
-                self.launch_auto.set(auto);
+                self.launch.launch_auto.set(auto);
             }
             DesktopIntent::SetLaunchDriver(driver) => {
                 self.select_composer_driver(driver);
             }
             DesktopIntent::ToggleLaunchMobile => {
-                let cur = self.launch_mobile_on.get();
-                self.launch_mobile_on.set(!cur);
+                let cur = self.launch.launch_mobile_on.get();
+                self.launch.launch_mobile_on.set(!cur);
             }
             DesktopIntent::SetLaunchMobilePlatform(platform) => {
-                self.launch_mobile_plat.set(platform);
+                self.launch.launch_mobile_plat.set(platform);
             }
             DesktopIntent::SetOmniMode(mode) => {
-                self.omni_mode.set(mode);
+                self.omni.omni_mode.set(mode);
             }
             DesktopIntent::ToggleOmniWarroom => {
-                let cur = self.omni_warroom.get();
-                self.omni_warroom.set(!cur);
+                let cur = self.omni.omni_warroom.get();
+                self.omni.omni_warroom.set(!cur);
             }
             DesktopIntent::CloseMrDraft => {
                 self.close_draft_pr_modal();
             }
             DesktopIntent::SetMrDraftProvider(provider) => {
-                self.mr_draft_provider.set(provider);
+                self.mr.mr_draft_provider.set(provider);
             }
             DesktopIntent::ToggleMrDraftDoCommit => {
-                let cur = self.mr_draft_do_commit.get();
-                self.mr_draft_do_commit.set(!cur);
+                let cur = self.mr.mr_draft_do_commit.get();
+                self.mr.mr_draft_do_commit.set(!cur);
             }
             DesktopIntent::ToggleMrDraftDoPush => {
-                let cur = self.mr_draft_do_push.get();
-                self.mr_draft_do_push.set(!cur);
+                let cur = self.mr.mr_draft_do_push.get();
+                self.mr.mr_draft_do_push.set(!cur);
             }
             DesktopIntent::CloseWfNodeModal => {
-                self.wf_node_modal_open.set(false);
+                self.wf.wf_node_modal_open.set(false);
             }
             DesktopIntent::SetWfNodeKind(kind) => {
-                self.wf_node_kind.set(kind);
+                self.wf.wf_node_kind.set(kind);
             }
             DesktopIntent::ToggleWfNodeResetRerun => {
-                let cur = self.wf_node_reset_rerun.get();
-                self.wf_node_reset_rerun.set(!cur);
+                let cur = self.wf.wf_node_reset_rerun.get();
+                self.wf.wf_node_reset_rerun.set(!cur);
             }
             DesktopIntent::OpenShotZoom { from_all } => {
                 let uri = if from_all {
-                    self.mobile_all_shot_uri.get()
+                    self.mobile.mobile_all_shot_uri.get()
                 } else {
-                    self.mobile_shot_uri.get()
+                    self.mobile.mobile_shot_uri.get()
                 };
                 if !uri.is_empty() {
-                    self.mobile_sel_from_all.set(from_all);
-                    self.shot_zoom_open.set(true);
+                    self.mobile.mobile_sel_from_all.set(from_all);
+                    self.mobile.shot_zoom_open.set(true);
                 }
             }
             DesktopIntent::CloseShotZoom => {
-                self.shot_zoom_open.set(false);
+                self.mobile.shot_zoom_open.set(false);
             }
             _ => {}
         }
@@ -390,17 +391,17 @@ impl Store {
     fn apply_settings_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::ToggleRemoteInsecure => {
-                let cur = self.remote_insecure.get();
-                self.remote_insecure.set(!cur);
+                let cur = self.settings.remote_insecure.get();
+                self.settings.remote_insecure.set(!cur);
             }
             DesktopIntent::SetMintPreset(preset) => {
-                self.mint_preset.set(preset);
+                self.settings.mint_preset.set(preset);
             }
             DesktopIntent::CloseStepUp => {
-                self.step_up_open.set(false);
+                self.settings.step_up_open.set(false);
             }
             DesktopIntent::SetPolicyRuleScope(scope) => {
-                self.policy_rule_scope.set(scope);
+                self.settings.policy_rule_scope.set(scope);
             }
             _ => {}
         }

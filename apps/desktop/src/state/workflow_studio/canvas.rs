@@ -1,4 +1,4 @@
-use super::{StudioDragState, StudioViewport};
+use super::StudioDragState;
 use crate::state::*;
 use crate::studio_model as m;
 use workstation_desktop_core::{
@@ -35,11 +35,7 @@ impl Store {
         ) {
             RevealOutcome::FitCanvas => self.studio_fit_canvas(),
             RevealOutcome::Pan { pan_x, pan_y } => {
-                s.viewport.set(StudioViewport {
-                    pan_x,
-                    pan_y,
-                    zoom: vp.zoom,
-                });
+                self.studio_set_viewport_canonical(pan_x, pan_y, vp.zoom);
             }
             RevealOutcome::NoChange => {}
         }
@@ -63,12 +59,14 @@ impl Store {
                 let new_gxy = pos.get(&new_id).copied().unwrap_or(at);
                 s.nodes.set(nodes);
                 s.positions.set(pos);
-                s.selected_node.set(new_id.clone());
-                s.selected_edge.set(None);
-                if s.right_tab.get() != "props" {
-                    s.right_tab.set("props".into());
-                }
-                s.connect_from.set(String::new());
+                self.studio_mutate_ui(|c| {
+                    c.selected_node = new_id.clone();
+                    c.selected_edge = None;
+                    if c.right_tab != "props" {
+                        c.right_tab = "props".into();
+                    }
+                    c.connect_from.clear();
+                });
                 self.after_studio_doc_change(true);
                 self.reveal_node_on_canvas(new_gxy.0, new_gxy.1);
                 self.schedule_studio_layout_save();
@@ -107,9 +105,11 @@ impl Store {
             Ok(new_id) => {
                 s.nodes.set(nodes);
                 s.positions.set(pos);
-                s.selected_node.set(new_id);
-                s.selected_edge.set(None);
-                s.connect_from.set(String::new());
+                self.studio_mutate_ui(|c| {
+                    c.selected_node = new_id;
+                    c.selected_edge = None;
+                    c.connect_from.clear();
+                });
                 self.after_studio_doc_change(true);
                 s.layout_dirty.set(true);
                 self.schedule_studio_layout_save();
@@ -137,12 +137,14 @@ impl Store {
             Ok(added) => {
                 s.nodes.set(nodes);
                 s.positions.set(pos);
-                if let Some(last) = added.last() {
-                    s.selected_node.set(last.clone());
-                }
-                s.selected_edge.set(None);
-                s.connect_from.set(String::new());
-                s.right_tab.set("props".into());
+                self.studio_mutate_ui(|c| {
+                    if let Some(last) = added.last() {
+                        c.selected_node = last.clone();
+                    }
+                    c.selected_edge = None;
+                    c.connect_from.clear();
+                    c.right_tab = "props".into();
+                });
                 self.after_studio_doc_change(true);
                 s.layout_dirty.set(true);
                 self.schedule_studio_layout_save();
@@ -167,36 +169,41 @@ impl Store {
         let from = s.connect_from.get();
         if !from.is_empty() {
             if from == id {
-                s.connect_from.set(String::new());
+                self.studio_mutate_ui(|c| c.connect_from.clear());
                 return;
             }
             self.studio_connect_nodes_action(&from, id);
             return;
         }
         self.flush_studio_local_validation_if_pending();
-        s.selected_node.set(id.to_string());
-        s.selected_edge.set(None);
-        s.right_tab.set("props".into());
+        self.studio_mutate_ui(|c| {
+            c.selected_node = id.to_string();
+            c.selected_edge = None;
+            c.right_tab = "props".into();
+        });
         self.sync_selected_form();
     }
 
     pub fn studio_select_node_silent(&self, id: &str) {
         self.flush_studio_local_validation_if_pending();
-        let s = &self.wf_studio;
-        s.selected_node.set(id.to_string());
-        s.selected_edge.set(None);
-        s.right_tab.set("props".into());
+        self.studio_mutate_ui(|c| {
+            c.selected_node = id.to_string();
+            c.selected_edge = None;
+            c.right_tab = "props".into();
+        });
         self.sync_selected_form();
     }
 
     pub fn studio_port_out_press(&self, id: &str) {
         let s = &self.wf_studio;
         if s.connect_from.get() == id {
-            s.connect_from.set(String::new());
+            self.studio_mutate_ui(|c| c.connect_from.clear());
             return;
         }
-        s.connect_from.set(id.to_string());
-        s.selected_edge.set(None);
+        self.studio_mutate_ui(|c| {
+            c.connect_from = id.to_string();
+            c.selected_edge = None;
+        });
         self.set_notice(
             format!(
                 "连线起点：「{}」→ 请点击目标节点或其左侧圆点完成连线（Esc 取消）",
@@ -210,8 +217,10 @@ impl Store {
         let s = &self.wf_studio;
         if s.connect_from.get().is_empty() {
             self.flush_studio_local_validation_if_pending();
-            s.selected_node.set(id.to_string());
-            s.selected_edge.set(None);
+            self.studio_mutate_ui(|c| {
+                c.selected_node = id.to_string();
+                c.selected_edge = None;
+            });
             self.sync_selected_form();
             return;
         }
@@ -226,10 +235,12 @@ impl Store {
             Ok(()) => {
                 self.push_studio_undo("");
                 s.nodes.set(nodes);
-                s.connect_from.set(String::new());
-                s.selected_node.set(to.to_string());
-                s.selected_edge.set(None);
-                s.right_tab.set("props".into());
+                self.studio_mutate_ui(|c| {
+                    c.connect_from.clear();
+                    c.selected_node = to.to_string();
+                    c.selected_edge = None;
+                    c.right_tab = "props".into();
+                });
                 self.after_studio_doc_change(true);
                 self.sync_selected_form();
                 self.set_notice(
@@ -238,7 +249,7 @@ impl Store {
                 );
             }
             Err(msg) => {
-                s.connect_from.set(from.to_string());
+                self.studio_mutate_ui(|c| c.connect_from = from.to_string());
                 self.set_notice(msg, "warn");
             }
         }
@@ -251,7 +262,7 @@ impl Store {
             self.push_studio_undo("");
             s.nodes.set(nodes);
             if s.selected_edge.get().as_ref() == Some(&(from.to_string(), to.to_string())) {
-                s.selected_edge.set(None);
+                self.studio_mutate_ui(|c| c.selected_edge = None);
             }
             self.after_studio_doc_change(true);
         }
@@ -267,7 +278,7 @@ impl Store {
     pub fn studio_canvas_press(&self, local_x: f64, local_y: f64) {
         let s = &self.wf_studio;
         if !s.connect_from.get().is_empty() {
-            s.connect_from.set(String::new());
+            self.studio_mutate_ui(|c| c.connect_from.clear());
             return;
         }
         let vp = s.viewport.get();
@@ -278,12 +289,16 @@ impl Store {
         let gy = (local_y - pan_y) / z;
         let hit = m::hit_test_edge(&s.positions.get(), &s.nodes.get(), gx, gy, 9.0 / z);
         if let Some((f, t)) = hit {
-            s.selected_edge.set(Some((f, t)));
-            s.selected_node.set(String::new());
-            s.right_tab.set("props".into());
+            self.studio_mutate_ui(|c| {
+                c.selected_edge = Some((f, t));
+                c.selected_node.clear();
+                c.right_tab = "props".into();
+            });
         } else {
-            s.selected_edge.set(None);
-            s.selected_node.set(String::new());
+            self.studio_mutate_ui(|c| {
+                c.selected_edge = None;
+                c.selected_node.clear();
+            });
         }
     }
 
@@ -322,17 +337,22 @@ impl Store {
             Ok(_) => {
                 s.nodes.set(nodes);
                 s.positions.set(pos);
-                if s.selected_node.get() == id {
-                    s.selected_node.set(String::new());
+                let cleared_node = s.selected_node.get() == id;
+                self.studio_mutate_ui(|c| {
+                    if c.selected_node == id {
+                        c.selected_node.clear();
+                    }
+                    if let Some((f, t)) = &c.selected_edge
+                        && (f == &id || t == &id)
+                    {
+                        c.selected_edge = None;
+                    }
+                    if c.connect_from == id {
+                        c.connect_from.clear();
+                    }
+                });
+                if cleared_node {
                     self.sync_selected_form();
-                }
-                if let Some((f, t)) = s.selected_edge.get()
-                    && (f == id || t == id)
-                {
-                    s.selected_edge.set(None);
-                }
-                if s.connect_from.get() == id {
-                    s.connect_from.set(String::new());
                 }
                 self.studio_close_modal_core(ModalKind::RemoveNode);
                 self.after_studio_doc_change(true);
@@ -383,11 +403,7 @@ impl Store {
             s.viewport_w.get() * 0.5,
             s.viewport_h.get() * 0.5,
         );
-        s.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
+        self.studio_set_viewport_canonical(px, py, z);
     }
 
     pub fn studio_zoom_reset(&self) {
@@ -411,17 +427,9 @@ impl Store {
         if is_zoom {
             let factor = (-(dy as f64) * 0.004).exp().clamp(0.82, 1.22);
             let (px, py, z) = m::zoom_at(vp.pan_x, vp.pan_y, vp.zoom, factor, local_x, local_y);
-            s.viewport.set(StudioViewport {
-                pan_x: px,
-                pan_y: py,
-                zoom: z,
-            });
+            self.studio_set_viewport_canonical(px, py, z);
         } else if dx != 0.0 || dy != 0.0 {
-            s.viewport.set(StudioViewport {
-                pan_x: vp.pan_x - dx as f64,
-                pan_y: vp.pan_y - dy as f64,
-                zoom: vp.zoom,
-            });
+            self.studio_set_viewport_canonical(vp.pan_x - dx as f64, vp.pan_y - dy as f64, vp.zoom);
         }
     }
 
@@ -492,11 +500,7 @@ impl Store {
                 d.moved = true;
             }
             if (nx - pan_x).abs() > 1e-6 || (ny - pan_y).abs() > 1e-6 {
-                s.viewport.set(StudioViewport {
-                    pan_x: nx,
-                    pan_y: ny,
-                    zoom: vp.zoom,
-                });
+                self.studio_set_viewport_canonical(nx, ny, vp.zoom);
             }
         } else if !d.node_id.is_empty() {
             let dx = page_x - d.start_px;
@@ -581,14 +585,7 @@ impl Store {
         if (nx - vp.pan_x).abs() < 1e-6 && (ny - vp.pan_y).abs() < 1e-6 {
             return;
         }
-        s.viewport.set(StudioViewport {
-            pan_x: nx,
-            pan_y: ny,
-            zoom: vp.zoom,
-        });
-        let mut c = self.wf_studio.studio_core.lock().unwrap();
-        c.pan_x = nx;
-        c.pan_y = ny;
+        self.studio_set_viewport_canonical(nx, ny, vp.zoom);
     }
 
     pub(super) fn commit_selected_node_pos(
@@ -688,11 +685,12 @@ impl Store {
         if !exists {
             return;
         }
-        s.connect_from.set(String::new());
-        s.selected_node.set(String::new());
-        s.selected_edge
-            .set(Some((from.to_string(), to.to_string())));
-        s.right_tab.set("props".into());
+        self.studio_mutate_ui(|c| {
+            c.connect_from.clear();
+            c.selected_node.clear();
+            c.selected_edge = Some((from.to_string(), to.to_string()));
+            c.right_tab = "props".into();
+        });
         self.sync_selected_form();
     }
 
@@ -700,7 +698,7 @@ impl Store {
         let s = &self.wf_studio;
         let edges = self.studio_all_edges();
         if edges.is_empty() {
-            s.selected_edge.set(None);
+            self.studio_mutate_ui(|c| c.selected_edge = None);
             return;
         }
         let len = edges.len() as isize;
@@ -743,7 +741,7 @@ impl Store {
         } else {
             0
         };
-        s.connect_from.set(String::new());
+        self.studio_mutate_ui(|c| c.connect_from.clear());
         let next_id = nodes[next_idx].id.clone();
         self.studio_focus_node_on_canvas(&next_id);
     }
@@ -753,11 +751,7 @@ impl Store {
         if let Some(&(x, y)) = s.positions.get().get(id) {
             let vp = s.viewport.get();
             let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), vp.zoom);
-            s.viewport.set(StudioViewport {
-                pan_x: px,
-                pan_y: py,
-                zoom: vp.zoom,
-            });
+            self.studio_set_viewport_canonical(px, py, vp.zoom);
         }
         self.studio_select_node_silent(id);
     }
@@ -767,17 +761,20 @@ impl Store {
             return;
         }
         let s = &self.wf_studio;
-        s.selected_node.set(node_id.to_string());
-        s.selected_edge.set(None);
-        self.sync_selected_form();
-        if let Some(&(x, y)) = s.positions.get().get(node_id) {
+        let focus = s.positions.get().get(node_id).copied().map(|(x, y)| {
             let vp = s.viewport.get();
             let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), vp.zoom);
-            s.viewport.set(StudioViewport {
-                pan_x: px,
-                pan_y: py,
-                zoom: vp.zoom,
-            });
-        }
+            (px, py, vp.zoom)
+        });
+        self.studio_mutate_ui(|c| {
+            c.selected_node = node_id.to_string();
+            c.selected_edge = None;
+            if let Some((px, py, z)) = focus {
+                c.pan_x = px;
+                c.pan_y = py;
+                c.zoom = z;
+            }
+        });
+        self.sync_selected_form();
     }
 }

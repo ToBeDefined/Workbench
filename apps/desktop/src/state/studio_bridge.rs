@@ -37,18 +37,52 @@ pub enum StudioTextInput {
     LaunchTplChoice,
 }
 
-#[derive(Clone)]
-struct UiFieldsSnap {
-    right_tab: String,
-    selected_node: String,
-    selected_edge: Option<(String, String)>,
-    connect_from: String,
-    pan_x: f64,
-    pan_y: f64,
-    zoom: f64,
-    viewport_w: f64,
-    viewport_h: f64,
-    minimap_open: bool,
+#[derive(Clone, Debug)]
+pub struct StudioUiPatch {
+    pub right_tab: String,
+    pub selected_node: String,
+    pub selected_edge: Option<(String, String)>,
+    pub connect_from: String,
+    pub viewport: StudioViewport,
+    pub viewport_w: f64,
+    pub viewport_h: f64,
+    pub minimap_open: bool,
+}
+
+impl StudioUiPatch {
+    fn from_core(c: &StudioSessionState) -> Self {
+        Self {
+            right_tab: c.right_tab.clone(),
+            selected_node: c.selected_node.clone(),
+            selected_edge: c.selected_edge.clone(),
+            connect_from: c.connect_from.clone(),
+            viewport: StudioViewport {
+                pan_x: c.pan_x,
+                pan_y: c.pan_y,
+                zoom: c.zoom,
+            },
+            viewport_w: c.viewport_w,
+            viewport_h: c.viewport_h,
+            minimap_open: c.minimap_open,
+        }
+    }
+}
+
+pub struct StudioSyncPatch {
+    pub effects: Vec<Effect>,
+    pub vm: workstation_desktop_core::StudioViewModel,
+    pub base_nodes: Option<Vec<WorkflowNodeSpec>>,
+    pub base_name: String,
+    pub base_max_parallel: Option<usize>,
+    pub base_graph_version: i64,
+    pub base_updated_at: i64,
+    pub local_doc: Option<DocSnapshot>,
+    pub remote_nodes: Option<Vec<WorkflowNodeSpec>>,
+    pub modals: std::collections::BTreeMap<ModalKind, workstation_desktop_core::ModalRecord>,
+    pub modals_changed: bool,
+    pub conflict_rows: Vec<StudioMergeRowVm>,
+    pub ui: StudioUiPatch,
+    pub saving_any: bool,
 }
 
 impl Store {
@@ -59,21 +93,57 @@ impl Store {
         }
     }
 
-    fn read_ui_fields(&self) -> UiFieldsSnap {
+    pub(super) fn studio_apply_ui_patch(&self, ui: &StudioUiPatch) -> bool {
         let s = &self.wf_studio;
-        let vp = s.viewport.get();
-        UiFieldsSnap {
-            right_tab: s.right_tab.get(),
-            selected_node: s.selected_node.get(),
-            selected_edge: s.selected_edge.get(),
-            connect_from: s.connect_from.get(),
-            pan_x: vp.pan_x,
-            pan_y: vp.pan_y,
-            zoom: vp.zoom,
-            viewport_w: s.viewport_w.get(),
-            viewport_h: s.viewport_h.get(),
-            minimap_open: s.minimap_open.get(),
+        if s.right_tab.get() != ui.right_tab {
+            s.right_tab.set(ui.right_tab.clone());
         }
+        let mut sel_changed = false;
+        if s.selected_node.get() != ui.selected_node {
+            s.selected_node.set(ui.selected_node.clone());
+            sel_changed = true;
+        }
+        if s.selected_edge.get() != ui.selected_edge {
+            s.selected_edge.set(ui.selected_edge.clone());
+            sel_changed = true;
+        }
+        if s.connect_from.get() != ui.connect_from {
+            s.connect_from.set(ui.connect_from.clone());
+        }
+        let cur_vp = s.viewport.get();
+        if (cur_vp.pan_x - ui.viewport.pan_x).abs() > 1e-6
+            || (cur_vp.pan_y - ui.viewport.pan_y).abs() > 1e-6
+            || (cur_vp.zoom - ui.viewport.zoom).abs() > 1e-6
+        {
+            s.viewport.set(ui.viewport);
+        }
+        if (s.viewport_w.get() - ui.viewport_w).abs() > 0.5 {
+            s.viewport_w.set(ui.viewport_w);
+        }
+        if (s.viewport_h.get() - ui.viewport_h).abs() > 0.5 {
+            s.viewport_h.set(ui.viewport_h);
+        }
+        if s.minimap_open.get() != ui.minimap_open {
+            s.minimap_open.set(ui.minimap_open);
+        }
+        sel_changed
+    }
+
+    pub(super) fn studio_mutate_ui(&self, f: impl FnOnce(&mut StudioSessionState)) -> bool {
+        let ui = {
+            let mut c = self.lock_studio_core();
+            f(&mut c);
+            StudioUiPatch::from_core(&c)
+        };
+        self.studio_apply_ui_patch(&ui)
+    }
+
+    pub(super) fn studio_set_viewport_canonical(&self, pan_x: f64, pan_y: f64, zoom: f64) {
+        self.studio_mutate_ui(|c| {
+            c.pan_x = pan_x;
+            c.pan_y = pan_y;
+            c.zoom = zoom;
+        });
     }
 
     pub fn studio_snapshot_from_signals(&self) -> DocSnapshot {
@@ -224,46 +294,14 @@ impl Store {
         );
         let force_sync_base_remote = matches!(ev, StudioEvent::DocLoaded { .. });
 
-        let ui_before = self.read_ui_fields();
         let local_snap_for_ui = if needs_local_snap {
             Some(self.studio_snapshot_from_signals())
         } else {
             None
         };
 
-        let (
-            effects,
-            vm,
-            base_nodes_opt,
-            base_name,
-            base_max_parallel,
-            base_graph_version,
-            base_updated_at,
-            local_opt,
-            remote_nodes_opt,
-            modal_map,
-            modals_changed,
-            conflict_rows,
-            pan_x,
-            pan_y,
-            zoom,
-            ui_right_tab,
-            ui_sel_node,
-            ui_sel_edge,
-            ui_connect,
-            ui_minimap,
-        ) = {
+        let patch = {
             let mut c = self.lock_studio_core();
-            c.right_tab = ui_before.right_tab.clone();
-            c.selected_node = ui_before.selected_node.clone();
-            c.selected_edge = ui_before.selected_edge.clone();
-            c.connect_from = ui_before.connect_from.clone();
-            c.pan_x = ui_before.pan_x;
-            c.pan_y = ui_before.pan_y;
-            c.zoom = ui_before.zoom;
-            c.viewport_w = ui_before.viewport_w;
-            c.viewport_h = ui_before.viewport_h;
-            c.minimap_open = ui_before.minimap_open;
             if let Some(mut s) = local_snap_for_ui {
                 s.graph_version = c.base.graph_version;
                 if !c.local.content_eq(&s) {
@@ -284,8 +322,8 @@ impl Store {
             let prev_modals = c.modals.clone();
             let effects = workstation_desktop_core::reduce(&mut c, ev);
             let vm = to_view_model(&c);
-            let rows = build_merge_rows(&c);
-            let base_nodes_opt = if force_sync_base_remote
+            let conflict_rows = build_merge_rows(&c);
+            let base_nodes = if force_sync_base_remote
                 || prev_base_nodes
                     .as_ref()
                     .map(|p| *p != c.base.nodes)
@@ -295,7 +333,7 @@ impl Store {
             } else {
                 None
             };
-            let remote_nodes_opt = if force_sync_base_remote
+            let remote_nodes = if force_sync_base_remote
                 || prev_remote_nodes
                     .as_ref()
                     .map(|p| *p != c.remote.nodes)
@@ -306,92 +344,105 @@ impl Store {
                 None
             };
             let modals_changed = c.modals != prev_modals;
-            let local_opt = if sync_canvas {
+            let local_doc = if sync_canvas {
                 Some(c.local.clone())
             } else {
                 None
             };
-            (
+            StudioSyncPatch {
                 effects,
                 vm,
-                base_nodes_opt,
-                c.base.name.clone(),
-                c.base.max_parallel,
-                c.base.graph_version,
-                c.base.updated_at,
-                local_opt,
-                remote_nodes_opt,
-                c.modals.clone(),
+                base_nodes,
+                base_name: c.base.name.clone(),
+                base_max_parallel: c.base.max_parallel,
+                base_graph_version: c.base.graph_version,
+                base_updated_at: c.base.updated_at,
+                local_doc,
+                remote_nodes,
+                modals: c.modals.clone(),
                 modals_changed,
-                rows,
-                c.pan_x,
-                c.pan_y,
-                c.zoom,
-                c.right_tab.clone(),
-                c.selected_node.clone(),
-                c.selected_edge.clone(),
-                c.connect_from.clone(),
-                c.minimap_open,
-            )
+                conflict_rows,
+                ui: StudioUiPatch::from_core(&c),
+                saving_any: c_saving_any(&c),
+            }
         };
 
+        let effects = self.apply_studio_sync_patch(
+            patch,
+            is_intent,
+            is_save_or_apply_ack,
+            is_draft_or_apply_send_intent,
+        );
+        self.studio_exec_effects(effects, window_id);
+    }
+
+    fn apply_studio_sync_patch(
+        &self,
+        patch: StudioSyncPatch,
+        is_intent: bool,
+        is_save_or_apply_ack: bool,
+        is_draft_or_apply_send_intent: bool,
+    ) -> Vec<Effect> {
         let s = &self.wf_studio;
-        let push_undo = effects
+        let push_undo = patch
+            .effects
             .iter()
             .any(|e| matches!(e, Effect::PushUndoSnapshot));
         if push_undo {
             self.push_studio_undo("");
         }
 
-        if s.draft_dirty.get() != vm.draft_dirty {
-            s.draft_dirty.set(vm.draft_dirty);
+        if s.draft_dirty.get() != patch.vm.draft_dirty {
+            s.draft_dirty.set(patch.vm.draft_dirty);
         }
-        if s.graph_dirty.get() != vm.graph_dirty {
-            s.graph_dirty.set(vm.graph_dirty);
+        if s.graph_dirty.get() != patch.vm.graph_dirty {
+            s.graph_dirty.set(patch.vm.graph_dirty);
         }
-        if s.layout_dirty.get() != vm.layout_dirty {
-            s.layout_dirty.set(vm.layout_dirty);
+        if s.layout_dirty.get() != patch.vm.layout_dirty {
+            s.layout_dirty.set(patch.vm.layout_dirty);
         }
-        if s.banner.get() != vm.banner_text {
-            s.banner.set(vm.banner_text);
+        if s.banner.get() != patch.vm.banner_text {
+            s.banner.set(patch.vm.banner_text);
         }
-        if s.banner_kind.get() != vm.banner_kind_code {
-            s.banner_kind.set(vm.banner_kind_code.to_string());
+        if s.banner_kind.get() != patch.vm.banner_kind_code {
+            s.banner_kind.set(patch.vm.banner_kind_code.to_string());
         }
-        if !vm.autosave_status.is_empty() && s.autosave_status.get() != vm.autosave_status {
-            s.autosave_status.set(vm.autosave_status);
+        if !patch.vm.autosave_status.is_empty()
+            && s.autosave_status.get() != patch.vm.autosave_status
+        {
+            s.autosave_status.set(patch.vm.autosave_status);
         }
-        if !vm.draft_dirty
+        if !patch.vm.draft_dirty
             && s.mode.get() == "template"
-            && !vm.draft_saving
+            && !patch.vm.draft_saving
             && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0
         {
             // Keep any future user edit scheduling intact; clear stale pending autosave when clean.
             self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
         }
 
-        if let Some(base_nodes) = base_nodes_opt {
+        if let Some(base_nodes) = patch.base_nodes {
             let next_base_nodes: Vec<m::StudioNodeSpec> =
                 base_nodes.iter().map(from_domain_node).collect();
             if s.baseline_nodes.get() != next_base_nodes {
                 s.baseline_nodes.set(next_base_nodes);
             }
         }
-        if s.baseline_name.get() != base_name {
-            s.baseline_name.set(base_name);
+        if s.baseline_name.get() != patch.base_name {
+            s.baseline_name.set(patch.base_name);
         }
-        let base_mp = base_max_parallel.unwrap_or(3).to_string();
+        let base_mp = patch.base_max_parallel.unwrap_or(3).to_string();
         if s.baseline_max_parallel.get() != base_mp {
             s.baseline_max_parallel.set(base_mp);
         }
-        if base_graph_version > 0 && s.base_graph_version.get() != base_graph_version {
-            s.base_graph_version.set(base_graph_version);
+        if patch.base_graph_version > 0 && s.base_graph_version.get() != patch.base_graph_version {
+            s.base_graph_version.set(patch.base_graph_version);
         }
-        if base_updated_at > 0 && s.current_tpl_updated_at.get() != base_updated_at {
-            s.current_tpl_updated_at.set(base_updated_at);
+        if patch.base_updated_at > 0 && s.current_tpl_updated_at.get() != patch.base_updated_at {
+            s.current_tpl_updated_at.set(patch.base_updated_at);
         }
         if s.mode.get() == "instance"
-            && let Some(remote_nodes) = remote_nodes_opt
+            && let Some(remote_nodes) = patch.remote_nodes
         {
             let next_remote_studio: Vec<m::StudioNodeSpec> =
                 remote_nodes.iter().map(from_domain_node).collect();
@@ -400,7 +451,7 @@ impl Store {
             }
         }
 
-        if let Some(local) = local_opt {
+        if let Some(local) = patch.local_doc {
             let next_local_nodes: Vec<m::StudioNodeSpec> =
                 local.nodes.iter().map(from_domain_node).collect();
             let mut nodes_changed = false;
@@ -429,72 +480,54 @@ impl Store {
                 sig.set(on);
             }
         };
-        set_modal_sig(&s.save_as_open, modal_map.contains_key(&ModalKind::SaveAs));
-        set_modal_sig(&s.publish_open, modal_map.contains_key(&ModalKind::Publish));
-        set_modal_sig(&s.launch_open, modal_map.contains_key(&ModalKind::Launch));
+        set_modal_sig(
+            &s.save_as_open,
+            patch.modals.contains_key(&ModalKind::SaveAs),
+        );
+        set_modal_sig(
+            &s.publish_open,
+            patch.modals.contains_key(&ModalKind::Publish),
+        );
+        set_modal_sig(
+            &s.launch_open,
+            patch.modals.contains_key(&ModalKind::Launch),
+        );
         set_modal_sig(
             &s.apply_confirm_open,
-            modal_map.contains_key(&ModalKind::ApplyConfirm),
+            patch.modals.contains_key(&ModalKind::ApplyConfirm),
         );
         set_modal_sig(
             &s.remove_node_open,
-            modal_map.contains_key(&ModalKind::RemoveNode),
+            patch.modals.contains_key(&ModalKind::RemoveNode),
         );
         set_modal_sig(
             &s.cancel_node_open,
-            modal_map.contains_key(&ModalKind::CancelLiveNode),
+            patch.modals.contains_key(&ModalKind::CancelLiveNode),
         );
         set_modal_sig(
             &s.discard_confirm_open,
-            modal_map.contains_key(&ModalKind::Discard),
+            patch.modals.contains_key(&ModalKind::Discard),
         );
 
-        if modals_changed {
+        if patch.modals_changed {
             s.modal_owner_epoch.update(|n| *n = n.wrapping_add(1));
         }
-        if s.merge_conflict_rows.get() != conflict_rows {
-            s.merge_conflict_rows.set(conflict_rows);
+        if s.merge_conflict_rows.get() != patch.conflict_rows {
+            s.merge_conflict_rows.set(patch.conflict_rows);
         }
 
-        if is_intent {
-            if s.right_tab.get() != ui_right_tab {
-                s.right_tab.set(ui_right_tab);
-            }
-            let mut sel_changed = false;
-            if s.selected_node.get() != ui_sel_node {
-                s.selected_node.set(ui_sel_node);
-                sel_changed = true;
-            }
-            if s.selected_edge.get() != ui_sel_edge {
-                s.selected_edge.set(ui_sel_edge);
-                sel_changed = true;
-            }
-            if s.connect_from.get() != ui_connect {
-                s.connect_from.set(ui_connect);
-            }
-            let cur_vp = s.viewport.get();
-            if (cur_vp.pan_x - pan_x).abs() > 1e-6
-                || (cur_vp.pan_y - pan_y).abs() > 1e-6
-                || (cur_vp.zoom - zoom).abs() > 1e-6
-            {
-                s.viewport.set(StudioViewport { pan_x, pan_y, zoom });
-            }
-            if s.minimap_open.get() != ui_minimap {
-                s.minimap_open.set(ui_minimap);
-            }
-            if sel_changed {
-                self.sync_selected_form();
-                self.studio_recompute_local_validation();
-            }
+        if is_intent && self.studio_apply_ui_patch(&patch.ui) {
+            self.sync_selected_form();
+            self.studio_recompute_local_validation();
         }
 
         if is_save_or_apply_ack {
-            s.busy.set(c_saving_any(&self.lock_studio_core()));
+            s.busy.set(patch.saving_any);
         } else if is_draft_or_apply_send_intent {
             // Effect executor below sets busy when actually launching RPC.
         }
 
-        self.studio_exec_effects(effects, window_id);
+        patch.effects
     }
 
     fn studio_exec_effects(&self, effects: Vec<Effect>, window_id: &str) {
@@ -996,19 +1029,10 @@ impl Store {
         if !need_w && !need_h {
             return;
         }
-        if need_w {
-            self.wf_studio.viewport_w.set(w);
-        }
-        if need_h {
-            self.wf_studio.viewport_h.set(h);
-        }
-        let (vw, vh) = (
-            self.wf_studio.viewport_w.get(),
-            self.wf_studio.viewport_h.get(),
-        );
-        let mut c = self.lock_studio_core();
-        c.viewport_w = vw;
-        c.viewport_h = vh;
+        self.studio_mutate_ui(|c| {
+            c.viewport_w = w;
+            c.viewport_h = h;
+        });
     }
 
     pub fn studio_minimap_jump_at(&self, local_x: f64, local_y: f64) {
@@ -1026,15 +1050,7 @@ impl Store {
             (vw, vh),
             z,
         );
-        self.wf_studio.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
-        let mut c = self.lock_studio_core();
-        c.pan_x = px;
-        c.pan_y = py;
-        let _ = (z, local_x);
+        self.studio_set_viewport_canonical(px, py, z);
     }
 
     pub fn studio_clear_selected_edge_ui(&self) {
@@ -1058,7 +1074,7 @@ impl Store {
             StudioTextInput::LaunchIso => s.launch_iso.set(val.to_string()),
             StudioTextInput::LaunchAuto => s.launch_auto.set(val.to_string()),
             StudioTextInput::LaunchDriver => s.launch_driver.set(val.to_string()),
-            StudioTextInput::LaunchTplChoice => self.launch_tpl_choice.set(val.to_string()),
+            StudioTextInput::LaunchTplChoice => self.launch.launch_tpl_choice.set(val.to_string()),
             _ => {}
         }
     }
@@ -1087,17 +1103,17 @@ impl Store {
     }
 
     pub fn studio_pick_composer_tpl(&self, tid: &str) {
-        self.launch_tpl_choice.set(tid.to_string());
+        self.launch.launch_tpl_choice.set(tid.to_string());
     }
 
     pub fn studio_clear_launch_tpl_choice(&self) {
-        self.launch_tpl_choice.set(String::new());
+        self.launch.launch_tpl_choice.set(String::new());
     }
 
     pub fn studio_design_from_composer(&self) {
-        self.composer_open.set(false);
+        self.launch.composer_open.set(false);
         self.studio_open_template_mode();
-        let chosen = self.launch_tpl_choice.get();
+        let chosen = self.launch.launch_tpl_choice.get();
         if !chosen.is_empty() {
             self.studio_request_open_template(&chosen);
         } else if self.wf_studio.nodes.get().is_empty() {
@@ -1142,7 +1158,7 @@ impl Store {
 
     pub fn studio_shortcut_delete_in_window(&self, window_id: &str) {
         let s = &self.wf_studio;
-        if window_id == "main" && self.active_tab.get() != "workflow_studio" {
+        if window_id == "main" && self.nav.active_tab.get() != "workflow_studio" {
             return;
         }
         if window_id != "main" && !s.window_open.get() {
@@ -1271,7 +1287,7 @@ impl Store {
 
     pub fn studio_open_workflow_composer(&self) {
         self.open_composer();
-        self.launch_mode.set("workflow".to_string());
+        self.launch.launch_mode.set("workflow".to_string());
     }
 
     pub fn studio_apply_polled_remote_graph(&self, g: &crate::types::GetGraphResp) {
