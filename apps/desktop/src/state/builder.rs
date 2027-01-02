@@ -209,6 +209,11 @@ impl Store {
             diff_review_queue: signal(Vec::<DiffReviewComment>::new()),
             diff_review_sending: signal(false),
             diff_review_confirm_clear: signal(false),
+            diff_apply_busy: signal(false),
+            diff_apply_feedback: signal(None),
+            workspace_path_menu_open: signal(false),
+            code_path_menu_open: signal(false),
+            detected_editors: signal(Vec::new()),
 
             resources: signal(Resources::default()),
             resources_state: signal(LoadState::Idle),

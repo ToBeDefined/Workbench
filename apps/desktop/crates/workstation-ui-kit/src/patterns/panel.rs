@@ -1,4 +1,6 @@
-use crate::primitives::{BtnKind, brand_tile, btn_small, heading, text_label};
+use crate::primitives::{
+    BtnKind, brand_tile, btn_small, heading_level, live_alert, live_status, text_label,
+};
 use crate::tokens as t;
 use nsh_core::prelude::*;
 
@@ -21,7 +23,7 @@ pub fn empty_state(_icon: &str, title: &str, subtitle: &str) -> View {
         .py(px(28.0))
         .px(px(16.0))
         .child(brand_tile(42.0))
-        .child(heading(title.to_string(), t::typography::SIZE_LG))
+        .child(heading_level(title.to_string(), t::typography::SIZE_LG, 2))
         .child(
             text_label(
                 subtitle.to_string(),
@@ -50,7 +52,7 @@ pub fn empty_state_with_action(
 }
 
 pub fn loading_state(label: &str, test_id: &str) -> View {
-    let v = view()
+    let v = live_status()
         .flex_1()
         .min_h(px(160.0))
         .items_center()
@@ -98,7 +100,7 @@ pub fn error_state(
     retry_test_id: &str,
     on_retry: impl Fn() + 'static,
 ) -> View {
-    view()
+    live_alert()
         .flex_1()
         .min_h(px(160.0))
         .items_center()
