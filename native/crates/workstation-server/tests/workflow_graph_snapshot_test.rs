@@ -28,8 +28,13 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    Arc::new(AppState {
+    Arc::new_cyclic(|weak| AppState {
         config: cfg,
+        app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
+            weak.clone(),
+            store.clone(),
+            hub.clone(),
+        )),
         store,
         hub,
         supervisor,

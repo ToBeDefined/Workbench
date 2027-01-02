@@ -626,6 +626,8 @@ impl Supervisor {
             parent_task_id: None,
             pool_slot_id: None,
             driver_command: None,
+            model: task.model.clone(),
+            reasoning_effort: task.reasoning_effort.clone(),
             mobile: None,
             workflow_spec: None,
             template_id: None,
