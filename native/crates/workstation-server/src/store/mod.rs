@@ -6,6 +6,7 @@ mod mcp_meta;
 mod policy_rules;
 mod pool_reset;
 mod reads;
+mod task_mission;
 mod task_patch;
 mod tasks;
 mod workflows;
