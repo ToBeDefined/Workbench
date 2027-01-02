@@ -75,6 +75,10 @@ pub struct TaskSummary {
     #[serde(default)]
     pub driver_kind: String,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
     pub autonomy_profile: String,
     #[serde(default)]
     pub spent_usd: f64,

@@ -306,6 +306,10 @@ pub struct LaunchRequest {
     #[serde(default)]
     pub driver_command: Option<String>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
     pub mobile: Option<workstation_domain::MobileVerifySpec>,
     #[serde(default)]
     pub workflow_spec: Option<serde_json::Value>,
@@ -501,6 +505,7 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 domain_code,
                 message,
+                reason_code,
                 retryable,
                 http_status,
                 details,
@@ -508,10 +513,10 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 domain_code,
                 message,
-                reason_code: None,
+                reason_code,
                 retryable,
                 http_status,
-                details: details.map(Box::new),
+                details,
             },
         }
     }

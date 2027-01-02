@@ -256,9 +256,13 @@ impl Store {
                 let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
                 let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
                 let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+                let model = super::tasks::normalize_optional_launch_setting(req_c.model.as_deref());
+                let reasoning_effort = super::tasks::normalize_optional_launch_setting(
+                    req_c.reasoning_effort.as_deref(),
+                );
                 tx.execute(
-                    "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    params![id, title, goal, "ready", "autonomy", driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key],
+                    "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    params![id, title, goal, "ready", "autonomy", driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key, model, reasoning_effort],
                 )?;
                 let t: TaskRecord = tx.query_row(
                     &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
