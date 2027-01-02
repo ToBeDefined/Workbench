@@ -187,7 +187,7 @@ impl AuthManager {
         code: &str,
         now_counter: u64,
     ) -> bool {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         type HmacSha1 = Hmac<sha1::Sha1>;
         let code = code.trim();
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -370,7 +370,7 @@ mod tests {
 
     #[tokio::test]
     async fn verify_totp_at_rejects_replay_and_older_steps_but_allows_next_step() {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         type HmacSha1 = Hmac<sha1::Sha1>;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -411,7 +411,7 @@ mod tests {
     }
 
     fn gen_test_totp_code(secret_hex: &str, ctr: u64) -> String {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         type HmacSha1 = Hmac<sha1::Sha1>;
 
         let secret = hex::decode(secret_hex).unwrap();

@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use ed25519_dalek::{Signer, SigningKey};
 use futures::{Stream, StreamExt};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMsg};
