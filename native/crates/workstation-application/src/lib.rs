@@ -30,6 +30,13 @@ pub use policy::{
     sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
 };
 pub use ports::{
+    ArchiveTaskResponse, ContextCommandsResponse, ContextInstructionsResponse,
+    ContextPreviewResponse, DeleteTaskResponse, ForkTaskResponse, GateListResponse,
+    InterruptTurnResponse, ListCheckpointsResponse, MissionResponse, OverviewPushPayload,
+    PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse, SwitchDriverResponse,
+    TaskListParams, TaskListResponse, TaskStatusResponse, ThreadListResponse,
+};
+pub use ports::{
     AuthRepository, BackgroundJob, BackgroundJobPort, BoxFuture, CheckpointRepository, Clock,
     CodeHostCapabilities, CodeHostPort, CodeHostProjectItem, CodeHostRegistry, CodeHostTarget,
     CommandOutcome, CreateDraftPrParams, CreateDraftReviewRequest, CreateDraftReviewResponse,

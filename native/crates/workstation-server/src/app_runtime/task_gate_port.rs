@@ -1,57 +1,31 @@
-use super::app_err_from_rpc;
-use crate::read_model;
-use crate::types::*;
-use serde_json::{Value, json};
-use std::path::Path;
+use serde_json::Value;
 use workstation_application::{
-    AppError, BoxFuture, ForkTaskInput, GateInfo, GateResolveInput, TaskGatePort,
-    WorktreeCleanupInput,
+    AppError, ArchiveTaskResponse, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
+    ContextPreviewResponse, DeleteTaskResponse, ForkTaskInput, ForkTaskResponse, GateInfo,
+    GateListResponse, GateResolveInput, InterruptTurnResponse, ListCheckpointsResponse,
+    MissionResponse, OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse,
+    RewindTaskResponse, SwitchDriverResponse, TaskGatePort, TaskListParams, TaskListResponse,
+    TaskStatusResponse, ThreadListResponse, WorktreeCleanupInput,
 };
+use workstation_protocol::{EventEnvelope, GateRecord, TaskSearchResponse};
 
 mod context;
 mod events;
+mod gates;
+mod lifecycle;
+mod queries;
+
+pub(super) fn decode_dto<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, AppError> {
+    serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))
+}
 
 impl TaskGatePort for super::RequestPorts<'_> {
-    fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
-            let status = params
-                .get("status")
-                .and_then(Value::as_str)
-                .map(|s| s.to_string());
-            let cur_ts = params.get("cursorUpdatedAt").and_then(Value::as_i64);
-            let cur_id = params
-                .get("cursorId")
-                .and_then(Value::as_str)
-                .map(|s| s.to_string());
-            let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
-            let tasks = state
-                .store
-                .list_tasks_with_archive(status, archive_filter, limit, cur_ts, cur_id)
-                .await
-                .map_err(app_err_from_rpc)?;
-            let next = tasks
-                .last()
-                .map(|t| json!({ "cursorUpdatedAt": t.updated_at, "cursorId": t.id }));
-            let open_g = if include_gates {
-                state
-                    .store
-                    .list_gates(Some("open".into()), None, 200)
-                    .await
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let seq_max = tasks.iter().map(|t| t.last_seq).max().unwrap_or(0);
-            Ok(json!({
-                "tasks": tasks,
-                "gates": open_g,
-                "nextCursor": next,
-                "seq": seq_max,
-                "version": seq_max,
-            }))
-        })
+    fn list_tasks(
+        &self,
+        params: TaskListParams,
+        include_gates: bool,
+    ) -> BoxFuture<'_, TaskListResponse> {
+        queries::list_tasks(self.state, params, include_gates)
     }
 
     fn search_tasks_and_events(
@@ -60,158 +34,52 @@ impl TaskGatePort for super::RequestPorts<'_> {
         limit: Option<i64>,
         include_gates: bool,
         include_evidence: bool,
-    ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let resp = state
-                .store
-                .search_tasks_and_events(query, limit, include_gates, include_evidence)
-                .await
-                .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
-        })
+    ) -> BoxFuture<'_, TaskSearchResponse> {
+        queries::search_tasks_and_events(self.state, query, limit, include_gates, include_evidence)
     }
 
-    fn list_threads(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let mut threads = Vec::new();
-            if let Some(tid) = task_id {
-                if let Some(t) = state.store.get_task(&tid).await.map_err(app_err_from_rpc)? {
-                    let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
-                    threads.push(json!({
-                        "id": id, "threadId": id, "taskId": t.id,
-                        "driverKind": t.driver_kind, "status": t.status, "title": t.title
-                    }));
-                }
-            } else {
-                let ts = state
-                    .store
-                    .list_tasks(None, limit, None, None)
-                    .await
-                    .unwrap_or_default();
-                for t in ts {
-                    let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
-                    threads.push(json!({
-                        "id": id, "threadId": id, "taskId": t.id,
-                        "driverKind": t.driver_kind, "status": t.status, "title": t.title
-                    }));
-                }
-            }
-            Ok(json!({ "threads": threads }))
-        })
+    fn list_threads(
+        &self,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> BoxFuture<'_, ThreadListResponse> {
+        queries::list_threads(self.state, task_id, limit)
     }
 
-    fn get_mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            read_model::build_mission(state, &tid, include_gates)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    fn get_mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, MissionResponse> {
+        queries::get_mission(self.state, task_id, include_gates)
     }
 
-    fn interrupt_turn(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let t = state
-                .supervisor
-                .interrupt_turn(state, &tid)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "ok": true, "task": t, "status": t.status }))
-        })
+    fn interrupt_turn(&self, task_id: &str) -> BoxFuture<'_, InterruptTurnResponse> {
+        lifecycle::interrupt_turn(self.state, task_id)
     }
 
-    fn cancel_task(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let t = state
-                .supervisor
-                .cancel_task(state, &tid)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "task": t, "status": t.status }))
-        })
+    fn cancel_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        lifecycle::cancel_task(self.state, task_id)
     }
 
-    fn pause_task(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let t = state
-                .supervisor
-                .pause_task(state, &tid)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "task": t, "status": t.status }))
-        })
+    fn pause_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        lifecycle::pause_task(self.state, task_id)
     }
 
-    fn resume_task(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let t = state
-                .supervisor
-                .resume_task(state, &tid)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "task": t, "status": t.status }))
-        })
+    fn resume_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        lifecycle::resume_task(self.state, task_id)
     }
 
-    fn retry_task(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let t = state
-                .supervisor
-                .retry_task(state, &tid)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "task": t, "status": t.status }))
-        })
+    fn retry_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        lifecycle::retry_task(self.state, task_id)
     }
 
-    fn list_checkpoints(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let task = state
-                .store
-                .get_task(&tid)
-                .await
-                .map_err(app_err_from_rpc)?
-                .ok_or_else(|| AppError::not_found("task not found"))?;
-            let checkpoints = state
-                .store
-                .list_checkpoints(&task.id, limit)
-                .await
-                .map_err(app_err_from_rpc)?;
-            let is_git = crate::gitops::is_git_repo(Path::new(&task.effective_cwd)).await;
-            Ok(json!({
-                "taskId": task.id,
-                "isGitRepo": is_git,
-                "checkpoints": checkpoints,
-            }))
-        })
+    fn list_checkpoints(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, ListCheckpointsResponse> {
+        queries::list_checkpoints(self.state, task_id, limit)
     }
 
-    fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        let cid = checkpoint_id.to_string();
-        Box::pin(async move {
-            state
-                .supervisor
-                .rewind_task(state, &tid, &cid)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, RewindTaskResponse> {
+        lifecycle::rewind_task(self.state, task_id, checkpoint_id)
     }
 
     fn fork_task(
@@ -219,27 +87,8 @@ impl TaskGatePort for super::RequestPorts<'_> {
         task_id: &str,
         checkpoint_id: &str,
         input: ForkTaskInput,
-    ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        let cid = checkpoint_id.to_string();
-        Box::pin(async move {
-            state
-                .supervisor
-                .fork_task(
-                    state,
-                    &tid,
-                    &cid,
-                    crate::supervisor::ForkTaskOptions {
-                        title: input.title,
-                        prompt: input.prompt,
-                        driver_kind: input.driver_kind,
-                        authorize_local: input.authorize_local,
-                    },
-                )
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    ) -> BoxFuture<'_, ForkTaskResponse> {
+        lifecycle::fork_task(self.state, task_id, checkpoint_id, input)
     }
 
     fn archive_task(
@@ -247,49 +96,20 @@ impl TaskGatePort for super::RequestPorts<'_> {
         task_id: &str,
         archived: bool,
         cleanup: WorktreeCleanupInput,
-    ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let opts = crate::supervisor::WorktreeCleanupOptions {
-                force: cleanup.force,
-                keep_worktree: cleanup.keep_worktree,
-            };
-            state
-                .supervisor
-                .archive_task(state, &tid, archived, opts)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    ) -> BoxFuture<'_, ArchiveTaskResponse> {
+        lifecycle::archive_task(self.state, task_id, archived, cleanup)
     }
 
-    fn delete_task(&self, task_id: &str, cleanup: WorktreeCleanupInput) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            let opts = crate::supervisor::WorktreeCleanupOptions {
-                force: cleanup.force,
-                keep_worktree: cleanup.keep_worktree,
-            };
-            state
-                .supervisor
-                .delete_task(state, &tid, opts)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    fn delete_task(
+        &self,
+        task_id: &str,
+        cleanup: WorktreeCleanupInput,
+    ) -> BoxFuture<'_, DeleteTaskResponse> {
+        lifecycle::delete_task(self.state, task_id, cleanup)
     }
 
-    fn submit_prompt(&self, params: Value) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let req: PromptSubmitRequest = serde_json::from_value(params)
-                .map_err(|e| AppError::invalid(format!("invalid prompt.submit: {}", e)))?;
-            state
-                .supervisor
-                .submit_prompt(state, &req)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+    fn submit_prompt(&self, params: PromptSubmitParams) -> BoxFuture<'_, PromptSubmitResponse> {
+        lifecycle::submit_prompt(self.state, params)
     }
 
     fn list_gates(
@@ -297,90 +117,43 @@ impl TaskGatePort for super::RequestPorts<'_> {
         status: Option<String>,
         task_id: Option<String>,
         limit: i64,
-    ) -> BoxFuture<'_, Value> {
-        let state = self.state;
-        Box::pin(async move {
-            let gates = state
-                .store
-                .list_gates(status, task_id, limit)
-                .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({ "gates": gates }))
-        })
+    ) -> BoxFuture<'_, GateListResponse> {
+        queries::list_gates(self.state, status, task_id, limit)
     }
 
     fn get_gate(&self, gate_id: &str) -> BoxFuture<'_, Option<GateInfo>> {
-        let state = self.state;
-        let gid = gate_id.to_string();
-        Box::pin(async move {
-            let g = state.store.get_gate(&gid).await.map_err(app_err_from_rpc)?;
-            Ok(g.map(|g| GateInfo {
-                id: g.id,
-                kind: g.kind,
-                status: g.status,
-                risk_class: g.risk_class,
-                is_secret: g.is_secret,
-                prefill: g.prefill,
-            }))
-        })
+        gates::get_gate(self.state, gate_id)
     }
 
     fn store_ephemeral_secret_input(&self, gate_id: &str, note: String) {
-        let state = self.state;
-        state.supervisor.store_ephemeral_secret_input(gate_id, note);
+        self.state
+            .supervisor
+            .store_ephemeral_secret_input(gate_id, note);
     }
 
     fn take_ephemeral_secret_input(&self, gate_id: &str) {
-        let state = self.state;
-        let _ = state.supervisor.take_ephemeral_secret_input(gate_id);
+        let _ = self.state.supervisor.take_ephemeral_secret_input(gate_id);
     }
 
-    fn resolve_gate_with_transition(&self, req: &GateResolveInput) -> BoxFuture<'_, (Value, bool)> {
-        let state = self.state;
-        let rpc_req = GateResolveRequest {
-            gate_id: req.gate_id.clone(),
-            choice: req.choice.clone(),
-            note: req.note.clone(),
-            expected_revision: req.expected_revision,
-            idempotency_key: req.idempotency_key.clone(),
-            action_digest: req.action_digest.clone(),
-        };
-        Box::pin(async move {
-            let (updated, transitioned) = state
-                .store
-                .resolve_gate_with_transition(&rpc_req)
-                .await
-                .map_err(app_err_from_rpc)?;
-            let val =
-                serde_json::to_value(&updated).map_err(|e| AppError::internal(e.to_string()))?;
-            Ok((val, transitioned))
-        })
+    fn resolve_gate_with_transition(
+        &self,
+        req: &GateResolveInput,
+    ) -> BoxFuture<'_, (GateRecord, bool)> {
+        gates::resolve_gate_with_transition(self.state, req)
     }
 
     fn handle_gate_resolved_followup(
         &self,
-        gate_json: Value,
+        gate: GateRecord,
         transitioned: bool,
     ) -> BoxFuture<'_, ()> {
-        let state = self.state;
-        Box::pin(async move {
-            let updated: GateRecord =
-                serde_json::from_value(gate_json).map_err(|e| AppError::internal(e.to_string()))?;
-            if transitioned {
-                state
-                    .supervisor
-                    .handle_gate_resolved_followup(state, &updated)
-                    .await;
-            } else {
-                state.supervisor.notify_gate_resolved(updated);
-            }
-            Ok(())
-        })
+        gates::handle_gate_resolved_followup(self.state, gate, transitioned)
     }
 
-    fn publish_overview_push(&self, payload: Value) {
-        let state = self.state;
-        state.hub.publish_push("overview", payload);
+    fn publish_overview_push(&self, payload: OverviewPushPayload) {
+        if let Ok(value) = serde_json::to_value(payload) {
+            self.state.hub.publish_push("overview", value);
+        }
     }
 
     fn preview_context(
@@ -388,7 +161,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         task_id: Option<String>,
         thread_id: Option<String>,
         target_driver: &str,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, ContextPreviewResponse> {
         context::preview_context(self.state, task_id, thread_id, target_driver)
     }
 
@@ -396,7 +169,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         &self,
         task_id: Option<String>,
         thread_id: Option<String>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, ContextInstructionsResponse> {
         context::context_instructions(self.state, task_id, thread_id)
     }
 
@@ -404,7 +177,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         &self,
         task_id: Option<String>,
         thread_id: Option<String>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, ContextCommandsResponse> {
         context::context_commands(self.state, task_id, thread_id)
     }
 
@@ -456,7 +229,7 @@ impl TaskGatePort for super::RequestPorts<'_> {
         target_driver: &str,
         driver_command: Option<String>,
         allow_full: bool,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, SwitchDriverResponse> {
         context::switch_driver(
             self.state,
             task_id,

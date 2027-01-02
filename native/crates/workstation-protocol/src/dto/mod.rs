@@ -3,6 +3,9 @@ mod gate;
 mod gitops;
 mod launch;
 mod task;
+mod task_gate;
+#[cfg(test)]
+mod task_gate_tests;
 mod workflow;
 mod workflow_port;
 mod workspace;
@@ -37,6 +40,15 @@ pub use task::{
     ArchiveFilter, CheckpointRecord, DecisionRecord, HypothesisRecord, PromptAttachment,
     QueuedSteerItem, RunRecord, TaskRecord, TaskSearchEventHit, TaskSearchResponse,
     TaskSearchTaskHit, VerificationRecord, WorkUnitRecord,
+};
+pub use task_gate::{
+    ArchiveTaskResponse, ContextCommandEntry, ContextCommandsResponse, ContextInstructionFile,
+    ContextInstructionsResponse, ContextMcpServer, ContextPreviewResponse, DeleteTaskResponse,
+    ForkTaskResponse, GateListResponse, InterruptTurnResponse, ListCheckpointsResponse,
+    MissionBinding, MissionBudget, MissionPlanItem, MissionResponse, MissionSteerQueue,
+    OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse,
+    SwitchDriverResponse, TaskListCursor, TaskListParams, TaskListResponse, TaskStatusResponse,
+    ThreadListItem, ThreadListResponse,
 };
 pub use workflow::{
     ApplyGraphRequest, GetGraphResp, NodeViewDto, NodeViewRuntime, SaveLayoutRequest,

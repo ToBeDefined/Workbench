@@ -22,8 +22,12 @@ use workstation_domain::WorkflowSpec;
 use workstation_domain::planner::NodeRuntimeInfo;
 use workstation_domain::{DomainError, MobileVerifySpec, WorkflowNodeSpec};
 use workstation_protocol::{
-    ApplyGraphRequest, EventEnvelope, TemplateListQuery, WorkflowMutateRequest,
-    WorkflowValidateRequest,
+    ApplyGraphRequest, ContextCommandsResponse, ContextInstructionsResponse,
+    ContextPreviewResponse, DeleteTaskResponse, EventEnvelope, ForkTaskResponse, GateListResponse,
+    GateRecord, InterruptTurnResponse, ListCheckpointsResponse, MissionResponse,
+    OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse, RewindTaskResponse,
+    SwitchDriverResponse, TaskListParams, TaskListResponse, TaskSearchResponse, TaskStatusResponse,
+    TemplateListQuery, ThreadListResponse, WorkflowMutateRequest, WorkflowValidateRequest,
 };
 
 fn make_node(id: &str, kind: &str, cmd: Option<&str>) -> WorkflowNodeSpec {
@@ -480,8 +484,18 @@ struct FakeTaskGatePort {
 }
 
 impl TaskGatePort for FakeTaskGatePort {
-    fn list_tasks(&self, _params: Value, _include_gates: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "tasks": [] }))))
+    fn list_tasks(
+        &self,
+        _params: TaskListParams,
+        _include_gates: bool,
+    ) -> BoxFuture<'_, TaskListResponse> {
+        Box::pin(std::future::ready(Ok(TaskListResponse {
+            tasks: Vec::new(),
+            gates: Vec::new(),
+            next_cursor: None,
+            seq: 0,
+            version: 0,
+        })))
     }
     fn search_tasks_and_events(
         &self,
@@ -489,65 +503,132 @@ impl TaskGatePort for FakeTaskGatePort {
         _limit: Option<i64>,
         _include_gates: bool,
         _include_evidence: bool,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "tasks": [], "events": [] }))))
+    ) -> BoxFuture<'_, TaskSearchResponse> {
+        Box::pin(std::future::ready(Ok(TaskSearchResponse {
+            query: String::new(),
+            tasks: Vec::new(),
+            events: Vec::new(),
+        })))
     }
-    fn list_threads(&self, _task_id: Option<String>, _limit: i64) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "threads": [] }))))
+    fn list_threads(
+        &self,
+        _task_id: Option<String>,
+        _limit: i64,
+    ) -> BoxFuture<'_, ThreadListResponse> {
+        Box::pin(std::future::ready(Ok(ThreadListResponse {
+            threads: Vec::new(),
+        })))
     }
-    fn get_mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn get_mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, MissionResponse> {
+        Box::pin(std::future::ready(Ok(fake_mission())))
     }
-    fn interrupt_turn(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn interrupt_turn(&self, _task_id: &str) -> BoxFuture<'_, InterruptTurnResponse> {
+        Box::pin(std::future::ready(Ok(InterruptTurnResponse {
+            ok: true,
+            task: Default::default(),
+            status: String::new(),
+        })))
     }
-    fn cancel_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn cancel_task(&self, _task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        Box::pin(std::future::ready(Ok(fake_task_status())))
     }
-    fn pause_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn pause_task(&self, _task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        Box::pin(std::future::ready(Ok(fake_task_status())))
     }
-    fn resume_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn resume_task(&self, _task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        Box::pin(std::future::ready(Ok(fake_task_status())))
     }
-    fn retry_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn retry_task(&self, _task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
+        Box::pin(std::future::ready(Ok(fake_task_status())))
     }
-    fn list_checkpoints(&self, _task_id: &str, _limit: i64) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn list_checkpoints(
+        &self,
+        _task_id: &str,
+        _limit: i64,
+    ) -> BoxFuture<'_, ListCheckpointsResponse> {
+        Box::pin(std::future::ready(Ok(ListCheckpointsResponse {
+            task_id: String::new(),
+            is_git_repo: false,
+            checkpoints: Vec::new(),
+        })))
     }
-    fn rewind_task(&self, _task_id: &str, _checkpoint_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn rewind_task(
+        &self,
+        _task_id: &str,
+        _checkpoint_id: &str,
+    ) -> BoxFuture<'_, RewindTaskResponse> {
+        Box::pin(std::future::ready(Ok(RewindTaskResponse {
+            ok: true,
+            task_id: String::new(),
+            checkpoint: Default::default(),
+            tree_hash: String::new(),
+            removed_files: Vec::new(),
+            task: Default::default(),
+        })))
     }
     fn fork_task(
         &self,
         _task_id: &str,
         _checkpoint_id: &str,
         _input: ForkTaskInput,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, ForkTaskResponse> {
+        Box::pin(std::future::ready(Ok(ForkTaskResponse {
+            ok: true,
+            task: Default::default(),
+            forked_from_task_id: String::new(),
+            forked_from_checkpoint_id: String::new(),
+            worktree_path: String::new(),
+            started: false,
+            estimated_tokens: 0,
+        })))
     }
     fn archive_task(
         &self,
         _task_id: &str,
         _archived: bool,
         _cleanup: WorktreeCleanupInput,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, workstation_protocol::ArchiveTaskResponse> {
+        Box::pin(std::future::ready(Ok(
+            workstation_protocol::ArchiveTaskResponse {
+                ok: true,
+                task_id: String::new(),
+                archived: false,
+                archived_at: None,
+                status: String::new(),
+                task: Default::default(),
+                worktree_cleanup: json!({ "skipped": true }),
+            },
+        )))
     }
-    fn delete_task(&self, _task_id: &str, _cleanup: WorktreeCleanupInput) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn delete_task(
+        &self,
+        _task_id: &str,
+        _cleanup: WorktreeCleanupInput,
+    ) -> BoxFuture<'_, DeleteTaskResponse> {
+        Box::pin(std::future::ready(Ok(DeleteTaskResponse {
+            ok: true,
+            task_id: String::new(),
+            deleted: true,
+            worktree_cleanup: json!({ "skipped": true }),
+        })))
     }
-    fn submit_prompt(&self, _params: Value) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn submit_prompt(&self, _params: PromptSubmitParams) -> BoxFuture<'_, PromptSubmitResponse> {
+        Box::pin(std::future::ready(Ok(PromptSubmitResponse {
+            local_prompt_id: "lp_test".into(),
+            status: "accepted".into(),
+            task_id: "t".into(),
+            forwarded_count: None,
+        })))
     }
     fn list_gates(
         &self,
         _status: Option<String>,
         _task_id: Option<String>,
         _limit: i64,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "gates": [] }))))
+    ) -> BoxFuture<'_, GateListResponse> {
+        Box::pin(std::future::ready(Ok(GateListResponse {
+            gates: Vec::new(),
+        })))
     }
     fn get_gate(&self, gate_id: &str) -> BoxFuture<'_, Option<GateInfo>> {
         let g = self.gates.lock().unwrap().get(gate_id).cloned();
@@ -562,51 +643,78 @@ impl TaskGatePort for FakeTaskGatePort {
     fn take_ephemeral_secret_input(&self, gate_id: &str) {
         self.secrets.lock().unwrap().remove(gate_id);
     }
-    fn resolve_gate_with_transition(&self, req: &GateResolveInput) -> BoxFuture<'_, (Value, bool)> {
+    fn resolve_gate_with_transition(
+        &self,
+        req: &GateResolveInput,
+    ) -> BoxFuture<'_, (GateRecord, bool)> {
         if *self.fail_resolve.lock().unwrap() {
             return Box::pin(std::future::ready(Err(AppError::internal("db conflict"))));
         }
-        let updated = json!({
-            "id": req.gate_id,
-            "status": "resolved",
-            "choice": req.choice,
-            "revision": 2,
-        });
+        let updated = GateRecord {
+            id: req.gate_id.clone(),
+            status: "resolved".into(),
+            choice: Some(req.choice.clone()),
+            revision: 2,
+            ..Default::default()
+        };
         Box::pin(std::future::ready(Ok((updated, true))))
     }
     fn handle_gate_resolved_followup(
         &self,
-        gate_json: Value,
+        gate: GateRecord,
         transitioned: bool,
     ) -> BoxFuture<'_, ()> {
-        let id = gate_json["id"].as_str().unwrap_or("").to_string();
-        self.followups.lock().unwrap().push((id, transitioned));
+        self.followups.lock().unwrap().push((gate.id, transitioned));
         Box::pin(std::future::ready(Ok(())))
     }
-    fn publish_overview_push(&self, payload: Value) {
-        self.pushes.lock().unwrap().push(payload);
+    fn publish_overview_push(&self, payload: OverviewPushPayload) {
+        self.pushes
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(payload).unwrap());
     }
     fn preview_context(
         &self,
         _task_id: Option<String>,
         _thread_id: Option<String>,
         _target_driver: &str,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, ContextPreviewResponse> {
+        Box::pin(std::future::ready(Ok(ContextPreviewResponse {
+            thread_id: String::new(),
+            task_id: String::new(),
+            from_driver: String::new(),
+            target_driver_kind: String::new(),
+            estimated_tokens: 0,
+            estimated_tokens_compat: 0,
+            omitted_count: 0,
+            omitted_count_compat: 0,
+            summary_markdown: String::new(),
+            capsule: json!({}),
+        })))
     }
     fn context_instructions(
         &self,
         _task_id: Option<String>,
         _thread_id: Option<String>,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, ContextInstructionsResponse> {
+        Box::pin(std::future::ready(Ok(ContextInstructionsResponse {
+            task_id: String::new(),
+            effective_cwd: String::new(),
+            files: Vec::new(),
+            mcp_servers: Vec::new(),
+        })))
     }
     fn context_commands(
         &self,
         _task_id: Option<String>,
         _thread_id: Option<String>,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, ContextCommandsResponse> {
+        Box::pin(std::future::ready(Ok(ContextCommandsResponse {
+            task_id: String::new(),
+            effective_cwd: String::new(),
+            driver_kind: String::new(),
+            commands: Vec::new(),
+        })))
     }
     fn resolve_task_id_by_thread(&self, _thread_id: &str) -> BoxFuture<'_, Option<String>> {
         Box::pin(std::future::ready(Ok(None)))
@@ -642,8 +750,60 @@ impl TaskGatePort for FakeTaskGatePort {
         _target_driver: &str,
         _driver_command: Option<String>,
         _allow_full: bool,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, SwitchDriverResponse> {
+        Box::pin(std::future::ready(Ok(SwitchDriverResponse {
+            ok: true,
+            task_id: String::new(),
+            target_driver_kind: String::new(),
+            driver_kind: String::new(),
+            mode: String::new(),
+            estimated_tokens: 0,
+        })))
+    }
+}
+
+fn fake_task_status() -> TaskStatusResponse {
+    TaskStatusResponse {
+        task: Default::default(),
+        status: String::new(),
+    }
+}
+
+fn fake_mission() -> MissionResponse {
+    MissionResponse {
+        task: Default::default(),
+        mode: String::new(),
+        phase_text: String::new(),
+        is_git_repo: false,
+        checkpoints: Vec::new(),
+        open_gates: Vec::new(),
+        child_open_gates: Vec::new(),
+        hypotheses: Vec::new(),
+        decisions: Vec::new(),
+        work_units: Vec::new(),
+        verifications: Vec::new(),
+        plan: Vec::new(),
+        runs: Vec::new(),
+        recent_runs: Vec::new(),
+        active_run_id: None,
+        budget: workstation_protocol::MissionBudget {
+            budget_usd: None,
+            spent_usd: 0.0,
+            attempt: 0,
+            max_attempts: 0,
+            total_tokens: 0,
+            cost_known: false,
+            context_used: None,
+            context_size: None,
+        },
+        bindings: Vec::new(),
+        steer_queue: workstation_protocol::MissionSteerQueue {
+            queued_count: 0,
+            turn_in_flight: false,
+        },
+        workflow_nodes: Vec::new(),
+        mobile_runs: Vec::new(),
+        ts: 0,
     }
 }
 

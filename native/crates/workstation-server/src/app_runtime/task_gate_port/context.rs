@@ -1,9 +1,14 @@
 use super::super::app_err_from_rpc;
+use super::decode_dto;
 use crate::AppState;
-use crate::types::*;
-use serde_json::{Value, json};
 use std::sync::Arc;
-use workstation_application::{AppError, BoxFuture};
+use workstation_application::{
+    AppError, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
+    ContextPreviewResponse, SwitchDriverResponse,
+};
+use workstation_protocol::{
+    ContextCommandEntry, ContextInstructionFile, ContextMcpServer, TaskRecord,
+};
 
 async fn resolve_task_for_context_ids(
     state: &Arc<AppState>,
@@ -41,24 +46,24 @@ pub(super) fn preview_context<'a>(
     task_id: Option<String>,
     thread_id: Option<String>,
     target_driver: &str,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ContextPreviewResponse> {
     let target = target_driver.to_string();
     Box::pin(async move {
         let task =
             resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
         let cap = crate::capsule::build_capsule(&state.store, &task, &target).await;
-        Ok(json!({
-            "threadId": task.thread_id.unwrap_or_else(|| task.id.clone()),
-            "taskId": task.id,
-            "fromDriver": task.driver_kind,
-            "targetDriverKind": target,
-            "estimatedTokens": cap.estimated_tokens,
-            "estimated_tokens": cap.estimated_tokens,
-            "omittedCount": cap.omitted_count,
-            "omitted_count": cap.omitted_count,
-            "summaryMarkdown": cap.summary_markdown,
-            "capsule": cap.capsule,
-        }))
+        Ok(ContextPreviewResponse {
+            thread_id: task.thread_id.unwrap_or_else(|| task.id.clone()),
+            task_id: task.id,
+            from_driver: task.driver_kind,
+            target_driver_kind: target,
+            estimated_tokens: cap.estimated_tokens,
+            estimated_tokens_compat: cap.estimated_tokens,
+            omitted_count: cap.omitted_count,
+            omitted_count_compat: cap.omitted_count,
+            summary_markdown: cap.summary_markdown,
+            capsule: cap.capsule,
+        })
     })
 }
 
@@ -66,7 +71,7 @@ pub(super) fn context_instructions<'a>(
     state: &'a Arc<AppState>,
     task_id: Option<String>,
     thread_id: Option<String>,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ContextInstructionsResponse> {
     Box::pin(async move {
         let task =
             resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
@@ -95,12 +100,33 @@ pub(super) fn context_instructions<'a>(
             }
         }
 
-        Ok(json!({
-            "taskId": task.id,
-            "effectiveCwd": task.effective_cwd,
-            "files": files,
-            "mcpServers": mcp_servers,
-        }))
+        Ok(ContextInstructionsResponse {
+            task_id: task.id,
+            effective_cwd: task.effective_cwd,
+            files: files
+                .into_iter()
+                .map(|f| ContextInstructionFile {
+                    relative_path: f.relative_path,
+                    kind: f.kind,
+                    size_bytes: f.size_bytes,
+                    truncated: f.truncated,
+                    preview: f.preview,
+                })
+                .collect(),
+            mcp_servers: mcp_servers
+                .into_iter()
+                .map(|s| ContextMcpServer {
+                    id: s.id,
+                    name: s.name,
+                    transport: s.transport,
+                    enabled: s.enabled,
+                    workspace_root: s.workspace_root,
+                    target: s.target,
+                    secret_count: s.secret_count,
+                    source: s.source,
+                })
+                .collect(),
+        })
     })
 }
 
@@ -108,7 +134,7 @@ pub(super) fn context_commands<'a>(
     state: &'a Arc<AppState>,
     task_id: Option<String>,
     thread_id: Option<String>,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ContextCommandsResponse> {
     Box::pin(async move {
         let task =
             resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
@@ -118,12 +144,22 @@ pub(super) fn context_commands<'a>(
             tokio::task::spawn_blocking(move || crate::mcp::discover_commands(&cwd, &driver_kind))
                 .await
                 .map_err(|e| AppError::internal(e.to_string()))?;
-        Ok(json!({
-            "taskId": task.id,
-            "effectiveCwd": task.effective_cwd,
-            "driverKind": task.driver_kind,
-            "commands": commands,
-        }))
+        Ok(ContextCommandsResponse {
+            task_id: task.id,
+            effective_cwd: task.effective_cwd,
+            driver_kind: task.driver_kind,
+            commands: commands
+                .into_iter()
+                .map(|c| ContextCommandEntry {
+                    name: c.name,
+                    command: c.command,
+                    description: c.description,
+                    source: c.source,
+                    relative_path: c.relative_path,
+                    template: c.template,
+                })
+                .collect(),
+        })
     })
 }
 
@@ -134,15 +170,16 @@ pub(super) fn switch_driver<'a>(
     target_driver: &str,
     driver_command: Option<String>,
     allow_full: bool,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, SwitchDriverResponse> {
     let target = target_driver.to_string();
     Box::pin(async move {
         let task =
             resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
-        state
+        let value = state
             .supervisor
             .switch_driver(state, &task.id, &target, driver_command, allow_full)
             .await
-            .map_err(app_err_from_rpc)
+            .map_err(app_err_from_rpc)?;
+        decode_dto(value)
     })
 }

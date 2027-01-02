@@ -8,7 +8,16 @@ use crate::security_policy::{
     validate_gate_resolution_input,
 };
 use serde_json::{Value, json};
-use workstation_protocol::EventEnvelope;
+use workstation_protocol::{
+    EventEnvelope, OverviewPushPayload, PromptSubmitParams, TaskListParams,
+};
+
+macro_rules! encode_response {
+    ($value:expr $(,)?) => {
+        serde_json::to_value($value)
+            .map_err(|e| AppError::internal(format!("task gate response serialize failed: {}", e)))
+    };
+}
 
 pub struct TaskGateAppService<'a> {
     port: &'a dyn TaskGatePort,
@@ -21,7 +30,8 @@ impl<'a> TaskGateAppService<'a> {
 
     pub async fn task_list(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
         let include_gates = actor.has_scope("gate:read");
-        self.port.list_tasks(params, include_gates).await
+        let params = TaskListParams::from_rpc_params(&params);
+        encode_response!(self.port.list_tasks(params, include_gates).await?)
     }
 
     pub async fn task_search(
@@ -32,9 +42,11 @@ impl<'a> TaskGateAppService<'a> {
     ) -> Result<Value, AppError> {
         let include_gates = actor.has_scope("gate:read");
         let include_evidence = actor.has_scope("evidence:read");
-        self.port
-            .search_tasks_and_events(query, limit, include_gates, include_evidence)
-            .await
+        encode_response!(
+            self.port
+                .search_tasks_and_events(query, limit, include_gates, include_evidence)
+                .await?
+        )
     }
 
     pub async fn thread_list(
@@ -42,40 +54,40 @@ impl<'a> TaskGateAppService<'a> {
         task_id: Option<String>,
         limit: i64,
     ) -> Result<Value, AppError> {
-        self.port.list_threads(task_id, limit).await
+        encode_response!(self.port.list_threads(task_id, limit).await?)
     }
 
     pub async fn task_get(&self, task_id: &str, actor: &ActorContext) -> Result<Value, AppError> {
         let include_gates = actor.has_scope("gate:read");
-        self.port.get_mission(task_id, include_gates).await
+        encode_response!(self.port.get_mission(task_id, include_gates).await?)
     }
 
     pub async fn turn_interrupt(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.interrupt_turn(task_id).await
+        encode_response!(self.port.interrupt_turn(task_id).await?)
     }
 
     pub async fn task_cancel(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.cancel_task(task_id).await
+        encode_response!(self.port.cancel_task(task_id).await?)
     }
 
     pub async fn task_pause(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.pause_task(task_id).await
+        encode_response!(self.port.pause_task(task_id).await?)
     }
 
     pub async fn task_resume(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.resume_task(task_id).await
+        encode_response!(self.port.resume_task(task_id).await?)
     }
 
     pub async fn task_retry(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.retry_task(task_id).await
+        encode_response!(self.port.retry_task(task_id).await?)
     }
 
     pub async fn task_checkpoints(&self, task_id: &str, limit: i64) -> Result<Value, AppError> {
-        self.port.list_checkpoints(task_id, limit).await
+        encode_response!(self.port.list_checkpoints(task_id, limit).await?)
     }
 
     pub async fn task_rewind(&self, task_id: &str, checkpoint_id: &str) -> Result<Value, AppError> {
-        self.port.rewind_task(task_id, checkpoint_id).await
+        encode_response!(self.port.rewind_task(task_id, checkpoint_id).await?)
     }
 
     pub async fn task_fork(
@@ -87,7 +99,7 @@ impl<'a> TaskGateAppService<'a> {
     ) -> Result<Value, AppError> {
         reject_remote_driver_overrides(actor, input.driver_kind.as_deref(), None)?;
         input.authorize_local = actor.is_local_full();
-        self.port.fork_task(task_id, checkpoint_id, input).await
+        encode_response!(self.port.fork_task(task_id, checkpoint_id, input).await?)
     }
 
     pub async fn task_archive(
@@ -96,7 +108,7 @@ impl<'a> TaskGateAppService<'a> {
         archived: bool,
         cleanup: WorktreeCleanupInput,
     ) -> Result<Value, AppError> {
-        self.port.archive_task(task_id, archived, cleanup).await
+        encode_response!(self.port.archive_task(task_id, archived, cleanup).await?)
     }
 
     pub async fn task_delete(
@@ -104,11 +116,13 @@ impl<'a> TaskGateAppService<'a> {
         task_id: &str,
         cleanup: WorktreeCleanupInput,
     ) -> Result<Value, AppError> {
-        self.port.delete_task(task_id, cleanup).await
+        encode_response!(self.port.delete_task(task_id, cleanup).await?)
     }
 
     pub async fn prompt_submit(&self, params: Value) -> Result<Value, AppError> {
-        self.port.submit_prompt(params).await
+        let params: PromptSubmitParams = serde_json::from_value(params)
+            .map_err(|e| AppError::invalid(format!("invalid prompt.submit: {}", e)))?;
+        encode_response!(self.port.submit_prompt(params).await?)
     }
 
     pub async fn gate_list(
@@ -117,7 +131,7 @@ impl<'a> TaskGateAppService<'a> {
         task_id: Option<String>,
         limit: i64,
     ) -> Result<Value, AppError> {
-        self.port.list_gates(status, task_id, limit).await
+        encode_response!(self.port.list_gates(status, task_id, limit).await?)
     }
 
     pub async fn gate_resolve(
@@ -171,18 +185,16 @@ impl<'a> TaskGateAppService<'a> {
         self.port
             .handle_gate_resolved_followup(updated.clone(), transitioned)
             .await?;
-        let gate_id = updated
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or(&req.gate_id)
-            .to_string();
-        self.port
-            .publish_overview_push(json!({ "reason": "gate_resolved", "gateId": gate_id }));
+        let gate_id = updated.id.clone();
+        self.port.publish_overview_push(OverviewPushPayload {
+            reason: "gate_resolved".into(),
+            gate_id: Some(gate_id.clone()),
+        });
         Ok(json!({
             "gateId": gate_id,
-            "status": updated.get("status").cloned().unwrap_or(Value::Null),
-            "choice": updated.get("choice").cloned().unwrap_or(Value::Null),
-            "revision": updated.get("revision").cloned().unwrap_or(Value::Null),
+            "status": updated.status,
+            "choice": updated.choice,
+            "revision": updated.revision,
             "resolution": updated,
         }))
     }
@@ -193,9 +205,11 @@ impl<'a> TaskGateAppService<'a> {
         thread_id: Option<String>,
         target_driver: &str,
     ) -> Result<Value, AppError> {
-        self.port
-            .preview_context(task_id, thread_id, target_driver)
-            .await
+        encode_response!(
+            self.port
+                .preview_context(task_id, thread_id, target_driver)
+                .await?
+        )
     }
 
     pub async fn context_instructions(
@@ -203,7 +217,7 @@ impl<'a> TaskGateAppService<'a> {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> Result<Value, AppError> {
-        self.port.context_instructions(task_id, thread_id).await
+        encode_response!(self.port.context_instructions(task_id, thread_id).await?)
     }
 
     pub async fn context_commands(
@@ -211,7 +225,7 @@ impl<'a> TaskGateAppService<'a> {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> Result<Value, AppError> {
-        self.port.context_commands(task_id, thread_id).await
+        encode_response!(self.port.context_commands(task_id, thread_id).await?)
     }
 
     pub async fn events_history(
@@ -280,15 +294,17 @@ impl<'a> TaskGateAppService<'a> {
         actor: &ActorContext,
     ) -> Result<Value, AppError> {
         reject_remote_driver_overrides(actor, Some(target_driver), driver_command.as_deref())?;
-        self.port
-            .switch_driver(
-                task_id,
-                thread_id,
-                target_driver,
-                driver_command,
-                actor.is_local_full(),
-            )
-            .await
+        encode_response!(
+            self.port
+                .switch_driver(
+                    task_id,
+                    thread_id,
+                    target_driver,
+                    driver_command,
+                    actor.is_local_full(),
+                )
+                .await?
+        )
     }
 
     async fn fetch_filtered_events_page(

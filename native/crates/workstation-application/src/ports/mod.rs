@@ -13,6 +13,7 @@ mod gitops;
 mod mobile;
 mod repositories;
 mod services;
+mod task_gate;
 mod workflow;
 
 pub use code_host::*;
@@ -20,6 +21,7 @@ pub use gitops::*;
 pub use mobile::*;
 pub use repositories::*;
 pub use services::*;
+pub use task_gate::*;
 pub use workflow::*;
 
 pub trait Clock: Send + Sync {
