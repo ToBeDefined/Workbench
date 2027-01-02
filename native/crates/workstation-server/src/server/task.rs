@@ -193,10 +193,11 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("archived")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
+                    let cleanup = parse_worktree_cleanup(&params);
                     state
                         .app_runtime
                         .task_gate
-                        .task_archive(tid, archived)
+                        .task_archive(tid, archived, cleanup)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -204,10 +205,11 @@ impl RpcCapabilityModule for TaskCapability {
                 "task.delete" => {
                     need_scope(auth, "task:submit")?;
                     let tid = req_task_id(&params)?;
+                    let cleanup = parse_worktree_cleanup(&params);
                     state
                         .app_runtime
                         .task_gate
-                        .task_delete(tid)
+                        .task_delete(tid, cleanup)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -329,6 +331,19 @@ fn target_driver(params: &Value) -> Option<&str> {
         .get("targetDriverKind")
         .or_else(|| params.get("targetDriver"))
         .and_then(Value::as_str)
+}
+
+fn parse_worktree_cleanup(params: &Value) -> workstation_application::WorktreeCleanupInput {
+    workstation_application::WorktreeCleanupInput {
+        force: params
+            .get("force")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        keep_worktree: params
+            .get("keepWorktree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
 }
 
 fn req_task_id(params: &Value) -> RpcResult<&str> {

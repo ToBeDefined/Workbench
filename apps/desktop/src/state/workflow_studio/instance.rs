@@ -91,27 +91,15 @@ impl Store {
             .nodes
             .iter()
             .map(|n| {
-                let id = if n.node_id.is_empty() {
-                    n.id.clone()
-                } else {
-                    n.node_id.clone()
-                };
+                let id = workstation_desktop_core::instance_runtime_row_key(&n.node_id, &n.id);
                 (id, runtime_row_from_wf_node(n))
             })
             .collect();
         s.runtime_map.set(map);
         s.base_graph_version.set(g.graph_version);
         s.server_graph_version.set(g.graph_version);
-        let gname = if g.name.trim().is_empty() {
-            format!("任务工作流（图 v{}）", g.graph_version)
-        } else {
-            g.name.clone()
-        };
-        let mp = if g.max_parallel > 0 {
-            g.max_parallel.to_string()
-        } else {
-            "3".into()
-        };
+        let gname = workstation_desktop_core::instance_graph_display_name(&g.name, g.graph_version);
+        let mp = workstation_desktop_core::instance_max_parallel_str(g.max_parallel);
         let layout = if g.layout.is_object()
             && g.layout
                 .get("nodes")

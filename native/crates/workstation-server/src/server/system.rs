@@ -21,6 +21,8 @@ const METHODS: &[&str] = &[
     "pool.list",
     "pool.import",
     "pool.release",
+    "worktree.remove",
+    "worktree.prune",
     "device.list",
     "device.acquire",
     "device.release",
@@ -180,6 +182,26 @@ impl RpcCapabilityModule for SystemCapability {
                         .app_runtime
                         .system
                         .pool_release(sid, tid, quarantine)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "worktree.remove" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .system
+                        .worktree_remove(params)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "worktree.prune" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .system
+                        .worktree_prune(params)
                         .await
                         .map_err(RpcError::from)
                 }

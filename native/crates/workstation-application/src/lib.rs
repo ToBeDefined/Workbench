@@ -37,7 +37,7 @@ pub use ports::{
     MobileTaskContext, MobileToolBins, MobileVerifyExecRequest, MobileVerifyExecResult,
     MobileVerifyPort, MobileVerifyRequest, OutboxEvent, PortFuture, SystemOpsPort, TaskGatePort,
     TaskHeader, TemplateGateway, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
-    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRollbackRequest,
+    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,

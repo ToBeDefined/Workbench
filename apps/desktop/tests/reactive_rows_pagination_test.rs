@@ -1,12 +1,14 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -19,26 +21,13 @@ struct ReactiveMockState {
     calls: Vec<(String, Value)>,
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+struct ReactiveMockTransport {
+    state: Arc<Mutex<ReactiveMockState>>,
 }
-
-fn mock_state() -> &'static Mutex<ReactiveMockState> {
-    static STATE: OnceLock<Mutex<ReactiveMockState>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(ReactiveMockState::default()))
-}
-
-fn store_slot() -> &'static Mutex<Option<Store>> {
-    static SLOT: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
-}
-
-struct ReactiveMockTransport;
 
 impl RpcTransport for ReactiveMockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let mut st = mock_state().lock().unwrap();
+        let mut st = self.state.lock().unwrap();
         st.calls.push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(st.overview.clone()),
@@ -74,13 +63,25 @@ impl RpcTransport for ReactiveMockTransport {
     fn close(&self) {}
 }
 
+struct ReactiveFixture {
+    state: Arc<Mutex<ReactiveMockState>>,
+    store_out: Arc<Mutex<Option<Store>>>,
+    paths: DesktopPaths,
+}
+
 #[component]
 fn ReactiveRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let st = Store::with_transport(Arc::new(ReactiveMockTransport));
+    let fixture = common::take_fixture::<ReactiveFixture>();
+    let st = Store::with_transport_and_paths(
+        Arc::new(ReactiveMockTransport {
+            state: fixture.state,
+        }),
+        fixture.paths,
+    );
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
-    *store_slot().lock().unwrap() = Some(st.clone());
+    *fixture.store_out.lock().unwrap() = Some(st.clone());
     app_shell(st)
 }
 
@@ -100,8 +101,9 @@ fn pump_until(app: &mut Headless, pred: impl Fn(&mut Headless) -> bool) -> bool 
     false
 }
 
-fn init_base_state() {
-    let mut s = mock_state().lock().unwrap();
+fn init_base_state() -> Arc<Mutex<ReactiveMockState>> {
+    let state = Arc::new(Mutex::new(ReactiveMockState::default()));
+    let mut s = state.lock().unwrap();
     s.calls.clear();
     s.older_pages.clear();
     s.overview = json!({
@@ -195,32 +197,40 @@ fn init_base_state() {
         ],
         "hasMore": false
     });
+    drop(s);
+    state
 }
 
-fn start_reactive_app() -> (Headless, Store) {
+fn start_reactive_app(
+    state: Arc<Mutex<ReactiveMockState>>,
+    paths: DesktopPaths,
+) -> (Headless, Store) {
+    let store_out: Arc<Mutex<Option<Store>>> = Arc::new(Mutex::new(None));
     let mut config = EngineConfig::new(Root::of::<ReactiveRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start ReactiveRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        ReactiveFixture {
+            state,
+            store_out: store_out.clone(),
+            paths,
+        },
+    );
     assert!(
         pump_until(&mut app, |a| a.shows("cargo test --lib")),
         "initial tool card rendered; texts={:?}",
         app.screen().texts()
     );
-    let st = store_slot()
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("store captured");
+    let st = store_out.lock().unwrap().clone().expect("store captured");
     (app, st)
 }
 
 #[test]
 fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revision() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    init_base_state();
-    let (mut app, st) = start_reactive_app();
+    let guard = common::TestPathsGuard::new("reactive-tool-gate");
+    let state = init_base_state();
+    let (mut app, st) = start_reactive_app(state.clone(), guard.paths());
 
     // Mounted tool_started card starts running and expanded.
     assert!(app.shows("运行中"), "tool card initially shows 运行中");
@@ -244,7 +254,7 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
     // Now tool_finished arrives with error preview (same seq=10 / ts=2000 key in build_timeline)
     // AND gate_reactive_1 updates to revision 4 with new summary/title/riskClass.
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.tail_events = json!({
             "events": [
                 {
@@ -318,22 +328,22 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
         .expect("press updated gate approve button");
     assert!(
         pump_until(&mut app, |_| {
-            mock_state().lock().unwrap().calls.iter().any(|(m, p)| {
+            state.lock().unwrap().calls.iter().any(|(m, p)| {
                 m == "gate.resolve"
                     && p["expectedRevision"] == 4
                     && p["actionDigest"] == "sha256:rev444444444"
             })
         }),
         "gate.resolve must use updated revision 4; calls={:?}",
-        mock_state().lock().unwrap().calls
+        state.lock().unwrap().calls
     );
 }
 
 #[test]
 fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    init_base_state();
-    let (mut app, st) = start_reactive_app();
+    let guard = common::TestPathsGuard::new("reactive-stream-clear");
+    let state = init_base_state();
+    let (mut app, st) = start_reactive_app(state.clone(), guard.paths());
 
     // 1. Stream delta appears -> stream_end clears bubble automatically.
     st.infra
@@ -373,7 +383,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
         "live stream bubble appears for second turn"
     );
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.mission["task"]["status"] = json!("done");
         s.mission["steerQueue"]["turnInFlight"] = json!(false);
     }
@@ -392,9 +402,9 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
 
 #[test]
 fn board_task_row_and_attention_row_update_live_without_remount() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    init_base_state();
-    let (mut app, st) = start_reactive_app();
+    let guard = common::TestPathsGuard::new("reactive-board-rows");
+    let state = init_base_state();
+    let (mut app, st) = start_reactive_app(state.clone(), guard.paths());
 
     // Switch to board view.
     app.press("text:任务看板").expect("switch to board view");
@@ -408,7 +418,7 @@ fn board_task_row_and_attention_row_update_live_without_remount() {
 
     // Mutate overview in place (same task id "task_r1" and attention id "att_1").
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.overview["missions"][0]["status"] = json!("done");
         s.overview["missions"][0]["phaseText"] = json!("已完成全部独立验收检查");
         s.overview["missions"][0]["attempt"] = json!(3);
@@ -440,10 +450,10 @@ fn board_task_row_and_attention_row_update_live_without_remount() {
 
 #[test]
 fn timeline_truncation_banner_loads_older_pages_via_before_seq_until_done() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    init_base_state();
+    let guard = common::TestPathsGuard::new("reactive-timeline-pages");
+    let state = init_base_state();
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.tail_events = json!({
             "events": [
                 {"type": "agent_message", "seq": 201, "ts": 5001, "payload": {"text": "最近事件-201"}},
@@ -473,11 +483,18 @@ fn timeline_truncation_banner_loads_older_pages_via_before_seq_until_done() {
         ];
     }
 
+    let store_out: Arc<Mutex<Option<Store>>> = Arc::new(Mutex::new(None));
     let mut config = EngineConfig::new(Root::of::<ReactiveRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start ReactiveRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        ReactiveFixture {
+            state,
+            store_out,
+            paths: guard.paths(),
+        },
+    );
 
     assert!(
         pump_until(&mut app, |a| {
@@ -512,10 +529,10 @@ fn timeline_truncation_banner_loads_older_pages_via_before_seq_until_done() {
 
 #[test]
 fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    init_base_state();
+    let guard = common::TestPathsGuard::new("reactive-tool-thinking-copy");
+    let state = init_base_state();
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.tail_events = json!({
             "events": [
                 {
@@ -541,11 +558,18 @@ fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
         });
     }
 
+    let store_out: Arc<Mutex<Option<Store>>> = Arc::new(Mutex::new(None));
     let mut config = EngineConfig::new(Root::of::<ReactiveRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start ReactiveRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        ReactiveFixture {
+            state,
+            store_out: store_out.clone(),
+            paths: guard.paths(),
+        },
+    );
 
     // Completed non-error tool card starts collapsed.
     assert!(
@@ -553,11 +577,7 @@ fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
         "completed non-error tool card should render; texts={:?}",
         app.screen().texts()
     );
-    let st = store_slot()
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("store captured");
+    let st = store_out.lock().unwrap().clone().expect("store captured");
     assert!(
         !app.screen()
             .texts()

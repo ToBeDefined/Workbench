@@ -274,6 +274,12 @@ pub trait WorkflowPort: Send + Sync {
     fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorktreeCleanupInput {
+    pub force: bool,
+    pub keep_worktree: bool,
+}
+
 pub trait TaskGatePort: Send + Sync {
     fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value>;
     fn list_threads(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value>;
@@ -285,8 +291,13 @@ pub trait TaskGatePort: Send + Sync {
     fn retry_task(&self, task_id: &str) -> BoxFuture<'_, Value>;
     fn list_checkpoints(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
     fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, Value>;
-    fn archive_task(&self, task_id: &str, archived: bool) -> BoxFuture<'_, Value>;
-    fn delete_task(&self, task_id: &str) -> BoxFuture<'_, Value>;
+    fn archive_task(
+        &self,
+        task_id: &str,
+        archived: bool,
+        cleanup: WorktreeCleanupInput,
+    ) -> BoxFuture<'_, Value>;
+    fn delete_task(&self, task_id: &str, cleanup: WorktreeCleanupInput) -> BoxFuture<'_, Value>;
     fn submit_prompt(&self, params: Value) -> BoxFuture<'_, Value>;
     fn list_gates(
         &self,
@@ -400,6 +411,8 @@ pub trait SystemOpsPort: Send + Sync {
         task_id: &str,
         quarantine: bool,
     ) -> BoxFuture<'_, ()>;
+    fn worktree_remove(&self, params: Value) -> BoxFuture<'_, Value>;
+    fn worktree_prune(&self, params: Value) -> BoxFuture<'_, Value>;
     fn list_devices(&self) -> BoxFuture<'_, Value>;
     fn acquire_device(&self, device_id: &str, task_id: &str, ttl_ms: i64) -> BoxFuture<'_, Value>;
     fn release_device(&self, device_id: &str, task_id: &str) -> BoxFuture<'_, ()>;

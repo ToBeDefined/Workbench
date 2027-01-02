@@ -16,7 +16,7 @@ use workstation_application::{
     MobileTaskContext, MobileToolBins, MobileVerifyAppService, MobileVerifyExecRequest,
     MobileVerifyExecResult, MobileVerifyPort, PortFuture, SystemOpsAppService, SystemOpsPort,
     TaskGateAppService, TaskGatePort, TemplateAppService, TemplateGateway, VerifyTaskInfo,
-    WorkflowAppService, WorkflowPort, WorkflowRollbackRequest,
+    WorkflowAppService, WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
@@ -645,27 +645,40 @@ impl TaskGatePort for ServerTaskGatePort {
         })
     }
 
-    fn archive_task(&self, task_id: &str, archived: bool) -> BoxFuture<'_, Value> {
+    fn archive_task(
+        &self,
+        task_id: &str,
+        archived: bool,
+        cleanup: WorktreeCleanupInput,
+    ) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
+            let opts = crate::supervisor::WorktreeCleanupOptions {
+                force: cleanup.force,
+                keep_worktree: cleanup.keep_worktree,
+            };
             state
                 .supervisor
-                .archive_task(&state, &tid, archived)
+                .archive_task(&state, &tid, archived, opts)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
-    fn delete_task(&self, task_id: &str) -> BoxFuture<'_, Value> {
+    fn delete_task(&self, task_id: &str, cleanup: WorktreeCleanupInput) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
+            let opts = crate::supervisor::WorktreeCleanupOptions {
+                force: cleanup.force,
+                keep_worktree: cleanup.keep_worktree,
+            };
             state
                 .supervisor
-                .delete_task(&state, &tid)
+                .delete_task(&state, &tid, opts)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -1332,6 +1345,10 @@ async fn execute_workstation_launch(
     let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, &auth, raw_cwd)
         .await
         .map_err(app_err_from_rpc)?;
+    if !req.attachments.is_empty() {
+        crate::attachments::validate_attachments(&canon_cwd, &state.config.home, &req.attachments)
+            .map_err(app_err_from_rpc)?;
+    }
     req.cwd = Some(canon_cwd.to_string_lossy().into_owned());
     if req.isolation_mode.is_none() {
         req.isolation_mode = Some("auto".into());
@@ -1596,13 +1613,37 @@ async fn execute_workstation_launch(
         }
     }
     let mut started = false;
+    if !req.attachments.is_empty() {
+        state
+            .store
+            .record_prompt_submitted(&task.id, &req.goal, &req.attachments)
+            .await;
+    }
     if req.auto_start {
+        if mode == "workflow" && !req.attachments.is_empty() {
+            state
+                .store
+                .enqueue_steer_with_attachments(&task.id, "", "workflow", &req.attachments)
+                .await
+                .ok();
+        }
         let launched = state
             .supervisor
-            .spawn_loop(state.clone(), &task.id, Some(req.goal.clone()))
+            .spawn_loop_with_attachments(
+                state.clone(),
+                &task.id,
+                Some(req.goal.clone()),
+                req.attachments.clone(),
+            )
             .await
             .map_err(app_err_from_rpc)?;
         started = launched || state.supervisor.is_turn_in_flight(&task.id).await;
+    } else if !req.attachments.is_empty() {
+        state
+            .store
+            .enqueue_steer_with_attachments(&task.id, "", "launch", &req.attachments)
+            .await
+            .ok();
     }
     Ok(json!({
         "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },
@@ -1611,6 +1652,210 @@ async fn execute_workstation_launch(
         "graphVersion": if mode == "workflow" { 1 } else { state.store.get_workflow_graph_version(&task.id).await },
         "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
         "preflight": launch_preflight,
+    }))
+}
+
+async fn execute_worktree_remove(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let task_id = params
+        .get("taskId")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let raw_path = params
+        .get("path")
+        .or_else(|| params.get("worktreePath"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    if let Some(tid) = task_id {
+        let task = state
+            .store
+            .get_task(tid)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        if state.supervisor.is_turn_in_flight(tid).await {
+            return Err(RpcError::conflict(
+                "TASK_ACTIVE",
+                "cannot remove worktree while task turn is in flight",
+            ));
+        }
+        let opts = crate::supervisor::WorktreeCleanupOptions {
+            force,
+            keep_worktree: false,
+        };
+        let cleanup = state
+            .supervisor
+            .cleanup_task_worktree(state, &task, opts, true)
+            .await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "worktree_removed", "taskId": tid }),
+        );
+        return Ok(json!({
+            "ok": true,
+            "taskId": tid,
+            "cleanup": cleanup,
+        }));
+    }
+
+    let path_str = raw_path.ok_or_else(|| RpcError::invalid("taskId or path required"))?;
+    let wt_path = PathBuf::from(path_str);
+    let worktrees_root = PathBuf::from(&state.config.home).join("worktrees");
+    let canon_root = tokio::fs::canonicalize(&worktrees_root)
+        .await
+        .unwrap_or_else(|_| worktrees_root.clone());
+    let canon_target = tokio::fs::canonicalize(&wt_path)
+        .await
+        .unwrap_or_else(|_| wt_path.clone());
+    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+        return Err(RpcError::forbidden(
+            "worktree path must be inside workstation worktrees directory",
+        )
+        .with_reason("worktree_path_forbidden"));
+    }
+
+    // If a task owns this worktree, guard against active turns and clear its metadata after removal.
+    let tasks = state
+        .store
+        .list_tasks_with_archive(
+            None,
+            crate::store::ArchiveFilter::IncludeAll,
+            200,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_default();
+    let owner = tasks.iter().find(|t| {
+        t.worktree_path
+            .as_deref()
+            .is_some_and(|p| Path::new(p) == wt_path || Path::new(p) == canon_target)
+            || Path::new(&t.effective_cwd) == wt_path
+            || Path::new(&t.effective_cwd) == canon_target
+    });
+    if let Some(t) = owner
+        && state.supervisor.is_turn_in_flight(&t.id).await
+    {
+        return Err(RpcError::conflict(
+            "TASK_ACTIVE",
+            "cannot remove worktree while task turn is in flight",
+        ));
+    }
+
+    let repo_root = params
+        .get("repoRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            owner
+                .and_then(|t| t.worktree_repo_root.as_deref())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        });
+    let repo_root = match repo_root {
+        Some(r) => r,
+        None => crate::gitops::resolve_worktree_repo_root(&wt_path)
+            .await
+            .or_else(|| owner.map(|t| PathBuf::from(&t.cwd)))
+            .unwrap_or_else(|| wt_path.clone()),
+    };
+
+    let res = crate::gitops::remove_worktree_safe(&repo_root, &wt_path, force).await?;
+    if let Some(t) = owner
+        && t.worktree_path.is_some()
+    {
+        state
+            .store
+            .patch_task(&t.id, json!({ "worktreePath": Value::Null }))
+            .await
+            .ok();
+    }
+    state.hub.publish_push(
+        "overview",
+        json!({ "reason": "worktree_removed", "path": wt_path.to_string_lossy() }),
+    );
+    Ok(json!({
+        "ok": true,
+        "path": wt_path.to_string_lossy(),
+        "repoRoot": repo_root.to_string_lossy(),
+        "removed": res.removed,
+        "pruned": res.pruned,
+        "alreadyMissing": res.already_missing,
+    }))
+}
+
+async fn execute_worktree_prune(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    use std::collections::BTreeSet;
+
+    let mut repos: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut cleared_tasks: Vec<String> = Vec::new();
+
+    if let Some(rr) = params
+        .get("repoRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        repos.insert(PathBuf::from(rr));
+    } else {
+        let tasks = state
+            .store
+            .list_tasks_with_archive(
+                None,
+                crate::store::ArchiveFilter::IncludeAll,
+                200,
+                None,
+                None,
+            )
+            .await
+            .unwrap_or_default();
+        for t in &tasks {
+            if let Some(rr) = t.worktree_repo_root.as_deref().filter(|s| !s.is_empty()) {
+                repos.insert(PathBuf::from(rr));
+            } else if !t.cwd.is_empty() && crate::gitops::is_git_repo(Path::new(&t.cwd)).await {
+                repos.insert(PathBuf::from(&t.cwd));
+            }
+            if let Some(wt) = t.worktree_path.as_deref().filter(|s| !s.is_empty())
+                && !tokio::fs::try_exists(wt).await.unwrap_or(false)
+            {
+                state
+                    .store
+                    .patch_task(&t.id, json!({ "worktreePath": Value::Null }))
+                    .await
+                    .ok();
+                cleared_tasks.push(t.id.clone());
+            }
+        }
+        let worktrees_root = PathBuf::from(&state.config.home).join("worktrees");
+        if let Ok(mut rd) = tokio::fs::read_dir(&worktrees_root).await {
+            while let Ok(Some(ent)) = rd.next_entry().await {
+                let p = ent.path();
+                if let Some(rr) = crate::gitops::resolve_worktree_repo_root(&p).await {
+                    repos.insert(rr);
+                }
+            }
+        }
+    }
+
+    let mut pruned_repos: Vec<String> = Vec::new();
+    for repo in repos {
+        if crate::gitops::prune_worktrees(&repo).await.is_ok() {
+            pruned_repos.push(repo.to_string_lossy().into_owned());
+        }
+    }
+
+    state.hub.publish_push(
+        "overview",
+        json!({ "reason": "worktree_pruned", "prunedRepos": pruned_repos.len() }),
+    );
+    Ok(json!({
+        "ok": true,
+        "prunedRepos": pruned_repos,
+        "clearedTasks": cleared_tasks,
     }))
 }
 
@@ -1758,6 +2003,26 @@ impl SystemOpsPort for ServerSystemOpsPort {
             state
                 .store
                 .release_pool_slot(&sid, &tid, quarantine)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn worktree_remove(&self, params: Value) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            execute_worktree_remove(&state, &params)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn worktree_prune(&self, params: Value) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            execute_worktree_prune(&state, &params)
                 .await
                 .map_err(app_err_from_rpc)
         })

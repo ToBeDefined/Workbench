@@ -3,7 +3,7 @@ use crate::policy::ActorContext;
 use crate::ports::{
     BackgroundJobPort, EventsHistoryQuery, GateResolveInput, GitOpsPort, MobileVerifyExecRequest,
     MobileVerifyPort, MobileVerifyRequest, SystemOpsPort, TaskGatePort, WorkflowPort,
-    WorkflowRollbackRequest,
+    WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 use crate::security_policy::{
     authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,
@@ -249,12 +249,21 @@ impl TaskGateAppService {
         self.port.rewind_task(task_id, checkpoint_id).await
     }
 
-    pub async fn task_archive(&self, task_id: &str, archived: bool) -> Result<Value, AppError> {
-        self.port.archive_task(task_id, archived).await
+    pub async fn task_archive(
+        &self,
+        task_id: &str,
+        archived: bool,
+        cleanup: WorktreeCleanupInput,
+    ) -> Result<Value, AppError> {
+        self.port.archive_task(task_id, archived, cleanup).await
     }
 
-    pub async fn task_delete(&self, task_id: &str) -> Result<Value, AppError> {
-        self.port.delete_task(task_id).await
+    pub async fn task_delete(
+        &self,
+        task_id: &str,
+        cleanup: WorktreeCleanupInput,
+    ) -> Result<Value, AppError> {
+        self.port.delete_task(task_id, cleanup).await
     }
 
     pub async fn prompt_submit(&self, params: Value) -> Result<Value, AppError> {
@@ -724,6 +733,14 @@ impl SystemOpsAppService {
             .release_pool_slot(slot_id, task_id, quarantine)
             .await?;
         Ok(json!({ "ok": true }))
+    }
+
+    pub async fn worktree_remove(&self, params: Value) -> Result<Value, AppError> {
+        self.port.worktree_remove(params).await
+    }
+
+    pub async fn worktree_prune(&self, params: Value) -> Result<Value, AppError> {
+        self.port.worktree_prune(params).await
     }
 
     pub async fn device_list(&self) -> Result<Value, AppError> {
@@ -1530,10 +1547,19 @@ mod tests {
         fn rewind_task(&self, _task_id: &str, _checkpoint_id: &str) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
-        fn archive_task(&self, _task_id: &str, _archived: bool) -> BoxFuture<'_, Value> {
+        fn archive_task(
+            &self,
+            _task_id: &str,
+            _archived: bool,
+            _cleanup: WorktreeCleanupInput,
+        ) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
-        fn delete_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        fn delete_task(
+            &self,
+            _task_id: &str,
+            _cleanup: WorktreeCleanupInput,
+        ) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
         fn submit_prompt(&self, _params: Value) -> BoxFuture<'_, Value> {
@@ -1796,6 +1822,12 @@ mod tests {
             _quarantine: bool,
         ) -> BoxFuture<'_, ()> {
             Box::pin(std::future::ready(Ok(())))
+        }
+        fn worktree_remove(&self, _params: Value) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+        }
+        fn worktree_prune(&self, _params: Value) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
         }
         fn list_devices(&self) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({ "devices": [] }))))
