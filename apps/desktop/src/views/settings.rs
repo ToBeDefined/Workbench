@@ -885,9 +885,12 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             |i| i.auto_focus(true),
                         ))
                         .child(
-                            text(move || k::sh(st_e.step_up_error.get()))
-                                .text_size(px(11.5))
-                                .text_color(t::bad()),
+                            k::live_text_alert(
+                                move || k::sh(st_e.step_up_error.get()),
+                                11.5,
+                                t::bad(),
+                            )
+                            .test_id("step-up-error"),
                         )
                         .child(
                             view()
@@ -960,7 +963,9 @@ fn allowlist_rules_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(k::select_pills(
+                .child(k::field_label("规则范围").flex_none())
+                .child(k::select_pills_labeled(
+                    "规则范围",
                     &[("workspace", "工作区范围"), ("global", "全局范围")],
                     st.policy_rule_scope,
                     move |v| st_scope.policy_rule_scope.set(v),
@@ -1006,30 +1011,22 @@ fn allowlist_rules_card(st: Store) -> View {
                     move || st_add.add_policy_rule(),
                 )),
         )
-        .child(when(
-            {
-                let st_c = st_stat.clone();
-                move || !st_c.policy_rule_status.get().trim().is_empty()
-            },
-            {
-                let st_t = st_stat.clone();
-                let st_col = st_stat.clone();
-                move || {
-                    let st_t_inner = st_t.clone();
-                    let st_col_inner = st_col.clone();
-                    text(move || k::sh(st_t_inner.policy_rule_status.get()))
-                        .test_id("policy-rule-status")
-                        .text_size(px(11.3))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || match st_col_inner.policy_rule_status_tone.get().as_str() {
-                            "bad" => t::bad(),
-                            "ok" => t::ok(),
-                            _ => t::text_sec(),
-                        })
-                        .into_element()
-                }
-            },
-        ))
+        .child({
+            let st_t = st_stat.clone();
+            let st_col = st_stat.clone();
+            k::live_text_status(
+                move || k::sh(st_t.policy_rule_status.get()),
+                11.3,
+                t::text_sec(),
+            )
+            .test_id("policy-rule-status")
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || match st_col.policy_rule_status_tone.get().as_str() {
+                "bad" => t::bad(),
+                "ok" => t::ok(),
+                _ => t::text_sec(),
+            })
+        })
         .child(divider())
         .child(when(
             move || st_empty.policy_rules.get().is_empty(),

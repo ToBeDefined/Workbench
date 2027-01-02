@@ -568,37 +568,24 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                         move |v| c.studio_set_sel_cwd(v)
                     },
                 ))
-                .child(
-                    view()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(k::labeled_text_field_on_change(
-                            ui_copy::STUDIO_FIELD_NODE_TIMEOUT,
-                            s.sel_timeout,
-                            "900",
-                            "studio-ins-timeout",
-                            false,
-                            32.0,
-                            {
-                                let c = st.clone();
-                                move |v| c.studio_set_sel_timeout(v)
-                            },
-                        ))
-                        .child(when(
-                            {
-                                let sig = s.sel_timeout;
-                                move || Store::timeout_input_invalid(&sig.get())
-                            },
-                            || {
-                                k::text_label(
-                                    "超时需为 10..=14400 之间的数字（当前输入尚未生效）",
-                                    10.5,
-                                    t::bad(),
-                                )
-                                .into_element()
-                            },
-                        )),
-                )
+                .child(k::validated_text_field_on_change(
+                    ui_copy::STUDIO_FIELD_NODE_TIMEOUT,
+                    s.sel_timeout,
+                    "900",
+                    "studio-ins-timeout",
+                    32.0,
+                    {
+                        let c = st.clone();
+                        move |v| c.studio_set_sel_timeout(v)
+                    },
+                    (
+                        {
+                            let sig = s.sel_timeout;
+                            move || Store::timeout_input_invalid(&sig.get())
+                        },
+                        "超时需为 10..=14400 之间的数字（当前输入尚未生效）",
+                    ),
+                ))
                 .child(k::labeled_text_field_on_change(
                     ui_copy::STUDIO_FIELD_PROTECTED_PATHS,
                     s.sel_protected,
@@ -1213,58 +1200,22 @@ fn deps_fields(st: Store) -> View {
             move |item: ReadSignal<(String, String)>, _| -> AnyElement {
                 let dep_id = item.get().0.clone();
                 let dep_lbl = item.get().1.clone();
-                let dep_bg = dep_id.clone();
-                let dep_bd = dep_id.clone();
-                let dep_tx = dep_id.clone();
+                let dep_sel = dep_id.clone();
                 let s = st_items.wf_studio.clone();
-                k::interactive_row(&format!("studio-dep-chip-{}", dep_id), {
-                    let stc = st_items.clone();
-                    move || stc.studio_toggle_selected_dep(&item.get().0)
-                })
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(7.0))
-                .border(px(1.0))
-                .bg(move || {
-                    let cur = s.selected_node.get();
-                    let active = s
-                        .nodes
-                        .get()
-                        .iter()
-                        .any(|n| n.id == cur && n.depends_on.contains(&dep_bg));
-                    if active {
-                        t::accent().opacity(0.22)
-                    } else {
-                        t::card()
-                    }
-                })
-                .border_color(move || {
-                    let cur = s.selected_node.get();
-                    let active = s
-                        .nodes
-                        .get()
-                        .iter()
-                        .any(|n| n.id == cur && n.depends_on.contains(&dep_bd));
-                    if active { t::accent() } else { t::border() }
-                })
-                .child(
-                    text(format!("{} ({})", dep_lbl, dep_id))
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            let cur = s.selected_node.get();
-                            let active = s
-                                .nodes
-                                .get()
-                                .iter()
-                                .any(|n| n.id == cur && n.depends_on.contains(&dep_tx));
-                            if active {
-                                t::accent_soft()
-                            } else {
-                                t::text_sec()
-                            }
-                        })
-                        .number_of_lines(1),
+                k::toggle_chip(
+                    format!("{} ({})", dep_lbl, dep_id),
+                    move || {
+                        let cur = s.selected_node.get();
+                        s.nodes
+                            .get()
+                            .iter()
+                            .any(|n| n.id == cur && n.depends_on.contains(&dep_sel))
+                    },
+                    &format!("studio-dep-chip-{}", dep_id),
+                    {
+                        let stc = st_items.clone();
+                        move || stc.studio_toggle_selected_dep(&item.get().0)
+                    },
                 )
                 .into_element()
             }

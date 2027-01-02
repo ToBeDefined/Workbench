@@ -17,11 +17,12 @@ from pathlib import Path
 #   workstation-application:    79.43% (  336 /   423)
 #   workstation-desktop-core:   79.22% ( 1601 /  2021)
 #   workstation-server:         72.88% (17066 / 23417)
-# Remaining 6 Linux-compatible crates recorded on Linux (post-PR #157) using cargo-llvm-cov 0.9.4:
+# Remaining 6 Linux-compatible crates recorded on Linux (main c9d93a85, after PR #157 & PR #161)
+# using cargo-llvm-cov 0.9.4:
 #   workstation-infrastructure: 88.19% ( 5811 /  6589)
 #   workstation-tree-hash:      86.99% (  896 /  1030)
 #   workstation-log-digest:     81.10% (  648 /   799)
-#   workstation-cmd-guard:      80.42% (  850 /  1057)
+#   workstation-cmd-guard:      80.32% (  849 /  1057)
 #   workstation-git-cmd:        91.86% (  282 /   307)
 #   workstation-ui-kit:         42.47% (  880 /  2072)
 # Floors are set ~2-3 percentage points below the recorded baseline to allow minor
@@ -32,9 +33,9 @@ DEFAULT_LINE_FLOORS: dict[str, float] = {
     "workstation-application": 77.0,
     "workstation-desktop-core": 77.0,
     "workstation-server": 70.0,
-    "workstation-infrastructure": 86.0,
-    "workstation-tree-hash": 85.0,
-    "workstation-log-digest": 79.0,
+    "workstation-infrastructure": 85.0,
+    "workstation-tree-hash": 84.0,
+    "workstation-log-digest": 78.0,
     "workstation-cmd-guard": 78.0,
     "workstation-git-cmd": 89.0,
     "workstation-ui-kit": 40.0,

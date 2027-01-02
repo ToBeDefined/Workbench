@@ -53,6 +53,11 @@ fn render_interactive_pill(
     let v_bg = v.clone();
     let v_sel = v.clone();
     let item = nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .min_h(px(t::MIN_POINTER_TARGET_PX))
+        .min_w(px(t::MIN_POINTER_TARGET_PX))
         .px(px(10.0))
         .py(px(t::spacing::XS))
         .rounded(px(7.5))
@@ -103,6 +108,7 @@ pub fn select_pills(
         })
         .collect();
     view()
+        .role(AccessibilityRole::Group)
         .flex_row()
         .items_center()
         .gap(px(3.0))
@@ -112,6 +118,16 @@ pub fn select_pills(
         .border(px(1.0))
         .border_color(t::hairline())
         .children(kids)
+}
+
+pub fn select_pills_labeled(
+    group_label: impl Into<SharedString>,
+    options: &[(&str, &str)],
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    select_pills(options, selected, on_change, test_prefix).label(group_label.into())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +172,7 @@ pub fn select_pills_dynamic_rich(
     let on_change: Arc<dyn Fn(String) + 'static> = Arc::new(on_change);
     let prefix = test_prefix.to_string();
     view()
+        .role(AccessibilityRole::Group)
         .flex_row()
         .items_center()
         .gap(px(3.0))
@@ -172,6 +189,11 @@ pub fn select_pills_dynamic_rich(
                 let tid = pill_test_id(&prefix, &item_opt.value);
                 if !item_opt.available {
                     let disabled_pill = view()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .min_h(px(t::MIN_POINTER_TARGET_PX))
+                        .min_w(px(t::MIN_POINTER_TARGET_PX))
                         .px(px(10.0))
                         .py(px(t::spacing::XS))
                         .rounded(px(7.5))
@@ -212,6 +234,16 @@ pub fn select_pills_dynamic(
         on_change,
         test_prefix,
     )
+}
+
+pub fn select_pills_dynamic_labeled(
+    group_label: impl Into<SharedString>,
+    options_fn: impl Fn() -> Vec<(String, String)> + 'static,
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    select_pills_dynamic(options_fn, selected, on_change, test_prefix).label(group_label.into())
 }
 
 #[cfg(test)]
@@ -279,5 +311,26 @@ mod tests {
         let transparent_light = t::ac(0x162235).opacity(0.0);
         let transparent_dark = t::ac(0xFFFFFF).opacity(0.0);
         assert!(unselected.bg == transparent_light || unselected.bg == transparent_dark);
+    }
+
+    #[test]
+    fn select_pills_builders_construct_under_reactive_runtime() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _guard = rt.enter();
+        let selected = signal(String::from("a"));
+        let _ = select_pills_labeled(
+            "模式",
+            &[("a", "自动"), ("b", "手动")],
+            selected,
+            |_| {},
+            "mode-",
+        );
+        let _ = select_pills_dynamic_labeled(
+            "设备",
+            || vec![("a".to_string(), "iOS".to_string())],
+            selected,
+            |_| {},
+            "dev-",
+        );
     }
 }
