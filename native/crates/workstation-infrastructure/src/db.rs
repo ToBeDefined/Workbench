@@ -328,6 +328,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     archived_at INTEGER,
     model TEXT,
     reasoning_effort TEXT,
+    plan_mode INTEGER NOT NULL DEFAULT 0,
+    plan_phase TEXT,
     pr_provider TEXT,
     pr_url TEXT,
     pr_number INTEGER,
@@ -665,6 +667,8 @@ COMMIT;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
     ensure_column(conn, "tasks", "model", "TEXT")?;
     ensure_column(conn, "tasks", "reasoning_effort", "TEXT")?;
+    ensure_column(conn, "tasks", "plan_mode", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "tasks", "plan_phase", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     ensure_column(conn, "tasks", "pr_provider", "TEXT")?;

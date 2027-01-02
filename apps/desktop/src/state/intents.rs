@@ -43,9 +43,11 @@ pub enum DesktopIntent {
     SetMobilePlatformFilter(String),
     RunMobileVerifyForPlatform(String),
     SetSteerMode(String),
+    SetPlanReviseOpen(bool),
 
     // Launch / composer modal controls
     SetLaunchMode(String),
+    ToggleLaunchPlanMode,
     ToggleComposerAdvanced,
     SetLaunchIso(String),
     SetLaunchAuto(String),
@@ -131,10 +133,12 @@ impl Store {
             | DesktopIntent::SetPoolSubtab(_)
             | DesktopIntent::SetMobilePlatformFilter(_)
             | DesktopIntent::RunMobileVerifyForPlatform(_)
-            | DesktopIntent::SetSteerMode(_) => self.apply_filter_intent(intent),
+            | DesktopIntent::SetSteerMode(_)
+            | DesktopIntent::SetPlanReviseOpen(_) => self.apply_filter_intent(intent),
 
             // Modals (composer, omni, mr draft, workflow node, shot zoom)
             DesktopIntent::SetLaunchMode(_)
+            | DesktopIntent::ToggleLaunchPlanMode
             | DesktopIntent::ToggleComposerAdvanced
             | DesktopIntent::SetLaunchIso(_)
             | DesktopIntent::SetLaunchAuto(_)
@@ -318,6 +322,9 @@ impl Store {
             DesktopIntent::SetSteerMode(mode) => {
                 self.mission.steer_mode.set(mode);
             }
+            DesktopIntent::SetPlanReviseOpen(open) => {
+                self.set_plan_revise_open(open);
+            }
             _ => {}
         }
     }
@@ -326,6 +333,9 @@ impl Store {
         match intent {
             DesktopIntent::SetLaunchMode(mode) => {
                 self.launch.launch_mode.set(mode);
+            }
+            DesktopIntent::ToggleLaunchPlanMode => {
+                self.toggle_launch_plan_mode();
             }
             DesktopIntent::ToggleComposerAdvanced => {
                 let cur = self.launch.composer_advanced_open.get();

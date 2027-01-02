@@ -66,6 +66,7 @@ pub struct GatesRewindStore {
     pub(super) focused_gate_id: Signal<String>,
     pub(super) gate_input_error_id: Signal<String>,
     pub(super) gate_input_error: Signal<String>,
+    pub(super) plan_revise_open: Signal<bool>,
     pub(super) cancel_modal_open: Signal<bool>,
     pub(super) cancel_target_id: Signal<String>,
     pub(super) cancel_target_title: Signal<String>,
@@ -196,6 +197,7 @@ pub struct LaunchComposerStore {
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_protected: Signal<String>,
     pub(super) launch_mode: Signal<String>,
+    pub(super) launch_plan_mode: Signal<bool>,
     pub(super) launch_tpl_choice: Signal<String>,
     pub(super) launch_iso: Signal<String>,
     pub(super) launch_auto: Signal<String>,

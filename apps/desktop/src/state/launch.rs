@@ -119,6 +119,11 @@ impl Store {
         self.launch.launch_reasoning_effort.set(effort);
     }
 
+    pub fn toggle_launch_plan_mode(&self) {
+        let cur = self.launch.launch_plan_mode.get();
+        self.launch.launch_plan_mode.set(!cur);
+    }
+
     pub fn close_composer(&self) {
         self.launch.composer_open.set(false);
         self.launch.composer_advanced_open.set(false);
@@ -129,6 +134,7 @@ impl Store {
 pub struct ComposerLaunchDraft {
     pub goal: String,
     pub mode: String,
+    pub plan_mode: bool,
     pub cwd: String,
     pub verify: String,
     pub protected: String,
@@ -185,6 +191,9 @@ pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key
         "autonomyProfile": draft.auto,
         "idempotencyKey": idempotency_key,
     });
+    if draft.plan_mode {
+        p["planMode"] = json!(true);
+    }
     let model = draft.model.trim();
     if !model.is_empty() && !model.eq_ignore_ascii_case("default") {
         p["model"] = json!(model);
@@ -265,6 +274,7 @@ impl Store {
         self.launch.launch_verify.set(String::new());
         self.launch.launch_protected.set(String::new());
         self.launch.launch_mode.set("autonomy".to_string());
+        self.launch.launch_plan_mode.set(false);
         self.launch.launch_tpl_choice.set(String::new());
         self.launch.launch_iso.set("auto".to_string());
         self.launch.launch_auto.set("A2".to_string());
@@ -284,6 +294,7 @@ impl Store {
         let draft = ComposerLaunchDraft {
             goal: goal.to_string(),
             mode: self.launch.launch_mode.get(),
+            plan_mode: self.launch.launch_plan_mode.get(),
             cwd: self.launch.launch_cwd.get(),
             verify: self.launch.launch_verify.get(),
             protected: self.launch.launch_protected.get(),
@@ -599,6 +610,7 @@ mod tests {
         let draft = ComposerLaunchDraft {
             goal: "Fix payment retry".to_string(),
             mode: "autonomy".to_string(),
+            plan_mode: true,
             cwd: "/tmp/repo".to_string(),
             verify: "cargo test --features a,b\n./verify.sh".to_string(),
             protected: "verify.sh, guard.spec".to_string(),
@@ -619,6 +631,7 @@ mod tests {
         let p = build_composer_launch_params(&draft, "nsh-test-1".to_string());
         assert_eq!(p["goal"], "Fix payment retry");
         assert_eq!(p["mode"], "autonomy");
+        assert_eq!(p["planMode"], true);
         assert_eq!(p["cwd"], "/tmp/repo");
         assert_eq!(p["driverKind"], "acp:codex-acp");
         assert_eq!(p["model"], "gpt-5.3-codex");
@@ -685,6 +698,7 @@ mod tests {
         let draft = ComposerLaunchDraft {
             goal: "Routine refactor".to_string(),
             mode: "autonomy".to_string(),
+            plan_mode: false,
             cwd: String::new(),
             verify: String::new(),
             protected: String::new(),

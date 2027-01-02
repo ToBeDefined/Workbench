@@ -387,6 +387,10 @@ pub struct TaskRecord {
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_phase: Option<String>,
+    #[serde(default)]
     pub worktree_repo_root: Option<String>,
     #[serde(default)]
     pub worktree_path: Option<String>,
@@ -706,6 +710,8 @@ pub struct LaunchRequest {
     pub template_version: Option<i64>,
     #[serde(default)]
     pub workflow_layout: Option<Value>,
+    #[serde(default)]
+    pub plan_mode: bool,
     #[serde(default)]
     pub attachments: Vec<PromptAttachment>,
 }

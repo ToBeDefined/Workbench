@@ -737,7 +737,21 @@ fn pipeline_hint_stage(h: &str) -> Option<usize> {
 }
 
 pub fn mission_pipeline(status: &str, hint: &str) -> [StageState; 4] {
+    mission_pipeline_with_plan(status, hint, None)
+}
+
+pub fn mission_pipeline_with_plan(
+    status: &str,
+    hint: &str,
+    plan_phase: Option<&str>,
+) -> [StageState; 4] {
     use StageState::*;
+    if plan_phase == Some("awaiting_plan_approval") {
+        return [Blocked, Pending, Pending, Pending];
+    }
+    if plan_phase == Some("planning") && matches!(status, "ready" | "running" | "repairing") {
+        return [Active, Pending, Pending, Pending];
+    }
     let h = hint.to_lowercase();
     let idx = pipeline_hint_stage(&h);
     match status {

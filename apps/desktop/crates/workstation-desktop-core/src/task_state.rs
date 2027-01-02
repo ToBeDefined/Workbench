@@ -396,7 +396,7 @@ pub fn derive_gate_input_spec(
     prefill: Option<&str>,
 ) -> GateInputFieldSpec {
     let is_secret = kind == "input_request" && is_secret == Some(true);
-    let is_multiline = if kind == "verify_required" {
+    let is_multiline = if matches!(kind, "verify_required" | "plan_approval") {
         true
     } else if is_secret {
         false
@@ -407,6 +407,8 @@ pub fn derive_gate_input_spec(
     let has_prefill = use_prefill && prefill.is_some_and(|s| !s.is_empty());
     let label = if kind == "verify_required" {
         "补充验收命令"
+    } else if kind == "plan_approval" {
+        "修改计划意见（可选，点击「修改计划」时提交）"
     } else if is_secret {
         "敏感输入（已掩码，不落盘）"
     } else if is_multiline {
@@ -416,6 +418,8 @@ pub fn derive_gate_input_spec(
     };
     let placeholder = if kind == "verify_required" {
         "每行一条，如 cargo test 或 ./verify.sh"
+    } else if kind == "plan_approval" {
+        "输入需要调整的模块、边界条件或约束，Agent 将保持只读重新规划…"
     } else if is_secret {
         "输入敏感内容（不会保存到日志或数据库）"
     } else if has_prefill {
@@ -423,7 +427,7 @@ pub fn derive_gate_input_spec(
     } else {
         "输入回复文本"
     };
-    let height = if kind == "verify_required" {
+    let height = if matches!(kind, "verify_required" | "plan_approval") {
         54.0
     } else if is_multiline {
         72.0
@@ -948,6 +952,11 @@ mod tests {
         assert_eq!(v_pass.title, "第 2 次验收 · 通过");
         assert_eq!(v_pass.summary, "passed");
         assert_eq!(v_pass.commands_joined, "cargo fmt && cargo test");
+
+        let plan_gate_spec = derive_gate_input_spec("plan_approval", None, None, None);
+        assert!(!plan_gate_spec.is_secret);
+        assert!(plan_gate_spec.is_multiline);
+        assert!(plan_gate_spec.label.contains("修改计划"));
     }
 
     #[test]

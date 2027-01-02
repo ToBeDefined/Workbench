@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use workstation_application::policy;
+use workstation_application::supervisor_policy;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -25,6 +26,23 @@ impl Supervisor {
         let p = params.get("path").and_then(Value::as_str).unwrap_or("");
         let content = params.get("content").and_then(Value::as_str).unwrap_or("");
         let task_opt = state.store.get_task(task_id).await.ok().flatten();
+        if let Some(t) = &task_opt
+            && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+        {
+            self.emit_task_event(
+                state,
+                task_id,
+                "plan_mode_write_blocked",
+                json!({ "path": p, "planPhase": t.plan_phase }),
+            )
+            .await;
+            responder.reply_acp_error(
+                raw_id.clone(),
+                -32001,
+                "read-only plan mode: file writes are blocked until the plan is approved",
+            );
+            return;
+        }
         let abs_p = if PathBuf::from(p).is_absolute() {
             PathBuf::from(p)
         } else {
@@ -243,6 +261,47 @@ impl Supervisor {
             .list_active_policy_rules_for_workspace(&ws_root)
             .await;
         let eval_target = if command.is_empty() { title } else { command };
+        if let Some(t) = &task_rec
+            && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
+        {
+            if policy::is_readonly_plan_shell_command(eval_target) {
+                if let Some(opt_id) = pick_acp_option(&options, true) {
+                    responder.reply_acp(
+                        raw_id.clone(),
+                        json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }),
+                    );
+                    self.emit_task_event(
+                        state,
+                        task_id,
+                        "policy_auto_allowed",
+                        json!({ "title": title, "policy": "plan_mode_readonly" }),
+                    )
+                    .await;
+                    return;
+                }
+            } else {
+                self.emit_task_event(
+                    state,
+                    task_id,
+                    "plan_mode_command_blocked",
+                    json!({ "title": title, "command": eval_target, "planPhase": t.plan_phase }),
+                )
+                .await;
+                if let Some(reject_id) = pick_acp_option(&options, false) {
+                    responder.reply_acp(
+                        raw_id.clone(),
+                        json!({ "outcome": { "outcome": "selected", "optionId": reject_id } }),
+                    );
+                } else {
+                    responder.reply_acp_error(
+                        raw_id.clone(),
+                        -32001,
+                        "read-only plan mode: mutating shell commands are blocked until the plan is approved",
+                    );
+                }
+                return;
+            }
+        }
         let (decide, _, matched_rule) =
             policy::evaluate_shell_with_rules(eval_target, &cwd, &task_prof, &active_rules);
         let sig = command_sig(command, title);
