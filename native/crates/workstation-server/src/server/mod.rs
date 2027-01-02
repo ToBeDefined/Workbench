@@ -78,12 +78,16 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     let store = Store::new(db, hub.clone())
         .with_pool_reset_runner(crate::store::verify_pool_reset_runner());
     store.reconcile_leases().await.ok();
-    if let Err(e) = store.recover_after_restart().await {
-        eprintln!(
-            "[workstation-server] recover_after_restart warning: {}",
-            e.message
-        );
-    }
+    let recovery = match store.recover_after_restart().await {
+        Ok(summary) => Some(summary),
+        Err(e) => {
+            eprintln!(
+                "[workstation-server] recover_after_restart warning: {}",
+                e.message
+            );
+            None
+        }
+    };
     if let Err(e) = store.seed_builtin_templates().await {
         eprintln!(
             "[workstation-server] seed_builtin_templates warning: {}",
@@ -99,6 +103,20 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
                 sup.publish_task_status(task_id, status);
             }
         }));
+    }
+    // Hub / Supervisor 旁路在接线后再应用，避免恢复推送落在空钩子上。
+    if let Some(summary) = recovery.as_ref() {
+        for push in &summary.overview_pushes {
+            hub.publish_push(
+                "overview",
+                json!({
+                    "reason": "recovery_gate_opened",
+                    "taskId": push.task_id,
+                    "gateId": push.gate_id,
+                }),
+            );
+            store.notify_status_change(&push.task_id, "waiting_gate");
+        }
     }
     for tid in store.list_local_trusted_task_ids().await {
         supervisor.authorize_local_task(&tid);

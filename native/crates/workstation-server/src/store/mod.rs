@@ -2,8 +2,11 @@ mod checkpoints;
 mod events;
 mod gates;
 mod leases;
+mod mcp_meta;
 mod policy_rules;
 mod pool_reset;
+mod reads;
+mod status_hook;
 mod task_patch;
 mod tasks;
 mod workflows;
@@ -11,30 +14,29 @@ mod workflows;
 pub use pool_reset::{
     PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,
 };
+pub use status_hook::{StatusChangeHook, StatusHookSlot};
 
 pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
-    OverviewSnapshot, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    OverviewSnapshot, RestartRecoverySummary, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 use crate::app_runtime::HubEventBroadcaster;
 use crate::db::Db;
 use crate::hub::Hub;
 use crate::types::*;
-use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use workstation_infrastructure::SqliteRepositories;
 
-pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
-
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
+    /// 仍由 Store 持有以便构造 EventBroadcaster；推送旁路应尽量在装配层 / Outbox 完成。
     pub hub: Arc<Hub>,
     pub(crate) repos: Arc<SqliteRepositories>,
-    status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
+    status_hook: StatusHookSlot,
     pool_roots_generation: Arc<AtomicU64>,
     /// 池槽位 reset 命令执行器（生产为 verify；测试默认 noop）。
     pub(crate) pool_reset: SharedPoolResetRunner,
@@ -47,7 +49,7 @@ impl Store {
             repos: Arc::new(SqliteRepositories::new(db.clone(), broadcaster)),
             db,
             hub,
-            status_hook: Arc::new(parking_lot::Mutex::new(None)),
+            status_hook: StatusHookSlot::default(),
             pool_roots_generation: Arc::new(AtomicU64::new(0)),
             pool_reset: noop_pool_reset_runner(),
         }
@@ -68,161 +70,23 @@ impl Store {
     }
 
     pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
-        *self.status_hook.lock() = Some(hook);
+        self.status_hook.set(hook);
     }
 
-    pub(super) fn notify_status_change(&self, task_id: &str, status: &str) {
-        let hook = self.status_hook.lock().clone();
-        if let Some(cb) = hook {
-            cb(task_id, status);
-        }
+    pub(crate) fn notify_status_change(&self, task_id: &str, status: &str) {
+        self.status_hook.notify(task_id, status);
     }
 
-    pub async fn get_overview_snapshot(&self, limit: i64) -> RpcResult<OverviewSnapshot> {
-        self.get_overview_snapshot_with_filter(limit, ArchiveFilter::ActiveOnly)
-            .await
-    }
-
-    pub(crate) async fn get_overview_snapshot_with_filter(
-        &self,
-        limit: i64,
-        archive_filter: ArchiveFilter,
-    ) -> RpcResult<OverviewSnapshot> {
+    /// 纯 DB 恢复：Hub overview 推送与 Supervisor 状态钩子由装配层在接线后应用。
+    pub async fn recover_after_restart(&self) -> RpcResult<RestartRecoverySummary> {
         self.repos
-            .tasks
-            .get_overview_snapshot(limit, archive_filter)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub(crate) async fn get_mission_snapshot(
-        &self,
-        task_id: &str,
-    ) -> RpcResult<Option<MissionSnapshot>> {
-        self.repos
-            .tasks
-            .get_mission_snapshot(task_id)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub async fn get_workflow_graph_snapshot(
-        &self,
-        task_id: &str,
-    ) -> RpcResult<Option<WorkflowGraphSnapshot>> {
-        self.repos
-            .tasks
-            .get_workflow_graph_snapshot(task_id)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub(crate) async fn get_workflow_nodes_snapshot(
-        &self,
-        task_id: &str,
-    ) -> RpcResult<WorkflowNodesSnapshot> {
-        self.repos
-            .tasks
-            .get_workflow_nodes_snapshot(task_id)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub(crate) async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
-        self.repos
-            .tasks
-            .get_capsule_inputs(task_id)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
-        self.repos
-            .sweep_storage_and_unlink(max_events_per_task)
-            .await
-            .map_err(RpcError::from)
-    }
-
-    pub async fn db_stats(&self) -> Value {
-        self.repos
-            .maintenance
-            .db_stats()
-            .await
-            .map(|stats| stats.to_value())
-            .unwrap_or_else(|_| json!({}))
-    }
-
-    pub async fn recover_after_restart(&self) -> RpcResult<Value> {
-        let summary = self
-            .repos
             .recover_after_restart()
             .await
-            .map_err(RpcError::from)?;
-        for push in &summary.overview_pushes {
-            self.hub.publish_push(
-                "overview",
-                json!({
-                    "reason": "recovery_gate_opened",
-                    "taskId": push.task_id,
-                    "gateId": push.gate_id,
-                }),
-            );
-            self.notify_status_change(&push.task_id, "waiting_gate");
-        }
-        Ok(summary.to_value())
-    }
-
-    pub async fn meta_get(&self, key: &str) -> Option<String> {
-        self.repos.meta.meta_get(key).await.ok().flatten()
-    }
-
-    pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
-        self.repos
-            .meta
-            .meta_set(key, value)
-            .await
             .map_err(RpcError::from)
-    }
-
-    pub async fn list_mcp_servers_raw(&self) -> Vec<crate::mcp::McpServerRecord> {
-        let Some(raw) = self.meta_get(crate::mcp::MCP_REGISTRY_META_KEY).await else {
-            return Vec::new();
-        };
-        serde_json::from_str(&raw).unwrap_or_default()
-    }
-
-    pub async fn save_mcp_servers_raw(
-        &self,
-        servers: &[crate::mcp::McpServerRecord],
-    ) -> RpcResult<()> {
-        let raw = serde_json::to_string(servers).map_err(internal_err)?;
-        self.meta_set(crate::mcp::MCP_REGISTRY_META_KEY, &raw).await
-    }
-
-    pub async fn set_task_mcp_servers(&self, task_id: &str, servers: &[Value]) -> RpcResult<()> {
-        let key = format!("{}{}", crate::mcp::TASK_MCP_META_PREFIX, task_id);
-        let raw = serde_json::to_string(servers).map_err(internal_err)?;
-        self.meta_set(&key, &raw).await
-    }
-
-    pub async fn get_task_mcp_servers(&self, task_id: &str) -> Vec<Value> {
-        let key = format!("{}{}", crate::mcp::TASK_MCP_META_PREFIX, task_id);
-        let Some(raw) = self.meta_get(&key).await else {
-            return Vec::new();
-        };
-        serde_json::from_str(&raw).unwrap_or_default()
-    }
-
-    pub(crate) async fn list_local_trusted_task_ids(&self) -> Vec<String> {
-        self.repos
-            .meta
-            .list_local_trusted_task_ids()
-            .await
-            .unwrap_or_default()
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {
-        workstation_infrastructure::SqliteRepositories::artifacts_dir(self.db.path())
+        SqliteRepositories::artifacts_dir(self.db.path())
     }
 }
 
@@ -261,7 +125,7 @@ pub(crate) async fn test_store() -> (tempfile::TempDir, Store) {
 
 #[cfg(test)]
 pub(crate) fn test_launch_req(goal: &str, cwd: &std::path::Path) -> LaunchRequest {
-    serde_json::from_value(json!({
+    serde_json::from_value(serde_json::json!({
         "goal": goal,
         "cwd": cwd.to_string_lossy().to_string(),
     }))
@@ -271,6 +135,7 @@ pub(crate) fn test_launch_req(goal: &str, cwd: &std::path::Path) -> LaunchReques
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use workstation_infrastructure::extract_input_gate_metadata;
 
     #[test]
@@ -459,13 +324,15 @@ mod tests {
             .unwrap();
 
         let summary = store.recover_after_restart().await.unwrap();
-        assert_eq!(summary["interruptedTasks"].as_u64(), Some(1));
+        assert_eq!(summary.interrupted_tasks, 1);
+        assert_eq!(summary.recovery_gates_created, 1);
 
         let cancelled = store.get_gate(&perm_gate.id).await.unwrap().unwrap();
         assert_eq!(cancelled.status, "cancelled");
 
+        // 恢复门创建后会显式转入 waiting_gate，供装配层推送 overview。
         let recovered_task = store.get_task(&task.id).await.unwrap().unwrap();
-        assert_eq!(recovered_task.status, "paused");
+        assert_eq!(recovered_task.status, "waiting_gate");
 
         let open_gates = store
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
@@ -473,5 +340,8 @@ mod tests {
             .unwrap();
         assert_eq!(open_gates.len(), 1);
         assert_eq!(open_gates[0].kind, "interrupted");
+        assert_eq!(summary.overview_pushes.len(), 1);
+        assert_eq!(summary.overview_pushes[0].task_id, task.id);
+        assert_eq!(summary.overview_pushes[0].gate_id, open_gates[0].id);
     }
 }

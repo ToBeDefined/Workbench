@@ -123,7 +123,7 @@ impl DbStats {
 pub struct RestartRecoverySummary {
     pub interrupted_tasks: usize,
     pub recovery_gates_created: usize,
-    /// 需要 server Hub 推送 overview 的 (taskId, gateId) 列表。
+    /// 需要装配层在 Hub/Supervisor 接线后推送 overview 的 (taskId, gateId) 列表。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overview_pushes: Vec<RecoveryGateOpened>,
 }
