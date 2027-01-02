@@ -1,6 +1,8 @@
-use crate::primitives::field_label;
+use crate::primitives::{field_label, live_alert, text_label};
 use crate::tokens as t;
+use nsh_core::AccessibilityState;
 use nsh_core::prelude::*;
+use std::rc::Rc;
 
 const TEXT_FIELD_SELECTION_OPACITY: f32 = 0.28;
 
@@ -223,6 +225,100 @@ pub fn labeled_text_field_inline(
         )
 }
 
+/// Labeled text field with reactive validation state, non-color error indicator (`⚠`),
+/// error border styling, and programmatic `invalid` + `accessibility_description` semantics
+/// (WCAG 2.2 SC 1.4.1, SC 3.3.1, SC 4.1.2).
+pub fn validated_text_field(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    height: f32,
+    invalid: impl Fn() -> bool + 'static,
+    error_message: impl Into<SharedString>,
+) -> View {
+    validated_text_field_on_change(
+        label,
+        value,
+        placeholder,
+        test_id,
+        height,
+        move |s: &str| value.set(s.to_string()),
+        (invalid, error_message),
+    )
+}
+
+fn validated_field_border_color(invalid: bool) -> AdaptiveColor {
+    if invalid { t::bad() } else { t::border() }
+}
+
+fn validated_field_a11y_state(invalid: bool) -> AccessibilityState {
+    AccessibilityState {
+        invalid,
+        ..Default::default()
+    }
+}
+
+fn validated_field_description(
+    invalid: bool,
+    error_message: &SharedString,
+) -> Option<SharedString> {
+    if invalid {
+        Some(error_message.clone())
+    } else {
+        None
+    }
+}
+
+fn validated_field_error_text(error_message: &str) -> String {
+    format!("⚠ {error_message}")
+}
+
+/// Variant of [`validated_text_field`] accepting a custom `on_change` callback.
+pub fn validated_text_field_on_change(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    height: f32,
+    on_change: impl Fn(&str) + 'static,
+    validation: (impl Fn() -> bool + 'static, impl Into<SharedString>),
+) -> View {
+    let (invalid, error_message) = validation;
+    let inv = Rc::new(invalid);
+    let inv_bd = inv.clone();
+    let inv_state = inv.clone();
+    let inv_desc = inv.clone();
+    let inv_msg = inv;
+    let err_s: SharedString = error_message.into();
+    let err_desc = err_s.clone();
+    let err_visible = validated_field_error_text(&err_s);
+
+    let input = text_field_inner_on_change(
+        label.to_string(),
+        value,
+        placeholder,
+        test_id,
+        false,
+        height,
+        on_change,
+    )
+    .border_color(move || validated_field_border_color(inv_bd()))
+    .accessibility_state(move || validated_field_a11y_state(inv_state()))
+    .optional_accessibility_description(move || validated_field_description(inv_desc(), &err_desc));
+
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(4.0))
+        .child(field_label(label.to_string()))
+        .child(input)
+        .child(live_alert().w_full().child(when(
+            move || inv_msg(),
+            move || text_label(err_visible.clone(), 10.5, t::bad()).into_element(),
+        )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +345,44 @@ mod tests {
     #[test]
     fn inline_text_field_is_always_single_line() {
         assert!(!inline_text_field_multiline());
+    }
+
+    #[test]
+    fn validated_field_helpers_reflect_valid_and_invalid_states() {
+        let err = SharedString::from("请输入有效正整数");
+        assert_ne!(
+            validated_field_border_color(true),
+            validated_field_border_color(false)
+        );
+        assert!(validated_field_a11y_state(true).invalid);
+        assert!(!validated_field_a11y_state(false).invalid);
+        assert_eq!(validated_field_description(true, &err), Some(err.clone()));
+        assert_eq!(validated_field_description(false, &err), None);
+        assert_eq!(validated_field_error_text(&err), "⚠ 请输入有效正整数");
+    }
+
+    #[test]
+    fn validated_text_field_builders_construct_under_reactive_runtime() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _guard = rt.enter();
+        let val = signal(String::from("30"));
+        let _ = validated_text_field(
+            "超时（秒）",
+            val,
+            "例如 60",
+            "field-timeout",
+            34.0,
+            || false,
+            "无效超时",
+        );
+        let _ = validated_text_field_on_change(
+            "超时（秒）",
+            val,
+            "例如 60",
+            "",
+            34.0,
+            |_| {},
+            (|| true, "请输入正整数"),
+        );
     }
 }

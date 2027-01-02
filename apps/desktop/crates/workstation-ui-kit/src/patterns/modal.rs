@@ -1,4 +1,4 @@
-use crate::primitives::{BtnKind, card, heading, icon_button, icon_glyph, text_label};
+use crate::primitives::{BtnKind, card, heading_level, icon_button, icon_glyph, text_label};
 use crate::tokens as t;
 use nsh_core::prelude::*;
 use std::sync::Arc;
@@ -116,7 +116,7 @@ pub fn modal_header(
             view()
                 .flex_col()
                 .gap(px(3.0))
-                .child(heading(title.to_string(), t::typography::SIZE_XL))
+                .child(heading_level(title.to_string(), t::typography::SIZE_XL, 1))
                 .when(modal_has_subtitle(subtitle), |v| {
                     v.child(text_label(
                         subtitle.to_string(),
