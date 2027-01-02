@@ -2,13 +2,14 @@ use super::card_section;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn edge_props_view(st: Store) -> View {
     view()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(12.0))
+        .gap(Metric::InsetField.points())
+        .p(k::Space::Lg.to_points())
         .w_full()
         .child(k::heading("连线依赖详情", t::typography::SIZE_MD))
         .child(
@@ -20,7 +21,7 @@ pub(super) fn edge_props_view(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(
                     k::icon_button(
                         None,
@@ -33,8 +34,8 @@ pub(super) fn edge_props_view(st: Store) -> View {
                             move || c.studio_cycle_edge(-1)
                         },
                     )
-                    .px(px(8.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Md.to_points())
+                    .py(k::Space::Xs.to_points()),
                 )
                 .child(
                     k::icon_button(
@@ -48,8 +49,8 @@ pub(super) fn edge_props_view(st: Store) -> View {
                             move || c.studio_cycle_edge(1)
                         },
                     )
-                    .px(px(8.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Md.to_points())
+                    .py(k::Space::Xs.to_points()),
                 ),
         )
         .child(
@@ -99,13 +100,13 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::field_label("连线选择（单击定位）"))
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(k::Space::Xs.to_points())
                         .child(
                             k::icon_button(
                                 None,
@@ -118,8 +119,8 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                                     move || c.studio_cycle_edge(-1)
                                 },
                             )
-                            .px(px(6.0))
-                            .py(px(2.5)),
+                            .px(k::Space::Sm.to_points())
+                            .py(Metric::InsetBadge.points()),
                         )
                         .child(
                             k::icon_button(
@@ -133,8 +134,8 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                                     move || c.studio_cycle_edge(1)
                                 },
                             )
-                            .px(px(6.0))
-                            .py(px(2.5)),
+                            .px(k::Space::Sm.to_points())
+                            .py(Metric::InsetBadge.points()),
                         ),
                 ),
         )
@@ -149,7 +150,7 @@ pub(super) fn edge_picker_card(st: Store) -> View {
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .role(AccessibilityRole::Group)
                 .label(k::sh("工作流连线列表"))
                 .child(each(edges_src, |item: &EdgePickerItem| item.key.clone(), {
@@ -162,9 +163,9 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                         let c = st_e.clone();
                         k::interactive_row(&tid, move || c.studio_select_edge(&from, &to))
                             .w_full()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(6.0))
+                            .px(k::Space::Md.to_points())
+                            .py(Metric::InsetDense.points())
+                            .rounded(Metric::CornerCompact.points())
                             .bg(move || {
                                 if item.get().selected {
                                     t::seg_active()
@@ -172,7 +173,7 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                                     t::well()
                                 }
                             })
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(move || {
                                 if item.get().selected {
                                     t::accent_soft()
@@ -186,7 +187,7 @@ pub(super) fn edge_picker_card(st: Store) -> View {
                             })
                             .child(
                                 text(move || k::sh(item.get().label.clone()))
-                                    .text_size(px(11.0))
+                                    .text_size(Metric::TypeCaption.points())
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec())
                                     .truncate()

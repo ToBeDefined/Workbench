@@ -4,6 +4,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::types::DiffFileEntry;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_base::{DiffView, DiffViewApi};
 use nsh_core::prelude::*;
 use std::sync::Arc;
@@ -35,10 +36,10 @@ pub(super) fn hunk_action_bar(
     let mut bar = view()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .px(px(5.0))
-        .py(px(2.0))
-        .rounded(px(6.0))
+        .gap(k::Space::Xs.to_points())
+        .px(Metric::InsetDense.points())
+        .py(k::Space::Xxs.to_points())
+        .rounded(Metric::CornerCompact.points())
         .bg(t::seg_active())
         .border_1()
         .border_color(t::border())
@@ -154,18 +155,18 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .px(px(22.0))
-                        .py(px(16.0))
+                        .py(k::Space::Xl.to_points())
                         .child(
                             k::well()
-                                .px(px(10.0))
-                                .py(px(8.0))
+                                .px(Metric::InsetField.points())
+                                .py(k::Space::Md.to_points())
                                 .flex_col()
-                                .gap(px(4.0))
+                                .gap(k::Space::Xs.to_points())
                                 .child(
                                     text(move || k::sh(st_path.diff_discard_target().get()))
-                                        .text_size(px(12.0))
+                                        .text_size(Metric::TypeLabel.points())
                                         .font_family("SF Mono, Menlo, monospace")
                                         .text_color(t::text()),
                                 )
@@ -178,7 +179,7 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                                         text(move || {
                                             k::sh(st_h.diff_discard_hunk_header().get())
                                         })
-                                        .text_size(px(11.0))
+                                        .text_size(Metric::TypeCaption.points())
                                         .font_family("SF Mono, Menlo, monospace")
                                         .text_color(t::accent_soft())
                                         .into_element()
@@ -203,8 +204,8 @@ pub(super) fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                                 .flex_row()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(8.0))
-                                .pt(px(4.0))
+                                .gap(k::Space::Md.to_points())
+                                .pt(k::Space::Xs.to_points())
                                 .child(k::btn_small(
                                     "取消",
                                     k::BtnKind::Secondary,

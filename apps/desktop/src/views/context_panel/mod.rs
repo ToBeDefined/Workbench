@@ -1,5 +1,6 @@
 use crate::state::{DesktopIntent, Store};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 mod artifacts;
@@ -16,7 +17,7 @@ pub fn context_tab(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(view().flex_row().items_center().child(k::select_pills(
             &[
                 ("plan", "计划与工作单元"),

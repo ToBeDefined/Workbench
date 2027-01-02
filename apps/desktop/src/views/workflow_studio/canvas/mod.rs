@@ -3,6 +3,7 @@ use crate::studio_model as m;
 use crate::theme as t;
 use crate::types::status_tone;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
@@ -305,15 +306,15 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                 .absolute()
                                 .right(px(14.0))
                                 .bottom(px(14.0))
-                                .p(px(6.0))
-                                .rounded(px(10.0))
+                                .p(k::Space::Sm.to_points())
+                                .rounded(Metric::CornerPanel.points())
                                 .bg(t::card())
-                                .border(px(1.0))
+                                .border(Metric::StrokeOutline.points())
                                 .border_color(t::border())
                                 .shadow_sm()
                                 .flex_row()
                                 .items_stretch()
-                                .gap(px(6.0))
+                                .gap(k::Space::Sm.to_points())
                                 .test_id("studio-minimap-overlay")
                                 .role(AccessibilityRole::Region)
                                 .label(k::sh("工作流缩略图与节点跳转"))
@@ -322,7 +323,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                         .w(px(112.0))
                                         .h(px(76.0))
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(k::Space::Xxs.to_points())
                                         .overflow_hidden()
                                         .child(
                                             view()
@@ -331,10 +332,10 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                 .flex_row()
                                                 .items_center()
                                                 .justify_between()
-                                                .gap(px(2.0))
+                                                .gap(k::Space::Xxs.to_points())
                                                 .child(
                                                     text("缩略图")
-                                                        .text_size(px(10.0))
+                                                        .text_size(Metric::TypeMicro.points())
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(t::text_muted())
                                                         .number_of_lines(1),
@@ -348,7 +349,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                         "studio-minimap-fit",
                                                         move || st_fit.studio_fit_canvas(),
                                                     )
-                                                    .px(px(4.0))
+                                                    .px(k::Space::Xs.to_points())
                                                     .py(px(1.0)),
                                                 ),
                                         )
@@ -360,7 +361,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                     view()
                                                         .w_full()
                                                         .flex_col()
-                                                        .gap(px(2.0))
+                                                        .gap(k::Space::Xxs.to_points())
                                                         .role(AccessibilityRole::Group)
                                                         .label(k::sh("缩略图节点跳转列表"))
                                                         .child(each(
@@ -389,9 +390,9 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                                         },
                                                                     )
                                                                     .w_full()
-                                                                    .px(px(4.0))
-                                                                    .py(px(1.5))
-                                                                    .rounded(px(4.0))
+                                                                    .px(k::Space::Xs.to_points())
+                                                                    .py(Metric::InsetTight.points())
+                                                                    .rounded(Metric::CornerSmall.points())
                                                                     .bg(move || {
                                                                         if item.get().selected {
                                                                             t::seg_active()
@@ -399,7 +400,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                                             t::hover_tint(0.0)
                                                                         }
                                                                     })
-                                                                    .border(px(1.0))
+                                                                    .border(Metric::StrokeOutline.points())
                                                                     .border_color(move || {
                                                                         if item.get().selected {
                                                                             t::accent_soft()

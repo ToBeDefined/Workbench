@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::views::workflow_studio::format_min_sec;
 use nsh_core::prelude::*;
 
@@ -13,20 +14,20 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(6.0))
-        .px(px(8.0))
+        .gap(k::Space::Sm.to_points())
+        .px(k::Space::Md.to_points())
         .test_id("studio-canvas-bottom-strip")
         .bg(t::bg_side())
-        .border_t(px(1.0))
+        .border_t(Metric::StrokeOutline.points())
         .border_color(t::hairline())
         .child(
             view()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(k::Space::None.to_points())
                 .overflow_hidden()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(when(
                     {
                         let sig = s.connect_from;
@@ -38,15 +39,15 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                             let sc = c.clone();
                             view()
                                 .flex_1()
-                                .min_w(px(0.0))
+                                .min_w(k::Space::None.to_points())
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(view().flex_none().child(k::pill("连线模式", "accent")))
                                 .child(
                                     view()
                                         .flex_1()
-                                        .min_w(px(0.0))
+                                        .min_w(k::Space::None.to_points())
                                         .overflow_hidden()
                                         .child(
                                             text({
@@ -66,7 +67,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                                     ))
                                                 }
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(Metric::TypeCaption.points())
                                             .text_color(t::accent_soft())
                                             .truncate()
                                             .whitespace_nowrap()
@@ -98,15 +99,15 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                             let sc = c.clone();
                             view()
                                 .flex_1()
-                                .min_w(px(0.0))
+                                .min_w(k::Space::None.to_points())
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(view().flex_none().child(k::pill("已选连线", "accent")))
                                 .child(
                                     view()
                                         .flex_1()
-                                        .min_w(px(0.0))
+                                        .min_w(k::Space::None.to_points())
                                         .overflow_hidden()
                                         .child(
                                             text({
@@ -119,7 +120,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                                         .unwrap_or_else(|| k::sh(""))
                                                 }
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(Metric::TypeCaption.points())
                                             .text_color(t::text_sec())
                                             .truncate()
                                             .whitespace_nowrap()
@@ -149,11 +150,11 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                         move || {
                             view()
                                 .flex_1()
-                                .min_w(px(0.0))
+                                .min_w(k::Space::None.to_points())
                                 .overflow_hidden()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(10.0))
+                                .gap(Metric::InsetField.points())
                                 .child(
                                     text({
                                         let s = s.clone();
@@ -169,7 +170,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                             ))
                                         }
                                     })
-                                    .text_size(px(10.5))
+                                    .text_size(Metric::TypeBadge.points())
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_muted())
                                     .truncate()
@@ -186,13 +187,13 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
                         .flex_none()
                         .flex_row()
                         .items_center()
-                        .gap(px(2.0))
+                        .gap(k::Space::Xxs.to_points())
                         .role(AccessibilityRole::Group)
                         .label(k::sh("画布平移控制"))
                         .child(
@@ -207,8 +208,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_pan_by(64.0, 0.0)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         )
                         .child(
                             k::icon_button(
@@ -222,8 +223,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_pan_by(0.0, 64.0)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         )
                         .child(
                             k::icon_button(
@@ -237,8 +238,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_pan_by(0.0, -64.0)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         )
                         .child(
                             k::icon_button(
@@ -252,8 +253,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_pan_by(-64.0, 0.0)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         )
                         .child(
                             k::icon_button(
@@ -267,8 +268,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_fit_canvas()
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         ),
                 )
                 .child(
@@ -276,7 +277,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                         .flex_none()
                         .flex_row()
                         .items_center()
-                        .gap(px(2.0))
+                        .gap(k::Space::Xxs.to_points())
                         .role(AccessibilityRole::Group)
                         .label(k::sh("连线切换控制"))
                         .child(
@@ -291,8 +292,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_cycle_edge(-1)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         )
                         .child(
                             k::icon_button(
@@ -306,8 +307,8 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
                                     move || c.studio_cycle_edge(1)
                                 },
                             )
-                            .px(px(4.0))
-                            .py(px(2.0)),
+                            .px(k::Space::Xs.to_points())
+                            .py(k::Space::Xxs.to_points()),
                         ),
                 )
                 .child(

@@ -2,6 +2,7 @@ use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{PlanStep, WorkUnitRecord};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -27,12 +28,12 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .gap(px(10.0))
-                .px(px(14.0))
-                .py(px(12.0))
-                .rounded(px(10.0))
+                .gap(Metric::InsetField.points())
+                .px(Metric::InsetSection.points())
+                .py(k::Space::Lg.to_points())
+                .rounded(Metric::CornerPanel.points())
                 .bg(t::warn().opacity(0.12))
-                .border(px(1.0))
+                .border(Metric::StrokeOutline.points())
                 .border_color(t::warn().opacity(0.45))
                 .test_id("plan-approval-banner")
                 .child(
@@ -40,15 +41,15 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(k::Space::Lg.to_points())
                         .child(
                             view()
                                 .flex_1()
                                 .flex_col()
-                                .gap(px(3.0))
+                                .gap(Metric::InsetCompact.points())
                                 .child(
                                     text("只读计划已生成 · 等待确认后开始修改文件")
-                                        .text_size(px(13.0))
+                                        .text_size(Metric::TypeBody.points())
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(t::warn()),
                                 )
@@ -56,7 +57,7 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                                     text(
                                         "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。",
                                     )
-                                    .text_size(px(11.8))
+                                    .text_size(Metric::TypeDetail.points())
                                     .text_color(t::text_sec()),
                                 ),
                         )
@@ -64,7 +65,7 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                             view()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn(
                                     "修改计划",
                                     k::BtnKind::Secondary,
@@ -147,8 +148,8 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                         let st_sub = st_submit_rev.clone();
                         view()
                             .flex_col()
-                            .gap(px(8.0))
-                            .pt(px(4.0))
+                            .gap(k::Space::Md.to_points())
+                            .pt(k::Space::Xs.to_points())
                             .child(k::labeled_text_field(
                                 "修改计划反馈（Agent 将保持只读重新规划）",
                                 note_sig,
@@ -157,34 +158,42 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                                 true,
                                 56.0,
                             ))
-                            .child(view().flex_row().justify_end().gap(px(8.0)).child(k::btn(
-                                "提交修改意见",
-                                k::BtnKind::Primary,
-                                "btn-plan-revise-submit",
-                                move || {
-                                    if let Some(g) = st_sub
-                                        .ledger()
-                                        .get()
-                                        .open_gates
-                                        .iter()
-                                        .find(|g| g.kind == "plan_approval")
-                                        .cloned()
-                                    {
-                                        if st_sub.busy_gate().get() == g.id {
-                                            return;
-                                        }
-                                        let note = st_sub.gate_note_signal(&g.id).get();
-                                        st_sub.dispatch(DesktopIntent::SetPlanReviseOpen(false));
-                                        st_sub.resolve_gate_with_note(
-                                            &g.id,
-                                            "revise_plan",
-                                            &g.action_digest,
-                                            g.revision,
-                                            &note,
-                                        );
-                                    }
-                                },
-                            )))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .justify_end()
+                                    .gap(k::Space::Md.to_points())
+                                    .child(k::btn(
+                                        "提交修改意见",
+                                        k::BtnKind::Primary,
+                                        "btn-plan-revise-submit",
+                                        move || {
+                                            if let Some(g) = st_sub
+                                                .ledger()
+                                                .get()
+                                                .open_gates
+                                                .iter()
+                                                .find(|g| g.kind == "plan_approval")
+                                                .cloned()
+                                            {
+                                                if st_sub.busy_gate().get() == g.id {
+                                                    return;
+                                                }
+                                                let note = st_sub.gate_note_signal(&g.id).get();
+                                                st_sub.dispatch(DesktopIntent::SetPlanReviseOpen(
+                                                    false,
+                                                ));
+                                                st_sub.resolve_gate_with_note(
+                                                    &g.id,
+                                                    "revise_plan",
+                                                    &g.action_digest,
+                                                    g.revision,
+                                                    &note,
+                                                );
+                                            }
+                                        },
+                                    )),
+                            )
                             .into_element()
                     },
                 ))
@@ -208,8 +217,8 @@ pub(super) fn rules_view(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(12.0))
-                .p(px(16.0))
+                .gap(k::Space::Lg.to_points())
+                .p(k::Space::Xl.to_points())
                 .child(
                     view()
                         .flex_row()
@@ -232,7 +241,7 @@ pub(super) fn rules_view(st: Store) -> View {
                     move || {
                         let s = st_err_b.clone();
                         text(move || k::sh(s.task_instructions_error().get()))
-                            .text_size(px(11.5))
+                            .text_size(Metric::TypeSmall.points())
                             .text_color(t::bad())
                             .into_element()
                     },
@@ -260,18 +269,18 @@ pub(super) fn rules_view(st: Store) -> View {
                         };
                         k::well()
                             .w_full()
-                            .p(px(10.0))
+                            .p(Metric::InsetField.points())
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(k::Space::Sm.to_points())
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(k::Space::Md.to_points())
                                     .child(
                                         text(f.relative_path.clone())
-                                            .text_size(px(12.2))
+                                            .text_size(Metric::TypeEmphasis.points())
                                             .font_family("SF Mono, Menlo, monospace")
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(t::text()),
@@ -284,7 +293,7 @@ pub(super) fn rules_view(st: Store) -> View {
                             )
                             .child(
                                 text(f.preview)
-                                    .text_size(px(11.2))
+                                    .text_size(Metric::TypeAnnotation.points())
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec())
                                     .select_text(),
@@ -317,9 +326,9 @@ pub(super) fn rules_view(st: Store) -> View {
                         };
                         k::well()
                             .w_full()
-                            .p(px(10.0))
+                            .p(Metric::InsetField.points())
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(k::Space::Xs.to_points())
                             .child(
                                 view()
                                     .flex_row()
@@ -327,7 +336,7 @@ pub(super) fn rules_view(st: Store) -> View {
                                     .justify_between()
                                     .child(
                                         text(s.name)
-                                            .text_size(px(12.2))
+                                            .text_size(Metric::TypeEmphasis.points())
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(t::text()),
                                     )
@@ -335,7 +344,7 @@ pub(super) fn rules_view(st: Store) -> View {
                             )
                             .child(
                                 text(s.target)
-                                    .text_size(px(11.2))
+                                    .text_size(Metric::TypeAnnotation.points())
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec()),
                             )
@@ -357,8 +366,8 @@ pub(super) fn plan_view(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(12.0))
-                .p(px(16.0))
+                .gap(k::Space::Lg.to_points())
+                .p(k::Space::Xl.to_points())
                 .child(plan_approval_bar(st.clone()))
                 .child(
                     view()
@@ -381,7 +390,7 @@ pub(super) fn plan_view(st: Store) -> View {
                                     k::sh(String::new())
                                 }
                             })
-                            .text_size(px(10.8))
+                            .text_size(Metric::TypeTimestamp.points())
                             .font_family("SF Mono, Menlo, monospace")
                             .text_color(t::text_muted()),
                         ),
@@ -402,18 +411,18 @@ pub(super) fn plan_view(st: Store) -> View {
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
-                            .py(px(6.0))
+                            .gap(Metric::InsetField.points())
+                            .py(k::Space::Sm.to_points())
                             .child(
                                 text(move || k::sh(format!("{:02}", idx.get() + 1)))
-                                    .text_size(px(11.5))
+                                    .text_size(Metric::TypeSmall.points())
                                     .font_family("Menlo, monospace")
                                     .text_color(t::accent_soft())
-                                    .w(px(22.0)),
+                                    .w(Metric::WidthIndicator.points()),
                             )
                             .child(
                                 text(move || k::sh(title_sig.get().title))
-                                    .text_size(px(12.5))
+                                    .text_size(Metric::TypeControl.points())
                                     .text_color(t::text())
                                     .flex_1(),
                             )
@@ -441,13 +450,13 @@ pub(super) fn plan_view(st: Store) -> View {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(9.0))
+                            .px(k::Space::Lg.to_points())
+                            .py(k::Space::Md.to_points())
+                            .rounded(Metric::CornerInput.points())
                             .bg(t::card_alt())
                             .child(
                                 text(move || k::sh(item.get().title))
-                                    .text_size(px(12.0))
+                                    .text_size(Metric::TypeLabel.points())
                                     .text_color(t::text())
                                     .flex_1(),
                             )

@@ -2,6 +2,7 @@ use crate::state::{DiffTarget, Store};
 use crate::theme as t;
 use crate::types::{PrCheckItem, PrCommentItem};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
@@ -17,21 +18,21 @@ fn mr_ci_checks_card(st: Store) -> View {
         .test_id("mr-ci-checks-panel")
         .flex_1()
         .max_h(px(185.0))
-        .p(px(10.0))
+        .p(Metric::InsetField.points())
         .flex_col()
-        .gap(px(6.0))
+        .gap(k::Space::Sm.to_points())
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::text_label("CI Checks", 12.2, t::text()))
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(k::text_label_dyn(
                             move || {
                                 let checks = st_cnt.mr_checks().get();
@@ -65,7 +66,7 @@ fn mr_ci_checks_card(st: Store) -> View {
             scroll().flex_1().w_full().child(
                 view()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(k::Space::Xs.to_points())
                     .child(when(
                         move || {
                             !st_empty.mr_checks_loading().get()
@@ -102,9 +103,9 @@ fn mr_ci_checks_card(st: Store) -> View {
                             };
                             view()
                                 .w_full()
-                                .px(px(8.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
+                                .px(k::Space::Md.to_points())
+                                .py(Metric::InsetDense.points())
+                                .rounded(Metric::CornerCompact.points())
                                 .bg(if is_fail {
                                     t::tone_bg("bad")
                                 } else {
@@ -113,13 +114,13 @@ fn mr_ci_checks_card(st: Store) -> View {
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(
                                     view()
                                         .flex_1()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(k::Space::Sm.to_points())
                                         .child(k::text_label(icon, 11.5, icon_col))
                                         .child(k::mono_label(chk.name.clone(), 11.2, t::text())),
                                 )
@@ -151,15 +152,15 @@ fn mr_review_comments_card(st: Store) -> View {
         .test_id("mr-review-comments-panel")
         .flex_1()
         .max_h(px(185.0))
-        .p(px(10.0))
+        .p(Metric::InsetField.points())
         .flex_col()
-        .gap(px(6.0))
+        .gap(k::Space::Sm.to_points())
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::text_label("Review Comments", 12.2, t::text()))
                 .child(k::text_label_dyn(
                     move || {
@@ -174,7 +175,7 @@ fn mr_review_comments_card(st: Store) -> View {
             scroll().flex_1().w_full().child(
                 view()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(k::Space::Sm.to_points())
                     .child(when(
                         move || {
                             !st_empty.mr_comments_loading().get()
@@ -205,23 +206,23 @@ fn mr_review_comments_card(st: Store) -> View {
                             });
                             view()
                                 .w_full()
-                                .p(px(8.0))
-                                .rounded(px(7.0))
+                                .p(k::Space::Md.to_points())
+                                .rounded(Metric::CornerButton.points())
                                 .bg(t::card_alt())
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(
                                     view()
                                         .flex_1()
                                         .flex_col()
-                                        .gap(px(3.0))
+                                        .gap(Metric::InsetCompact.points())
                                         .child(
                                             view()
                                                 .flex_row()
                                                 .items_center()
-                                                .gap(px(6.0))
+                                                .gap(k::Space::Sm.to_points())
                                                 .child(k::text_label(
                                                     format!("@{}", c.author),
                                                     11.2,
@@ -237,7 +238,7 @@ fn mr_review_comments_card(st: Store) -> View {
                                         )
                                         .child(
                                             text(c.body.clone())
-                                                .text_size(px(11.2))
+                                                .text_size(Metric::TypeAnnotation.points())
                                                 .text_color(t::text_muted())
                                                 .number_of_lines(2),
                                         ),
@@ -269,21 +270,21 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
 
     let detail_card = card()
         .max_h(px(145.0))
-        .p(px(12.0))
+        .p(k::Space::Lg.to_points())
         .flex_col()
-        .gap(px(6.0))
+        .gap(k::Space::Sm.to_points())
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(
                     view()
                         .flex_1()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(k::text_label_dyn(
                             move || {
                                 let d = st_num.mr_detail().get();
@@ -303,7 +304,7 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
                         ))
                         .child(
                             text(move || k::sh(st_title.mr_detail().get().title))
-                                .text_size(px(13.0))
+                                .text_size(Metric::TypeBody.points())
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(t::text())
                                 .flex_1()
@@ -351,7 +352,7 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(detail_card)
         .child(when(
             move || st_gh_strip.mr_provider().get() == "github" && st_gh_strip.mr_sel().get() > 0,
@@ -359,7 +360,7 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
                 view()
                     .w_full()
                     .flex_row()
-                    .gap(px(10.0))
+                    .gap(Metric::InsetField.points())
                     .child(mr_ci_checks_card(st_gh_checks.clone()))
                     .child(mr_review_comments_card(st_gh_comments.clone()))
                     .into_element()

@@ -2,6 +2,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::types::GateRecord;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -19,10 +20,10 @@ pub(super) fn gate_strip(st: Store) -> AnyElement {
             let st_child_items = st.clone();
             let st_child_rows = st.clone();
             view()
-                .px(px(20.0))
-                .pt(px(10.0))
+                .px(k::Space::Xxl.to_points())
+                .pt(Metric::InsetField.points())
                 .flex_col()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(each(
                     move || st_items.ledger().get().open_gates.clone(),
                     |g: &GateRecord| g.id.clone(),
@@ -37,8 +38,8 @@ pub(super) fn gate_strip(st: Store) -> AnyElement {
                         let st_cr = st_child_rows.clone();
                         view()
                             .flex_col()
-                            .gap(px(8.0))
-                            .pt(px(4.0))
+                            .gap(k::Space::Md.to_points())
+                            .pt(k::Space::Xs.to_points())
                             .child(
                                 k::text_label(
                                     "子任务门禁 · 可直接在此裁决，无需进入子任务",
@@ -93,22 +94,22 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
         .w_full()
         .bg(t::gate_card_bg())
         .border_color(t::warn().opacity(0.36))
-        .p(px(14.0))
+        .p(Metric::InsetSection.points())
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .bind_motion(&m)
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(
                     view()
                         .flex_1()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::pill_dynamic(
                             move || k::sh(crate::ui_copy::risk_class_label(&gate.get().risk_class)),
                             move || crate::ui_copy::risk_class_tone(&gate.get().risk_class),
@@ -134,9 +135,9 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                             tech_open.toggle();
                         },
                     )
-                    .px(px(6.0))
-                    .py(px(3.0))
-                    .rounded(px(6.0))
+                    .px(k::Space::Sm.to_points())
+                    .py(Metric::InsetCompact.points())
+                    .rounded(Metric::CornerCompact.points())
                     .expanded(move || Some(tech_open.is_open()))
                     .hover(|s| s.bg(t::hover_tint(0.05)))
                     .child(
@@ -147,7 +148,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                 "技术详情 ▸"
                             }
                         })
-                        .text_size(px(11.0))
+                        .text_size(Metric::TypeCaption.points())
                         .text_color(t::text_muted()),
                     ),
                 ),
@@ -165,8 +166,8 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                         &g.risk_class,
                     ))
                 })
-                .text_size(px(12.2))
-                .line_height(px(18.0))
+                .text_size(Metric::TypeEmphasis.points())
+                .line_height(Metric::LineReading.points())
                 .text_color(t::text_sec())
                 .select_text()
                 .into_element()
@@ -177,14 +178,14 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
             move || {
                 k::well()
                     .w_full()
-                    .px(px(11.0))
-                    .py(px(8.0))
+                    .px(Metric::InsetPanel.points())
+                    .py(k::Space::Md.to_points())
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(k::Space::Xs.to_points())
                     .test_id(&format!("gate-{gid_for_tech_panel}-tech-panel"))
                     .child(
                         text(move || k::sh(format!("修订版本：rev {}", gate.get().revision)))
-                            .text_size(px(10.8))
+                            .text_size(Metric::TypeTimestamp.points())
                             .font_family("SF Mono, Menlo, monospace")
                             .text_color(t::text_muted())
                             .select_text(),
@@ -196,7 +197,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                 workstation_desktop_core::short_digest(&gate.get().action_digest)
                             ))
                         })
-                        .text_size(px(10.8))
+                        .text_size(Metric::TypeTimestamp.points())
                         .font_family("SF Mono, Menlo, monospace")
                         .text_color(t::text_muted())
                         .select_text(),
@@ -214,7 +215,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                 }
                             ))
                         })
-                        .text_size(px(10.5))
+                        .text_size(Metric::TypeBadge.points())
                         .font_family("SF Mono, Menlo, monospace")
                         .text_color(t::text_muted())
                         .select_text(),
@@ -271,7 +272,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                 let st_msg = st_err_b.clone();
                 text(move || k::sh(st_msg.gate_input_error().get()))
                     .test_id(&format!("gate-input-error-{}", g.id))
-                    .text_size(px(11.5))
+                    .text_size(Metric::TypeSmall.points())
                     .text_color(t::bad())
                     .into_element()
             },
@@ -281,12 +282,12 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(each(
                             move || {
                                 let g = gate.get();
@@ -346,11 +347,11 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                 more_open.toggle();
                             },
                         )
-                        .px(px(11.0))
-                        .py(px(6.5))
-                        .rounded(px(9.0))
+                        .px(Metric::InsetPanel.points())
+                        .py(Metric::InsetRow.points())
+                        .rounded(Metric::CornerInput.points())
                         .bg(t::btn_sec())
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .expanded(move || Some(more_open.is_open()))
                         .hover(|s| s.bg(t::btn_sec_hover()))
@@ -362,7 +363,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                     "更多授权选项 ▾"
                                 }
                             })
-                            .text_size(px(12.0))
+                            .text_size(Metric::TypeLabel.points())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t::text_sec()),
                         )
@@ -388,9 +389,9 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                 let st_m_outer = st_for_more.clone();
                 k::well()
                     .w_full()
-                    .p(px(8.0))
+                    .p(k::Space::Md.to_points())
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(k::Space::Sm.to_points())
                     .test_id(&format!("gate-{gid_for_more_menu}-more-menu"))
                     .child(k::text_label(
                         "更宽泛的自动授权选项（请确认影响范围后选择）",
@@ -419,48 +420,34 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                             let mut info_col = view()
                                 .flex_1()
                                 .flex_col()
-                                .gap(px(4.0))
+                                .gap(k::Space::Xs.to_points())
                                 .child(
                                     view()
                                         .flex_row()
                                         .flex_wrap()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(k::Space::Sm.to_points())
                                         .child(k::text_label(a0.label.clone(), 12.0, t::text())),
                                 )
                                 .child(k::text_label(hint, 10.8, t::text_muted()));
                             if !prefixes.is_empty() {
                                 let preview_text = format!("将放行前缀：{}", prefixes.join(" · "));
-                                info_col = info_col.child(
-                                    view()
-                                        .test_id(&prefix_tid)
-                                        .self_start()
-                                        .px(px(8.0))
-                                        .py(px(2.5))
-                                        .rounded(px(6.0))
-                                        .bg(t::warn().opacity(0.14))
-                                        .border(px(1.0))
-                                        .border_color(t::warn().opacity(0.35))
-                                        .child(
-                                            text(preview_text)
-                                                .text_size(px(11.0))
-                                                .font_family("SF Mono, Menlo, monospace")
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(t::warn()),
-                                        ),
-                                );
+                                info_col = info_col.child(crate::widgets::gate_prefix_chip(
+                                    preview_text,
+                                    &prefix_tid,
+                                ));
                             }
                             view()
                                 .w_full()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(8.0))
+                                .gap(Metric::InsetField.points())
+                                .px(Metric::InsetField.points())
+                                .py(k::Space::Md.to_points())
+                                .rounded(Metric::CornerControl.points())
                                 .bg(t::card())
-                                .border(px(1.0))
+                                .border(Metric::StrokeOutline.points())
                                 .border_color(t::hairline())
                                 .child(info_col)
                                 .child(k::btn_small(a0.label, a0.kind, &tid, move || {

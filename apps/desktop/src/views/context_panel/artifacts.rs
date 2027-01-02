@@ -4,6 +4,7 @@ use crate::types::{
     DecisionRecord, HypothesisRecord, VerificationRecord, status_label_zh, status_tone,
 };
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
@@ -17,8 +18,8 @@ pub(super) fn hypotheses_view(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(12.0))
-                .p(px(16.0))
+                .gap(k::Space::Lg.to_points())
+                .p(k::Space::Xl.to_points())
                 .child(k::heading("假设 Hypotheses（Super-agent 自我建模）", 13.5))
                 .child(when(
                     move || s_h_empty.ledger().get().hypotheses.is_empty(),
@@ -42,16 +43,16 @@ pub(super) fn hypotheses_view(st: Store) -> View {
                         let st_label = it.status.clone();
                         let st_label2 = it.status.clone();
                         view()
-                            .p(px(12.0))
-                            .rounded(px(10.0))
+                            .p(k::Space::Lg.to_points())
+                            .rounded(Metric::CornerPanel.points())
                             .bg(t::card_alt())
                             .flex_col()
-                            .gap(px(5.0))
+                            .gap(Metric::InsetDense.points())
                             .child(
                                 view()
                                     .flex_row()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(k::Space::Md.to_points())
                                     .child(k::text_label(statement, 12.5, t::text()).flex_1())
                                     .child(k::pill(
                                         status_label_zh(&st_label),
@@ -78,11 +79,11 @@ pub(super) fn hypotheses_view(st: Store) -> View {
                     |item: ReadSignal<DecisionRecord>, _| -> AnyElement {
                         let it = item.get();
                         view()
-                            .p(px(12.0))
-                            .rounded(px(10.0))
+                            .p(k::Space::Lg.to_points())
+                            .rounded(Metric::CornerPanel.points())
                             .bg(t::card_alt())
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(k::Space::Xs.to_points())
                             .child(k::text_label(it.title, 12.5, t::text()))
                             .child(k::text_label(it.rationale, 11.5, t::text_muted()))
                             .into_element()
@@ -100,8 +101,8 @@ pub(super) fn verifications_view(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(10.0))
-                .p(px(16.0))
+                .gap(Metric::InsetField.points())
+                .p(k::Space::Xl.to_points())
                 .child(k::heading("独立验收记录（不信自报，只看证据）", 13.5))
                 .child(when(
                     move || {
@@ -111,11 +112,11 @@ pub(super) fn verifications_view(st: Store) -> View {
                     || {
                         view()
                             .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(9.0))
+                            .px(k::Space::Lg.to_points())
+                            .py(k::Space::Md.to_points())
+                            .rounded(Metric::CornerInput.points())
                             .bg(t::warn().opacity(0.10))
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(t::warn().opacity(0.32))
                             .test_id("verify-non-git-notice")
                             .child(k::text_label(
@@ -154,27 +155,27 @@ pub(super) fn verifications_view(st: Store) -> View {
                         let st_rw = st_card.clone();
                         let vid = v.id.clone();
                         view()
-                            .p(px(12.0))
+                            .p(k::Space::Lg.to_points())
                             .rounded(px(11.0))
                             .bg(if passed {
                                 t::ok().opacity(0.07)
                             } else {
                                 t::bad().opacity(0.07)
                             })
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(if passed {
                                 t::ok().opacity(0.3)
                             } else {
                                 t::bad().opacity(0.3)
                             })
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(k::Space::Sm.to_points())
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(k::Space::Md.to_points())
                                     .child(k::text_label(
                                         title,
                                         12.5,
@@ -184,7 +185,7 @@ pub(super) fn verifications_view(st: Store) -> View {
                                         view()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(k::Space::Md.to_points())
                                             .child(k::mono_label(time, 10.5, t::text_muted()))
                                             .when(is_git && matched_cp.is_some(), move |row| {
                                                 let cp_fk = matched_cp.clone().unwrap();
@@ -227,8 +228,8 @@ pub(super) fn capsule_view(st: Store) -> View {
         view()
             .flex_1()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(14.0))
+            .gap(Metric::InsetField.points())
+            .p(Metric::InsetSection.points())
             .child(
                 view()
                     .flex_row()
@@ -237,7 +238,7 @@ pub(super) fn capsule_view(st: Store) -> View {
                     .child(
                         view()
                             .flex_col()
-                            .gap(px(3.0))
+                            .gap(Metric::InsetCompact.points())
                             .child(k::heading("跨 Harness 上下文胶囊", 13.5))
                             .child(k::text_label(
                                 "切换不同 Agent 内核前预览要交接的压缩上下文",
@@ -249,7 +250,7 @@ pub(super) fn capsule_view(st: Store) -> View {
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(k::Space::Md.to_points())
                             .child({
                                 let st_cap_opts = st_cap.clone();
                                 let st_cap_p = st_cap.clone();
@@ -280,15 +281,15 @@ pub(super) fn capsule_view(st: Store) -> View {
                         k::sh(m)
                     }
                 })
-                .text_size(px(11.5))
+                .text_size(Metric::TypeSmall.points())
                 .text_color(t::accent_soft()),
             )
             .child(
                 view()
                     .flex_1()
                     .bg(t::well())
-                    .rounded(px(10.0))
-                    .p(px(12.0))
+                    .rounded(Metric::CornerPanel.points())
+                    .p(k::Space::Lg.to_points())
                     .overflow_hidden()
                     .child(
                         scroll().w_full().h_full().child(

@@ -3,6 +3,7 @@ use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{GitLabProject, MRItem};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -17,7 +18,7 @@ pub fn mr_view(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(mr_header(st.clone()))
         .child(when(
             move || st_gl_row.mr_provider().get() == "gitlab",
@@ -46,16 +47,16 @@ fn mr_header(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             view()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(k::heading("Pull & Merge Requests", 15.0))
                         .child(k::select_pills(
                             MR_PROVIDERS,
@@ -106,7 +107,7 @@ fn mr_header(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(when(
                     move || st_gl_input.mr_provider().get() == "gitlab",
                     move || {
@@ -155,18 +156,18 @@ fn gh_auth_recovery_banner(st: Store) -> View {
     let st_retry = st.clone();
     card()
         .test_id("gh-auth-recovery-banner")
-        .p(px(12.0))
+        .p(k::Space::Lg.to_points())
         .bg(t::tone_bg("bad"))
         .border_color(t::bad())
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             view()
                 .flex_1()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(k::text_label("GitHub CLI Setup Required", 12.5, t::bad()))
                 .child(k::text_label_dyn(
                     move || k::sh(st_msg.mr_gh_auth_error().get()),
@@ -193,7 +194,7 @@ fn mr_search_projects_row(st: Store) -> View {
     view()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(
             k::labeled_text_field_inline(
                 "搜索项目",
@@ -202,7 +203,7 @@ fn mr_search_projects_row(st: Store) -> View {
                 "input-mr-search",
                 32.0,
             )
-            .w(px(330.0))
+            .w(Metric::WidthNavigator.points())
             .flex_none(),
         )
         .child(
@@ -222,13 +223,13 @@ fn mr_search_projects_row(st: Store) -> View {
             scroll()
                 .horizontal()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(k::Space::None.to_points())
                 .test_id("mr-project-chips-scroll")
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(each_project_chips(st_chips)),
                 ),
         )
@@ -252,8 +253,8 @@ fn each_project_chips(st: Store) -> AnyElement {
             .items_center()
             .min_h(px(k::MIN_POINTER_TARGET_PX))
             .min_w(px(k::MIN_POINTER_TARGET_PX))
-            .px(px(9.0))
-            .py(px(4.0))
+            .px(Metric::InsetRelaxed.points())
+            .py(k::Space::Xs.to_points())
             .rounded_full()
             .bg(t::card_alt())
             .hover(|s| s.bg(t::muted()))
@@ -275,7 +276,7 @@ fn mr_body(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_row()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             card()
                 .w(px(310.0))
@@ -284,9 +285,9 @@ fn mr_body(st: Store) -> View {
                 .flex_col()
                 .child(
                     view()
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .border_b(px(1.0))
+                        .px(Metric::InsetField.points())
+                        .py(Metric::InsetRowPlus.points())
+                        .border_b(Metric::StrokeOutline.points())
                         .border_color(t::hairline())
                         .flex_row()
                         .items_center()
@@ -312,8 +313,8 @@ fn mr_body(st: Store) -> View {
                     scroll().flex_1().w_full().h_full().child(
                         view()
                             .flex_col()
-                            .gap(px(6.0))
-                            .p(px(8.0))
+                            .gap(k::Space::Sm.to_points())
+                            .p(k::Space::Md.to_points())
                             .child(when(
                                 move || {
                                     !st_empty.mr_loading().get()
@@ -399,8 +400,8 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
     };
     k::interactive_row(&format!("mr-row-{iid}"), move || st.select_mr(iid))
         .w_full()
-        .p(px(10.0))
-        .rounded(px(10.0))
+        .p(Metric::InsetField.points())
+        .rounded(Metric::CornerPanel.points())
         .selected(move || st_sel.mr_sel().get() == iid)
         .bg(move || {
             if st_bg.mr_sel().get() == iid {
@@ -411,12 +412,12 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
         })
         .hover(|s| s.bg(t::hover_tint(0.04)))
         .flex_col()
-        .gap(px(4.0))
+        .gap(k::Space::Xs.to_points())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::pill(id_badge, "accent"))
                 .when(m.draft, |v| v.child(k::pill("Draft", "warn")))
                 .child(k::pill(

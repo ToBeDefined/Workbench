@@ -2,6 +2,7 @@ use super::card_section;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
@@ -86,13 +87,13 @@ pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
         .child(k::field_label("实例运行态（实时轮询）"))
         .child(
             text(info_text)
-                .text_size(px(11.2))
+                .text_size(Metric::TypeAnnotation.points())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t::accent_soft()),
         )
         .child(
             text(summary_text)
-                .text_size(px(10.8))
+                .text_size(Metric::TypeTimestamp.points())
                 .line_height(px(15.0))
                 .text_color(t::text_sec())
                 .number_of_lines(4),
@@ -100,7 +101,7 @@ pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
         .child(
             view()
                 .flex_row()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(
                     k::btn_small(
                         "打开子任务",

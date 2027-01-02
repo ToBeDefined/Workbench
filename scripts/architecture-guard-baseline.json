@@ -1,5 +1,36 @@
 {
   "guard3_view_signal_mutations": {},
   "guard4_oversized_rpc_arms": {},
-  "guard4_non_server_append_event": {}
+  "guard4_non_server_append_event": {},
+  "guard3_view_raw_px": {
+    "attachments.rs": 8,
+    "board.rs": 6,
+    "context_panel/artifacts.rs": 1,
+    "context_panel/dag.rs": 2,
+    "diff_panel/file_list.rs": 4,
+    "diff_panel/hunk_actions.rs": 1,
+    "diff_panel/review_drawer.rs": 2,
+    "modals/composer.rs": 1,
+    "modals/workflow.rs": 2,
+    "mr_code/code.rs": 2,
+    "mr_code/mr_detail.rs": 4,
+    "mr_code/mr_list.rs": 3,
+    "pool_mobile/devices.rs": 2,
+    "settings/mod.rs": 2,
+    "shell/chrome.rs": 9,
+    "shell/mod.rs": 2,
+    "shell/windows.rs": 8,
+    "task_workspace/gates.rs": 1,
+    "task_workspace/mod.rs": 1,
+    "task_workspace/pipeline.rs": 3,
+    "terminal_view.rs": 2,
+    "theme_picker.rs": 14,
+    "titlebar.rs": 1,
+    "workflow_studio/canvas/bottom_strip.rs": 1,
+    "workflow_studio/canvas/mod.rs": 11,
+    "workflow_studio/canvas/node_card.rs": 5,
+    "workflow_studio/canvas/painters.rs": 5,
+    "workflow_studio/inspector/mod.rs": 2,
+    "workflow_studio/inspector/runtime_card.rs": 1
+  }
 }

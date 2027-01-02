@@ -3,6 +3,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::views::workflow_studio::format_min_sec;
 use nsh_core::prelude::*;
 
@@ -31,9 +32,14 @@ pub(in super::super) fn right_inspector(st: Store, window_id: &str) -> View {
         .h_full()
         .flex_col()
         .bg(t::bg_side())
-        .border_l(px(1.0))
+        .border_l(Metric::StrokeOutline.points())
         .border_color(t::hairline())
-        .child(view().p(px(10.0)).pb(px(8.0)).child(tabs))
+        .child(
+            view()
+                .p(Metric::InsetField.points())
+                .pb(k::Space::Md.to_points())
+                .child(tabs),
+        )
         .child(
             view()
                 .flex_1()
@@ -128,7 +134,11 @@ fn props_router(st: Store, window_id: &str) -> View {
 }
 
 pub(in super::super) fn card_section() -> View {
-    k::flat_card().flex_col().gap(px(8.0)).p(px(11.0)).w_full()
+    k::flat_card()
+        .flex_col()
+        .gap(k::Space::Md.to_points())
+        .p(Metric::InsetPanel.points())
+        .w_full()
 }
 
 fn global_props_view(st: Store, window_id: &str) -> View {
@@ -166,8 +176,8 @@ fn global_props_view(st: Store, window_id: &str) -> View {
 
     view()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(12.0))
+        .gap(Metric::InsetField.points())
+        .p(k::Space::Lg.to_points())
         .w_full()
         .child(k::heading(
             if st.wf_studio.mode.get() == "template" {
@@ -190,7 +200,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
             },
         ))
         .child(
-            view().flex_col().gap(px(5.0))
+            view().flex_col().gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_MAX_PARALLEL))
                 .child(k::select_pills(
                     &[("1", "1 路"), ("2", "2 路"), ("3", "3 路"), ("4", "4 路"), ("6", "6 路"), ("8", "8 路")],
@@ -216,7 +226,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                         .child(text({
                             let s = cb.wf_studio.clone();
                             move || k::sh(s.instance_source_tpl_id.get())
-                        }).text_size(px(10.8)).font_family("SF Mono, Menlo, monospace").text_color(t::accent_soft()))
+                        }).text_size(Metric::TypeTimestamp.points()).font_family("SF Mono, Menlo, monospace").text_color(t::accent_soft()))
                         .child(k::text_label(text_val_source_ver(&cb.wf_studio), 10.8, t::text_muted()))
                         .child(k::btn_small("在模板工坊打开源模板", k::BtnKind::Secondary, "studio-view-source-tpl-btn", {
                             let a = cb.clone(); move || {
@@ -240,7 +250,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                 .child(k::field_label("操作提示"))
                 .child(k::text_label("点击画布节点编辑其属性；点击右侧圆点进入连线模式后点目标节点即可连线（自动防环）。", 10.8, t::text_muted()))
                 .child(
-                    view().flex_row().gap(px(6.0))
+                    view().flex_row().gap(k::Space::Sm.to_points())
                         .child(k::btn_small("另存/编辑模板信息", k::BtnKind::Secondary, "studio-global-save-as", {
                             let c = st.clone(); let w = window_id.to_string(); move || { c.studio_set_window_hint(&w); c.studio_open_save_as_modal() }
                         }))

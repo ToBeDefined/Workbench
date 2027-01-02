@@ -13,6 +13,7 @@ use security::dpop_card;
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -42,9 +43,9 @@ pub fn settings_view(st: Store) -> View {
                 st_press.select_settings_section(&id_press);
             })
             .w_full()
-            .px(px(11.0))
-            .py(px(8.0))
-            .rounded(px(8.0))
+            .px(Metric::InsetPanel.points())
+            .py(k::Space::Md.to_points())
+            .rounded(Metric::CornerControl.points())
             .selected(move || st_sel.settings_section().get() == id_sel)
             .bg(move || {
                 if st_bg.settings_section().get() == id_bg {
@@ -56,7 +57,7 @@ pub fn settings_view(st: Store) -> View {
             .hover(|s| s.bg(t::hover_tint(0.05)))
             .child(
                 text(label)
-                    .text_size(px(12.5))
+                    .text_size(Metric::TypeControl.points())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if st_tx.settings_section().get() == id_tx {
@@ -74,14 +75,14 @@ pub fn settings_view(st: Store) -> View {
         .test_id("settings-nav-rail")
         .w(px(204.0))
         .min_w(px(204.0))
-        .p(px(10.0))
+        .p(Metric::InsetField.points())
         .flex_col()
-        .gap(px(4.0))
+        .gap(k::Space::Xs.to_points())
         .child(
             view()
-                .px(px(10.0))
-                .pt(px(4.0))
-                .pb(px(8.0))
+                .px(Metric::InsetField.points())
+                .pt(k::Space::Xs.to_points())
+                .pb(k::Space::Md.to_points())
                 .child(k::heading("连接与设置", 15.0)),
         )
         .children(nav_items);
@@ -104,8 +105,8 @@ pub fn settings_view(st: Store) -> View {
     let right_pane = scroll().flex_1().h_full().child(
         view()
             .flex_col()
-            .gap(px(12.0))
-            .pb(px(20.0))
+            .gap(k::Space::Lg.to_points())
+            .pb(k::Space::Xxl.to_points())
             .child(when(
                 move || st_app_c.settings_section().get() == "appearance",
                 move || appearance_card(st_app.clone()).into_element(),
@@ -119,7 +120,7 @@ pub fn settings_view(st: Store) -> View {
                 move || {
                     view()
                         .flex_col()
-                        .gap(px(12.0))
+                        .gap(k::Space::Lg.to_points())
                         .child(connection_card(st_conn.clone()))
                         .child(dpop_card(st_conn.clone()))
                         .into_element()
@@ -149,7 +150,7 @@ pub fn settings_view(st: Store) -> View {
         .w_full()
         .flex_row()
         .items_start()
-        .gap(px(14.0))
+        .gap(Metric::InsetSection.points())
         .child(left_rail)
         .child(right_pane)
 }

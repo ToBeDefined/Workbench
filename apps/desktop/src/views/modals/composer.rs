@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn new_task_composer(st: Store) -> AnyElement {
@@ -30,8 +31,8 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
 
             let fields = view()
                 .flex_col()
-                .gap(px(11.0))
-                .p(px(20.0))
+                .gap(Metric::InsetPanel.points())
+                .p(k::Space::Xxl.to_points())
                 .child(crate::views::attachments::composer_attachment_chips(
                     st.clone(),
                     workstation_desktop_core::ComposerTarget::NewTask,
@@ -82,7 +83,7 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(k::toggle_btn(
                             move || {
                                 if st_pm_lbl.launch_plan_mode().get() {
@@ -153,7 +154,7 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                         "launch-reasoning-",
                     ),
                 ))
-                .child(view().flex_row().pt(px(2.0)).child(k::disclosure_btn(
+                .child(view().flex_row().pt(k::Space::Xxs.to_points()).child(k::disclosure_btn(
                     move || {
                         if st_adv_lbl.composer_advanced_open().get() {
                             "▾ 收起高级选项（验收命令、保护路径、隔离、自主级别、驱动、移动端）"
@@ -178,11 +179,11 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                         let st_ml = st_adv_body.clone();
                         view()
                             .flex_col()
-                            .gap(px(11.0))
-                            .p(px(12.0))
-                            .rounded(px(10.0))
+                            .gap(Metric::InsetPanel.points())
+                            .p(k::Space::Lg.to_points())
+                            .rounded(Metric::CornerPanel.points())
                             .bg(t::card_alt())
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(t::border())
                             .child(k::labeled_text_field(
                                 "独立验证命令 Verify Commands（每行或 ; 分隔）",
@@ -259,7 +260,7 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(580.0))
+                .h(Metric::HeightTallDialog.points())
                 .child(k::modal_header(
                     "新建 Super-agent 任务",
                     "发送目标，Agent 自主设计、实现、运行独立验证并自修复直至验收通过",
@@ -277,9 +278,9 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .px(px(20.0))
-                        .py(px(14.0))
-                        .border_t(px(1.0))
+                        .px(k::Space::Xxl.to_points())
+                        .py(Metric::InsetSection.points())
+                        .border_t(Metric::StrokeOutline.points())
                         .border_color(t::border())
                         .child(k::live_status().flex_1().child(when(
                             move || st_busy.launch_busy().get(),
@@ -296,7 +297,7 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                             view()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(k::btn(
                                     "取消",
                                     k::BtnKind::Secondary,
@@ -330,7 +331,7 @@ pub(super) fn mobile_launch_section(st: Store) -> View {
     let st_body = st.clone();
     view()
         .flex_col()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(view().flex_row().child(k::disclosure_btn(
             move || {
                 if st_on_lbl.launch_mobile_on().get() {
@@ -354,12 +355,12 @@ pub(super) fn mobile_launch_section(st: Store) -> View {
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(Metric::InsetField.points())
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(k::Space::Sm.to_points())
                             .child(k::field_label("目标平台").flex_none())
                             .child(k::select_pills_labeled(
                                 "目标平台",
@@ -391,7 +392,7 @@ pub(super) fn option_row(label: &str, control: View) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(k::field_label(label.to_string()).w(px(86.0)).flex_none())
         .child(
             view()
@@ -413,7 +414,7 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::text_label(
                     "最近工程目录（点击快速选择）",
                     10.8,
@@ -424,7 +425,7 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                         .w_full()
                         .flex_row()
                         .flex_wrap()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(each(
                             move || st_list.recent_repo_candidates(),
                             |p: &String| p.clone(),
@@ -450,10 +451,10 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                                     .flex_row()
                                     .items_center()
                                     .min_h(px(k::MIN_POINTER_TARGET_PX))
-                                    .px(px(9.0))
-                                    .py(px(4.0))
-                                    .rounded(px(7.0))
-                                    .border(px(1.0))
+                                    .px(Metric::InsetRelaxed.points())
+                                    .py(k::Space::Xs.to_points())
+                                    .rounded(Metric::CornerButton.points())
+                                    .border(Metric::StrokeOutline.points())
                                     .selected(move || {
                                         st_sel.launch.launch_cwd.get().trim() == p_sel
                                     })
@@ -473,7 +474,7 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                                     })
                                     .child(
                                         text(label)
-                                            .text_size(px(11.0))
+                                            .text_size(Metric::TypeCaption.points())
                                             .font_family("SF Mono, Menlo, monospace")
                                             .text_color(move || {
                                                 if st_tx.launch.launch_cwd.get().trim() == p_tx {

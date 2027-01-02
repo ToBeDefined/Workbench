@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub fn unified_titlebar(st: Store) -> impl IntoElement {
@@ -20,15 +21,15 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         .flex_row()
         .items_center()
         .justify_between()
-        .pl(px(10.0))
-        .pr(px(12.0))
-        .gap(px(12.0))
+        .pl(Metric::InsetField.points())
+        .pr(k::Space::Lg.to_points())
+        .gap(k::Space::Lg.to_points())
         .child(
             view()
                 .flex_1()
                 .flex_row()
                 .items_center()
-                .gap(px(9.0))
+                .gap(Metric::InsetRelaxed.points())
                 .child(
                     k::icon_button(
                         Some(k::themed_svg_icon("sidebar", 15.0).into_element()),
@@ -45,13 +46,13 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .child(k::brand_tile(21.0))
                 .child(
                     text("Workstation")
-                        .text_size(px(13.0))
+                        .text_size(Metric::TypeBody.points())
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::text()),
                 )
                 .child(
                     text("›")
-                        .text_size(px(12.0))
+                        .text_size(Metric::TypeLabel.points())
                         .text_color(t::text_muted())
                         .flex_none(),
                 )
@@ -62,7 +63,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(9.0))
+                .gap(Metric::InsetRelaxed.points())
                 .child(pending_gates_pill(st.clone()))
                 .child(
                     k::interactive_row("badge-connection", move || st_conn.set_tab("settings"))
@@ -70,12 +71,12 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .items_center()
                         .min_h(px(k::MIN_POINTER_TARGET_PX))
                         .min_w(px(k::MIN_POINTER_TARGET_PX))
-                        .gap(px(6.0))
-                        .px(px(9.0))
-                        .py(px(4.5))
+                        .gap(k::Space::Sm.to_points())
+                        .px(Metric::InsetRelaxed.points())
+                        .py(Metric::InsetChip.points())
                         .rounded_full()
                         .bg(t::chip_bg())
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(t::hairline())
                         .hover(|s| s.bg(t::btn_sec_hover()))
                         .child(
@@ -86,7 +87,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                                     "○"
                                 })
                             })
-                            .text_size(px(10.0))
+                            .text_size(Metric::TypeMicro.points())
                             .text_color(move || {
                                 if !st_dot.connected().get() {
                                     t::bad()
@@ -111,7 +112,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                                 };
                                 k::sh(format!("{mode} · {status}"))
                             })
-                            .text_size(px(11.0))
+                            .text_size(Metric::TypeCaption.points())
                             .text_color(t::text_sec())
                             .number_of_lines(1),
                         ),
@@ -121,20 +122,39 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                     k::interactive_row("btn-theme-picker", move || st_theme.open_theme_modal())
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .px(px(9.0))
-                        .py(px(5.5))
-                        .rounded(px(9.0))
+                        .gap(k::Space::Sm.to_points())
+                        .px(Metric::InsetRelaxed.points())
+                        .py(Metric::InsetDensePlus.points())
+                        .rounded(Metric::CornerInput.points())
                         .bg(t::chip_bg())
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(t::hairline())
                         .transition_all()
                         .duration(150.0)
                         .hover(|s| s.bg(t::btn_sec_hover()))
-                        .child(view().size(px(7.0)).rounded_full().bg(t::accent()))
-                        .child(view().size(px(7.0)).rounded_full().bg(t::warn()))
-                        .child(view().size(px(7.0)).rounded_full().bg(t::ok()))
-                        .child(text("主题").text_size(px(11.5)).text_color(t::text_sec())),
+                        .child(
+                            view()
+                                .size(Metric::InsetRowPlus.points())
+                                .rounded_full()
+                                .bg(t::accent()),
+                        )
+                        .child(
+                            view()
+                                .size(Metric::InsetRowPlus.points())
+                                .rounded_full()
+                                .bg(t::warn()),
+                        )
+                        .child(
+                            view()
+                                .size(Metric::InsetRowPlus.points())
+                                .rounded_full()
+                                .bg(t::ok()),
+                        )
+                        .child(
+                            text("主题")
+                                .text_size(Metric::TypeSmall.points())
+                                .text_color(t::text_sec()),
+                        ),
                 )
                 .child(k::btn(
                     "+ 新建任务",
@@ -147,12 +167,12 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         );
 
     nsh_base::title_bar()
-        .h(px(46.0))
+        .h(Metric::HeightPrimaryToolbar.points())
         .w_full()
         .flex_row()
         .items_center()
         .bg(t::bg_side())
-        .border_b(px(1.0))
+        .border_b(Metric::StrokeOutline.points())
         .border_color(t::hairline())
         .child(inner)
 }
@@ -169,12 +189,12 @@ fn pending_gates_pill(st: Store) -> AnyElement {
             })
             .flex_row()
             .items_center()
-            .gap(px(5.0))
-            .px(px(9.5))
-            .py(px(4.5))
+            .gap(Metric::InsetDense.points())
+            .px(Metric::InsetLabel.points())
+            .py(Metric::InsetChip.points())
             .rounded_full()
             .bg(t::warn().opacity(0.14))
-            .border(px(1.0))
+            .border(Metric::StrokeOutline.points())
             .border_color(t::warn().opacity(0.36))
             .transition_colors()
             .duration(150.0)
@@ -187,7 +207,7 @@ fn pending_gates_pill(st: Store) -> AnyElement {
                     let n = st_cnt.overview().get().stats.open_gates;
                     k::sh(format!("◆ {n} 待审批"))
                 })
-                .text_size(px(11.0))
+                .text_size(Metric::TypeCaption.points())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t::warn())
                 .number_of_lines(1),
@@ -206,12 +226,12 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     .w(px(196.0))
     .flex_row()
     .items_center()
-    .gap(px(7.0))
-    .px(px(10.0))
-    .py(px(5.5))
-    .rounded(px(9.0))
+    .gap(Metric::InsetRowPlus.points())
+    .px(Metric::InsetField.points())
+    .py(Metric::InsetDensePlus.points())
+    .rounded(Metric::CornerInput.points())
     .bg(t::track_bg())
-    .border(px(1.0))
+    .border(Metric::StrokeOutline.points())
     .border_color(t::border())
     .transition_all()
     .duration(150.0)
@@ -219,7 +239,7 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     .child(k::themed_svg_icon("search", 13.0))
     .child(
         text("搜索或派发任务…")
-            .text_size(px(11.5))
+            .text_size(Metric::TypeSmall.points())
             .text_color(t::text_muted())
             .flex_1(),
     )
@@ -253,7 +273,7 @@ fn current_crumb(st: Store) -> Text {
             k::sh(name.to_string())
         }
     })
-    .text_size(px(12.0))
+    .text_size(Metric::TypeLabel.points())
     .text_color(t::text_muted())
     .number_of_lines(1)
     .flex_shrink(1.0)

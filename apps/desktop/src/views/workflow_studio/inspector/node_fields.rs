@@ -3,6 +3,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn agent_fields(st: Store) -> View {
@@ -11,7 +12,7 @@ pub(super) fn agent_fields(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(
                     view()
                         .flex_row()
@@ -68,7 +69,7 @@ pub(super) fn agent_fields(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_DRIVER))
                 .child(crate::views::shell::driver_picker(
                     st.clone(),
@@ -99,7 +100,7 @@ pub(super) fn agent_fields(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_AUTONOMY))
                 .child(k::select_pills(
                     &[
@@ -156,7 +157,7 @@ pub(super) fn mobile_fields(st: Store) -> View {
     let s = st.wf_studio.clone();
     card_section()
         .child(
-            view().flex_col().gap(px(5.0))
+            view().flex_col().gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_MOBILE_PLATFORM))
                 .child(k::select_pills(
                     &[("ios", "iOS"), ("android", "Android")],
@@ -189,7 +190,7 @@ pub(super) fn mobile_fields(st: Store) -> View {
             },
         ))
         .child(
-            view().flex_col().gap(px(5.0))
+            view().flex_col().gap(Metric::InsetDense.points())
                 .child(text({
                     let sig = s.sel_mobile_platform;
                     move || {
@@ -199,7 +200,7 @@ pub(super) fn mobile_fields(st: Store) -> View {
                             k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_IOS)
                         }
                     }
-                }).text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(t::text_sec()))
+                }).text_size(Metric::TypeCaption.points()).font_weight(FontWeight::MEDIUM).text_color(t::text_sec()))
                 .child(k::text_field_on_change(
                     {
                         let sig = s.sel_mobile_platform;
@@ -277,7 +278,7 @@ pub(super) fn policy_fields(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_AUTO_RETRY))
                 .child(k::select_pills(
                     &[("0", "0 次"), ("1", "1 次"), ("2", "2 次"), ("3", "3 次")],
@@ -292,7 +293,7 @@ pub(super) fn policy_fields(st: Store) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_ON_FAILURE))
                 .child(k::select_pills(
                     &[("gate", "人工门禁"), ("skip", "跳过"), ("fail", "终止")],
@@ -312,7 +313,7 @@ pub(super) fn policy_fields(st: Store) -> View {
         .child(
             view()
                 .flex_row()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::toggle_btn(
                     ui_copy::STUDIO_TOGGLE_OPTIONAL,
                     {
@@ -399,7 +400,7 @@ pub(super) fn deps_fields(st: Store) -> View {
                 .child(
                     view()
                         .flex_row()
-                        .gap(px(4.0))
+                        .gap(k::Space::Xs.to_points())
                         .child(k::btn_small(
                             "接末端",
                             k::BtnKind::Ghost,
@@ -420,5 +421,11 @@ pub(super) fn deps_fields(st: Store) -> View {
                         )),
                 ),
         )
-        .child(view().flex_row().flex_wrap().gap(px(5.0)).child(chips_each))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(Metric::InsetDense.points())
+                .child(chips_each),
+        )
 }

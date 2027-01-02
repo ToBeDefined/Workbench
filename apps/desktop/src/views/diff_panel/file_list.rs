@@ -2,6 +2,7 @@ use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
 use crate::types::{ApplyToBaseFeedback, DiffFileEntry};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
@@ -16,11 +17,11 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
 
     view()
         .w_full()
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(9.0))
+        .px(k::Space::Lg.to_points())
+        .py(Metric::InsetRowPlus.points())
+        .rounded(Metric::CornerInput.points())
         .bg(t::card_alt())
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(move || match st_tone_border.diff_apply_feedback().get() {
             Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
             _ => t::bad(),
@@ -28,7 +29,7 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .test_id(&format!("{prefix}apply-feedback-banner"))
         .child(
             text(move || match st_msg.diff_apply_feedback().get() {
@@ -51,7 +52,7 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                 Some(ApplyToBaseFeedback::Error { message, .. }) => k::sh(format!("✕ {message}")),
                 None => k::sh(""),
             })
-            .text_size(px(11.8))
+            .text_size(Metric::TypeDetail.points())
             .text_color(move || match st_tone_text.diff_apply_feedback().get() {
                 Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
                 _ => t::bad(),
@@ -63,7 +64,7 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                 .flex_none()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(
                     k::interactive_row(&format!("{prefix}btn-apply-open-target"), move || {
                         match st_act_click.diff_apply_feedback().get() {
@@ -76,9 +77,9 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                             None => {}
                         }
                     })
-                    .px(px(8.0))
-                    .py(px(3.5))
-                    .rounded(px(6.0))
+                    .px(k::Space::Md.to_points())
+                    .py(Metric::InsetCompactPlus.points())
+                    .rounded(Metric::CornerCompact.points())
                     .bg(t::btn_sec())
                     .hover(|s| s.bg(t::btn_sec_hover()))
                     .child(
@@ -94,7 +95,7 @@ pub(super) fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
                                 None => k::sh(""),
                             }
                         })
-                        .text_size(px(11.2))
+                        .text_size(Metric::TypeAnnotation.points())
                         .text_color(t::accent_soft()),
                     ),
                 )
@@ -137,21 +138,21 @@ pub(super) fn file_row(
     })
     .w_full()
     .flex_col()
-    .gap(px(3.0))
-    .rounded(px(6.0))
+    .gap(Metric::InsetCompact.points())
+    .rounded(Metric::CornerCompact.points())
     .selected(move || !all_sig.get() && sel_sig.get() == idx.get())
     .child(
         view()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(4.0))
+            .gap(k::Space::Xs.to_points())
             .child(
                 text(move || {
                     let f = item.get();
                     k::sh(f.path.rsplit('/').next().unwrap_or(&f.path))
                 })
-                .text_size(px(12.0))
+                .text_size(Metric::TypeLabel.points())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t::text())
                 .flex_1()
@@ -162,7 +163,7 @@ pub(super) fn file_row(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(3.0))
+                        .gap(Metric::InsetCompact.points())
                         .flex_none()
                         .child(when(
                             move || item.get().staged,
@@ -200,7 +201,7 @@ pub(super) fn file_row(
                     let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
                     k::sh(crate::timeline::truncate_chars(dir, 24))
                 })
-                .text_size(px(10.0))
+                .text_size(Metric::TypeMicro.points())
                 .text_color(t::text_muted())
                 .number_of_lines(1),
             )
@@ -208,16 +209,16 @@ pub(super) fn file_row(
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(k::Space::Xs.to_points())
                     .child(
                         text(move || k::sh(format!("+{}", item.get().additions)))
-                            .text_size(px(10.0))
+                            .text_size(Metric::TypeMicro.points())
                             .font_family("Menlo, monospace")
                             .text_color(t::ok()),
                     )
                     .child(
                         text(move || k::sh(format!("-{}", item.get().deletions)))
-                            .text_size(px(10.0))
+                            .text_size(Metric::TypeMicro.points())
                             .font_family("Menlo, monospace")
                             .text_color(t::bad()),
                     ),
@@ -226,10 +227,10 @@ pub(super) fn file_row(
 
     let mut row = view()
         .flex_col()
-        .gap(px(4.0))
-        .px(px(8.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
+        .gap(k::Space::Xs.to_points())
+        .px(k::Space::Md.to_points())
+        .py(Metric::InsetRowPlus.points())
+        .rounded(Metric::CornerControl.points())
         .bg(move || {
             if !all_sig.get() && sel_sig.get() == idx.get() {
                 t::seg_active()
@@ -250,7 +251,7 @@ pub(super) fn file_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(when(
                     move || {
                         let f = item.get();
@@ -316,7 +317,7 @@ fn mini_badge(label: &str, tone: &str) -> View {
     let tone_bg = tone.to_string();
     let tone_fg = tone.to_string();
     view()
-        .px(px(5.0))
+        .px(Metric::InsetDense.points())
         .py(px(1.0))
         .rounded_full()
         .bg(move || t::tone_bg(&tone_bg))
@@ -339,9 +340,9 @@ pub(super) fn row_action_btn(
     let tone_bg = tone.to_string();
     let tone_fg = tone.to_string();
     nsh_base::button()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
+        .px(k::Space::Sm.to_points())
+        .py(k::Space::Xxs.to_points())
+        .rounded(Metric::CornerChip.points())
         .cursor_pointer()
         .bg(move || t::tone_bg(&tone_bg))
         .hover(|s| s.opacity(0.85))

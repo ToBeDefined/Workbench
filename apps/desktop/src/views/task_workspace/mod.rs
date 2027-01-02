@@ -19,6 +19,7 @@ use timeline::timeline_scroll;
 use crate::state::{DiffTarget, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -48,8 +49,8 @@ pub fn task_workspace(st: Store) -> View {
                             .flex_1()
                             .h_full()
                             .w_full()
-                            .px(px(20.0))
-                            .pb(px(14.0))
+                            .px(k::Space::Xxl.to_points())
+                            .pb(Metric::InsetSection.points())
                             .child(detail_router(st_body.clone())),
                     )
                     .into_element()
@@ -72,28 +73,28 @@ fn empty_workspace_onboarding(st: Store) -> View {
         .h_full()
         .items_center()
         .justify_center()
-        .p(px(28.0))
+        .p(Metric::InsetEmpty.points())
         .child(
             card()
                 .max_w(px(560.0))
                 .w_full()
-                .p(px(28.0))
+                .p(Metric::InsetEmpty.points())
                 .flex_col()
-                .gap(px(14.0))
+                .gap(Metric::InsetSection.points())
                 .child(k::pill("准备就绪", "accent"))
                 .child(k::heading("开始你的第一个自主任务", 18.0))
                 .child(
                     text("在左侧选择已有任务，或立即创建一个新任务、打开快速派发面板，也可以先导入本地工程目录到工作区池。")
-                        .text_size(px(12.8))
+                        .text_size(Metric::TypeSubtitle.points())
                         .text_color(t::text_sec())
-                        .line_height(px(20.0)),
+                        .line_height(Metric::LineHeading.points()),
                 )
                 .child(
                     view()
-                        .pt(px(6.0))
+                        .pt(k::Space::Sm.to_points())
                         .flex_row()
                         .flex_wrap()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(k::btn(
                             "新建任务 (⌘N)",
                             k::BtnKind::Primary,
@@ -132,14 +133,14 @@ fn sub_tabs_bar(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(20.0))
-        .border_b(px(1.0))
+        .px(k::Space::Xxl.to_points())
+        .border_b(Metric::StrokeOutline.points())
         .border_color(t::hairline())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(sub_tab_btn("会话与执行流", "session", "tab-session", st_s))
                 .child(sub_tab_btn("代码改动 Diff", "changes", "tab-changes", st_c))
                 .child(sub_tab_btn("移动端验证", "verify", "tab-verify", st_v))
@@ -156,7 +157,7 @@ fn sub_tabs_bar(st: Store) -> View {
                     k::sh("跨 Harness 上下文胶囊就绪".to_string())
                 }
             })
-            .text_size(px(11.0))
+            .text_size(Metric::TypeCaption.points())
             .text_color(t::text_muted()),
         )
 }
@@ -185,7 +186,7 @@ fn detail_router(st: Store) -> AnyElement {
     view()
         .flex_1()
         .h_full()
-        .pt(px(12.0))
+        .pt(k::Space::Lg.to_points())
         .child(when(
             move || tab.get() == "session",
             move || session_tab(st_session.clone()).into_element(),
@@ -241,7 +242,7 @@ fn session_tab(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             k::live_alert()
                 .w_full()
@@ -261,12 +262,12 @@ fn session_tab(st: Store) -> View {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(9.0))
+                            .gap(Metric::InsetField.points())
+                            .px(k::Space::Lg.to_points())
+                            .py(k::Space::Md.to_points())
+                            .rounded(Metric::CornerInput.points())
                             .bg(t::tone_bg("bad"))
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(t::bad().opacity(0.35))
                             .test_id("ledger-error-banner")
                             .child(k::text_label(
@@ -292,11 +293,11 @@ fn session_tab(st: Store) -> View {
             || {
                 view()
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
+                    .px(k::Space::Lg.to_points())
+                    .py(k::Space::Md.to_points())
+                    .rounded(Metric::CornerInput.points())
                     .bg(t::warn().opacity(0.10))
-                    .border(px(1.0))
+                    .border(Metric::StrokeOutline.points())
                     .border_color(t::warn().opacity(0.32))
                     .test_id("non-git-checkpoint-notice")
                     .child(k::text_label(

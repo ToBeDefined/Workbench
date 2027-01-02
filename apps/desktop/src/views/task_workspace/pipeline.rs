@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
@@ -72,15 +73,20 @@ pub(super) fn pipeline_rail(st: Store) -> View {
     for (i, label) in PIPELINE_STAGE_LABELS.iter().enumerate() {
         if i > 0 {
             let st_conn = st.clone();
-            row = row.child(view().w(px(26.0)).h(px(2.0)).rounded_full().mx(px(8.0)).bg(
-                move || {
-                    if pipeline_now(&st_conn)[i - 1] == StageState::Done {
-                        t::ok().opacity(0.55)
-                    } else {
-                        t::border()
-                    }
-                },
-            ));
+            row = row.child(
+                view()
+                    .w(px(26.0))
+                    .h(k::Space::Xxs.to_points())
+                    .rounded_full()
+                    .mx(k::Space::Md.to_points())
+                    .bg(move || {
+                        if pipeline_now(&st_conn)[i - 1] == StageState::Done {
+                            t::ok().opacity(0.55)
+                        } else {
+                            t::border()
+                        }
+                    }),
+            );
         }
         let st_nb = st.clone();
         let st_nbg = st.clone();
@@ -91,16 +97,16 @@ pub(super) fn pipeline_rail(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(
                     view()
                         .w(px(20.0))
-                        .h(px(20.0))
+                        .h(k::Space::Xxl.to_points())
                         .rounded_full()
                         .items_center()
                         .justify_center()
                         .bg(move || node_colors(pipeline_now(&st_nbg)[i]).0)
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(move || node_colors(pipeline_now(&st_nb)[i]).1)
                         .child(
                             text(move || match pipeline_now(&st_nt)[i] {
@@ -116,7 +122,7 @@ pub(super) fn pipeline_rail(st: Store) -> View {
                 )
                 .child(
                     text((*label).to_string())
-                        .text_size(px(11.5))
+                        .text_size(Metric::TypeSmall.points())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || match pipeline_now(&st_lbl)[i] {
                             StageState::Active => t::accent_soft(),

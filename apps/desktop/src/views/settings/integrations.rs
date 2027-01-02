@@ -1,6 +1,7 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -9,9 +10,9 @@ pub(super) fn gitlab_card(st: Store) -> View {
     let st_test = st.clone();
     let st_glstat = st.clone();
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(k::heading("GitLab 集成配置", 14.0))
         .child(k::text_label(
             crate::ui_copy::GITLAB_DESCRIPTION,
@@ -39,7 +40,7 @@ pub(super) fn gitlab_card(st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::btn_loading(
                     "保存 GitLab 配置",
                     "保存中…",
@@ -67,9 +68,9 @@ pub(super) fn gitlab_card(st: Store) -> View {
 pub(super) fn appearance_card(st: Store) -> View {
     let st_cur_t = st.clone();
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(
             view()
                 .flex_row()
@@ -82,7 +83,7 @@ pub(super) fn appearance_card(st: Store) -> View {
                         let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
                         k::sh(format!("当前主题：{name}"))
                     })
-                    .text_size(px(12.0))
+                    .text_size(Metric::TypeLabel.points())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t::accent_soft()),
                 ),
@@ -101,9 +102,9 @@ pub(super) fn appearance_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
-                .pt(px(4.0))
-                .border_t(px(1.0))
+                .gap(Metric::InsetField.points())
+                .pt(k::Space::Xs.to_points())
+                .border_t(Metric::StrokeOutline.points())
                 .border_color(t::hairline())
                 .child(k::text_label(
                     "键盘快捷键：支持命令面板、任务子标签 1–5、侧栏搜索与快捷速查表",
@@ -127,16 +128,16 @@ pub(super) fn developer_diagnostics_card(st: Store) -> View {
     let st_body = st.clone();
 
     card()
-        .p(px(16.0))
+        .p(k::Space::Xl.to_points())
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .test_id("card-dev-diagnostics")
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(k::heading("开发者诊断 (Developer Diagnostics)", 14.0))
                 .child(k::toggle_btn(
                     move || {
@@ -166,14 +167,14 @@ pub(super) fn developer_diagnostics_card(st: Store) -> View {
                 view()
                     .w_full()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .test_id("dev-diagnostics-panel")
                     .child(k::divider())
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(k::Space::Md.to_points())
                             .child(k::btn_small(
                                 "开启 FPS 性能面板",
                                 k::BtnKind::Secondary,

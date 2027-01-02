@@ -4,6 +4,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::types::{MobileDevice, status_label_zh, status_tone};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -60,7 +61,7 @@ pub(super) fn devices_section(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(12.0))
+        .gap(k::Space::Lg.to_points())
         .child(
             view()
                 .flex_row()
@@ -70,7 +71,7 @@ pub(super) fn devices_section(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(k::select_pills(
                             &[("ios", "iOS"), ("android", "Android"), ("all", "全部")],
                             st.mobile_platform_filter(),
@@ -98,7 +99,7 @@ pub(super) fn devices_section(st: Store) -> View {
         .child(
             card()
                 .max_h(px(230.0))
-                .p(px(10.0))
+                .p(Metric::InsetField.points())
                 .child(
                     scroll()
                         .w_full()
@@ -106,7 +107,7 @@ pub(super) fn devices_section(st: Store) -> View {
                         .child(
                             view()
                                 .flex_col()
-                                .gap(px(6.0))
+                                .gap(k::Space::Sm.to_points())
                                 .child(when(
                                     move || {
                                         st_dev_load.mobile_devices_state().get().is_loading()
@@ -253,13 +254,13 @@ fn device_action_btn(
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(5.0))
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
+        .gap(Metric::InsetDense.points())
+        .px(Metric::InsetField.points())
+        .py(Metric::InsetDense.points())
+        .rounded(Metric::CornerControl.points())
         .border_curve(BorderCurve::Continuous)
         .bg(base_bg)
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(border)
         .cursor_pointer()
         .disabled(move || st_dis.mobile_device_busy_action(&k_dis).is_some())
@@ -299,7 +300,7 @@ fn device_action_btn(
             move || st_dot.mobile_device_busy_action(&k_dot) == Some(action),
             move || {
                 view()
-                    .size(px(6.0))
+                    .size(k::Space::Sm.to_points())
                     .rounded_full()
                     .bg(fg)
                     .animate_pulse()
@@ -315,7 +316,7 @@ fn device_action_btn(
                     k::sh(label)
                 }
             })
-            .text_size(px(11.5))
+            .text_size(Metric::TypeSmall.points())
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .number_of_lines(1),
@@ -337,15 +338,15 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
     let st_down_btn = st;
 
     card()
-        .px(px(12.0))
-        .py(px(8.0))
+        .px(k::Space::Lg.to_points())
+        .py(k::Space::Md.to_points())
         .flex_row()
         .items_center()
         .justify_between()
         .child(
             view()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(k::Space::Xxs.to_points())
                 .child(k::text_label(s.name, 12.2, t::text()))
                 .child(k::text_label(
                     format!("{} · {} · 租约 {}", s.platform, s.runtime, lease_label),
@@ -357,7 +358,7 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(when(
                     move || {
                         caps.can_boot

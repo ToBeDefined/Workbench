@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use crate::views::attachments;
 use nsh_core::prelude::*;
@@ -17,13 +18,13 @@ pub(super) fn steer_composer(st: Store) -> View {
 
     card()
         .w_full()
-        .p(px(11.0))
+        .p(Metric::InsetPanel.points())
         .bg(t::modal_bg())
         .border_color(t::modal_border())
-        .rounded(px(14.0))
+        .rounded(Metric::CornerModal.points())
         .shadow_lg()
         .flex_col()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .child(
             view()
                 .flex_row()
@@ -33,7 +34,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Metric::InsetField.points())
                         .child(k::text_label("插话纠偏 / 追加需求", 11.5, t::text_sec()))
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
@@ -51,7 +52,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                             q.queued_count,
                         ))
                     })
-                    .text_size(px(10.5))
+                    .text_size(Metric::TypeBadge.points())
                     .font_family("SF Mono, Menlo, monospace")
                     .text_color(t::text_muted()),
                 ),
@@ -84,9 +85,9 @@ pub(super) fn steer_composer(st: Store) -> View {
                     let sr = st_slash_run.clone();
                     k::well()
                         .w_full()
-                        .p(px(8.0))
+                        .p(k::Space::Md.to_points())
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(k::Space::Xs.to_points())
                         .test_id("slash-command-picker")
                         .child(k::text_label(
                             "Slash 命令（点击填充或直接执行）",
@@ -124,22 +125,22 @@ pub(super) fn steer_composer(st: Store) -> View {
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
-                                    .px(px(8.0))
-                                    .py(px(5.0))
-                                    .rounded(px(6.0))
+                                    .gap(k::Space::Md.to_points())
+                                    .px(k::Space::Md.to_points())
+                                    .py(Metric::InsetDense.points())
+                                    .rounded(Metric::CornerCompact.points())
                                     .bg(t::border().opacity(0.16))
                                     .test_id(&row_tid)
                                     .child(
                                         view()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(k::Space::Md.to_points())
                                             .flex_1()
-                                            .min_w(px(0.0))
+                                            .min_w(k::Space::None.to_points())
                                             .child(
                                                 text(cmd.command.clone())
-                                                    .text_size(px(12.0))
+                                                    .text_size(Metric::TypeLabel.points())
                                                     .font_family("SF Mono, Menlo, monospace")
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(t::accent()),
@@ -147,7 +148,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                                             .child(k::text_label(badge, 10.2, t::text_muted()))
                                             .child(
                                                 text(cmd.description.clone())
-                                                    .text_size(px(11.3))
+                                                    .text_size(Metric::TypeHint.points())
                                                     .text_color(t::text_sec())
                                                     .flex_1(),
                                             ),
@@ -156,7 +157,7 @@ pub(super) fn steer_composer(st: Store) -> View {
                                         view()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(6.0))
+                                            .gap(k::Space::Sm.to_points())
                                             .child(k::btn_small(
                                                 "填充",
                                                 k::BtnKind::Ghost,
@@ -181,7 +182,7 @@ pub(super) fn steer_composer(st: Store) -> View {
             view()
                 .flex_row()
                 .items_end()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(view().flex_1().child(k::labeled_text_field(
                     "补充指令或纠偏内容",
                     st_i.mission.steer_text,

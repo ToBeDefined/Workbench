@@ -3,6 +3,7 @@ use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{DiffFileEntry, DiffReviewComment};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 use std::sync::Arc;
@@ -38,9 +39,9 @@ pub(super) fn review_drawer(
         .w(px(312.0))
         .min_w(px(312.0))
         .h_full()
-        .p(px(12.0))
+        .p(k::Space::Lg.to_points())
         .flex_col()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .overflow_hidden()
         .test_id(&format!("{prefix_s}review-drawer"))
         .child(
@@ -48,12 +49,12 @@ pub(super) fn review_drawer(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(k::heading("Diff 评审批注", 13.0))
                         .child(k::pill(
                             move || {
@@ -72,25 +73,28 @@ pub(super) fn review_drawer(
                 )),
         )
         .child(
-            k::well().px(px(9.0)).py(px(6.0)).child(
-                text(move || {
-                    if all_sig.get() {
-                        return k::sh("全量 Patch 模式（切换「单文件」可精准锚定文件）");
-                    }
-                    let p = selected_diff_file(files_sig, sel_sig)
-                        .map(|f| f.path.clone())
-                        .unwrap_or_default();
-                    if p.is_empty() {
-                        k::sh("未选择文件（请先在左侧选择文件）")
-                    } else {
-                        k::sh(format!("锚定文件: {p}"))
-                    }
-                })
-                .text_size(px(11.0))
-                .font_family("SF Mono, Menlo, monospace")
-                .text_color(t::accent_soft())
-                .number_of_lines(1),
-            ),
+            k::well()
+                .px(Metric::InsetRelaxed.points())
+                .py(k::Space::Sm.to_points())
+                .child(
+                    text(move || {
+                        if all_sig.get() {
+                            return k::sh("全量 Patch 模式（切换「单文件」可精准锚定文件）");
+                        }
+                        let p = selected_diff_file(files_sig, sel_sig)
+                            .map(|f| f.path.clone())
+                            .unwrap_or_default();
+                        if p.is_empty() {
+                            k::sh("未选择文件（请先在左侧选择文件）")
+                        } else {
+                            k::sh(format!("锚定文件: {p}"))
+                        }
+                    })
+                    .text_size(Metric::TypeCaption.points())
+                    .font_family("SF Mono, Menlo, monospace")
+                    .text_color(t::accent_soft())
+                    .number_of_lines(1),
+                ),
         )
         .child(k::labeled_text_field(
             "行号或范围（可选）",
@@ -113,7 +117,7 @@ pub(super) fn review_drawer(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::btn_small(
                     "加入评审队列",
                     k::BtnKind::Secondary,
@@ -129,7 +133,7 @@ pub(super) fn review_drawer(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(k::Space::Sm.to_points())
                         .child(when(
                             move || {
                                 !st_clear_cond.diff_review_confirm_clear().get()
@@ -167,7 +171,7 @@ pub(super) fn review_drawer(
                                 view()
                                     .flex_row()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(k::Space::Xs.to_points())
                                     .child(k::btn_small(
                                         "确认清空?",
                                         k::BtnKind::Danger,
@@ -216,67 +220,61 @@ pub(super) fn review_drawer(
                         }),
                 ),
         )
-        .child(
-            scroll()
-                .flex_1()
-                .w_full()
-                .child(view().flex_col().gap(px(6.0)).child(each(
-                    move || st_list.diff_review_queue().get(),
-                    |c: &DiffReviewComment| c.id.clone(),
-                    move |item: ReadSignal<DiffReviewComment>,
-                          idx: ReadSignal<usize>|
-                          -> AnyElement {
-                        let st_r = st_rem.clone();
-                        let cid = item.get().id;
-                        let rem_tid = format!("{p_rem}btn-remove-review-{}", idx.get());
-                        k::flat_card()
-                            .p(px(8.0))
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(4.0))
-                                    .child(
-                                        text(move || {
-                                            let c = item.get();
-                                            if c.line_range.is_empty() {
-                                                k::sh(c.path)
-                                            } else {
-                                                k::sh(format!("{}:{}", c.path, c.line_range))
-                                            }
-                                        })
-                                        .text_size(px(10.5))
-                                        .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::accent_soft())
-                                        .flex_1()
-                                        .number_of_lines(1),
+        .child(scroll().flex_1().w_full().child(
+            view().flex_col().gap(k::Space::Sm.to_points()).child(each(
+                move || st_list.diff_review_queue().get(),
+                |c: &DiffReviewComment| c.id.clone(),
+                move |item: ReadSignal<DiffReviewComment>, idx: ReadSignal<usize>| -> AnyElement {
+                    let st_r = st_rem.clone();
+                    let cid = item.get().id;
+                    let rem_tid = format!("{p_rem}btn-remove-review-{}", idx.get());
+                    k::flat_card()
+                        .p(k::Space::Md.to_points())
+                        .flex_col()
+                        .gap(k::Space::Xs.to_points())
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(k::Space::Xs.to_points())
+                                .child(
+                                    text(move || {
+                                        let c = item.get();
+                                        if c.line_range.is_empty() {
+                                            k::sh(c.path)
+                                        } else {
+                                            k::sh(format!("{}:{}", c.path, c.line_range))
+                                        }
+                                    })
+                                    .text_size(Metric::TypeBadge.points())
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::accent_soft())
+                                    .flex_1()
+                                    .number_of_lines(1),
+                                )
+                                .child(
+                                    k::icon_button(
+                                        Some(
+                                            k::icon_glyph("✕", t::text_sec(), 11.5).into_element(),
+                                        ),
+                                        "",
+                                        "移除该条评审意见",
+                                        k::BtnKind::Ghost,
+                                        &rem_tid,
+                                        move || st_r.remove_diff_review_comment(&cid),
                                     )
-                                    .child(
-                                        k::icon_button(
-                                            Some(
-                                                k::icon_glyph("✕", t::text_sec(), 11.5)
-                                                    .into_element(),
-                                            ),
-                                            "",
-                                            "移除该条评审意见",
-                                            k::BtnKind::Ghost,
-                                            &rem_tid,
-                                            move || st_r.remove_diff_review_comment(&cid),
-                                        )
-                                        .px(px(6.0))
-                                        .py(px(3.0)),
-                                    ),
-                            )
-                            .child(
-                                text(move || k::sh(item.get().body))
-                                    .text_size(px(11.5))
-                                    .text_color(t::text_sec()),
-                            )
-                            .into_element()
-                    },
-                ))),
-        )
+                                    .px(k::Space::Sm.to_points())
+                                    .py(Metric::InsetCompact.points()),
+                                ),
+                        )
+                        .child(
+                            text(move || k::sh(item.get().body))
+                                .text_size(Metric::TypeSmall.points())
+                                .text_color(t::text_sec()),
+                        )
+                        .into_element()
+                },
+            )),
+        ))
 }

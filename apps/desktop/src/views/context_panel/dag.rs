@@ -2,6 +2,7 @@ use crate::state::{Store, node_status_zh};
 use crate::theme as t;
 use crate::types::{NodeViewDto, status_tone};
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
@@ -25,8 +26,8 @@ pub(super) fn dag_view(st: Store) -> View {
         scroll().w_full().h_full().child(
             view()
                 .flex_col()
-                .gap(px(12.0))
-                .p(px(16.0))
+                .gap(k::Space::Lg.to_points())
+                .p(k::Space::Xl.to_points())
                 .child(
                     view()
                         .flex_row()
@@ -37,13 +38,13 @@ pub(super) fn dag_view(st: Store) -> View {
                             view()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(k::Space::Md.to_points())
                                 .child(
                                     text(move || {
                                         let v = st_ver.wf_graph_version().get();
                                         if v > 0 { k::sh(format!("图 v{}", v)) } else { k::sh("只读视图") }
                                     })
-                                    .text_size(px(11.5))
+                                    .text_size(Metric::TypeSmall.points())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t::accent_soft()),
                                 )
@@ -54,7 +55,7 @@ pub(super) fn dag_view(st: Store) -> View {
                                     },
                                     {
                                         let cb = st.clone();
-                                        move || view().flex_row().items_center().gap(px(6.0))
+                                        move || view().flex_row().items_center().gap(k::Space::Sm.to_points())
                                             .child(k::btn_small("打开编排画布", k::BtnKind::Primary, "btn-dag-open-studio", {
                                                 let a = cb.clone(); move || a.studio_open_instance_current()
                                             }))
@@ -95,10 +96,10 @@ pub(super) fn dag_view(st: Store) -> View {
                     move || {
                         view()
                             .w_full()
-                            .p(px(10.0))
-                            .rounded(px(9.0))
+                            .p(Metric::InsetField.points())
+                            .rounded(Metric::CornerInput.points())
                             .bg(t::warn().opacity(0.12))
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(t::warn().opacity(0.4))
                             .child(k::text_label(st_err_txt.wf_graph_error().get(), 11.5, t::text_sec()))
                             .into_element()
@@ -111,7 +112,7 @@ pub(super) fn dag_view(st: Store) -> View {
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(Metric::InsetField.points())
                             .child(k::text_label("并发上限", 11.5, t::text_sec()))
                             .child(k::select_pills(
                                 &[
@@ -138,11 +139,11 @@ pub(super) fn dag_view(st: Store) -> View {
                         let st_b = st_empty_body.clone();
                         view()
                             .flex_col()
-                            .gap(px(10.0))
-                            .p(px(24.0))
-                            .rounded(px(12.0))
+                            .gap(Metric::InsetField.points())
+                            .p(k::Space::Xxxl.to_points())
+                            .rounded(Metric::CornerCard.points())
                             .bg(t::card_alt())
-                            .border(px(1.0))
+                            .border(Metric::StrokeOutline.points())
                             .border_color(t::border())
                             .items_center()
                             .child(k::text_label("当前任务尚未采用工作流 DAG 编排", 13.0, t::text()))
@@ -195,7 +196,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
         has_child,
     );
 
-    let mut dep_block = view().flex_col().gap(px(4.0));
+    let mut dep_block = view().flex_col().gap(k::Space::Xs.to_points());
     if deps.is_empty() {
         dep_block = dep_block.child(k::text_label(
             "并行起点（无前置依赖）",
@@ -215,7 +216,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
             dep_block = dep_block.child(
                 view()
                     .flex_row()
-                    .gap(px(4.0))
+                    .gap(k::Space::Xs.to_points())
                     .items_center()
                     .children(row_kids),
             );
@@ -303,11 +304,11 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
     let mut card_v = view()
         .p(px(13.0))
         .rounded(px(11.0))
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(t::border())
         .bg(t::card_alt())
         .flex_col()
-        .gap(px(7.0))
+        .gap(Metric::InsetRowPlus.points())
         .test_id(&format!("wf-card-{}", node_id))
         .child(
             view()
@@ -318,7 +319,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(k::Space::Md.to_points())
                         .child(k::pill(kind_lbl, "accent"))
                         .child(k::text_label(title, 12.5, t::text()))
                         .child(k::text_label(
@@ -333,7 +334,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(k::text_label("依赖", 10.8, t::text_muted()))
                 .child(dep_block),
         );
@@ -342,9 +343,9 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
         card_v = card_v.child(
             view()
                 .w_full()
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(7.0))
+                .px(Metric::InsetField.points())
+                .py(k::Space::Sm.to_points())
+                .rounded(Metric::CornerButton.points())
                 .bg(t::well())
                 .child(k::mono_label(format!("$ {}", cmd), 11.0, t::code_fg())),
         );
@@ -359,7 +360,13 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
         card_v = card_v.child(k::text_label(summary, 11.5, t::text_sec()));
     }
     if !btns.is_empty() {
-        card_v = card_v.child(view().flex_row().items_center().gap(px(6.0)).children(btns));
+        card_v = card_v.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(k::Space::Sm.to_points())
+                .children(btns),
+        );
     }
     card_v
 }

@@ -7,6 +7,7 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
@@ -14,8 +15,8 @@ pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
     let s = st.wf_studio.clone();
     view()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(12.0))
+        .gap(Metric::InsetField.points())
+        .p(k::Space::Lg.to_points())
         .w_full()
         .child(
             view()
@@ -48,7 +49,7 @@ pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
         .child(
             view()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Metric::InsetDense.points())
                 .child(k::field_label(ui_copy::STUDIO_FIELD_NODE_KIND))
                 .child(k::select_pills(
                     &[
@@ -182,7 +183,7 @@ pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
         .child(
             view()
                 .flex_row()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::btn_small(
                     "从此连线 →",
                     k::BtnKind::Secondary,
@@ -227,7 +228,7 @@ fn node_position_card(st: Store) -> View {
                 .w_full()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(k::Space::Md.to_points())
                 .child(view().flex_1().child(k::labeled_text_field_on_change(
                     "X 坐标",
                     s.sel_pos_x,
@@ -258,7 +259,7 @@ fn node_position_card(st: Store) -> View {
                 .w_full()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .role(AccessibilityRole::Group)
                 .label(k::sh("节点位置微调按钮"))
                 .child(
@@ -274,8 +275,8 @@ fn node_position_card(st: Store) -> View {
                         },
                     )
                     .flex_1()
-                    .px(px(6.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Sm.to_points())
+                    .py(k::Space::Xs.to_points()),
                 )
                 .child(
                     k::icon_button(
@@ -290,8 +291,8 @@ fn node_position_card(st: Store) -> View {
                         },
                     )
                     .flex_1()
-                    .px(px(6.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Sm.to_points())
+                    .py(k::Space::Xs.to_points()),
                 )
                 .child(
                     k::icon_button(
@@ -306,8 +307,8 @@ fn node_position_card(st: Store) -> View {
                         },
                     )
                     .flex_1()
-                    .px(px(6.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Sm.to_points())
+                    .py(k::Space::Xs.to_points()),
                 )
                 .child(
                     k::icon_button(
@@ -322,8 +323,8 @@ fn node_position_card(st: Store) -> View {
                         },
                     )
                     .flex_1()
-                    .px(px(6.0))
-                    .py(px(4.0)),
+                    .px(k::Space::Sm.to_points())
+                    .py(k::Space::Xs.to_points()),
                 ),
         )
 }
@@ -350,7 +351,7 @@ fn advanced_node_id_card(st: Store) -> View {
                         "展开 ▾"
                     })
                 })
-                .text_size(px(10.5))
+                .text_size(Metric::TypeBadge.points())
                 .text_color(t::text_muted()),
             ),
         )
@@ -360,13 +361,13 @@ fn advanced_node_id_card(st: Store) -> View {
             move || {
                 view()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(k::Space::Sm.to_points())
                     .child(
                         view()
                             .flex_row()
-                            .gap(px(6.0))
+                            .gap(k::Space::Sm.to_points())
                             .items_end()
-                            .child(view().flex_1().min_w(px(0.0)).child(
+                            .child(view().flex_1().min_w(k::Space::None.to_points()).child(
                                 k::labeled_text_field_on_change(
                                     ui_copy::STUDIO_FIELD_NODE_ID,
                                     id_sig,

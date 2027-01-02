@@ -1,6 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::Metric;
 use nsh_core::prelude::*;
 
 pub fn theme_modal(st: Store) -> AnyElement {
@@ -28,22 +29,26 @@ pub fn theme_modal(st: Store) -> AnyElement {
                     "btn-close-theme",
                 ))
                 .child(
-                    view().px(px(18.0)).pt(px(12.0)).child(
-                        text(move || {
-                            let tid = st_cur_lbl.theme_id().get();
-                            let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
-                            k::sh(format!("当前主题：{name}"))
-                        })
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t::accent_soft()),
-                    ),
+                    view()
+                        .px(Metric::InsetBlock.points())
+                        .pt(k::Space::Lg.to_points())
+                        .child(
+                            text(move || {
+                                let tid = st_cur_lbl.theme_id().get();
+                                let name =
+                                    t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
+                                k::sh(format!("当前主题：{name}"))
+                            })
+                            .text_size(Metric::TypeLabel.points())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t::accent_soft()),
+                        ),
                 )
                 .child(
                     view()
-                        .px(px(16.0))
-                        .pt(px(10.0))
-                        .pb(px(16.0))
+                        .px(k::Space::Xl.to_points())
+                        .pt(Metric::InsetField.points())
+                        .pb(k::Space::Xl.to_points())
                         .h(px(480.0))
                         .child(
                             scroll()
@@ -58,7 +63,10 @@ pub fn theme_modal(st: Store) -> AnyElement {
 }
 
 pub fn theme_picker_list(st: Store, close_on_select: bool) -> View {
-    let mut col = view().flex_col().gap(px(9.0)).w_full();
+    let mut col = view()
+        .flex_col()
+        .gap(Metric::InsetRelaxed.points())
+        .w_full();
 
     col = col.child(group_header("白肤 · 浅色皮肤（清爽纸感，3 款）"));
     for p in t::palettes().iter().filter(|p| p.is_light) {
@@ -67,7 +75,7 @@ pub fn theme_picker_list(st: Store, close_on_select: bool) -> View {
 
     col = col.child(
         view()
-            .pt(px(8.0))
+            .pt(k::Space::Md.to_points())
             .child(group_header("暗肤 · 深色皮肤（沉浸低刺激，4 款）")),
     );
     for p in t::palettes().iter().filter(|p| !p.is_light) {
@@ -78,21 +86,25 @@ pub fn theme_picker_list(st: Store, close_on_select: bool) -> View {
 }
 
 fn group_header(label: &str) -> View {
-    view().px(px(2.0)).pt(px(2.0)).pb(px(2.0)).child(
-        text(label.to_string())
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(t::text_sec()),
-    )
+    view()
+        .px(k::Space::Xxs.to_points())
+        .pt(k::Space::Xxs.to_points())
+        .pb(k::Space::Xxs.to_points())
+        .child(
+            text(label.to_string())
+                .text_size(Metric::TypeLabel.points())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t::text_sec()),
+        )
 }
 
 fn mini_preview(p: &t::Palette) -> View {
     view()
         .w(px(122.0))
         .h(px(74.0))
-        .rounded(px(9.0))
+        .rounded(Metric::CornerInput.points())
         .overflow_hidden()
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(t::ac(p.border))
         .bg(t::ac(p.bg_side))
         .flex_row()
@@ -102,20 +114,20 @@ fn mini_preview(p: &t::Palette) -> View {
                 .w(px(30.0))
                 .h_full()
                 .bg(t::ac(p.bg_side))
-                .p(px(5.0))
+                .p(Metric::InsetDense.points())
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
-                        .w(px(16.0))
-                        .h(px(3.0))
+                        .w(Metric::WidthAction.points())
+                        .h(Metric::InsetCompact.points())
                         .rounded(px(2.0))
                         .bg(t::ac(p.accent)),
                 )
                 .child(
                     view()
                         .w(px(19.0))
-                        .h(px(3.0))
+                        .h(Metric::InsetCompact.points())
                         .rounded(px(2.0))
                         .bg(t::ac(p.text_muted))
                         .opacity(0.5),
@@ -123,7 +135,7 @@ fn mini_preview(p: &t::Palette) -> View {
                 .child(
                     view()
                         .w(px(17.0))
-                        .h(px(3.0))
+                        .h(Metric::InsetCompact.points())
                         .rounded(px(2.0))
                         .bg(t::ac(p.text_muted))
                         .opacity(0.35),
@@ -134,25 +146,25 @@ fn mini_preview(p: &t::Palette) -> View {
                 .flex_1()
                 .h_full()
                 .bg(t::ac(p.bg))
-                .p(px(6.0))
+                .p(k::Space::Sm.to_points())
                 .flex_col()
-                .gap(px(4.0))
+                .gap(k::Space::Xs.to_points())
                 .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(3.0))
+                        .gap(Metric::InsetCompact.points())
                         .child(
                             view()
                                 .w(px(34.0))
-                                .h(px(4.0))
+                                .h(k::Space::Xs.to_points())
                                 .rounded(px(2.0))
                                 .bg(t::ac(p.text)),
                         )
                         .child(
                             view()
-                                .w(px(14.0))
-                                .h(px(6.0))
+                                .w(Metric::WidthIcon.points())
+                                .h(k::Space::Sm.to_points())
                                 .rounded_full()
                                 .bg(t::ac(p.ok).opacity(0.4)),
                         ),
@@ -161,28 +173,48 @@ fn mini_preview(p: &t::Palette) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(3.0))
-                        .child(view().size(px(6.0)).rounded_full().bg(t::ac(p.ok)))
-                        .child(view().w(px(8.0)).h(px(1.5)).bg(t::ac(p.ok)))
-                        .child(view().size(px(6.0)).rounded_full().bg(t::ac(p.warn))),
+                        .gap(Metric::InsetCompact.points())
+                        .child(
+                            view()
+                                .size(k::Space::Sm.to_points())
+                                .rounded_full()
+                                .bg(t::ac(p.ok)),
+                        )
+                        .child(
+                            view()
+                                .w(px(8.0))
+                                .h(Metric::InsetTight.points())
+                                .bg(t::ac(p.ok)),
+                        )
+                        .child(
+                            view()
+                                .size(k::Space::Sm.to_points())
+                                .rounded_full()
+                                .bg(t::ac(p.warn)),
+                        ),
                 )
                 .child(
                     view()
                         .w_full()
-                        .rounded(px(4.0))
+                        .rounded(Metric::CornerSmall.points())
                         .bg(t::ac(p.gate_bg))
-                        .border(px(1.0))
+                        .border(Metric::StrokeOutline.points())
                         .border_color(t::ac(p.warn).opacity(0.4))
-                        .px(px(4.0))
-                        .py(px(3.0))
+                        .px(k::Space::Xs.to_points())
+                        .py(Metric::InsetCompact.points())
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(view().size(px(4.0)).rounded_full().bg(t::ac(p.warn)))
+                        .child(
+                            view()
+                                .size(k::Space::Xs.to_points())
+                                .rounded_full()
+                                .bg(t::ac(p.warn)),
+                        )
                         .child(
                             view()
                                 .w(px(20.0))
-                                .h(px(7.0))
+                                .h(Metric::InsetRowPlus.points())
                                 .rounded(px(2.5))
                                 .bg(t::ac(p.accent)),
                         ),
@@ -211,10 +243,10 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
     .w_full()
     .flex_row()
     .items_center()
-    .gap(px(14.0))
-    .p(px(12.0))
-    .rounded(px(12.0))
-    .border(px(1.0))
+    .gap(Metric::InsetSection.points())
+    .p(k::Space::Lg.to_points())
+    .rounded(Metric::CornerCard.points())
+    .border(Metric::StrokeOutline.points())
     .transition_all()
     .duration(160.0)
     .selected(move || st_active_bg_id(&st_sel, &pid_sel))
@@ -238,12 +270,12 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
         view()
             .flex_1()
             .flex_col()
-            .gap(px(4.0))
+            .gap(k::Space::Xs.to_points())
             .child(
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(k::Space::Md.to_points())
                     .child(k::heading(p.name.to_string(), 14.0))
                     .child(k::text_label(p.tagline.to_string(), 11.0, t::text_muted())),
             )
@@ -252,13 +284,13 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(Metric::InsetDense.points())
                     .child(swatch_dot(p.accent))
                     .child(swatch_dot(p.accent_soft))
                     .child(swatch_dot(p.ok))
                     .child(swatch_dot(p.warn))
                     .child(swatch_dot(p.bad))
-                    .child(view().ml(px(4.0)).child(k::mono_label(
+                    .child(view().ml(k::Space::Xs.to_points()).child(k::mono_label(
                         format!("#{:06X}", p.accent),
                         10.0,
                         t::text_muted(),
@@ -277,11 +309,11 @@ fn st_active_bg_id(st: &Store, pid: &str) -> bool {
 
 fn swatch_dot(hex: u32) -> View {
     view()
-        .w(px(14.0))
-        .h(px(14.0))
+        .w(Metric::WidthIcon.points())
+        .h(Metric::InsetSection.points())
         .rounded_full()
         .bg(t::ac(hex))
-        .border(px(1.0))
+        .border(Metric::StrokeOutline.points())
         .border_color(t::hairline())
         .flex_none()
 }
