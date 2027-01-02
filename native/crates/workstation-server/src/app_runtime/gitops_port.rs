@@ -25,10 +25,28 @@ pub(super) fn is_truthy_setting(val: Option<String>) -> bool {
 pub(super) async fn resolve_git_trust_options(
     state: &ServerGitOpsPort,
 ) -> crate::gitops::GitTrustOptions {
-    let allow_hooks =
-        state.allow_hooks || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
+    let allow_hooks = state.allow_hooks
+        || is_truthy_setting(
+            state
+                .store
+                .repos
+                .meta
+                .meta_get("git.allowHooks")
+                .await
+                .ok()
+                .flatten(),
+        );
     let allow_custom_ssh_command = state.allow_custom_ssh_command
-        || is_truthy_setting(state.store.meta_get("git.allowCustomSshCommand").await);
+        || is_truthy_setting(
+            state
+                .store
+                .repos
+                .meta
+                .meta_get("git.allowCustomSshCommand")
+                .await
+                .ok()
+                .flatten(),
+        );
     crate::gitops::GitTrustOptions {
         allow_hooks,
         allow_custom_ssh_command,

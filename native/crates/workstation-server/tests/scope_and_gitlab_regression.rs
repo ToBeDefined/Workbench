@@ -527,6 +527,8 @@ async fn settings_set_blocks_gitlab_base_url_and_gitlab_client_blocks_cross_orig
     handle
         .state
         .store
+        .repos
+        .meta
         .meta_set("gitlab.baseUrl", "http://evil.example.com")
         .await
         .unwrap();

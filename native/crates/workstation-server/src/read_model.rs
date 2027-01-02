@@ -397,12 +397,19 @@ mod tests {
         assert_eq!(loaded.model.as_deref(), Some("gpt-5.3-codex"));
         assert_eq!(loaded.reasoning_effort.as_deref(), Some("high"));
 
-        let ov_snap = store.get_overview_snapshot(20).await.unwrap();
+        let ov_snap = store
+            .repos
+            .tasks
+            .get_overview_snapshot(20, crate::store::ArchiveFilter::ActiveOnly)
+            .await
+            .unwrap();
         let ov = build_overview_from_snapshot(&ov_snap, true, 999);
         assert_eq!(ov["missions"][0]["model"], "gpt-5.3-codex");
         assert_eq!(ov["missions"][0]["reasoningEffort"], "high");
 
         let m_snap = store
+            .repos
+            .tasks
             .get_mission_snapshot(&created.id)
             .await
             .unwrap()

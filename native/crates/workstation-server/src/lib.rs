@@ -122,7 +122,13 @@ impl AppState {
                 tokio::select! {
                     _ = tick.tick() => {
                         s.store.reconcile_leases().await.ok();
-                        if s.store.sweep_storage(20_000).await.unwrap_or(0) > 0 {
+                        if s.store
+                            .repos
+                            .sweep_storage_and_unlink(20_000)
+                            .await
+                            .unwrap_or(0)
+                            > 0
+                        {
                             // compact/checkpoint handled in sqlite pragma settings
                         }
                     }

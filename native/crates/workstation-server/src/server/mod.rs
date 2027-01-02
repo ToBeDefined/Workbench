@@ -115,7 +115,13 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
             store.notify_status_change(&push.task_id, "waiting_gate");
         }
     }
-    for tid in store.list_local_trusted_task_ids().await {
+    for tid in store
+        .repos
+        .meta
+        .list_local_trusted_task_ids()
+        .await
+        .unwrap_or_default()
+    {
         supervisor.authorize_local_task(&tid);
     }
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), config.home.clone());

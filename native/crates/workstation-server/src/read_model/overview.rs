@@ -19,9 +19,11 @@ pub(crate) async fn build_overview_with_filter(
     archive_filter: crate::store::ArchiveFilter,
     include_gates: bool,
 ) -> Value {
-    // 只依赖 Store 快照，避免 Port 层经 AppState 过渡桥取 overview。
+    // 直连 repos 快照，避免 Store 薄门面与 AppState 过渡桥。
     let snap = store
-        .get_overview_snapshot_with_filter(limit, archive_filter)
+        .repos
+        .tasks
+        .get_overview_snapshot(limit, archive_filter)
         .await
         .unwrap_or_else(|_| OverviewSnapshot {
             tasks: Vec::new(),

@@ -737,7 +737,13 @@ async fn apply_spec_atomic_diff_history_rollback_layout_and_idempotency_no_meta(
         format!("wf_mut:{tid}:apply-1"),
     ] {
         assert!(
-            env.store().meta_get(&key).await.is_none(),
+            env.store()
+                .repos
+                .meta
+                .meta_get(&key)
+                .await
+                .unwrap()
+                .is_none(),
             "meta must not store workflow idempotency/budget key {}",
             key
         );

@@ -25,6 +25,8 @@ pub async fn build_capsule_at_attempt(
     diff_cwd: Option<&std::path::Path>,
 ) -> CapsuleBuild {
     let mut inputs = store
+        .repos
+        .tasks
         .get_capsule_inputs(&task.id)
         .await
         .unwrap_or_else(|_| crate::store::CapsuleInputs {

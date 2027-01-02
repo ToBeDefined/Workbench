@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{ActorContext, AppError, BoxFuture, SystemOpsPort, VerifyTaskInfo};
-
 mod mcp;
+mod meta;
 mod policy;
 use workstation_protocol::{
     AddPolicyRuleInput, AnalyzeCommandResponse, ArchiveFilter, CapabilityManifest,
@@ -37,7 +37,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         let config = self.handles.config.clone();
         let started_at = self.handles.started_at;
         Box::pin(async move {
-            let db_stats = store.db_stats().await;
+            let db_stats = meta::db_stats_value(&store).await;
             let mut resp = json!({
                 "ok": true,
                 "engine": "rust-workstation-server",
@@ -468,14 +468,14 @@ impl SystemOpsPort for ServerSystemOpsPort {
     fn setting_get(&self, key: &str) -> BoxFuture<'_, Option<String>> {
         let store = self.handles.store.clone();
         let key = key.to_string();
-        Box::pin(async move { Ok(store.meta_get(&key).await) })
+        Box::pin(async move { store.repos.meta.meta_get(&key).await })
     }
 
     fn setting_set(&self, key: &str, value: &str) -> BoxFuture<'_, ()> {
         let store = self.handles.store.clone();
         let key = key.to_string();
         let value = value.to_string();
-        Box::pin(async move { store.meta_set(&key, &value).await.map_err(app_err_from_rpc) })
+        Box::pin(async move { store.repos.meta.meta_set(&key, &value).await })
     }
 
     fn mcp_list(&self, input: McpListInput) -> BoxFuture<'_, McpListResponse> {

@@ -11,8 +11,11 @@ pub async fn build_mission(
     include_gates: bool,
 ) -> RpcResult<Value> {
     let snap = store
+        .repos
+        .tasks
         .get_mission_snapshot(task_id)
-        .await?
+        .await
+        .map_err(RpcError::from)?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
     let in_flight = supervisor.is_turn_in_flight(task_id).await;
     let is_git_repo =
@@ -125,8 +128,11 @@ pub(crate) fn build_mission_from_snapshot(
 
 pub async fn build_workflow_graph(store: &Store, task_id: &str) -> RpcResult<Value> {
     let snap = store
+        .repos
+        .tasks
         .get_workflow_graph_snapshot(task_id)
-        .await?
+        .await
+        .map_err(RpcError::from)?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
     let task = snap.task;
     let gv = snap.graph_version;

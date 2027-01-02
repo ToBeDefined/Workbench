@@ -5,7 +5,6 @@ mod leases;
 mod mcp_meta;
 mod policy_rules;
 mod pool_reset;
-mod reads;
 mod task_mission;
 mod task_patch;
 mod tasks;
@@ -31,7 +30,8 @@ use workstation_infrastructure::SqliteRepositories;
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
-    pub(crate) repos: Arc<SqliteRepositories>,
+    /// 直连 infrastructure 仓储；只读/meta/维护类调用方应优先走 repos，避免再叠 Store 薄门面。
+    pub repos: Arc<SqliteRepositories>,
     /// 构造期注入的任务状态发布 Port（测试默认 noop）。
     status_publisher: Arc<dyn TaskStatusPublisher>,
     pool_roots_generation: Arc<AtomicU64>,
@@ -211,27 +211,61 @@ mod tests {
     #[tokio::test]
     async fn meta_and_trusted_task_ids_round_trip() {
         let (_dir, store) = test_store().await;
-        assert_eq!(store.meta_get("missing.key").await, None);
-        store.meta_set("ui.defaultTab", "missions").await.unwrap();
         assert_eq!(
-            store.meta_get("ui.defaultTab").await.as_deref(),
+            store.repos.meta.meta_get("missing.key").await.unwrap(),
+            None
+        );
+        store
+            .repos
+            .meta
+            .meta_set("ui.defaultTab", "missions")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .repos
+                .meta
+                .meta_get("ui.defaultTab")
+                .await
+                .unwrap()
+                .as_deref(),
             Some("missions")
         );
-        store.meta_set("ui.defaultTab", "overview").await.unwrap();
+        store
+            .repos
+            .meta
+            .meta_set("ui.defaultTab", "overview")
+            .await
+            .unwrap();
         assert_eq!(
-            store.meta_get("ui.defaultTab").await.as_deref(),
+            store
+                .repos
+                .meta
+                .meta_get("ui.defaultTab")
+                .await
+                .unwrap()
+                .as_deref(),
             Some("overview")
         );
 
         store
+            .repos
+            .meta
             .meta_set("task_origin:t-local", "local")
             .await
             .unwrap();
         store
+            .repos
+            .meta
             .meta_set("task_origin:t-remote", "remote")
             .await
             .unwrap();
-        let trusted = store.list_local_trusted_task_ids().await;
+        let trusted = store
+            .repos
+            .meta
+            .list_local_trusted_task_ids()
+            .await
+            .unwrap();
         assert_eq!(trusted, vec!["t-local".to_string()]);
     }
 
@@ -274,12 +308,23 @@ mod tests {
             .await
             .unwrap();
 
-        let overview = store.get_overview_snapshot(20).await.unwrap();
+        let overview = store
+            .repos
+            .tasks
+            .get_overview_snapshot(20, ArchiveFilter::ActiveOnly)
+            .await
+            .unwrap();
         assert_eq!(overview.tasks.len(), 1);
         assert_eq!(overview.open_gates.len(), 1);
         assert_eq!(overview.open_gates[0].id, gate.id);
 
-        let mission = store.get_mission_snapshot(&task.id).await.unwrap().unwrap();
+        let mission = store
+            .repos
+            .tasks
+            .get_mission_snapshot(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(mission.task.id, task.id);
         assert_eq!(mission.hypotheses.len(), 1);
         assert_eq!(mission.decisions.len(), 1);
@@ -287,19 +332,26 @@ mod tests {
         assert_eq!(mission.open_gates.len(), 1);
         assert!(
             store
+                .repos
+                .tasks
                 .get_mission_snapshot("missing-id")
                 .await
                 .unwrap()
                 .is_none()
         );
 
-        let capsule = store.get_capsule_inputs(&task.id).await.unwrap();
+        let capsule = store
+            .repos
+            .tasks
+            .get_capsule_inputs(&task.id)
+            .await
+            .unwrap();
         assert_eq!(capsule.hypotheses.len(), 1);
         assert_eq!(capsule.decisions.len(), 1);
         assert_eq!(capsule.work_units.len(), 1);
         assert!(capsule.event_count >= 2);
 
-        let stats = store.db_stats().await;
+        let stats = store.repos.maintenance.db_stats().await.unwrap().to_value();
         assert_eq!(stats["openGates"].as_i64(), Some(1));
         assert!(stats["eventsMaxSeq"].as_i64().unwrap_or(0) >= 2);
         assert!(store.artifacts_dir().ends_with("artifacts"));

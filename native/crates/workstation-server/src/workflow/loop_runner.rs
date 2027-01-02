@@ -171,8 +171,12 @@ pub async fn run_workflow_loop(
             Some(mp) => mp.clamp(1, 16),
             None => state
                 .store
+                .repos
+                .meta
                 .meta_get("workflow.maxParallel")
                 .await
+                .ok()
+                .flatten()
                 .and_then(|s| s.trim().trim_matches('"').parse::<usize>().ok())
                 .unwrap_or(3)
                 .clamp(1, 16),

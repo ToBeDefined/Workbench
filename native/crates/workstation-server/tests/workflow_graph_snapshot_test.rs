@@ -457,6 +457,8 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     assert!(
         state
             .store
+            .repos
+            .tasks
             .get_workflow_graph_snapshot("task_does_not_exist")
             .await
             .unwrap()

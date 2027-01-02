@@ -850,8 +850,11 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
     assert_eq!(store.list_work_units(&task_id).await.unwrap().len(), 10);
     assert_eq!(
         store
+            .repos
+            .meta
             .meta_get(&format!("task_origin:{task_id}"))
             .await
+            .unwrap()
             .as_deref(),
         Some("local")
     );

@@ -1101,13 +1101,13 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     assert!(found_high, "high-volume task has >=500 indexed events");
 
     // Retention sweep caps per-task events and deletes in bounded batches
-    let deleted = store.sweep_storage(200).await.unwrap();
+    let deleted = store.repos.sweep_storage_and_unlink(200).await.unwrap();
     assert!(
         deleted > 1000,
         "sweep should prune excess per-task events, deleted={}",
         deleted
     );
-    let stats = store.db_stats().await;
+    let stats = store.repos.maintenance.db_stats().await.unwrap().to_value();
     assert!(
         stats["dbFileBytes"].as_u64().unwrap_or(0) < 64 * 1024 * 1024,
         "DB must stay compact, got {:?}",

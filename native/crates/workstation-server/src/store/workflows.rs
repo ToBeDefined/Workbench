@@ -519,7 +519,7 @@ mod tests {
 
         // Local trust origin persisted in meta table
         let origin_key = format!("task_origin:{}", child.id);
-        let origin_val = store.meta_get(&origin_key).await;
+        let origin_val = store.repos.meta.meta_get(&origin_key).await.unwrap();
         assert_eq!(origin_val.as_deref(), Some("local"));
 
         // Workflow node upserted with child_task_id and running status
@@ -560,7 +560,7 @@ mod tests {
             .unwrap();
         assert!(!hit3);
         let untrusted_key = format!("task_origin:{}", untrusted_child.id);
-        let untrusted_origin = store.meta_get(&untrusted_key).await;
+        let untrusted_origin = store.repos.meta.meta_get(&untrusted_key).await.unwrap();
         assert_eq!(untrusted_origin, None);
     }
 }

@@ -143,8 +143,12 @@ impl GitlabClient {
         let mut base = self.base_url.clone();
         if let Some(st) = &self.store
             && let Some(b) = st
+                .repos
+                .meta
                 .meta_get("gitlab.baseUrl")
                 .await
+                .ok()
+                .flatten()
                 .filter(|s| !s.trim().is_empty())
         {
             base = b;
@@ -171,7 +175,11 @@ impl GitlabClient {
     pub async fn set_base_url(&self, url: &str) -> RpcResult<()> {
         let normalized = validate_gitlab_base_url(url)?;
         if let Some(st) = &self.store {
-            st.meta_set("gitlab.baseUrl", &normalized).await?;
+            st.repos
+                .meta
+                .meta_set("gitlab.baseUrl", &normalized)
+                .await
+                .map_err(RpcError::from)?;
         }
         Ok(())
     }

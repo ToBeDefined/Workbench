@@ -42,10 +42,7 @@ impl WorkflowPort for ServerWorkflowPort {
         let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let snap = store
-                .get_workflow_nodes_snapshot(&tid)
-                .await
-                .map_err(app_err_from_rpc)?;
+            let snap = store.repos.tasks.get_workflow_nodes_snapshot(&tid).await?;
             let nodes = snap
                 .nodes
                 .into_iter()
