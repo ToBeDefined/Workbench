@@ -19,7 +19,7 @@ pub use workstation_domain::model::truncate_chars;
 
 pub use workstation_protocol::{
     CheckpointRecord, DeviceLease, GateChoice, MobileRunResult, MobileStepResult, PolicyRuleRecord,
-    TaskRecord,
+    PromptAttachment, TaskRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -437,6 +437,8 @@ pub struct LaunchRequest {
     pub template_version: Option<i64>,
     #[serde(default)]
     pub workflow_layout: Option<serde_json::Value>,
+    #[serde(default)]
+    pub attachments: Vec<PromptAttachment>,
 }
 
 fn default_true() -> bool {
@@ -455,6 +457,17 @@ pub struct PromptSubmitRequest {
     pub text: String,
     #[serde(default = "default_auto")]
     pub mode: String,
+    #[serde(default)]
+    pub attachments: Vec<PromptAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedSteerItem {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<PromptAttachment>,
 }
 
 fn default_auto() -> String {
