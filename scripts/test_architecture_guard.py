@@ -562,7 +562,7 @@ fn helper() {}
             (srv / "mobile/mod.rs").unlink()
             (srv / "mobile").rmdir()
 
-            # Direct libc::kill outside drivers/mod.rs / verify.rs fails
+            # Direct libc::kill outside drivers/mod.rs / verify/runner.rs fails
             _write(srv / "extra.rs", "pub fn kill_it() { unsafe { libc::kill(1, 9); } }\n")
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard4_server(root, baseline)
