@@ -8,13 +8,13 @@ cd "$REPO"
 
 BASELINE_FILE="$REPO/scripts/architecture-guard-baseline.json"
 
-echo "==> [guard 1/6] Cargo dependency tree purity (all 11 workspace crates)"
+echo "==> [guard 1/6] Cargo dependency tree purity (all 12 workspace crates)"
 PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/architecture_guard.py" \
   --repo "$REPO" \
   --baseline "$BASELINE_FILE" \
   --guard 1
 
-echo "==> [guard 2/6] Pure core, protocol & UI-kit source files never import forbidden runtime/business/side-effect layers"
+echo "==> [guard 2/6] Pure core, protocol, utility crates & UI-kit source files never import forbidden runtime/business/side-effect layers"
 PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/architecture_guard.py" \
   --repo "$REPO" \
   --baseline "$BASELINE_FILE" \

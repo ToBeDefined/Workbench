@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use workstation_application::supervisor_policy::{
-    self, SupervisorLifecycleError, pause_target_status,
+    self, SupervisorLifecycleError, pause_target_task_status,
 };
+use workstation_domain::TaskStatus;
 
 fn map_lifecycle_err(err: SupervisorLifecycleError) -> RpcError {
     match err {
@@ -218,9 +219,11 @@ impl Supervisor {
         rt.flags.loop_running.store(false, Ordering::SeqCst);
         state
             .store
-            .patch_task(
+            .transition_task_status_with_patch(
                 &task_id,
-                json!({ "status": "ready", "repeatFailCount": 0, "failureSig": "" }),
+                TaskStatus::Ready,
+                json!({ "repeatFailCount": 0, "failureSig": "" }),
+                None,
             )
             .await
             .ok();
@@ -277,13 +280,13 @@ impl Supervisor {
         let task = self.store_task(&state.store, task_id).await?;
         let rt = self.get_or_create_rt(task_id).await;
         self.stop_loop_for_pause(&rt).await;
-        let target_status = pause_target_status(&task.mode);
+        let target_status = pause_target_task_status(&task.mode);
         let updated = if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
             self.store_task(&state.store, task_id).await?
         } else {
             state
                 .store
-                .update_task_status(task_id, target_status, Some("turn_interrupted"))
+                .transition_task_status(task_id, target_status, Some("turn_interrupted"))
                 .await?
         };
         state.hub.publish_push(
@@ -305,7 +308,7 @@ impl Supervisor {
         self.stop_loop_for_pause(&rt).await;
         let updated = state
             .store
-            .update_task_status(task_id, "paused", Some("task_paused"))
+            .transition_task_status(task_id, TaskStatus::Paused, Some("task_paused"))
             .await?;
         state.hub.publish_push(
             "overview",
@@ -324,7 +327,7 @@ impl Supervisor {
             .map_err(map_lifecycle_err)?;
         let updated = state
             .store
-            .update_task_status(task_id, "ready", Some("task_resumed"))
+            .transition_task_status(task_id, TaskStatus::Ready, Some("task_resumed"))
             .await?;
         self.ensure_loop_running(state.clone(), task_id, None)
             .await?;
@@ -351,16 +354,17 @@ impl Supervisor {
         self.cancel_task_open_gates(state, task_id).await;
         let updated = state
             .store
-            .patch_task(
+            .transition_task_status_with_patch(
                 task_id,
+                TaskStatus::Ready,
                 json!({
-                    "status": "ready",
                     "activeRunId": Value::Null,
                     "failureSig": "",
                     "repeatFailCount": 0,
                     "maxAttempts": next_max_attempts,
                     "archivedAt": Value::Null,
                 }),
+                None,
             )
             .await?;
         state
@@ -404,7 +408,7 @@ impl Supervisor {
         self.cancel_task_open_gates(state, task_id).await;
         state
             .store
-            .update_task_status(task_id, "cancelled", Some("task_cancelled"))
+            .transition_task_status(task_id, TaskStatus::Cancelled, Some("task_cancelled"))
             .await?;
         let ws_opt = {
             let mut g = rt.workspace.lock();

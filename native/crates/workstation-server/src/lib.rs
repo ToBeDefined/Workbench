@@ -7,6 +7,7 @@ pub mod capsule;
 pub mod cli_output;
 pub mod db;
 pub mod drivers;
+pub mod editor;
 pub mod gitlab;
 pub mod gitops;
 pub mod hub;

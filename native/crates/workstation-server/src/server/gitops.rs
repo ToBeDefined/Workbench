@@ -16,9 +16,15 @@ const METHODS: &[&str] = &[
     "repo.discard",
     "repo.commit",
     "repo.push",
+    "repo.applyToBase",
     "repo.tree",
     "repo.file",
     "github.createDraftPr",
+    "github.listPrs",
+    "github.getPr",
+    "github.getPrDiff",
+    "github.getPrChecks",
+    "github.getPrComments",
     "gitlab.listMrs",
     "gitlab.getMrDiff",
     "gitlab.createDraftMr",
@@ -235,15 +241,39 @@ impl RpcCapabilityModule for GitopsCapability {
                     serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 
+                "repo.applyToBase" => {
+                    need_scope(auth, "local:control")?;
+                    handle_repo_apply_to_base(ctx, &params).await
+                }
+
                 "github.createDraftPr" => {
                     need_scope(auth, "local:control")?;
-                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
-                    let req: GithubCreateDraftPrRequest =
-                        serde_json::from_value(params).map_err(|e| {
-                            RpcError::invalid(format!("invalid github.createDraftPr params: {}", e))
-                        })?;
-                    let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req).await?;
-                    serde_json::to_value(resp).map_err(RpcError::internal)
+                    handle_github_create_draft_pr(ctx, params).await
+                }
+
+                "github.listPrs" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_github_list_prs(ctx, &params).await
+                }
+
+                "github.getPr" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_github_get_pr(ctx, &params).await
+                }
+
+                "github.getPrDiff" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_github_get_pr_diff(ctx, &params).await
+                }
+
+                "github.getPrChecks" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_github_get_pr_checks(ctx, &params).await
+                }
+
+                "github.getPrComments" => {
+                    need_scope(auth, "repo:read")?;
+                    handle_github_get_pr_comments(ctx, &params).await
                 }
 
                 "repo.stage" => {
@@ -368,6 +398,48 @@ impl RpcCapabilityModule for GitopsCapability {
     }
 }
 
+async fn handle_repo_apply_to_base(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let req: RepoApplyToBaseRequest = serde_json::from_value(params.clone())
+        .map_err(|e| RpcError::invalid(format!("invalid repo.applyToBase params: {}", e)))?;
+    let task_id = req.task_id.trim();
+    if task_id.is_empty() {
+        return Err(RpcError::invalid("taskId required"));
+    }
+    let task = ctx
+        .state
+        .store
+        .get_task(task_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    if task.workspace_mode != "worktree" {
+        return Err(RpcError::invalid(format!(
+            "task '{}' is running in '{}' mode, not 'worktree' mode",
+            task.id, task.workspace_mode
+        ))
+        .with_reason("not_worktree_task"));
+    }
+
+    let canon_base =
+        crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, &task.cwd).await?;
+    let eff = task.effective_cwd.trim();
+    let wt_root = ctx.state.config.home.join("worktrees");
+    let canon_wt = if let (Ok(canon_eff), Ok(canon_wt_root)) =
+        (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+        && canon_eff.starts_with(&canon_wt_root)
+        && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+    {
+        canon_eff
+    } else {
+        crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, eff).await?
+    };
+
+    let trust = resolve_git_trust_options(ctx.state).await;
+    let resp =
+        crate::gitops::repo_apply_to_base_with_options(&canon_wt, &canon_base, &task.id, trust)
+            .await?;
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
 async fn handle_repo_diff(
     state: &crate::AppState,
     auth: &super::ConnAuth,
@@ -424,12 +496,113 @@ async fn handle_repo_diff_file(ctx: &RpcContext<'_>, params: &Value) -> RpcResul
     serde_json::to_value(entry).map_err(RpcError::internal)
 }
 
+fn parse_pr_number(params: &Value) -> RpcResult<i64> {
+    params
+        .get("number")
+        .or_else(|| params.get("prNumber"))
+        .or_else(|| params.get("iid"))
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| RpcError::invalid("positive PR number required"))
+}
+
+async fn handle_github_create_draft_pr(ctx: &RpcContext<'_>, params: Value) -> RpcResult<Value> {
+    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
+    let req: GithubCreateDraftPrRequest = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid(format!("invalid github.createDraftPr params: {}", e)))?;
+    let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req).await?;
+    if let Some(ref task_id) = tid {
+        let (code, head_out, _) =
+            crate::gitops::run_git(&canon_cwd, &["rev-parse", "HEAD"], 5_000).await;
+        let head_sha = (code == 0)
+            .then(|| head_out.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let _ = ctx
+            .state
+            .store
+            .set_task_pr_link(
+                task_id,
+                "github",
+                &resp.url,
+                resp.number,
+                head_sha.as_deref(),
+                Some("pending"),
+            )
+            .await;
+    }
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
+async fn handle_github_list_prs(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let (canon_cwd, _) = resolve_gitops_target(ctx, params).await?;
+    let state = params.get("state").and_then(Value::as_str);
+    let limit = params.get("limit").and_then(Value::as_i64);
+    let resp = crate::gitops::github_list_prs(&canon_cwd, state, limit).await?;
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
+async fn handle_github_get_pr(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let (canon_cwd, tid) = resolve_gitops_target(ctx, params).await?;
+    let number = parse_pr_number(params)?;
+    let resp = crate::gitops::github_get_pr(&canon_cwd, number).await?;
+    if let Some(ref task_id) = tid
+        && let Ok(Some(task)) = ctx.state.store.get_task(task_id).await
+        && task.pr_provider.as_deref() == Some("github")
+        && task.pr_number == Some(number)
+        && !resp.ci_status.is_empty()
+        && resp.ci_status != "none"
+    {
+        let _ = ctx
+            .state
+            .store
+            .set_task_ci_status(
+                task_id,
+                &resp.ci_status,
+                (!resp.head_sha.is_empty()).then_some(resp.head_sha.as_str()),
+            )
+            .await;
+    }
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
+async fn handle_github_get_pr_diff(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let (canon_cwd, _) = resolve_gitops_target(ctx, params).await?;
+    let number = parse_pr_number(params)?;
+    let (files, patch, summary) = crate::gitops::github_get_pr_diff(&canon_cwd, number).await?;
+    Ok(json!({ "files": files, "count": files.len(), "patch": patch, "summary": summary }))
+}
+
+async fn handle_github_get_pr_checks(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let (canon_cwd, tid) = resolve_gitops_target(ctx, params).await?;
+    let number = parse_pr_number(params)?;
+    let resp = crate::gitops::github_get_pr_checks(&canon_cwd, number).await?;
+    if let Some(ref task_id) = tid
+        && let Ok(Some(task)) = ctx.state.store.get_task(task_id).await
+        && task.pr_provider.as_deref() == Some("github")
+        && task.pr_number == Some(number)
+    {
+        let _ = ctx
+            .state
+            .store
+            .set_task_ci_status(task_id, &resp.summary.ci_status, None)
+            .await;
+    }
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
+async fn handle_github_get_pr_comments(ctx: &RpcContext<'_>, params: &Value) -> RpcResult<Value> {
+    let (canon_cwd, _) = resolve_gitops_target(ctx, params).await?;
+    let number = parse_pr_number(params)?;
+    let resp = crate::gitops::github_get_pr_comments(&canon_cwd, number).await?;
+    serde_json::to_value(resp).map_err(RpcError::internal)
+}
+
 async fn handle_gitlab_create_draft_mr(
     state: &crate::AppState,
     params: &Value,
 ) -> RpcResult<Value> {
     let p = parse_gitlab_create_draft_mr_params(params)?;
-    state
+    let created = state
         .gitlab
         .create_draft_mr(
             p.project_id,
@@ -438,7 +611,22 @@ async fn handle_gitlab_create_draft_mr(
             p.title,
             p.description,
         )
-        .await
+        .await?;
+    if let Some(task_id) = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let url = created.get("webUrl").and_then(Value::as_str).unwrap_or("");
+        let number = created.get("iid").and_then(Value::as_i64);
+        let head_sha = created.get("sha").and_then(Value::as_str);
+        let _ = state
+            .store
+            .set_task_pr_link(task_id, "gitlab", url, number, head_sha, None)
+            .await;
+    }
+    Ok(created)
 }
 
 async fn handle_gitlab_set_config(
@@ -554,6 +742,92 @@ mod tests {
         assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
 
+    #[tokio::test]
+    async fn repo_apply_to_base_enforces_scope_and_worktree_mode() {
+        let (_dir, state) = AppState::for_test().await;
+
+        // Missing local:control scope is rejected.
+        let read_only = remote_test_auth(&["repo:read"]);
+        let read_ctx = RpcContext {
+            state: &state,
+            auth: &read_only,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&read_ctx, "repo.applyToBase", json!({ "taskId": "t_1" }))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
+
+        // Non-worktree task is rejected cleanly.
+        let repo_dir = tempfile::tempdir().unwrap();
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "in-place task",
+            "cwd": repo_dir.path().to_string_lossy(),
+            "isolationMode": "in-place"
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let err = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "repo.applyToBase", json!({ "taskId": task.id }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_worktree_task"));
+    }
+
+    #[tokio::test]
+    async fn github_read_rpcs_enforce_repo_read_scope_and_validate_inputs() {
+        let (_dir, state) = AppState::for_test().await;
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        for method in [
+            "github.listPrs",
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&denied_ctx, method, json!({}))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "POLICY_DENIED",
+                "expected scope denial for {method}"
+            );
+        }
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        for method in [
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&local_ctx, method, json!({ "number": 0 }))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "INVALID_INPUT",
+                "expected invalid input for {method} with number=0"
+            );
+        }
+    }
+
     #[test]
     fn gitops_pure_helpers_parse_params_and_truthy_settings() {
         for truthy in ["1", "true", "TRUE", " yes ", "Yes"] {
@@ -651,7 +925,7 @@ mod tests {
         std::fs::create_dir_all(ws_dir.join("src")).unwrap();
         std::fs::write(ws_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
 
-        // Table-driven scope enforcement across all 19 gitops methods.
+        // Table-driven scope enforcement across all 20 gitops methods.
         let scope_cases: Vec<(&str, Value, &[&str])> = vec![
             ("repo.diff", json!({}), &["gitlab:read"]),
             ("repo.branchInfo", json!({}), &["gitlab:read"]),
@@ -660,6 +934,7 @@ mod tests {
             ("repo.discard", json!({}), &["repo:read"]),
             ("repo.commit", json!({}), &["repo:read"]),
             ("repo.push", json!({}), &["repo:read"]),
+            ("repo.applyToBase", json!({}), &["repo:read"]),
             ("repo.tree", json!({}), &["gitlab:read"]),
             ("repo.file", json!({}), &["gitlab:read"]),
             ("github.createDraftPr", json!({}), &["repo:read"]),

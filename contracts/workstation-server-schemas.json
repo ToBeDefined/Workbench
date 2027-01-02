@@ -3975,6 +3975,72 @@
     "title": "PromptSubmitRequest",
     "type": "object"
   },
+  "repoApplyToBaseRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "taskId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "taskId"
+    ],
+    "title": "RepoApplyToBaseRequest",
+    "type": "object"
+  },
+  "repoApplyToBaseResponse": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "additions": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "appliedFiles": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "basePath": {
+        "type": "string"
+      },
+      "deletions": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "untrackedFiles": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "worktreeKept": {
+        "type": "boolean"
+      },
+      "worktreePath": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "additions",
+      "appliedFiles",
+      "basePath",
+      "deletions",
+      "ok",
+      "taskId",
+      "untrackedFiles",
+      "worktreeKept",
+      "worktreePath"
+    ],
+    "title": "RepoApplyToBaseResponse",
+    "type": "object"
+  },
   "repoBranchInfo": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -4457,6 +4523,13 @@
           "null"
         ]
       },
+      "ciStatus": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "createdAt": {
         "format": "int64",
         "type": "integer"
@@ -4500,6 +4573,35 @@
         ]
       },
       "poolSlotId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prHeadSha": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prNumber": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "prProvider": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prUrl": {
+        "default": null,
         "type": [
           "string",
           "null"

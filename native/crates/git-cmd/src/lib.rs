@@ -178,8 +178,8 @@ impl HardenedGitCommand {
         out
     }
 
-    /// Builds a hardened `std::process::Command` ready to spawn or convert via
-    /// `tokio::process::Command::from(...)`.
+    /// Builds a hardened `std::process::Command` ready to spawn directly or convert into an
+    /// async subprocess command wrapper.
     pub fn build_std(self) -> Command {
         let args = self.effective_args();
         let mut cmd = Command::new("git");

@@ -52,6 +52,44 @@ pub struct DiffResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseResp {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub task_id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub worktree_path: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub base_path: String,
+    #[serde(default)]
+    pub applied_files: Vec<String>,
+    #[serde(default)]
+    pub untracked_files: Vec<String>,
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
+    #[serde(default)]
+    pub worktree_kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplyToBaseFeedback {
+    Success {
+        file_count: usize,
+        additions: i64,
+        deletions: i64,
+        base_path: String,
+        worktree_kept: bool,
+    },
+    Error {
+        message: String,
+        worktree_path: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoEntry {
     #[serde(default, deserialize_with = "nd")]
     pub name: String,
@@ -94,7 +132,7 @@ pub struct RepoFile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MRItem {
-    #[serde(default)]
+    #[serde(default, alias = "number")]
     pub iid: i64,
     #[serde(default, deserialize_with = "nd")]
     pub title: String,
@@ -112,13 +150,106 @@ pub struct MRItem {
     pub draft: bool,
     #[serde(default, deserialize_with = "nd")]
     pub description: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub head_sha: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub updated_at: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub ci_status: String,
+    #[serde(default)]
+    pub checks_passed: i64,
+    #[serde(default)]
+    pub checks_failed: i64,
+    #[serde(default)]
+    pub checks_pending: i64,
+    #[serde(default)]
+    pub checks_total: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MRListResponse {
-    #[serde(default, alias = "items")]
+    #[serde(default, alias = "items", alias = "prs")]
     pub mrs: Vec<MRItem>,
+    #[serde(default)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrCheckItem {
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub raw_state: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub workflow: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub description: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub link: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub started_at: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub completed_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrChecksSummary {
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub passed: i64,
+    #[serde(default)]
+    pub failed: i64,
+    #[serde(default)]
+    pub pending: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub ci_status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrChecksResponse {
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub checks: Vec<PrCheckItem>,
+    #[serde(default)]
+    pub summary: PrChecksSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrCommentItem {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub author: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub body: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub line: Option<i64>,
+    #[serde(default, deserialize_with = "nd")]
+    pub created_at: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrCommentsResponse {
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub comments: Vec<PrCommentItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use workstation_protocol::TaskRecord;
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -34,6 +34,11 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
         archived_at: r.get(26)?,
+        pr_provider: r.get(27)?,
+        pr_url: r.get(28)?,
+        pr_number: r.get(29)?,
+        pr_head_sha: r.get(30)?,
+        ci_status: r.get(31)?,
     })
 }
 
