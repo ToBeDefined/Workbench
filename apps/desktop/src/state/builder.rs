@@ -366,9 +366,9 @@ impl Store {
                 mr_draft_title: signal(String::new()),
                 mr_draft_desc: signal(String::new()),
                 mr_draft_busy: signal(false),
-                mr_draft_step_status: signal(String::new()),
+                mr_draft_step_status: signal(DraftStepStatus::Idle),
                 mr_draft_url: signal(String::new()),
-                mr_draft_result: signal(String::new()),
+                mr_draft_result: signal(DraftMrResult::Idle),
             },
             code: CodeBrowserStore {
                 code_root: signal(String::new()),

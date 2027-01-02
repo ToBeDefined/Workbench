@@ -6,7 +6,14 @@ use workstation_desktop_core::{
 };
 
 impl Store {
-    pub fn attachments_signal(&self, target: ComposerTarget) -> Signal<Vec<ComposerAttachment>> {
+    pub fn attachments_signal(
+        &self,
+        target: ComposerTarget,
+    ) -> ReadSignal<Vec<ComposerAttachment>> {
+        self.attachments_signal_mut(target).read_only()
+    }
+
+    fn attachments_signal_mut(&self, target: ComposerTarget) -> Signal<Vec<ComposerAttachment>> {
         match target {
             ComposerTarget::Steer => self.mission.steer_attachments,
             ComposerTarget::NewTask => self.launch.launch_attachments,
@@ -14,7 +21,11 @@ impl Store {
         }
     }
 
-    pub fn composer_text_signal(&self, target: ComposerTarget) -> Signal<String> {
+    pub fn composer_text_signal(&self, target: ComposerTarget) -> ReadSignal<String> {
+        self.composer_text_signal_mut(target).read_only()
+    }
+
+    fn composer_text_signal_mut(&self, target: ComposerTarget) -> Signal<String> {
         match target {
             ComposerTarget::Steer => self.mission.steer_text,
             ComposerTarget::NewTask => self.launch.launch_goal,
@@ -22,7 +33,11 @@ impl Store {
         }
     }
 
-    pub fn mention_picker_signal(&self, target: ComposerTarget) -> Signal<bool> {
+    pub fn mention_picker_signal(&self, target: ComposerTarget) -> ReadSignal<bool> {
+        self.mention_picker_signal_mut(target).read_only()
+    }
+
+    fn mention_picker_signal_mut(&self, target: ComposerTarget) -> Signal<bool> {
         match target {
             ComposerTarget::Steer => self.mission.steer_mention_open,
             ComposerTarget::NewTask => self.launch.launch_mention_open,
@@ -31,7 +46,7 @@ impl Store {
     }
 
     pub fn close_mention_picker(&self, target: ComposerTarget) {
-        self.mention_picker_signal(target).set(false);
+        self.mention_picker_signal_mut(target).set(false);
     }
 
     pub fn composer_workspace_target(
@@ -146,7 +161,7 @@ impl Store {
     }
 
     pub fn toggle_mention_picker(&self, target: ComposerTarget) {
-        let sig = self.mention_picker_signal(target);
+        let sig = self.mention_picker_signal_mut(target);
         let next = !sig.get();
         sig.set(next);
         if next {
@@ -155,7 +170,7 @@ impl Store {
     }
 
     fn push_attachment(&self, target: ComposerTarget, att: ComposerAttachment) {
-        let sig = self.attachments_signal(target);
+        let sig = self.attachments_signal_mut(target);
         let mut list = sig.get();
         if list.len() >= MAX_COMPOSER_ATTACHMENTS {
             self.set_notice(
@@ -190,24 +205,24 @@ impl Store {
         match cand.kind {
             MentionCandidateKind::File => {
                 self.attach_file(target, &cand.path);
-                let text_sig = self.composer_text_signal(target);
+                let text_sig = self.composer_text_signal_mut(target);
                 let updated = apply_at_mention_selection(&text_sig.get(), &cand.path);
                 text_sig.set(updated);
             }
             MentionCandidateKind::Diff => {
                 self.attach_diff(target, Some(&cand.path));
-                let text_sig = self.composer_text_signal(target);
+                let text_sig = self.composer_text_signal_mut(target);
                 let updated = apply_at_mention_selection(&text_sig.get(), &cand.label);
                 text_sig.set(updated);
             }
             MentionCandidateKind::DiffAll => {
                 self.attach_diff(target, None);
-                let text_sig = self.composer_text_signal(target);
+                let text_sig = self.composer_text_signal_mut(target);
                 let updated = apply_at_mention_selection(&text_sig.get(), "diff");
                 text_sig.set(updated);
             }
         }
-        self.mention_picker_signal(target).set(false);
+        self.mention_picker_signal_mut(target).set(false);
     }
 
     pub fn attach_image_bytes(
@@ -292,15 +307,15 @@ impl Store {
     }
 
     pub fn remove_attachment(&self, target: ComposerTarget, id: &str) {
-        let sig = self.attachments_signal(target);
+        let sig = self.attachments_signal_mut(target);
         let next: Vec<ComposerAttachment> =
             sig.get().into_iter().filter(|item| item.id != id).collect();
         sig.set(next);
     }
 
     pub fn clear_attachments(&self, target: ComposerTarget) {
-        self.attachments_signal(target).set(Vec::new());
-        self.mention_picker_signal(target).set(false);
+        self.attachments_signal_mut(target).set(Vec::new());
+        self.mention_picker_signal_mut(target).set(false);
     }
 }
 

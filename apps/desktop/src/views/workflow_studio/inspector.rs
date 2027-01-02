@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 pub(super) fn right_inspector(st: Store, window_id: &str) -> View {
     let tabs = k::select_pills(
         &[("props", "属性"), ("check", "预检"), ("history", "历史")],
-        st.wf_studio.right_tab,
+        st.wf_studio.right_tab.read_only(),
         {
             let c = st.clone();
             move |val| c.studio_select_right_tab(&val.to_string())
@@ -187,7 +187,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                 .child(k::field_label(ui_copy::STUDIO_FIELD_MAX_PARALLEL))
                 .child(k::select_pills(
                     &[("1", "1 路"), ("2", "2 路"), ("3", "3 路"), ("4", "4 路"), ("6", "6 路"), ("8", "8 路")],
-                    s.max_parallel,
+                    s.max_parallel.read_only(),
                     {
                         let c = st.clone(); move |v| c.studio_set_max_parallel(&v)
                     },
@@ -502,7 +502,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                         ("mobile", "移动端"),
                         ("gate", "门禁"),
                     ],
-                    s.sel_kind,
+                    s.sel_kind.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_set_sel_kind(&v)
@@ -916,7 +916,7 @@ fn agent_fields(st: Store) -> View {
                         let c = st.clone();
                         move || c.studio_driver_options(true)
                     },
-                    s.sel_driver_kind,
+                    s.sel_driver_kind.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_set_sel_driver(&v)
@@ -948,7 +948,7 @@ fn agent_fields(st: Store) -> View {
                         ("A2", "A2 标准"),
                         ("A3", "A3 自主"),
                     ],
-                    s.sel_autonomy,
+                    s.sel_autonomy.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_set_sel_autonomy(&v)
@@ -1000,7 +1000,7 @@ fn mobile_fields(st: Store) -> View {
                 .child(k::field_label(ui_copy::STUDIO_FIELD_MOBILE_PLATFORM))
                 .child(k::select_pills(
                     &[("ios", "iOS"), ("android", "Android")],
-                    s.sel_mobile_platform,
+                    s.sel_mobile_platform.read_only(),
                     {
                         let c = st.clone(); move |v| c.studio_set_sel_mobile_platform(&v)
                     },
@@ -1121,7 +1121,7 @@ fn policy_fields(st: Store) -> View {
                 .child(k::field_label(ui_copy::STUDIO_FIELD_AUTO_RETRY))
                 .child(k::select_pills(
                     &[("0", "0 次"), ("1", "1 次"), ("2", "2 次"), ("3", "3 次")],
-                    s.sel_auto_retry,
+                    s.sel_auto_retry.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_set_sel_auto_retry(&v)
@@ -1136,7 +1136,7 @@ fn policy_fields(st: Store) -> View {
                 .child(k::field_label(ui_copy::STUDIO_FIELD_ON_FAILURE))
                 .child(k::select_pills(
                     &[("gate", "人工门禁"), ("skip", "跳过"), ("fail", "终止")],
-                    s.sel_on_failure,
+                    s.sel_on_failure.read_only(),
                     {
                         let c = st.clone();
                         move |v| c.studio_set_sel_on_failure(&v)

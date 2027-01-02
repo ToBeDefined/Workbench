@@ -45,7 +45,7 @@ fn map_dynamic_pill_options(pairs: Vec<(String, String)>) -> Vec<SelectPillOptio
 fn render_interactive_pill(
     v: String,
     l: String,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: Arc<dyn Fn(String) + 'static>,
     tid: Option<String>,
 ) -> AnyElement {
@@ -89,7 +89,7 @@ fn render_interactive_pill(
 
 pub fn select_pills(
     options: &[(&str, &str)],
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -123,7 +123,7 @@ pub fn select_pills(
 pub fn select_pills_labeled(
     group_label: impl Into<SharedString>,
     options: &[(&str, &str)],
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -165,7 +165,7 @@ impl SelectPillOption {
 
 pub fn select_pills_dynamic_rich(
     options_fn: impl Fn() -> Vec<SelectPillOption> + 'static,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -224,7 +224,7 @@ pub fn select_pills_dynamic_rich(
 
 pub fn select_pills_dynamic(
     options_fn: impl Fn() -> Vec<(String, String)> + 'static,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -239,7 +239,7 @@ pub fn select_pills_dynamic(
 pub fn select_pills_dynamic_labeled(
     group_label: impl Into<SharedString>,
     options_fn: impl Fn() -> Vec<(String, String)> + 'static,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -269,7 +269,7 @@ impl SegmentedOption {
 
 pub fn select_pills_full(
     options: Vec<SegmentedOption>,
-    selected: Signal<String>,
+    selected: ReadSignal<String>,
     on_change: impl Fn(String) + 'static,
     test_prefix: &str,
 ) -> View {
@@ -360,13 +360,13 @@ mod tests {
                 SegmentedOption::new("all", "All"),
                 SegmentedOption::new("gates", "Gates").with_badge(text("2").into_element()),
             ],
-            selected,
+            selected.read_only(),
             |_| {},
             "filter-task-",
         );
         let _without_prefix = select_pills_full(
             vec![SegmentedOption::new("done", "Done")],
-            selected,
+            selected.read_only(),
             |_| {},
             "",
         );
@@ -443,14 +443,14 @@ mod tests {
         let _ = select_pills_labeled(
             "模式",
             &[("a", "自动"), ("b", "手动")],
-            selected,
+            selected.read_only(),
             |_| {},
             "mode-",
         );
         let _ = select_pills_dynamic_labeled(
             "设备",
             || vec![("a".to_string(), "iOS".to_string())],
-            selected,
+            selected.read_only(),
             |_| {},
             "dev-",
         );

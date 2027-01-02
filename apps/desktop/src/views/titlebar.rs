@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
@@ -37,11 +37,10 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         k::BtnKind::Ghost,
                         "btn-toggle-sidebar",
                         move || {
-                            let open = !st_sb.nav.sidebar_open.get();
-                            st_sb.nav.sidebar_open.set(open);
+                            st_sb.dispatch(DesktopIntent::ToggleSidebar);
                         },
                     )
-                    .expanded(move || Some(st_sb_exp.nav.sidebar_open.get())),
+                    .expanded(move || Some(st_sb_exp.sidebar_open().get())),
                 )
                 .child(k::brand_tile(21.0))
                 .child(
@@ -81,7 +80,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .hover(|s| s.bg(t::btn_sec_hover()))
                         .child(
                             text(move || {
-                                k::sh(if st_dot_sym.conn.connected.get() {
+                                k::sh(if st_dot_sym.connected().get() {
                                     "●"
                                 } else {
                                     "○"
@@ -89,9 +88,9 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                             })
                             .text_size(px(10.0))
                             .text_color(move || {
-                                if !st_dot.conn.connected.get() {
+                                if !st_dot.connected().get() {
                                     t::bad()
-                                } else if st_dot.conn.conn_mode.get() == "wss" {
+                                } else if st_dot.conn_mode().get() == "wss" {
                                     t::cyan()
                                 } else {
                                     t::ok()
@@ -101,11 +100,11 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         )
                         .child(
                             text(move || {
-                                let mode = match st_mode.conn.conn_mode.get().as_str() {
+                                let mode = match st_mode.conn_mode().get().as_str() {
                                     "wss" => "远程 WSS",
                                     _ => "本地 UDS",
                                 };
-                                let status = if st_mode.conn.connected.get() {
+                                let status = if st_mode.connected().get() {
                                     "已连接"
                                 } else {
                                     "未连接"
@@ -161,7 +160,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
 fn pending_gates_pill(st: Store) -> AnyElement {
     let st_cond = st.clone();
     when(
-        move || st_cond.nav.overview.get().stats.open_gates > 0,
+        move || st_cond.overview().get().stats.open_gates > 0,
         move || {
             let st_press = st.clone();
             let st_cnt = st.clone();
@@ -185,7 +184,7 @@ fn pending_gates_pill(st: Store) -> AnyElement {
             })
             .child(
                 text(move || {
-                    let n = st_cnt.nav.overview.get().stats.open_gates;
+                    let n = st_cnt.overview().get().stats.open_gates;
                     k::sh(format!("◆ {n} 待审批"))
                 })
                 .text_size(px(11.0))
@@ -202,8 +201,7 @@ fn pending_gates_pill(st: Store) -> AnyElement {
 fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     let st_press = st.clone();
     k::interactive_row("btn-omni", move || {
-        st_press.omni.omni_goal.set(String::new());
-        st_press.omni.omni_open.set(true);
+        st_press.dispatch(DesktopIntent::OpenOmni);
     })
     .w(px(196.0))
     .flex_row()
@@ -232,10 +230,9 @@ fn current_crumb(st: Store) -> Text {
     text(move || {
         let tab = st.effective_tab();
         if tab == "task" {
-            let sel = st.nav.selected_id.get();
+            let sel = st.selected_id().get();
             let title = st
-                .nav
-                .overview
+                .overview()
                 .get()
                 .missions
                 .iter()
