@@ -20,6 +20,7 @@ const METHODS: &[&str] = &[
     "task.retry",
     "task.checkpoints",
     "task.rewind",
+    "task.fork",
     "task.archive",
     "task.delete",
     "prompt.submit",
@@ -182,6 +183,19 @@ impl RpcCapabilityModule for TaskCapability {
                         .app_runtime
                         .task_gate
                         .task_rewind(tid, cid)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "task.fork" => {
+                    need_scope(auth, "task:submit")?;
+                    let tid = req_task_id(&params)?;
+                    let cid = req_checkpoint_id(&params)?;
+                    let input = parse_fork_task_input(&params);
+                    state
+                        .app_runtime
+                        .task_gate
+                        .task_fork(tid, cid, input, &actor)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -354,6 +368,22 @@ fn req_task_id(params: &Value) -> RpcResult<&str> {
         .ok_or_else(|| RpcError::invalid("taskId required"))
 }
 
+fn req_checkpoint_id(params: &Value) -> RpcResult<&str> {
+    params
+        .get("checkpointId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("checkpointId required"))
+}
+
+fn parse_fork_task_input(params: &Value) -> workstation_application::ForkTaskInput {
+    workstation_application::ForkTaskInput {
+        title: opt_str(params, "title"),
+        prompt: opt_str(params, "prompt"),
+        driver_kind: opt_str(params, "driverKind"),
+        authorize_local: false,
+    }
+}
+
 fn parse_gate_resolve_input(params: Value) -> RpcResult<workstation_application::GateResolveInput> {
     let req: GateResolveRequest = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid(format!("invalid gate.resolve params: {}", e)))?;
@@ -449,7 +479,7 @@ mod tests {
 
         let (dir, state) = AppState::for_test().await;
 
-        // Table-driven missing scope checks across all 19 task methods.
+        // Table-driven missing scope checks across all 20 task methods.
         let scope_cases: Vec<(&str, Value, &[&str])> = vec![
             ("task.list", json!({}), &["gate:read"]),
             ("thread.list", json!({}), &["gate:read"]),
@@ -461,6 +491,7 @@ mod tests {
             ("task.retry", json!({}), &["task:read"]),
             ("task.checkpoints", json!({}), &["gate:read"]),
             ("task.rewind", json!({}), &["task:read"]),
+            ("task.fork", json!({}), &["task:read"]),
             ("task.archive", json!({}), &["task:read"]),
             ("task.delete", json!({}), &["task:read"]),
             ("prompt.submit", json!({}), &["task:read"]),
@@ -484,6 +515,8 @@ mod tests {
             ("task.checkpoints", json!({})),
             ("task.rewind", json!({})),
             ("task.rewind", json!({ "taskId": "t1" })),
+            ("task.fork", json!({})),
+            ("task.fork", json!({ "taskId": "t1" })),
             ("task.archive", json!({})),
             ("task.delete", json!({})),
             ("prompt.submit", json!({})),
@@ -507,6 +540,10 @@ mod tests {
             ("task.checkpoints", json!({ "taskId": "missing" })),
             (
                 "task.rewind",
+                json!({ "taskId": "missing", "checkpointId": "chk_1" }),
+            ),
+            (
+                "task.fork",
                 json!({ "taskId": "missing", "checkpointId": "chk_1" }),
             ),
             ("task.archive", json!({ "taskId": "missing" })),

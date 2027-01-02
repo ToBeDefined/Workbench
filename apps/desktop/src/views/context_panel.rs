@@ -844,13 +844,21 @@ fn verifications_view(st: Store) -> View {
                                             .gap(px(8.0))
                                             .child(k::mono_label(time, 10.5, t::text_muted()))
                                             .when(is_git && matched_cp.is_some(), move |row| {
-                                                let cp = matched_cp.clone().unwrap();
+                                                let cp_fk = matched_cp.clone().unwrap();
+                                                let cp_rw = cp_fk.clone();
+                                                let st_fk = st_rw.clone();
                                                 let st_btn = st_rw.clone();
                                                 row.child(k::btn_small(
+                                                    "从快照分叉",
+                                                    k::BtnKind::Secondary,
+                                                    &format!("btn-verify-fork-{vid}"),
+                                                    move || st_fk.request_fork(cp_fk.clone()),
+                                                ))
+                                                .child(k::btn_small(
                                                     "回退到此轮前",
                                                     k::BtnKind::Secondary,
                                                     &format!("btn-verify-rewind-{vid}"),
-                                                    move || st_btn.request_rewind(cp.clone()),
+                                                    move || st_btn.request_rewind(cp_rw.clone()),
                                                 ))
                                             }),
                                     ),

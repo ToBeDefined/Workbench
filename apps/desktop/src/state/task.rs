@@ -1014,6 +1014,88 @@ impl Store {
         );
     }
 
+    pub fn request_fork(&self, cp: Checkpoint) {
+        if !self.mission.ledger.get().is_git_repo {
+            self.set_notice("当前工作区不是 Git 仓库，无法从快照分叉", "warn");
+            return;
+        }
+        let base_title = self.mission.ledger.get().task.title.clone();
+        let default_title = if base_title.trim().is_empty() {
+            format!("Fork #{}", cp.attempt)
+        } else {
+            format!("{base_title} (Fork #{})", cp.attempt)
+        };
+        self.gates.fork_title.set(default_title);
+        self.gates.fork_prompt.set(String::new());
+        self.gates.fork_target_checkpoint.set(Some(cp));
+        self.gates.fork_modal_open.set(true);
+    }
+
+    pub fn cancel_fork(&self) {
+        if self.gates.fork_busy.get() {
+            return;
+        }
+        self.gates.fork_modal_open.set(false);
+        self.gates.fork_target_checkpoint.set(None);
+        self.gates.fork_title.set(String::new());
+        self.gates.fork_prompt.set(String::new());
+    }
+
+    pub fn confirm_fork(&self) {
+        if self.gates.fork_busy.get() {
+            return;
+        }
+        let tid = self.nav.selected_id.get();
+        let Some(cp) = self.gates.fork_target_checkpoint.get() else {
+            return;
+        };
+        if tid.is_empty() || cp.id.is_empty() {
+            return;
+        }
+        let mut params = json!({
+            "taskId": tid,
+            "checkpointId": cp.id,
+        });
+        let title = self.gates.fork_title.get();
+        if !title.trim().is_empty() {
+            params["title"] = json!(title.trim());
+        }
+        let prompt = self.gates.fork_prompt.get();
+        if !prompt.trim().is_empty() {
+            params["prompt"] = json!(prompt.trim());
+        }
+        self.gates.fork_busy.set(true);
+        let attempt = cp.attempt;
+        self.rpc_silent::<Value, _>("task.fork", params, 30, move |st, res| {
+            st.gates.fork_busy.set(false);
+            match res {
+                Ok(v) => {
+                    st.gates.fork_modal_open.set(false);
+                    st.gates.fork_target_checkpoint.set(None);
+                    st.gates.fork_title.set(String::new());
+                    st.gates.fork_prompt.set(String::new());
+                    let new_id = v
+                        .get("task")
+                        .and_then(|t| t.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    st.set_notice(
+                        format!("已从第 {attempt} 轮快照创建分叉任务（原任务未受影响）"),
+                        "ok",
+                    );
+                    st.refresh_overview();
+                    if !new_id.is_empty() {
+                        st.select_task(&new_id);
+                    }
+                }
+                Err(e) => {
+                    st.set_notice(format!("分叉失败: {e}"), "bad");
+                }
+            }
+        });
+    }
+
     pub fn preview_capsule(&self) {
         if self.capsule.capsule_loading.get() {
             return;

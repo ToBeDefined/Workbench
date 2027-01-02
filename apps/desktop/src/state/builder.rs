@@ -202,6 +202,11 @@ impl Store {
                 rewind_modal_open: signal(false),
                 rewind_target_checkpoint: signal(None),
                 rewind_busy: signal(false),
+                fork_modal_open: signal(false),
+                fork_target_checkpoint: signal(None),
+                fork_title: signal(String::new()),
+                fork_prompt: signal(String::new()),
+                fork_busy: signal(false),
                 lifecycle_busy: signal(BTreeMap::new()),
             },
             wf: WorkflowGraphStore {

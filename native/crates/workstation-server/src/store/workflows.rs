@@ -316,7 +316,7 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub(crate) async fn sum_child_spent(&self, parent_id: &str) -> f64 {
+    pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         let p = parent_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<f64> {
