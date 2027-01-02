@@ -9,13 +9,15 @@ use super::{NodeOutcome, WorkflowNodeExecutor, WorkflowNodeSpec, WorkflowSpec};
 use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::workspace::PreparedWorkspace;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use workstation_application::workflow_policy::compute_parent_workflow_task_status;
+use workstation_application::{
+    ports::TaskPatch, workflow_policy::compute_parent_workflow_task_status,
+};
 
 const WORKFLOW_LOOP_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -137,7 +139,13 @@ pub async fn run_workflow_loop(
         {
             state
                 .store
-                .patch_task(task_id, json!({ "spentUsd": child_spent }))
+                .patch_task(
+                    task_id,
+                    TaskPatch {
+                        spent_usd: Some(child_spent),
+                        ..Default::default()
+                    },
+                )
                 .await
                 .ok();
         }

@@ -3,8 +3,9 @@ use crate::drivers::DriverHandle;
 use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::verify::VerificationRunResult;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
+use workstation_application::ports::TaskPatch;
 use workstation_domain::TaskStatus;
 
 pub(super) async fn run_if_needed(
@@ -81,7 +82,10 @@ pub(super) async fn run_if_needed(
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Stagnated,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await

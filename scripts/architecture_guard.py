@@ -1068,11 +1068,11 @@ def check_guard4_server(
             "(route callers via store.repos.tasks)"
         )
 
-    # Phase 3：Value→TaskPatch 解码已并入 store/mod.rs（与 status notify 旁路同文件），禁止回流独立 store 模块。
+    # Phase 3：Store 任务补丁已 typed 为 TaskPatch；禁止回流独立 store/task_patch 解码模块。
     if (srv / "store/task_patch.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/task_patch.rs must remain deleted "
-            "(decode helpers live next to Store::patch_task / transition_* in store/mod.rs)"
+            "(callers construct workstation_application::ports::TaskPatch directly)"
         )
 
     # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排留在 pool_reset。
@@ -1105,7 +1105,7 @@ def check_guard4_server(
         )
 
     # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch 的
-    # Value 解码与 TaskStatusPublisher 旁路保留在 store/mod.rs。
+    # TaskStatusPublisher 旁路保留在 store/mod.rs（已不再接受裸 Value patch）。
     if (srv / "store/tasks.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/tasks.rs must remain deleted "
@@ -1121,6 +1121,36 @@ def check_guard4_server(
     if "downcast_ref::<workstation_domain::DomainError>()" not in store_txt:
         raise SystemExit(
             "ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback"
+        )
+    # Phase 3 反回归：若 Store 仍暴露 patch/transition_with_patch，则必须吃 TaskPatch（禁止裸 Value / 解码回流）。
+    if re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*Value\b",
+        store_txt,
+        re.S,
+    ) or re.search(r"fn\s+patch_task\s*\([^)]*patch:\s*Value\b", store_txt, re.S):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::patch_task / transition_task_status_with_patch must take TaskPatch "
+            "(not serde_json::Value); construct typed patches at call sites"
+        )
+    if "fn decode_task_patch" in store_txt or "fn decode_task_patch_for_transition" in store_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Value→TaskPatch decode helpers must stay deleted from store/mod.rs"
+        )
+    if "fn transition_task_status_with_patch" in store_txt and not re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*TaskPatch\b",
+        store_txt,
+        re.S,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::transition_task_status_with_patch must keep TaskPatch params"
+        )
+    if re.search(r"fn\s+patch_task\s*\(", store_txt) and not re.search(
+        r"fn\s+patch_task\s*\([^)]*patch:\s*TaskPatch\b",
+        store_txt,
+        re.S,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::patch_task must keep TaskPatch params"
         )
 
     types_txt = (srv / "types.rs").read_text(encoding="utf-8")

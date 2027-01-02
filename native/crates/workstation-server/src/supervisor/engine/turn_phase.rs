@@ -10,9 +10,10 @@ use crate::types::*;
 use crate::verify::ProtectedSnapshot;
 use crate::workspace::PreparedWorkspace;
 use outcome::HandlePumpedTurn;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use workstation_application::ports::TaskPatch;
 use workstation_domain::TaskStatus;
 
 pub(super) struct TurnContext {
@@ -95,7 +96,13 @@ impl Supervisor {
         {
             state
                 .store
-                .patch_task(task_id, json!({ "threadId": handle.thread_id }))
+                .patch_task(
+                    task_id,
+                    TaskPatch {
+                        thread_id: Some(Some(handle.thread_id.clone())),
+                        ..Default::default()
+                    },
+                )
                 .await
                 .ok();
         }
@@ -233,10 +240,11 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::WaitingGate,
-                    json!({
-                        "planPhase": "awaiting_plan_approval",
-                        "activeRunId": Value::Null,
-                    }),
+                    TaskPatch {
+                        plan_phase: Some(Some("awaiting_plan_approval".into())),
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -282,7 +290,10 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Ready,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -325,7 +336,13 @@ mod tests {
         let task = create_test_task(&loop_ctx, "task", &ws_dir, "omp-rpc").await;
         state
             .store
-            .patch_task(&task.id, json!({ "maxAttempts": 2 }))
+            .patch_task(
+                &task.id,
+                TaskPatch {
+                    max_attempts: Some(2),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         let rt = supervisor.get_or_create_rt(&task.id).await;

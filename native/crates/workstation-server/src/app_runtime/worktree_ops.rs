@@ -2,8 +2,9 @@ use crate::hub::Hub;
 use crate::store::Store;
 use crate::supervisor::Supervisor;
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::{Path, PathBuf};
+use workstation_application::ports::TaskPatch;
 use workstation_protocol::{
     WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
     WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
@@ -118,7 +119,13 @@ pub(super) async fn execute_worktree_remove(
         && t.worktree_path.is_some()
     {
         store
-            .patch_task(&t.id, json!({ "worktreePath": Value::Null }))
+            .patch_task(
+                &t.id,
+                TaskPatch {
+                    worktree_path: Some(None),
+                    ..Default::default()
+                },
+            )
             .await
             .ok();
     }
@@ -175,7 +182,13 @@ pub(super) async fn execute_worktree_prune(
                 && !tokio::fs::try_exists(wt).await.unwrap_or(false)
             {
                 store
-                    .patch_task(&t.id, json!({ "worktreePath": Value::Null }))
+                    .patch_task(
+                        &t.id,
+                        TaskPatch {
+                            worktree_path: Some(None),
+                            ..Default::default()
+                        },
+                    )
                     .await
                     .ok();
                 cleared_tasks.push(t.id.clone());

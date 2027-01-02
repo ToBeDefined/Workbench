@@ -1,4 +1,5 @@
 use super::*;
+use workstation_application::ports::TaskPatch;
 
 impl Supervisor {
     pub async fn cleanup_task_checkpoints(
@@ -122,7 +123,13 @@ impl Supervisor {
         let res = crate::gitops::remove_worktree_safe(&repo_root, &wt_path, opts.force).await?;
         if clear_task_record && task.worktree_path.is_some() {
             store
-                .patch_task(&task.id, json!({ "worktreePath": Value::Null }))
+                .patch_task(
+                    &task.id,
+                    TaskPatch {
+                        worktree_path: Some(None),
+                        ..Default::default()
+                    },
+                )
                 .await
                 .ok();
         }

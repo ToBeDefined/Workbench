@@ -514,6 +514,48 @@ fn dispatch(method: &str) {
             (ports / "bad.rs").unlink()
             ag.check_application_ports_typed(root)
 
+    def test_guard4_store_patch_apis_require_task_patch(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            # typed Store 门面：应通过
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) {}\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) {}\n"
+                "}\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # 裸 Value patch：应失败
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: Value) {}\n"
+                "}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("TaskPatch", str(ctx.exception))
+
+            # Value→TaskPatch 解码回流：应失败
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+                "fn decode_task_patch(value: Value) {}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("decode helpers", str(ctx.exception))
+
     def test_budget01_enforces_500_production_lines_and_exempts_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

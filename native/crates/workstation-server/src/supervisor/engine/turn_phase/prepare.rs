@@ -5,10 +5,10 @@ use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
 use crate::verify::{self, ProtectedSnapshot};
 use crate::workspace::PreparedWorkspace;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -136,7 +136,11 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 active_status,
-                json!({ "attempt": attempt, "activeRunId": Value::Null }),
+                TaskPatch {
+                    attempt: Some(attempt),
+                    active_run_id: Some(None),
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -246,7 +250,10 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 active_status,
-                json!({ "activeRunId": run_id }),
+                TaskPatch {
+                    active_run_id: Some(Some(run_id.clone())),
+                    ..Default::default()
+                },
                 None,
             )
             .await

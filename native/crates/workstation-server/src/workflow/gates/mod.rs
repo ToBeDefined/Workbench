@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use workstation_application::ports::TaskPatch;
 use workstation_application::workflow_policy::{
     WorkflowGateAction, decide_workflow_gate_resolution,
 };
@@ -429,7 +430,13 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::IncreaseBudget { next_budget_usd } => {
                         state
                             .store
-                            .patch_task(task_id, json!({ "budgetUsd": next_budget_usd }))
+                            .patch_task(
+                                task_id,
+                                TaskPatch {
+                                    budget_usd: Some(Some(next_budget_usd)),
+                                    ..Default::default()
+                                },
+                            )
                             .await
                             .ok();
                         state

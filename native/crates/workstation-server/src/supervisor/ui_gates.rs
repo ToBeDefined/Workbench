@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::broadcast;
+#[cfg(test)]
+use workstation_application::ports::TaskPatch;
 use workstation_application::supervisor_policy;
 
 impl Supervisor {
@@ -455,7 +457,13 @@ mod tests {
         let ctx = LoopCtx::from_state(&state);
         let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         ctx.store
-            .patch_task(&task.id, json!({ "protectedPaths": ["verify.sh"] }))
+            .patch_task(
+                &task.id,
+                TaskPatch {
+                    protected_paths: Some(vec!["verify.sh".into()]),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         let rt = supervisor.get_or_create_rt(&task.id).await;
@@ -1332,7 +1340,11 @@ mod tests {
             .transition_task_status_with_patch(
                 &t1.id,
                 TaskStatus::WaitingGate,
-                json!({ "attempt": 3, "repeatFailCount": 2 }),
+                TaskPatch {
+                    attempt: Some(3),
+                    repeat_fail_count: Some(2),
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -1418,7 +1430,10 @@ mod tests {
             .transition_task_status_with_patch(
                 &t3.id,
                 TaskStatus::WaitingGate,
-                json!({ "attempt": 4 }),
+                TaskPatch {
+                    attempt: Some(4),
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -1750,7 +1765,10 @@ mod tests {
             .transition_task_status_with_patch(
                 &t5.id,
                 TaskStatus::Paused,
-                json!({ "repeatFailCount": 2 }),
+                TaskPatch {
+                    repeat_fail_count: Some(2),
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -2081,7 +2099,10 @@ mod tests {
                 .transition_task_status_with_patch(
                     &ti.id,
                     TaskStatus::WaitingGate,
-                    json!({ "repeatFailCount": 1 }),
+                    TaskPatch {
+                        repeat_fail_count: Some(1),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await

@@ -1,5 +1,6 @@
 use super::*;
 use crate::supervisor::LoopCtx;
+use workstation_application::ports::TaskPatch;
 
 impl Supervisor {
     pub(crate) async fn retry_task(
@@ -21,13 +22,14 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 TaskStatus::Ready,
-                json!({
-                    "activeRunId": Value::Null,
-                    "failureSig": "",
-                    "repeatFailCount": 0,
-                    "maxAttempts": next_max_attempts,
-                    "archivedAt": Value::Null,
-                }),
+                TaskPatch {
+                    active_run_id: Some(None),
+                    failure_sig: Some(String::new()),
+                    repeat_fail_count: Some(0),
+                    max_attempts: Some(next_max_attempts),
+                    archived_at: Some(None),
+                    ..Default::default()
+                },
                 None,
             )
             .await?;

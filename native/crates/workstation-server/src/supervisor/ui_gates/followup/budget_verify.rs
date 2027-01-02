@@ -3,10 +3,10 @@ use crate::supervisor::Supervisor;
 use crate::supervisor::helpers::short6;
 use crate::types::*;
 use crate::verify;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -60,7 +60,11 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({ "maxAttempts": next_max, "repeatFailCount": 0 }),
+                    TaskPatch {
+                        max_attempts: Some(next_max),
+                        repeat_fail_count: Some(0),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -90,7 +94,12 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Done,
-                    json!({ "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        failure_sig: Some(String::new()),
+                        repeat_fail_count: Some(0),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -196,13 +205,14 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({
-                        "verifyCommands": cmds,
-                        "protectedPaths": prot,
-                        "activeRunId": Value::Null,
-                        "repeatFailCount": 0,
-                        "failureSig": ""
-                    }),
+                    TaskPatch {
+                        verify_commands: Some(cmds.clone()),
+                        protected_paths: Some(prot.clone()),
+                        active_run_id: Some(None),
+                        repeat_fail_count: Some(0),
+                        failure_sig: Some(String::new()),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await

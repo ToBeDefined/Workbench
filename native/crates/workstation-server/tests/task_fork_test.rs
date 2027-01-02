@@ -1,6 +1,7 @@
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use workstation_application::ports::TaskPatch;
 use workstation_protocol::ArchiveFilter;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
@@ -197,7 +198,10 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
         .transition_task_status_with_patch(
             &src_id,
             workstation_domain::TaskStatus::Running,
-            json!({ "attempt": 2 }),
+            TaskPatch {
+                attempt: Some(2),
+                ..Default::default()
+            },
             None,
         )
         .await
