@@ -1,3 +1,13 @@
+use crate::driver_policy::{
+    DriverPolicyError, is_allowlisted_driver_kind, validate_relative_subpath,
+};
+use crate::error::AppError;
+use crate::policy::ActorContext;
+use workstation_domain::{
+    FieldPatch, GraphOp, MobileVerifySpec, NodePatch, WorkflowNodeSpec, WorkflowSpec,
+};
+use workstation_protocol::WorkflowMutateRequest;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyViolation {
     pub reason: Option<&'static str>,
@@ -114,6 +124,251 @@ pub fn validate_gate_resolution_input(
                 "补充验收命令不能为空，请至少填写一条可执行命令后再重验",
             ));
         }
+    }
+    Ok(())
+}
+
+pub fn event_visible_to_flags(kind: &str, include_gates: bool, include_evidence: bool) -> bool {
+    match kind {
+        "gate_opened" | "gate_resolved" | "gate_cancelled" | "workflow_approval_requested" => {
+            include_gates
+        }
+        "mobile_verify_completed" => include_evidence,
+        _ => true,
+    }
+}
+
+fn map_driver_policy_error(err: DriverPolicyError) -> AppError {
+    match err {
+        DriverPolicyError::Invalid(msg) => AppError::invalid(msg),
+        DriverPolicyError::Forbidden { reason, message } => {
+            AppError::forbidden_with_reason(message, reason)
+        }
+    }
+}
+
+pub fn reject_remote_driver_overrides(
+    actor: &ActorContext,
+    driver_kind: Option<&str>,
+    driver_command: Option<&str>,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    if driver_command
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return Err(AppError::forbidden_with_reason(
+            "custom driverCommand is not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    if let Some(dk) = driver_kind.map(str::trim).filter(|s| !s.is_empty())
+        && !is_allowlisted_driver_kind(dk)
+    {
+        return Err(AppError::forbidden_with_reason(
+            format!(
+                "custom driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                dk
+            ),
+            "local_only",
+        ));
+    }
+    Ok(())
+}
+
+pub fn reject_remote_mobile_build_override(
+    actor: &ActorContext,
+    spec: &MobileVerifySpec,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    if spec
+        .build_command
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return Err(AppError::forbidden_with_reason(
+            "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    if let Some(ws) = spec.workspace.as_deref() {
+        validate_relative_subpath(ws, "mobile.workspace").map_err(map_driver_policy_error)?;
+    }
+    if let Some(pr) = spec.project.as_deref() {
+        validate_relative_subpath(pr, "mobile.project").map_err(map_driver_policy_error)?;
+    }
+    if let Some(app_path) = spec.app_path.as_deref() {
+        validate_relative_subpath(app_path, "mobile.appPath").map_err(map_driver_policy_error)?;
+    }
+    if let Some(apk_path) = spec.apk_path.as_deref() {
+        validate_relative_subpath(apk_path, "mobile.apkPath").map_err(map_driver_policy_error)?;
+    }
+    Ok(())
+}
+
+pub fn reject_remote_workflow_node_overrides(
+    actor: &ActorContext,
+    node: &WorkflowNodeSpec,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    if let Some(cwd) = node.cwd.as_deref() {
+        validate_relative_subpath(cwd, "workflow node cwd").map_err(map_driver_policy_error)?;
+    }
+    if let Some(dk) = node
+        .driver_kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !is_allowlisted_driver_kind(dk)
+    {
+        return Err(AppError::forbidden_with_reason(
+            format!(
+                "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                dk
+            ),
+            "local_only",
+        ));
+    }
+    if node
+        .command
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return Err(AppError::forbidden_with_reason(
+            "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    if !node.verify_commands.is_empty() {
+        return Err(AppError::forbidden_with_reason(
+            "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    if let Some(ms) = node.mobile.as_ref() {
+        reject_remote_mobile_build_override(actor, ms)?;
+    }
+    Ok(())
+}
+
+pub fn reject_remote_workflow_spec_overrides(
+    actor: &ActorContext,
+    spec: &WorkflowSpec,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    for node in &spec.nodes {
+        reject_remote_workflow_node_overrides(actor, node)?;
+    }
+    Ok(())
+}
+
+pub fn reject_remote_workflow_mutate_overrides(
+    actor: &ActorContext,
+    req: &WorkflowMutateRequest,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    for op in &req.ops {
+        match op {
+            GraphOp::AddNode { node, .. } => {
+                reject_remote_workflow_node_overrides(actor, node)?;
+            }
+            GraphOp::UpdateNode { patch, .. } => {
+                let node_patch: NodePatch = serde_json::from_value(patch.clone())
+                    .map_err(|e| AppError::invalid(format!("updateNode.patch 格式错误: {}", e)))?;
+                if let Some(cwd) = node_patch.cwd.as_deref() {
+                    validate_relative_subpath(cwd, "workflow node cwd")
+                        .map_err(map_driver_policy_error)?;
+                }
+                if node_patch
+                    .command
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    return Err(AppError::forbidden_with_reason(
+                        "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
+                        "local_only",
+                    ));
+                }
+                if node_patch
+                    .verify_commands
+                    .as_ref()
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false)
+                {
+                    return Err(AppError::forbidden_with_reason(
+                        "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+                        "local_only",
+                    ));
+                }
+                if let Some(dk) = node_patch
+                    .driver_kind
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && !is_allowlisted_driver_kind(dk)
+                {
+                    return Err(AppError::forbidden_with_reason(
+                        format!(
+                            "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                            dk
+                        ),
+                        "local_only",
+                    ));
+                }
+                if let Some(FieldPatch::Set { value: ms }) = node_patch.mobile.as_ref() {
+                    reject_remote_mobile_build_override(actor, ms)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub fn reject_remote_pool_reset_cmd(
+    actor: &ActorContext,
+    reset_cmd: Option<&str>,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    if reset_cmd.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return Err(AppError::forbidden_with_reason(
+            "custom pool resetCmd is not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
+    }
+    Ok(())
+}
+
+pub fn reject_remote_mcp_stdio(
+    actor: &ActorContext,
+    transport: &str,
+    command: Option<&str>,
+) -> Result<(), AppError> {
+    if actor.is_local_full() {
+        return Ok(());
+    }
+    let is_stdio = transport.trim().eq_ignore_ascii_case("stdio")
+        || command.map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if is_stdio {
+        return Err(AppError::forbidden_with_reason(
+            "stdio MCP server configuration is not allowed on remote sessions (requires local UDS auth.full)",
+            "local_only",
+        ));
     }
     Ok(())
 }
