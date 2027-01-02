@@ -185,7 +185,7 @@ impl Db {
         self.inner.run_count.store(0, Ordering::Relaxed);
     }
 
-    pub async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
+    pub(crate) async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,
@@ -203,7 +203,7 @@ impl Db {
             .map_err(|_| anyhow::anyhow!("sqlite worker dropped reply"))?
     }
 
-    pub async fn read<F, T>(&self, f: F) -> anyhow::Result<T>
+    pub(crate) async fn read<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,
@@ -325,7 +325,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     repeat_fail_count INTEGER NOT NULL DEFAULT 0,
     idempotency_key TEXT,
     workflow_graph_version INTEGER NOT NULL DEFAULT 1,
-    archived_at INTEGER
+    archived_at INTEGER,
+    model TEXT,
+    reasoning_effort TEXT,
+    pr_provider TEXT,
+    pr_url TEXT,
+    pr_number INTEGER,
+    pr_head_sha TEXT,
+    ci_status TEXT,
+    forked_from_task_id TEXT,
+    forked_from_checkpoint_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idem ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status_updated ON tasks(status, updated_at DESC);
@@ -447,7 +456,8 @@ CREATE TABLE IF NOT EXISTS steer_items (
     mode TEXT NOT NULL,
     status TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    consumed_at INTEGER
+    consumed_at INTEGER,
+    attachments_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_steer_queued ON steer_items(task_id, created_at ASC) WHERE status = 'queued';
 
@@ -643,6 +653,17 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "model", "TEXT")?;
+    ensure_column(conn, "tasks", "reasoning_effort", "TEXT")?;
+    ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
+    ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
+    ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
+    ensure_column(conn, "tasks", "pr_url", "TEXT")?;
+    ensure_column(conn, "tasks", "pr_number", "INTEGER")?;
+    ensure_column(conn, "tasks", "pr_head_sha", "TEXT")?;
+    ensure_column(conn, "tasks", "ci_status", "TEXT")?;
+    ensure_column(conn, "tasks", "forked_from_task_id", "TEXT")?;
+    ensure_column(conn, "tasks", "forked_from_checkpoint_id", "TEXT")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tasks_archived_updated ON tasks(archived_at, updated_at DESC);",
     )?;
@@ -655,6 +676,12 @@ COMMIT;
         "TEXT NOT NULL DEFAULT '{}'",
     )?;
     ensure_column(conn, "gates", "consumed_at", "INTEGER")?;
+    ensure_column(
+        conn,
+        "steer_items",
+        "attachments_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
     conn.execute("UPDATE gates SET consumed_at=COALESCE(resolved_at, 0) WHERE consumed_at IS NULL AND status != 'open'", [])?;
     conn.execute_batch(
         "
@@ -870,6 +897,15 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("model"));
+        assert!(task_cols.contains("reasoning_effort"));
+        assert!(task_cols.contains("worktree_repo_root"));
+        assert!(task_cols.contains("worktree_path"));
+        assert!(task_cols.contains("pr_provider"));
+        assert!(task_cols.contains("pr_url"));
+        assert!(task_cols.contains("pr_number"));
+        assert!(task_cols.contains("pr_head_sha"));
+        assert!(task_cols.contains("ci_status"));
 
         let spec_cols = table_columns(&conn, "task_specs");
         assert!(spec_cols.contains("source_template_id"));
@@ -879,15 +915,17 @@ mod tests {
         let gate_cols = table_columns(&conn, "gates");
         assert!(gate_cols.contains("consumed_at"));
 
-        let (gv, archived_at): (i64, Option<i64>) = conn
+        let (gv, archived_at, model, reasoning_effort): (i64, Option<i64>, Option<String>, Option<String>) = conn
             .query_row(
-                "SELECT workflow_graph_version, archived_at FROM tasks WHERE id = 't1'",
+                "SELECT workflow_graph_version, archived_at, model, reasoning_effort FROM tasks WHERE id = 't1'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .expect("query migrated task");
         assert_eq!(gv, 1);
         assert_eq!(archived_at, None);
+        assert_eq!(model, None);
+        assert_eq!(reasoning_effort, None);
 
         let layout_json: String = conn
             .query_row(

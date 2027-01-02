@@ -2,11 +2,12 @@ use crate::model::*;
 use crate::reducer::StudioSessionState;
 use crate::store_helpers::truncate_chars;
 use serde_json::Value;
-use workstation_domain::{diff_workflow_specs, MergeConflictKind};
+use workstation_domain::{MergeConflictKind, diff_workflow_specs};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StudioMergeRowVm {
     pub key: String,
+    pub kind: MergeConflictKind,
     pub kind_label: String,
     pub title: String,
     pub detail_text: String,
@@ -61,6 +62,7 @@ pub fn build_merge_rows(c: &StudioSessionState) -> Vec<StudioMergeRowVm> {
             let detail_text = format!("{local_label} / {remote_label}");
             StudioMergeRowVm {
                 key: cf.key.clone(),
+                kind: cf.kind,
                 kind_label,
                 title,
                 detail_text,
@@ -434,18 +436,60 @@ mod tests {
 
         let rows = build_merge_rows(&s);
         assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].kind, MergeConflictKind::Field);
         assert!(rows[0].is_field);
         assert_eq!(rows[0].title, "节点 n1 · command");
         assert_eq!(rows[0].local_label, "本地：\"echo local\"");
         assert_eq!(rows[0].remote_label, "线上：null");
 
+        assert_eq!(rows[1].kind, MergeConflictKind::DeleteEdit);
         assert!(!rows[1].is_field);
         assert_eq!(rows[1].kind_label, "删除 vs 修改冲突");
         assert_eq!(rows[1].local_label, "本地删除了该节点，但线上修改了它");
         assert_eq!(rows[1].remote_label, "节点 n2");
 
+        assert_eq!(rows[2].kind, MergeConflictKind::GraphValidation);
         assert!(!rows[2].is_field);
         assert_eq!(rows[2].kind_label, "合并后连线拓扑冲突");
         assert_eq!(rows[2].title, "节点 n3");
+
+        // Cover remote_deleted side and long string/JSON truncation.
+        let long_str = "a".repeat(60);
+        let long_arr = json!([
+            1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000
+        ]);
+        s.pending_merge = Some(PendingMerge {
+            local_orig: DocSnapshot::default(),
+            remote: DocSnapshot::default(),
+            conflicts: vec![
+                workstation_domain::MergeConflict {
+                    key: "n4:goal".into(),
+                    kind: MergeConflictKind::Field,
+                    node_id: "n4".into(),
+                    field: Some("goal".into()),
+                    base: Value::Null,
+                    local: json!(long_str),
+                    remote: long_arr,
+                    side: None,
+                },
+                workstation_domain::MergeConflict {
+                    key: "n5:del".into(),
+                    kind: MergeConflictKind::DeleteEdit,
+                    node_id: "n5".into(),
+                    field: None,
+                    base: Value::Null,
+                    local: Value::Null,
+                    remote: Value::Null,
+                    side: Some("remote_deleted".into()),
+                },
+            ],
+            resolutions: Default::default(),
+            owner_window_id: "main".into(),
+        });
+        let rows2 = build_merge_rows(&s);
+        assert_eq!(rows2.len(), 2);
+        assert!(rows2[0].local_label.contains('…'));
+        assert!(rows2[0].remote_label.contains('…'));
+        assert_eq!(rows2[1].local_label, "线上删除了该节点，但本地修改了它");
     }
 }

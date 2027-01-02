@@ -1,16 +1,17 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DiffTarget, Store};
 use crate::theme as t;
-use crate::types::{DiffFile, DiffReviewComment};
+use crate::types::{ApplyToBaseFeedback, DiffFileEntry, DiffReviewComment};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
-use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
+use nsh_base::{DiffHunk, DiffLayout, DiffView, DiffViewApi, diff_view};
 use nsh_core::prelude::*;
 use std::sync::Arc;
+use workstation_desktop_core::{build_single_hunk_patch, format_hunk_header};
 
 pub(crate) fn select_diff_file_from_arc(
-    files: &Arc<Vec<Arc<DiffFile>>>,
+    files: &Arc<Vec<Arc<DiffFileEntry>>>,
     sel: usize,
-) -> Option<Arc<DiffFile>> {
+) -> Option<Arc<DiffFileEntry>> {
     if files.is_empty() {
         return None;
     }
@@ -19,23 +20,24 @@ pub(crate) fn select_diff_file_from_arc(
 }
 
 pub(crate) fn selected_diff_file(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    sel_sig: Signal<usize>,
-) -> Option<Arc<DiffFile>> {
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFileEntry>>>>,
+    sel_sig: ReadSignal<usize>,
+) -> Option<Arc<DiffFileEntry>> {
     let files = files_sig.get();
     select_diff_file_from_arc(&files, sel_sig.get())
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn diff_panel(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    patch_sig: Signal<Arc<String>>,
-    summary_sig: Signal<String>,
-    sel_sig: Signal<usize>,
-    all_sig: Signal<bool>,
-    layout_sig: Signal<String>,
-    loading_sig: Signal<bool>,
-    error_sig: Signal<String>,
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFileEntry>>>>,
+    patch_sig: ReadSignal<Arc<String>>,
+    summary_sig: ReadSignal<String>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
+    layout_sig: ReadSignal<String>,
+    loading_sig: ReadSignal<bool>,
+    error_sig: ReadSignal<String>,
+    target: DiffTarget,
     empty_title: &str,
     empty_subtitle: &str,
     on_refresh: impl Fn() + 'static,
@@ -83,8 +85,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_stage.clone();
                     let st_op = st_stage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "暂存",
+                        Some("暂存中…"),
+                        move || st_op.diff_mutating().get(),
                         k::BtnKind::Ok,
                         &format!("{p_stage}btn-stage-file"),
                         move || {
@@ -93,13 +97,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -119,8 +116,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_unstage.clone();
                     let st_op = st_unstage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "取消暂存",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating().get(),
                         k::BtnKind::Secondary,
                         &format!("{p_unstage}btn-unstage-file"),
                         move || {
@@ -129,13 +128,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -151,8 +143,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "丢弃",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating().get(),
                         k::BtnKind::Danger,
                         &format!("{p_disc}btn-discard-file"),
                         move || {
@@ -162,13 +156,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -181,46 +168,80 @@ pub fn diff_panel(
         right_tools.push(
             k::toggle_btn(
                 move || {
-                    let n = st_rev_lbl.diff_review_queue.get().len();
+                    let n = st_rev_lbl.diff_review_queue().get().len();
                     if n == 0 {
                         k::sh("评审批注")
                     } else {
                         k::sh(format!("评审批注 ({n})"))
                     }
                 },
-                move || st_rev_act.diff_review_open.get(),
+                move || st_rev_act.diff_review_open().get(),
                 &format!("{prefix}btn-toggle-review"),
                 move || st_rev_tog.toggle_diff_review(),
             )
             .into_element(),
         );
 
-        let st_deliver = st.clone();
+        let st_apply_vis = st.clone();
+        let st_apply_act = st.clone();
+        let p_apply = prefix.clone();
         right_tools.push(
-            k::btn_small(
-                "提交 & Draft PR/MR",
-                k::BtnKind::Primary,
-                &format!("{prefix}btn-open-deliver-modal"),
-                move || st_deliver.open_draft_pr_modal_from_local(),
+            when(
+                move || st_apply_vis.is_active_task_worktree(),
+                move || {
+                    let st_c = st_apply_act.clone();
+                    k::btn_small_loading(
+                        "Apply to Local",
+                        "Applying…",
+                        st_c.diff_apply_busy(),
+                        k::BtnKind::Secondary,
+                        &format!("{p_apply}btn-apply-to-local"),
+                        move || st_c.apply_worktree_to_base(),
+                    )
+                    .into_element()
+                },
+            )
+            .into_element(),
+        );
+
+        let st_deliver_cond = st.clone();
+        let st_deliver = st.clone();
+        let p_deliver = prefix.clone();
+        right_tools.push(
+            when(
+                move || {
+                    st_deliver_cond
+                        .supports_feature(workstation_desktop_core::DesktopFeature::GitopsDeliver)
+                },
+                move || {
+                    let st_d = st_deliver.clone();
+                    k::btn_small(
+                        "提交 & Draft PR/MR",
+                        k::BtnKind::Primary,
+                        &format!("{p_deliver}btn-open-deliver-modal"),
+                        move || st_d.open_draft_pr_modal_from_local(),
+                    )
+                    .into_element()
+                },
             )
             .into_element(),
         );
     }
 
     let st_single = st.clone();
-    let st_all_btn = st.clone();
-    let st_all_row = st.clone();
+    let st_all = st.clone();
+    let st_split = st.clone();
+    let st_uni = st.clone();
     right_tools.extend([
         k::toggle_btn(
             "单文件",
             move || !all_sig.get(),
             &format!("{prefix}diff-single"),
             move || {
-                if interactive {
-                    st_single.set_diff_all_files(false);
-                } else {
-                    all_sig.set(false);
-                }
+                st_single.dispatch(DesktopIntent::SetDiffShowAll {
+                    target,
+                    show_all: false,
+                });
             },
         )
         .into_element(),
@@ -229,11 +250,10 @@ pub fn diff_panel(
             move || all_sig.get(),
             &format!("{prefix}diff-all"),
             move || {
-                if interactive {
-                    st_all_btn.set_diff_all_files(true);
-                } else {
-                    all_sig.set(true);
-                }
+                st_all.dispatch(DesktopIntent::SetDiffShowAll {
+                    target,
+                    show_all: true,
+                });
             },
         )
         .into_element(),
@@ -241,14 +261,24 @@ pub fn diff_panel(
             "Split",
             move || layout_sig.get() == "split",
             &format!("{prefix}diff-split"),
-            move || layout_sig.set("split".to_string()),
+            move || {
+                st_split.dispatch(DesktopIntent::SetDiffLayout {
+                    target,
+                    layout: "split".to_string(),
+                });
+            },
         )
         .into_element(),
         k::toggle_btn(
             "Unified",
             move || layout_sig.get() == "unified",
             &format!("{prefix}diff-unified"),
-            move || layout_sig.set("unified".to_string()),
+            move || {
+                st_uni.dispatch(DesktopIntent::SetDiffLayout {
+                    target,
+                    layout: "unified".to_string(),
+                });
+            },
         )
         .into_element(),
         k::btn_small(
@@ -343,6 +373,7 @@ pub fn diff_panel(
         );
 
     let st_rows = st.clone();
+    let st_all_row = st.clone();
     let prefix_rows = prefix.clone();
     let file_list = scroll().w_full().h_full().child(
         view()
@@ -351,11 +382,10 @@ pub fn diff_panel(
             .p(px(6.0))
             .child(
                 k::interactive_row("", move || {
-                    if interactive {
-                        st_all_row.set_diff_all_files(true);
-                    } else {
-                        all_sig.set(true);
-                    }
+                    st_all_row.dispatch(DesktopIntent::SetDiffShowAll {
+                        target,
+                        show_all: true,
+                    });
                 })
                 .w_full()
                 .px(px(8.0))
@@ -373,13 +403,14 @@ pub fn diff_panel(
             )
             .child(each(
                 move || files_sig.get().as_ref().clone(),
-                |f: &Arc<DiffFile>| f.path.clone(),
-                move |item: ReadSignal<Arc<DiffFile>>, idx: ReadSignal<usize>| -> AnyElement {
+                |f: &Arc<DiffFileEntry>| f.path.clone(),
+                move |item: ReadSignal<Arc<DiffFileEntry>>, idx: ReadSignal<usize>| -> AnyElement {
                     file_row(
                         item,
                         idx,
                         sel_sig,
                         all_sig,
+                        target,
                         st_rows.clone(),
                         &prefix_rows,
                         interactive,
@@ -390,6 +421,8 @@ pub fn diff_panel(
     );
 
     let list_width = if interactive { 256.0 } else { 228.0 };
+    let st_hunk_outer = st.clone();
+    let prefix_hunk_outer = prefix.clone();
     let st_drawer_open = st.clone();
     let st_drawer = st.clone();
     let prefix_drawer = prefix.clone();
@@ -476,6 +509,46 @@ pub fn diff_panel(
                     .language(lang_c)
                     .layout(layout_c)
                     .component_ref(&cref)
+                    .when(interactive, |d| {
+                        let st_hunk = st_hunk_outer.clone();
+                        let prefix_hunk = prefix_hunk_outer.clone();
+                        let cref_hunk = cref;
+                        d.render_hunk_actions(move |hunk: &DiffHunk| {
+                            let hunk = *hunk;
+                            let Some(f) = resolve_hunk_file(
+                                files_sig, sel_sig, all_sig, cref_hunk, hunk.file,
+                            ) else {
+                                return view().into_element();
+                            };
+                            let header = format_hunk_header(
+                                hunk.old_start,
+                                hunk.old_lines,
+                                hunk.new_start,
+                                hunk.new_lines,
+                            );
+                            let Some(patch) = build_single_hunk_patch(
+                                &f.path,
+                                &f.old_content,
+                                &f.new_content,
+                                hunk.old_start,
+                                hunk.old_lines,
+                                hunk.new_start,
+                                hunk.new_lines,
+                                3,
+                            ) else {
+                                return view().into_element();
+                            };
+                            hunk_action_bar(
+                                &f,
+                                hunk.index,
+                                header,
+                                patch,
+                                st_hunk.clone(),
+                                &prefix_hunk,
+                            )
+                            .into_element()
+                        })
+                    })
                     .test_id("nsh-diff-view");
 
                 scroll()
@@ -489,6 +562,9 @@ pub fn diff_panel(
         ));
 
     let st_list = st.clone();
+    let st_fb_cond = st.clone();
+    let st_fb_body = st.clone();
+    let prefix_fb = prefix.clone();
     let mut root = view()
         .relative()
         .flex_1()
@@ -496,6 +572,10 @@ pub fn diff_panel(
         .flex_col()
         .gap(px(10.0))
         .child(toolbar)
+        .child(when(
+            move || interactive && st_fb_cond.diff_apply_feedback().get().is_some(),
+            move || apply_feedback_banner(st_fb_body.clone(), &prefix_fb).into_element(),
+        ))
         .child(
             view()
                 .flex_1()
@@ -506,6 +586,7 @@ pub fn diff_panel(
                     move || file_list_open.get(),
                     move || {
                         let st_rows2 = st_list.clone();
+                        let st_all_row2 = st_list.clone();
                         let prefix_rows2 = prefix_list.clone();
                         let fl = file_list_slot.borrow_mut().take().unwrap_or_else(|| {
                             scroll().w_full().h_full().child(
@@ -514,7 +595,12 @@ pub fn diff_panel(
                                     .gap(px(3.0))
                                     .p(px(6.0))
                                     .child(
-                                        k::interactive_row("", move || all_sig.set(true))
+                                        k::interactive_row("", move || {
+                                            st_all_row2.dispatch(DesktopIntent::SetDiffShowAll {
+                                                target,
+                                                show_all: true,
+                                            });
+                                        })
                                             .w_full()
                                             .px(px(8.0))
                                             .py(px(6.0))
@@ -535,8 +621,8 @@ pub fn diff_panel(
                                     )
                                     .child(each(
                                         move || files_sig.get().as_ref().clone(),
-                                        |f: &Arc<DiffFile>| f.path.clone(),
-                                        move |item: ReadSignal<Arc<DiffFile>>,
+                                        |f: &Arc<DiffFileEntry>| f.path.clone(),
+                                        move |item: ReadSignal<Arc<DiffFileEntry>>,
                                               idx: ReadSignal<usize>|
                                               -> AnyElement {
                                             file_row(
@@ -544,6 +630,7 @@ pub fn diff_panel(
                                                 idx,
                                                 sel_sig,
                                                 all_sig,
+                                                target,
                                                 st_rows2.clone(),
                                                 &prefix_rows2,
                                                 interactive,
@@ -573,7 +660,7 @@ pub fn diff_panel(
                 )
                 .when(interactive, move |v| {
                     v.child(when(
-                        move || st_drawer_open.diff_review_open.get(),
+                        move || st_drawer_open.diff_review_open().get(),
                         move || {
                             review_drawer(
                                 st_drawer.clone(),
@@ -594,16 +681,123 @@ pub fn diff_panel(
     root
 }
 
+fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
+    let st_msg = st.clone();
+    let st_act_lbl = st.clone();
+    let st_act_click = st.clone();
+    let st_dismiss = st.clone();
+    let st_tone_border = st.clone();
+    let st_tone_text = st.clone();
+    let prefix = id_prefix.to_string();
+
+    view()
+        .w_full()
+        .px(px(12.0))
+        .py(px(7.0))
+        .rounded(px(9.0))
+        .bg(t::card_alt())
+        .border(px(1.0))
+        .border_color(move || match st_tone_border.diff_apply_feedback().get() {
+            Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+            _ => t::bad(),
+        })
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .test_id(&format!("{prefix}apply-feedback-banner"))
+        .child(
+            text(move || match st_msg.diff_apply_feedback().get() {
+                Some(ApplyToBaseFeedback::Success {
+                    file_count,
+                    additions,
+                    deletions,
+                    base_path,
+                    worktree_kept,
+                }) => {
+                    let kept = if worktree_kept {
+                        " · Worktree kept intact"
+                    } else {
+                        ""
+                    };
+                    k::sh(format!(
+                        "✓ Applied {file_count} files (+{additions} -{deletions}) to local checkout {base_path}{kept}"
+                    ))
+                }
+                Some(ApplyToBaseFeedback::Error { message, .. }) => k::sh(format!("✕ {message}")),
+                None => k::sh(""),
+            })
+            .text_size(px(11.8))
+            .text_color(move || match st_tone_text.diff_apply_feedback().get() {
+                Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+                _ => t::bad(),
+            })
+            .flex_shrink(1.0),
+        )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    k::interactive_row(&format!("{prefix}btn-apply-open-target"), move || {
+                        match st_act_click.diff_apply_feedback().get() {
+                            Some(ApplyToBaseFeedback::Success { base_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&base_path);
+                            }
+                            Some(ApplyToBaseFeedback::Error { worktree_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&worktree_path);
+                            }
+                            None => {}
+                        }
+                    })
+                    .px(px(8.0))
+                    .py(px(3.5))
+                    .rounded(px(6.0))
+                    .bg(t::btn_sec())
+                    .hover(|s| s.bg(t::btn_sec_hover()))
+                    .child(
+                        text(move || {
+                            let ed = st_act_lbl.preferred_editor_label();
+                            match st_act_lbl.diff_apply_feedback().get() {
+                                Some(ApplyToBaseFeedback::Success { .. }) => {
+                                    k::sh(format!("Open Base Repo in {ed} ↗"))
+                                }
+                                Some(ApplyToBaseFeedback::Error { .. }) => {
+                                    k::sh(format!("Open Worktree in {ed} ↗"))
+                                }
+                                None => k::sh(""),
+                            }
+                        })
+                        .text_size(px(11.2))
+                        .text_color(t::accent_soft()),
+                    ),
+                )
+                .child(k::icon_button(
+                    Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                    "关闭",
+                    "关闭应用状态提示",
+                    k::BtnKind::Ghost,
+                    &format!("{prefix}btn-apply-dismiss"),
+                    move || st_dismiss.clear_apply_feedback(),
+                )),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn file_row(
-    item: ReadSignal<Arc<DiffFile>>,
+    item: ReadSignal<Arc<DiffFileEntry>>,
     idx: ReadSignal<usize>,
-    sel_sig: Signal<usize>,
-    all_sig: Signal<bool>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
+    target: DiffTarget,
     st: Store,
     prefix: &str,
     interactive: bool,
 ) -> View {
     let prefix_s = prefix.to_string();
+    let st_sel = st.clone();
     let st_stage = st.clone();
     let st_stage_op = st.clone();
     let st_unstage = st.clone();
@@ -611,14 +805,11 @@ fn file_row(
     let st_disc = st.clone();
     let st_disc_op = st.clone();
 
-    let st_select = st.clone();
     let header_area = k::interactive_row("", move || {
-        if interactive {
-            st_select.select_diff_file(idx.get());
-        } else {
-            all_sig.set(false);
-            sel_sig.set(idx.get());
-        }
+        st_sel.dispatch(DesktopIntent::SelectDiffFile {
+            target,
+            index: idx.get(),
+        });
     })
     .w_full()
     .flex_col()
@@ -735,7 +926,7 @@ fn file_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .child(when(
                     move || {
                         let f = item.get();
@@ -745,16 +936,15 @@ fn file_row(
                         let st_c = st_stage.clone();
                         let st_op = st_stage_op.clone();
                         let tid = format!("{p_st}row-stage-{}", idx.get());
-                        row_action_btn("暂存", "ok", &tid, move || {
-                            st_c.stage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "暂存",
+                            "ok",
+                            move || st_op.diff_mutating().get(),
+                            &tid,
+                            move || {
+                                st_c.stage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -764,16 +954,15 @@ fn file_row(
                         let st_c = st_unstage.clone();
                         let st_op = st_unstage_op.clone();
                         let tid = format!("{p_un}row-unstage-{}", idx.get());
-                        row_action_btn("撤暂存", "muted", &tid, move || {
-                            st_c.unstage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "撤暂存",
+                            "muted",
+                            move || st_op.diff_mutating().get(),
+                            &tid,
+                            move || {
+                                st_c.unstage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -781,18 +970,17 @@ fn file_row(
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
                     let tid = format!("{p_di}row-discard-{}", idx.get());
-                    row_action_btn("丢弃", "bad", &tid, move || {
-                        let f = item.get();
-                        let untracked = f.status == "added" && !f.staged;
-                        st_c.request_discard_diff_file(&f.path, untracked);
-                    })
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
+                    k::action_chip_async(
+                        "丢弃",
+                        "bad",
+                        move || st_op.diff_mutating().get(),
+                        &tid,
+                        move || {
+                            let f = item.get();
+                            let untracked = f.status == "added" && !f.staged;
+                            st_c.request_discard_diff_file(&f.path, untracked);
+                        },
+                    )
                 }),
         );
     }
@@ -849,31 +1037,146 @@ fn row_action_btn(
         )
 }
 
+fn resolve_hunk_file(
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFileEntry>>>>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
+    cref: ComponentRef<DiffView>,
+    file_index: u32,
+) -> Option<Arc<DiffFileEntry>> {
+    if !all_sig.get() {
+        return selected_diff_file(files_sig, sel_sig);
+    }
+    let patch_files = cref.api::<DiffViewApi>()?.files();
+    let target_path = patch_files.get(file_index as usize)?.path.as_str();
+    let files = files_sig.get();
+    files.iter().find(|f| f.path == target_path).cloned()
+}
+
+fn hunk_action_bar(
+    file: &DiffFileEntry,
+    hunk_index: u32,
+    header: String,
+    patch: String,
+    st: Store,
+    prefix: &str,
+) -> View {
+    let mut bar = view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(5.0))
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(t::seg_active())
+        .border_1()
+        .border_color(t::border())
+        .test_id(&format!("{prefix}hunk-actions-{hunk_index}"));
+
+    if !file.staged || file.unstaged {
+        let st_s = st.clone();
+        let st_op = st.clone();
+        let path_s = file.path.clone();
+        let patch_s = patch.clone();
+        bar = bar.child(
+            row_action_btn(
+                "暂存块",
+                "ok",
+                &format!("{prefix}hunk-stage-{hunk_index}"),
+                move || st_s.stage_diff_hunk(&path_s, &patch_s),
+            )
+            .opacity(move || {
+                if st_op.diff_mutating().get() {
+                    0.45_f32
+                } else {
+                    1.0_f32
+                }
+            }),
+        );
+    }
+
+    if file.staged {
+        let st_u = st.clone();
+        let st_op = st.clone();
+        let path_u = file.path.clone();
+        let patch_u = patch.clone();
+        bar = bar.child(
+            row_action_btn(
+                "取消暂存块",
+                "muted",
+                &format!("{prefix}hunk-unstage-{hunk_index}"),
+                move || st_u.unstage_diff_hunk(&path_u, &patch_u),
+            )
+            .opacity(move || {
+                if st_op.diff_mutating().get() {
+                    0.45_f32
+                } else {
+                    1.0_f32
+                }
+            }),
+        );
+    }
+
+    let st_d = st.clone();
+    let st_op = st;
+    let path_d = file.path.clone();
+    bar = bar.child(
+        row_action_btn(
+            "丢弃块",
+            "bad",
+            &format!("{prefix}hunk-discard-{hunk_index}"),
+            move || st_d.request_discard_diff_hunk(&path_d, &header, &patch),
+        )
+        .opacity(move || {
+            if st_op.diff_mutating().get() {
+                0.45_f32
+            } else {
+                1.0_f32
+            }
+        }),
+    );
+
+    bar
+}
 fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_open = st.clone();
     let st_dismiss = st.clone();
     let st_body = st.clone();
     let prefix_s = prefix.to_string();
     k::modal_card(
-        move || !st_open.diff_discard_target.get().is_empty(),
+        move || !st_open.diff_discard_target().get().is_empty(),
         &format!("{prefix_s}discard-confirm-modal"),
         440.0,
-        260.0,
+        280.0,
         move || st_dismiss.cancel_discard_diff_file(),
         move || {
             let st_path = st_body.clone();
+            let st_hdr_vis = st_body.clone();
+            let st_hdr = st_body.clone();
             let st_untr = st_body.clone();
+            let st_is_hunk = st_body.clone();
             let st_cancel = st_body.clone();
             let st_cancel_x = st_body.clone();
             let st_confirm = st_body.clone();
             let p_x = prefix_s.clone();
             let p_c = prefix_s.clone();
             let p_ok = prefix_s.clone();
+            let is_hunk = !st_body.diff_discard_hunk_header().get().is_empty();
+            let modal_title = if is_hunk {
+                "确认丢弃代码块改动"
+            } else {
+                "确认丢弃文件改动"
+            };
+            let modal_subtitle = if is_hunk {
+                "此操作将仅撤销该代码块在工作区的未提交修改，且不可恢复"
+            } else {
+                "此操作将撤销未提交的工作区修改，且不可恢复"
+            };
             view()
                 .flex_col()
                 .child(k::modal_header(
-                    "确认丢弃文件改动",
-                    "此操作将撤销未提交的工作区修改，且不可恢复",
+                    modal_title,
+                    modal_subtitle,
                     move || st_cancel_x.cancel_discard_diff_file(),
                     &format!("{p_x}btn-discard-close"),
                 ))
@@ -884,16 +1187,38 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                         .px(px(22.0))
                         .py(px(16.0))
                         .child(
-                            k::well().px(px(10.0)).py(px(8.0)).child(
-                                text(move || k::sh(st_path.diff_discard_target.get()))
-                                    .text_size(px(12.0))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text()),
-                            ),
+                            k::well()
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    text(move || k::sh(st_path.diff_discard_target().get()))
+                                        .text_size(px(12.0))
+                                        .font_family("SF Mono, Menlo, monospace")
+                                        .text_color(t::text()),
+                                )
+                                .child(when(
+                                    move || {
+                                        !st_hdr_vis.diff_discard_hunk_header().get().is_empty()
+                                    },
+                                    move || {
+                                        let st_h = st_hdr.clone();
+                                        text(move || {
+                                            k::sh(st_h.diff_discard_hunk_header().get())
+                                        })
+                                        .text_size(px(11.0))
+                                        .font_family("SF Mono, Menlo, monospace")
+                                        .text_color(t::accent_soft())
+                                        .into_element()
+                                    },
+                                )),
                         )
                         .child(k::text_label_dyn(
                             move || {
-                                if st_untr.diff_discard_untracked.get() {
+                                if !st_is_hunk.diff_discard_hunk_header().get().is_empty() {
+                                    k::sh("确认后将仅撤销该代码块在工作区的修改，同文件其他代码块不受影响。")
+                                } else if st_untr.diff_discard_untracked().get() {
                                     k::sh("该文件为未跟踪新文件，确认后将从磁盘永久删除。")
                                 } else {
                                     k::sh("确认后将恢复为 HEAD 版本内容，未提交改动将丢失。")
@@ -930,9 +1255,9 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
 
 fn review_drawer(
     st: Store,
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
-    sel_sig: Signal<usize>,
-    all_sig: Signal<bool>,
+    files_sig: ReadSignal<Arc<Vec<Arc<DiffFileEntry>>>>,
+    sel_sig: ReadSignal<usize>,
+    all_sig: ReadSignal<bool>,
     prefix: &str,
 ) -> View {
     let prefix_s = prefix.to_string();
@@ -942,6 +1267,7 @@ fn review_drawer(
     let st_list = st.clone();
     let st_rem = st.clone();
     let st_clear = st.clone();
+    let st_clear_cancel = st.clone();
     let st_clear_cond = st.clone();
     let st_clear_cond2 = st.clone();
     let st_clear_dis = st.clone();
@@ -976,7 +1302,9 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(k::heading("Diff 评审批注", 13.0))
                         .child(k::pill(
-                            move || k::sh(format!("{} 条", st_count.diff_review_queue.get().len())),
+                            move || {
+                                k::sh(format!("{} 条", st_count.diff_review_queue().get().len()))
+                            },
                             "accent",
                         )),
                 )
@@ -986,7 +1314,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.dispatch(DesktopIntent::CloseDiffReview),
                 )),
         )
         .child(
@@ -1012,7 +1340,7 @@ fn review_drawer(
         )
         .child(k::labeled_text_field(
             "行号或范围（可选）",
-            st.diff_review_line_range,
+            st.diff.diff_review_line_range,
             "如 42 或 42-58",
             &format!("{prefix_s}input-review-lines"),
             false,
@@ -1020,7 +1348,7 @@ fn review_drawer(
         ))
         .child(k::labeled_text_field(
             "评审意见",
-            st.diff_review_input,
+            st.diff.diff_review_input,
             "输入针对当前文件的评审意见...",
             &format!("{prefix_s}input-review-comment"),
             true,
@@ -1050,8 +1378,8 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(when(
                             move || {
-                                !st_clear_cond.diff_review_confirm_clear.get()
-                                    || st_clear_cond.diff_review_queue.get().is_empty()
+                                !st_clear_cond.diff_review_confirm_clear().get()
+                                    || st_clear_cond.diff_review_queue().get().is_empty()
                             },
                             move || {
                                 let st_dis = st_clear_dis.clone();
@@ -1061,15 +1389,11 @@ fn review_drawer(
                                     "清空",
                                     k::BtnKind::Ghost,
                                     &format!("{p_clr}btn-clear-review"),
-                                    move || {
-                                        if !st_ck.diff_review_queue.get().is_empty() {
-                                            st_ck.set_diff_review_confirm_clear(true);
-                                        }
-                                    },
+                                    move || st_ck.request_clear_diff_review_comments(),
                                 )
-                                .disabled(move || st_dis.diff_review_queue.get().is_empty())
+                                .disabled(move || st_dis.diff_review_queue().get().is_empty())
                                 .opacity(move || {
-                                    if st_op.diff_review_queue.get().is_empty() {
+                                    if st_op.diff_review_queue().get().is_empty() {
                                         0.45_f32
                                     } else {
                                         1.0_f32
@@ -1080,12 +1404,12 @@ fn review_drawer(
                         ))
                         .child(when(
                             move || {
-                                st_clear_cond2.diff_review_confirm_clear.get()
-                                    && !st_clear_cond2.diff_review_queue.get().is_empty()
+                                st_clear_cond2.diff_review_confirm_clear().get()
+                                    && !st_clear_cond2.diff_review_queue().get().is_empty()
                             },
                             move || {
                                 let st_c = st_clear.clone();
-                                let st_cancel = st_clear.clone();
+                                let st_cancel = st_clear_cancel.clone();
                                 view()
                                     .flex_row()
                                     .items_center()
@@ -1094,26 +1418,38 @@ fn review_drawer(
                                         "确认清空?",
                                         k::BtnKind::Danger,
                                         &format!("{p_clr_confirm}btn-clear-review-confirm"),
-                                        move || {
-                                            st_c.clear_diff_review_comments();
-                                        },
+                                        move || st_c.clear_diff_review_comments(),
                                     ))
                                     .child(k::btn_small(
                                         "取消",
                                         k::BtnKind::Ghost,
                                         &format!("{p_clr_confirm}btn-clear-review-cancel"),
-                                        move || {
-                                            st_cancel.set_diff_review_confirm_clear(false);
-                                        },
+                                        move || st_cancel.cancel_clear_diff_review_comments(),
                                     ))
                                     .into_element()
                             },
                         ))
-                        .child(
-                            k::btn_small_loading(
-                                "发送评审",
-                                "发送中…",
-                                st.diff_review_sending,
+                        .child({
+                            let st_send_txt = st_send_op.clone();
+                            k::async_action_button_small(
+                                move || {
+                                    if st_send_txt.diff_review_sending().get() {
+                                        k::sh("发送中…")
+                                    } else {
+                                        k::sh("发送评审")
+                                    }
+                                },
+                                None,
+                                move || {
+                                    st_send_op.diff_review_sending().get()
+                                        || (st_send_lbl.diff_review_queue().get().is_empty()
+                                            && st_send_lbl
+                                                .diff
+                                                .diff_review_input
+                                                .get()
+                                                .trim()
+                                                .is_empty())
+                                },
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
@@ -1123,18 +1459,7 @@ fn review_drawer(
                                     st_send.submit_diff_review_comments(&p);
                                 },
                             )
-                            .opacity(move || {
-                                if st_send_op.diff_review_sending.get() {
-                                    0.60_f32
-                                } else if st_send_lbl.diff_review_queue.get().is_empty()
-                                    && st_send_lbl.diff_review_input.get().trim().is_empty()
-                                {
-                                    0.55_f32
-                                } else {
-                                    1.0_f32
-                                }
-                            }),
-                        ),
+                        }),
                 ),
         )
         .child(
@@ -1142,7 +1467,7 @@ fn review_drawer(
                 .flex_1()
                 .w_full()
                 .child(view().flex_col().gap(px(6.0)).child(each(
-                    move || st_list.diff_review_queue.get(),
+                    move || st_list.diff_review_queue().get(),
                     |c: &DiffReviewComment| c.id.clone(),
                     move |item: ReadSignal<DiffReviewComment>,
                           idx: ReadSignal<usize>|
@@ -1245,9 +1570,9 @@ mod tests {
     fn selected_diff_file_shares_arc_without_cloning_unselected_buffers() {
         let mut raw_files = Vec::new();
         for i in 0..50 {
-            raw_files.push(Arc::new(DiffFile {
+            raw_files.push(Arc::new(DiffFileEntry {
                 path: format!("src/module_{i}.rs"),
-                old_path: String::new(),
+                old_path: None,
                 old_content: "a".repeat(8192),
                 new_content: "b".repeat(8192),
                 additions: i as i64,

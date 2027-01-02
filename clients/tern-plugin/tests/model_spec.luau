@@ -4,6 +4,7 @@
 
 local vm = require("../src/view-model")
 local shared = require("../views/shared")
+local fakeUi = require("./helpers/fake-ui")
 local overview = require("../views/overview")
 local detail = require("../views/detail")
 local gates = require("../views/gates")
@@ -124,17 +125,17 @@ local model = vm.applySnapshot(vm.init({ activeTab = "overview", selectedTaskId 
 	evidence = { { id = "art-1", kind = "screenshot", label = "Launch screenshot", status = "available", artifactId = "sha256:abc" } },
 })
 
-local recOv = shared.createFakeUi()
+local recOv = fakeUi.createFakeUi()
 overview.render(recOv.ui, model, deps)
 recOv.ui.assertUniqueKeys()
 
-local recDt = shared.createFakeUi()
+local recDt = fakeUi.createFakeUi()
 detail.render(recDt.ui, model, deps)
 recDt.ui.assertUniqueKeys()
 truthy(recDt.nodes["dt-treehash"] ~= nil, "detail renders treeHash row")
 truthy(recDt.nodes["dt-plan-p1"] ~= nil, "detail renders plan step")
 
-local recGt = shared.createFakeUi()
+local recGt = fakeUi.createFakeUi()
 gates.render(recGt.ui, model, deps)
 recGt.ui.assertUniqueKeys()
 truthy(recGt.nodes["gate-row-g1"] ~= nil, "gates renders gate row")
@@ -150,7 +151,7 @@ eq(clickIntent.kind, "resolve_gate", "click through fake ui.send yields resolve_
 eq(clickIntent.gateId, "g1", "click intent gateId")
 eq(clickIntent.choice, "approve", "click intent choice")
 
-local recEv = shared.createFakeUi()
+local recEv = fakeUi.createFakeUi()
 evidence.render(recEv.ui, model, deps)
 recEv.ui.assertUniqueKeys()
 truthy(recEv.nodes["evidence-open-art-1"] ~= nil, "evidence renders open report button")
@@ -170,7 +171,7 @@ eq(nIntent.kind, "set_gate_note", "note intent kind")
 eq(nIntent.note, "ship it", "note intent value")
 
 -- Offline banner appears in overview when bridge disconnected.
-local recOff = shared.createFakeUi()
+local recOff = fakeUi.createFakeUi()
 overview.render(recOff.ui, sOffline, deps)
 truthy(recOff.nodes["ov-offline"] ~= nil, "overview renders offline banner when offline")
 

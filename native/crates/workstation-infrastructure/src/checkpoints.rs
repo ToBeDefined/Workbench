@@ -1,8 +1,132 @@
-use crate::outbox::emit_event_tx;
+use crate::db::Db;
+use crate::outbox::{emit_event_tx, now_ms};
 use crate::tasks::{TASK_COLS, task_from_row};
+use crate::util::map_repo_anyhow;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use workstation_application::{BoxFuture, CheckpointRepository, EventBroadcaster};
 use workstation_protocol::{CheckpointRecord, EventEnvelope, TaskRecord};
+
+pub struct SqliteCheckpointRepo {
+    pub db: Db,
+    pub bus: Arc<dyn EventBroadcaster>,
+}
+
+impl SqliteCheckpointRepo {
+    pub fn new(db: Db, bus: Arc<dyn EventBroadcaster>) -> Arc<Self> {
+        Arc::new(Self { db, bus })
+    }
+}
+
+impl CheckpointRepository for SqliteCheckpointRepo {
+    fn insert_checkpoint(&self, cp: CheckpointRecord) -> BoxFuture<'_, CheckpointRecord> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        Box::pin(async move {
+            let (cp_out, ev) = db
+                .run(
+                    move |conn| -> anyhow::Result<(CheckpointRecord, EventEnvelope)> {
+                        let tx = conn.transaction()?;
+                        let ev = insert_checkpoint_tx(&tx, &cp)?;
+                        tx.commit()?;
+                        Ok((cp, ev))
+                    },
+                )
+                .await
+                .map_err(map_repo_anyhow)?;
+            bus.broadcast(&ev);
+            Ok(cp_out)
+        })
+    }
+
+    fn list_checkpoints(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Vec<CheckpointRecord>> {
+        let db = self.db.clone();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            db.read(move |conn| Ok(list_checkpoints_conn(conn, &tid, limit)?))
+                .await
+                .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn get_checkpoint(&self, checkpoint_id: &str) -> BoxFuture<'_, Option<CheckpointRecord>> {
+        let db = self.db.clone();
+        let cid = checkpoint_id.to_string();
+        Box::pin(async move {
+            db.read(move |conn| Ok(get_checkpoint_conn(conn, &cid)?))
+                .await
+                .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn prune_old_checkpoints(
+        &self,
+        task_id: &str,
+        keep: usize,
+    ) -> BoxFuture<'_, Vec<CheckpointRecord>> {
+        let db = self.db.clone();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+                let tx = conn.transaction()?;
+                let to_delete = prune_old_checkpoints_tx(&tx, &tid, keep)?;
+                tx.commit()?;
+                Ok(to_delete)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn delete_task_checkpoints(&self, task_id: &str) -> BoxFuture<'_, Vec<CheckpointRecord>> {
+        let db = self.db.clone();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+                let tx = conn.transaction()?;
+                let existing = delete_task_checkpoints_tx(&tx, &tid)?;
+                tx.commit()?;
+                Ok(existing)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn record_workspace_rewound(
+        &self,
+        task_id: &str,
+        cp: CheckpointRecord,
+        restored_tree_hash: &str,
+        removed_files: Vec<String>,
+    ) -> BoxFuture<'_, TaskRecord> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let tid = task_id.to_string();
+        let rth = restored_tree_hash.to_string();
+        Box::pin(async move {
+            let (task, ev) = db
+                .run(move |conn| -> anyhow::Result<(TaskRecord, EventEnvelope)> {
+                    let tx = conn.transaction()?;
+                    let (task, ev) = record_workspace_rewound_tx(
+                        &tx,
+                        &tid,
+                        &cp,
+                        &rth,
+                        &removed_files,
+                        now_ms(),
+                    )?;
+                    tx.commit()?;
+                    Ok((task, ev))
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            bus.broadcast(&ev);
+            Ok(task)
+        })
+    }
+}
 
 pub fn checkpoint_from_row(r: &Row) -> rusqlite::Result<CheckpointRecord> {
     Ok(CheckpointRecord {

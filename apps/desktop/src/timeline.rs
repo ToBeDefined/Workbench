@@ -522,6 +522,31 @@ where
                     "done",
                 );
             }
+            "task_forked" => {
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let src_task = str_of("forkedFromTaskId");
+                let src_cp = str_of("forkedFromCheckpointId");
+                let wt = str_of("worktreePath");
+                let summary = if wt.is_empty() {
+                    format!(
+                        "从任务 {} 的第 {} 轮快照（{}）创建隔离分叉",
+                        src_task, attempt, src_cp
+                    )
+                } else {
+                    format!(
+                        "从任务 {} 的第 {} 轮快照（{}）创建隔离分叉 · worktree {}",
+                        src_task, attempt, src_cp, wt
+                    )
+                };
+                emit!(
+                    "rewind",
+                    format!("已从第 {} 轮快照分叉", attempt),
+                    summary,
+                    "accent",
+                    "history",
+                    "done",
+                );
+            }
             _ => {}
         }
     }

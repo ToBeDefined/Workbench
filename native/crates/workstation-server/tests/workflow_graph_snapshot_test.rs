@@ -1,4 +1,3 @@
-use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,8 +27,13 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    Arc::new(AppState {
+    Arc::new_cyclic(|weak| AppState {
         config: cfg,
+        app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
+            weak.clone(),
+            store.clone(),
+            hub.clone(),
+        )),
         store,
         hub,
         supervisor,
@@ -160,7 +164,7 @@ fn make_launch_req(
 }
 
 async fn seed_workflow_task(
-    state: &AppState,
+    state: &Arc<AppState>,
     node_count: usize,
     with_specs: bool,
     with_custom_layout: bool,
@@ -177,20 +181,19 @@ async fn seed_workflow_task(
     let (parent, _) = state.store.create_task(&req, "workflow").await.unwrap();
     let tid = parent.id.clone();
 
-    if graph_version != 1 {
-        let tid_c = tid.clone();
-        state
-            .store
-            .db
-            .run(move |conn| {
-                conn.execute(
-                    "UPDATE tasks SET workflow_graph_version=?1 WHERE id=?2",
-                    params![graph_version, tid_c],
-                )?;
-                Ok(())
-            })
+    if graph_version > 1 {
+        let auth = local_auth();
+        for step in 1..graph_version {
+            let mp = if step % 2 == 0 { 3 } else { 2 };
+            invoke_method(
+                state,
+                "workflow.mutate",
+                json!({ "taskId": tid, "ops": [{ "op": "setMaxParallel", "maxParallel": mp }] }),
+                &auth,
+            )
             .await
             .unwrap();
+        }
     }
 
     if with_specs {
@@ -256,31 +259,84 @@ async fn seed_workflow_task(
         );
         let (child, _) = state.store.create_task(&child_req, "single").await.unwrap();
         let status = match i % 3 {
-            0 => "done",
-            1 => "running",
-            _ => "waiting_gate",
+            0 => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Running,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Verifying,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .transition_task_status(&child.id, workstation_domain::TaskStatus::Done, None)
+                    .await
+                    .unwrap();
+                "done"
+            }
+            1 => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Running,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                "running"
+            }
+            _ => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::WaitingGate,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .create_gate(
+                        Some(child.id.clone()),
+                        "permission",
+                        "Approve step",
+                        "Needs review",
+                        "medium",
+                        &json!({ "dig": child.id }),
+                        vec![
+                            workstation_server::types::GateChoice {
+                                id: "approve".into(),
+                                label: "approve".into(),
+                                rule_prefixes: Vec::new(),
+                            },
+                            workstation_server::types::GateChoice {
+                                id: "reject".into(),
+                                label: "reject".into(),
+                                rule_prefixes: Vec::new(),
+                            },
+                        ],
+                        None,
+                        json!({}),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                "waiting_gate"
+            }
         };
-        let cid = child.id.clone();
-        state
-            .store
-            .db
-            .run(move |conn| {
-                conn.execute(
-                    "UPDATE tasks SET status=?1 WHERE id=?2",
-                    params![status, cid],
-                )?;
-                if status == "waiting_gate" {
-                    let gate_id = format!("gate_{}", cid);
-                    conn.execute(
-                        "INSERT INTO gates(id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,revision,created_at) \
-                         VALUES(?1,?2,'permission','open','Approve step','Needs review','medium','dig','[\"approve\",\"reject\"]',1,?3)",
-                        params![gate_id, cid, now_ms()],
-                    )?;
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
 
         state
             .store

@@ -21,7 +21,7 @@ impl Store {
         self.wf_studio.busy.set(true);
         let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let tid = task_id.to_string();
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             20,
@@ -33,7 +33,7 @@ impl Store {
                 let cur_target = if !st.wf_studio.instance_task_id.get().is_empty() {
                     st.wf_studio.instance_task_id.get()
                 } else {
-                    st.selected_id.get()
+                    st.nav.selected_id.get()
                 };
                 match res {
                     Ok(g) => {
@@ -49,12 +49,12 @@ impl Store {
         self.refresh_studio_graph_history();
     }
 
-    pub fn apply_instance_graph_resp(&self, g: &WfGraphResp, reset_view: bool) {
+    pub fn apply_instance_graph_resp(&self, g: &GetGraphResp, reset_view: bool) {
         let s = &self.wf_studio;
         s.mode.set("instance".into());
         s.instance_task_id.set(g.task_id.clone());
         let title = {
-            let ov = self.overview.get();
+            let ov = self.nav.overview.get();
             ov.missions
                 .iter()
                 .find(|m| m.id == g.task_id)
@@ -91,27 +91,15 @@ impl Store {
             .nodes
             .iter()
             .map(|n| {
-                let id = if n.node_id.is_empty() {
-                    n.id.clone()
-                } else {
-                    n.node_id.clone()
-                };
+                let id = workstation_desktop_core::instance_runtime_row_key(&n.node_id, &n.id);
                 (id, runtime_row_from_wf_node(n))
             })
             .collect();
         s.runtime_map.set(map);
         s.base_graph_version.set(g.graph_version);
         s.server_graph_version.set(g.graph_version);
-        let gname = if g.name.trim().is_empty() {
-            format!("任务工作流（图 v{}）", g.graph_version)
-        } else {
-            g.name.clone()
-        };
-        let mp = if g.max_parallel > 0 {
-            g.max_parallel.to_string()
-        } else {
-            "3".into()
-        };
+        let gname = workstation_desktop_core::instance_graph_display_name(&g.name, g.graph_version);
+        let mp = workstation_desktop_core::instance_max_parallel_str(g.max_parallel);
         let layout = if g.layout.is_object()
             && g.layout
                 .get("nodes")
@@ -149,7 +137,7 @@ impl Store {
             return;
         }
         let my_seq = self.infra.studio_rt_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
@@ -204,7 +192,7 @@ impl Store {
             validation.errors.len(),
         ) {
             if matches!(err, ApplyPrecheckError::ValidationFailed { .. }) {
-                s.right_tab.set("check".into());
+                self.studio_select_right_tab("check");
             }
             self.set_notice(err.notice_message(), "warn");
             return;
@@ -456,7 +444,7 @@ impl Store {
         let s = &self.wf_studio;
         let v = s.validation.get();
         if !v.ok {
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice(
                 format!("预检存在 {} 个错误，请先修复再新建任务", v.errors.len()),
                 "warn",
@@ -467,7 +455,7 @@ impl Store {
             let cwd = if s.mode.get() == "instance" && !s.instance_cwd.get().is_empty() {
                 s.instance_cwd.get()
             } else {
-                self.launch_cwd.get()
+                self.launch.launch_cwd.get()
             };
             s.launch_cwd.set(cwd);
         }
@@ -491,7 +479,7 @@ impl Store {
         }
         if !s.validation.get().ok {
             self.studio_close_modal_core(ModalKind::Launch);
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice("图预检存在错误，请先修复", "warn");
             return;
         }
@@ -541,8 +529,8 @@ impl Store {
                     st.studio_close_modal_core(ModalKind::Launch);
                     st.refresh_studio_templates();
                     st.select_task(&tid);
-                    st.detail_tab.set("context".to_string());
-                    st.ctx_subtab.set("dag".to_string());
+                    st.mission.detail_tab.set("context".to_string());
+                    st.capsule.ctx_subtab.set("dag".to_string());
                     let auto = v.get("started").and_then(Value::as_bool).unwrap_or(false);
                     st.set_notice(
                         format!(
@@ -626,7 +614,7 @@ impl Store {
     /// Driven every ~110ms from Store::engine_tick.
     pub fn tick_workflow_studio(&self) {
         let s = &self.wf_studio;
-        let active = self.active_tab.get() == "workflow_studio" || s.window_open.get();
+        let active = self.nav.active_tab.get() == "workflow_studio" || s.window_open.get();
         if !active {
             return;
         }
@@ -793,13 +781,13 @@ impl Store {
         {
             self.wf_studio.instance_task_id.get()
         } else {
-            self.selected_id.get()
+            self.nav.selected_id.get()
         };
         if tid.is_empty() {
             self.set_notice("请先选择要另存为模板的任务", "warn");
             return;
         }
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
@@ -858,7 +846,7 @@ impl Store {
                     s.published_spec.set(None);
                     s.loaded_from_draft.set(false);
                     s.left_tab.set("templates".into());
-                    st.active_tab.set("workflow_studio".to_string());
+                    st.nav.active_tab.set("workflow_studio".to_string());
                     s.baseline_nodes.set(Vec::new());
                     s.baseline_name.set(String::new());
                     st.studio_sync_core_base_from_signals();

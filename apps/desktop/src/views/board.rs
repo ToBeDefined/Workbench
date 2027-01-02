@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{AttentionItem, TaskSummary, status_label_zh};
 use crate::ui_kit as k;
@@ -32,7 +32,7 @@ pub fn board_view(st: Store) -> View {
                         .items_center()
                         .gap(px(8.0))
                         .child(k::btn_small("打开独立看板窗口 ↗", k::BtnKind::Secondary, "btn-board-window", move || {
-                            st_win.board_window_open.set(true);
+                            st_win.dispatch(DesktopIntent::SetBoardWindowOpen(true));
                         }))
                         .child(k::btn_small("刷新看板", k::BtnKind::Secondary, "btn-refresh-board", move || {
                             st_ref.refresh_overview();
@@ -49,8 +49,8 @@ pub fn board_view(st: Store) -> View {
                 .child(k::heading("任务列表", 13.5))
                 .child(k::select_pills(
                     &[("all", "全部"), ("active", "进行中"), ("gates", "待审批"), ("done", "已完成"), ("failed", "失败")],
-                    st.board_filter,
-                    move |v| st_bf.board_filter.set(v),
+                    st.board_filter(),
+                    move |v| st_bf.dispatch(DesktopIntent::SetBoardFilter(v)),
                     "board-filter-",
                 )),
         )
@@ -85,7 +85,7 @@ fn stat_cards_row(st: Store) -> View {
                 .gap(px(6.0))
                 .child(k::text_label(title.to_string(), 11.5, t::text_muted()))
                 .child(
-                    text(move || k::sh(getter(&st_s.overview.get().stats).to_string()))
+                    text(move || k::sh(getter(&st_s.overview().get().stats).to_string()))
                         .text_size(px(24.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::ac(col_sel(&t::current()))),
@@ -102,7 +102,7 @@ fn attention_section(st: Store) -> AnyElement {
     let st_list = st.clone();
     let st_cnt = st.clone();
     when(
-        move || !st_cond.overview.get().attention.items.is_empty(),
+        move || !st_cond.overview().get().attention.items.is_empty(),
         move || {
             let st_cnt_inner = st_cnt.clone();
             card()
@@ -125,7 +125,7 @@ fn attention_section(st: Store) -> AnyElement {
                             text(move || {
                                 k::sh(format!(
                                     "{} 项待处理",
-                                    st_cnt_inner.overview.get().attention.items.len()
+                                    st_cnt_inner.overview().get().attention.items.len()
                                 ))
                             })
                             .text_size(px(11.0))
@@ -133,7 +133,10 @@ fn attention_section(st: Store) -> AnyElement {
                         ),
                 )
                 .child(each(
-                    move || st_list.overview.get().attention.items.clone(),
+                    {
+                        let ov = st_list.overview();
+                        move || ov.get().attention.items.clone()
+                    },
                     |a: &AttentionItem| a.id.clone(),
                     {
                         let st_row = st.clone();
@@ -149,7 +152,8 @@ fn attention_section(st: Store) -> AnyElement {
 }
 
 fn is_input_bearing_attention(item: &AttentionItem) -> bool {
-    !item.gate_id.is_empty() && workstation_desktop_core::is_input_bearing_gate_kind(&item.kind)
+    item.gate_id.as_deref().is_some_and(|id| !id.is_empty())
+        && workstation_desktop_core::is_input_bearing_gate_kind(&item.kind)
 }
 
 fn attention_workspace_cta_label(kind: &str) -> &'static str {
@@ -161,10 +165,11 @@ fn attention_workspace_cta_label(kind: &str) -> &'static str {
 }
 
 fn attention_choices(item: &AttentionItem) -> Vec<crate::ui_copy::GateChoiceAction> {
-    if item.gate_id.is_empty() {
+    if item.gate_id.as_deref().is_none_or(str::is_empty) {
         return Vec::new();
     }
-    let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+    let risk_class = item.risk_class.as_deref().unwrap_or("");
+    let groups = crate::ui_copy::partition_gate_choices(risk_class, &item.choices, None);
     let input_bearing = is_input_bearing_attention(item);
     groups
         .immediate
@@ -210,7 +215,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                         let it = item.get();
                         k::sh(crate::ui_copy::format_gate_summary(
                             &it.summary,
-                            &it.risk_class,
+                            it.risk_class.as_deref().unwrap_or(""),
                         ))
                     })
                     .text_size(px(11.2))
@@ -226,17 +231,24 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(when(
                     move || {
                         let it = item.get();
-                        is_input_bearing_attention(&it) && !it.task_id.is_empty()
+                        is_input_bearing_attention(&it)
+                            && it.task_id.as_deref().is_some_and(|id| !id.is_empty())
                     },
                     move || {
                         let it0 = item.get();
-                        let tid = format!("gate-{}-goto-workspace", it0.gate_id);
+                        let tid = format!(
+                            "gate-{}-goto-workspace",
+                            it0.gate_id.as_deref().unwrap_or("")
+                        );
                         let label = attention_workspace_cta_label(&it0.kind);
                         let st_open = st_ws.clone();
                         k::btn_small(label, k::BtnKind::Primary, &tid, move || {
                             let cur = item.get();
-                            if !cur.task_id.is_empty() {
-                                st_open.open_gate_in_workspace(&cur.task_id, &cur.gate_id);
+                            if let (Some(task_id), Some(gate_id)) = (
+                                cur.task_id.as_deref().filter(|s| !s.is_empty()),
+                                cur.gate_id.as_deref().filter(|s| !s.is_empty()),
+                            ) {
+                                st_open.open_gate_in_workspace(task_id, gate_id);
                             }
                         })
                         .into_element()
@@ -248,16 +260,18 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                     move |act: ReadSignal<crate::ui_copy::GateChoiceAction>, _| -> AnyElement {
                         let a0 = act.get();
                         let it0 = item.get();
-                        let tid = format!("gate-{}-{}", it0.gate_id, a0.id);
+                        let tid =
+                            format!("gate-{}-{}", it0.gate_id.as_deref().unwrap_or(""), a0.id);
                         let st_g = st_btns.clone();
                         k::btn_small(a0.label, a0.kind, &tid, move || {
                             let cur = item.get();
                             let cid = act.get().id;
-                            if !cur.gate_id.is_empty() {
+                            if let Some(gate_id) = cur.gate_id.as_deref().filter(|s| !s.is_empty())
+                            {
                                 st_g.resolve_gate(
-                                    &cur.gate_id,
+                                    gate_id,
                                     &cid,
-                                    &cur.action_digest,
+                                    cur.action_digest.as_deref().unwrap_or(""),
                                     cur.revision,
                                 );
                             }
@@ -268,14 +282,16 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(when(
                     move || {
                         let it = item.get();
-                        !it.task_id.is_empty() && !is_input_bearing_attention(&it)
+                        it.task_id.as_deref().is_some_and(|id| !id.is_empty())
+                            && !is_input_bearing_attention(&it)
                     },
                     move || {
                         let st_j = st_jump.clone();
                         k::btn_small("查看任务 →", k::BtnKind::Secondary, "", move || {
-                            let tid = item.get().task_id;
-                            if !tid.is_empty() {
-                                st_j.select_task(&tid);
+                            if let Some(tid) =
+                                item.get().task_id.as_deref().filter(|s| !s.is_empty())
+                            {
+                                st_j.select_task(tid);
                             }
                         })
                         .into_element()
@@ -302,19 +318,19 @@ fn board_task_list(st: Store) -> View {
                 .p(px(12.0))
                 .child(when(
                     move || {
-                        st_load.overview_state.get().is_loading()
-                            && st_load.overview.get().missions.is_empty()
+                        st_load.overview_state().get().is_loading()
+                            && st_load.overview().get().missions.is_empty()
                     },
                     || k::loading_state("正在加载任务列表…", "board-loading-state").into_element(),
                 ))
                 .child(when(
                     move || {
-                        st_err_c.overview_state.get().is_error()
-                            && st_err_c.overview.get().missions.is_empty()
+                        st_err_c.overview_state().get().is_error()
+                            && st_err_c.overview().get().missions.is_empty()
                     },
                     move || {
                         let msg = st_err_b
-                            .overview_state
+                            .overview_state()
                             .get()
                             .error_message()
                             .unwrap_or("加载失败")
@@ -332,9 +348,9 @@ fn board_task_list(st: Store) -> View {
                 ))
                 .child(when(
                     move || {
-                        !st_zero_c.overview_state.get().is_loading()
-                            && !st_zero_c.overview_state.get().is_error()
-                            && st_zero_c.overview.get().missions.is_empty()
+                        !st_zero_c.overview_state().get().is_loading()
+                            && !st_zero_c.overview_state().get().is_error()
+                            && st_zero_c.overview().get().missions.is_empty()
                     },
                     move || {
                         let st_open = st_zero_b.clone();
@@ -352,7 +368,7 @@ fn board_task_list(st: Store) -> View {
                 ))
                 .child(when(
                     move || {
-                        !st_filt_c.overview.get().missions.is_empty()
+                        !st_filt_c.overview().get().missions.is_empty()
                             && filter_board_tasks(&st_filt_c).is_empty()
                     },
                     move || {
@@ -364,7 +380,9 @@ fn board_task_list(st: Store) -> View {
                             "重置筛选",
                             k::BtnKind::Secondary,
                             "btn-board-reset-filter",
-                            move || st_reset.board_filter.set("all".to_string()),
+                            move || {
+                                st_reset.dispatch(DesktopIntent::SetBoardFilter("all".to_string()))
+                            },
                         )
                         .into_element()
                     },
@@ -381,8 +399,8 @@ fn board_task_list(st: Store) -> View {
 }
 
 fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
-    let f = st.board_filter.get();
-    st.overview
+    let f = st.board_filter().get();
+    st.overview()
         .get()
         .missions
         .iter()
@@ -440,10 +458,20 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                 .items_center()
                 .gap(px(12.0))
                 .child(
-                    text(move || k::sh(crate::timeline::driver_label(&item.get().driver_kind)))
-                        .text_size(px(10.8))
-                        .text_color(t::accent_soft())
-                        .font_family("SF Mono, Menlo, monospace"),
+                    text(move || {
+                        let m = item.get();
+                        let drv = crate::timeline::driver_label(&m.driver_kind);
+                        match workstation_desktop_core::format_model_reasoning_badge(
+                            m.model.as_deref(),
+                            m.reasoning_effort.as_deref(),
+                        ) {
+                            Some(b) => k::sh(format!("{drv} · {b}")),
+                            None => k::sh(drv),
+                        }
+                    })
+                    .text_size(px(10.8))
+                    .text_color(t::accent_soft())
+                    .font_family("SF Mono, Menlo, monospace"),
                 )
                 .child(
                     text(move || {

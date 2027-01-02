@@ -1,3 +1,4 @@
+pub mod domain_services;
 pub mod driver_policy;
 pub mod error;
 pub mod mobile_policy;
@@ -10,6 +11,10 @@ pub mod supervisor_policy;
 pub(crate) mod test_support;
 pub mod workflow_policy;
 
+pub use domain_services::{
+    GitOpsAppService, MobileVerifyAppService, SystemOpsAppService, TaskGateAppService,
+    WorkflowAppService,
+};
 pub use driver_policy::{
     ALLOWED_ACP_BINARIES, DriverPolicyError, extract_assistant_text, has_sensitive_dir_component,
     is_allowlisted_driver_kind, sanitize_driver_env, validate_driver_binary_policy,
@@ -25,15 +30,24 @@ pub use policy::{
     sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
 };
 pub use ports::{
-    BoxFuture, Clock, CommandOutcome, EngineControlPort, EventBroadcaster, GraphVersionInsert,
-    IdempotencyRepository, MobileClock, MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv,
-    MobileRunPersistence, MobileShellRunner, MobileStore, MobileToolBins, OutboxEvent, PortFuture,
-    TaskHeader, TemplateGateway, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
-    UnitOfWorkTx,
+    AuthRepository, BackgroundJob, BackgroundJobPort, BoxFuture, CheckpointRepository, Clock,
+    CommandOutcome, EngineControlPort, EventBroadcaster, EventRepository, EventsHistoryQuery,
+    ForkTaskInput, GateInfo, GateRepository, GateResolveInput, GitOpsPort, GraphVersionInsert,
+    IdempotencyRepository, LeaseRepository, MaintenanceRepository, MetaRepository, MobileClock,
+    MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence,
+    MobileShellRunner, MobileStore, MobileTaskContext, MobileToolBins, MobileVerifyExecRequest,
+    MobileVerifyExecResult, MobileVerifyPort, MobileVerifyRequest, OutboxEvent,
+    PolicyRuleRepository, PortFuture, SystemOpsPort, TaskGatePort, TaskHeader, TaskRepository,
+    TemplateGateway, TemplateRepository, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
+    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRepository, WorkflowRollbackRequest,
+    WorktreeCleanupInput,
 };
 pub use security_policy::{
-    PolicyViolation, authorize_gate_resolution, check_writable_setting_key,
-    is_readable_setting_key, is_writable_setting_key, validate_gate_resolution_input,
+    PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,
+    is_readable_setting_key, is_writable_setting_key, reject_remote_driver_overrides,
+    reject_remote_mobile_build_override, reject_remote_pool_reset_cmd,
+    reject_remote_workflow_mutate_overrides, reject_remote_workflow_node_overrides,
+    reject_remote_workflow_spec_overrides, validate_gate_resolution_input,
 };
 pub use services::{
     ApplyGraphOutcome, DiffGraphQuery, InstanceGraphAppService, TemplateAppService,

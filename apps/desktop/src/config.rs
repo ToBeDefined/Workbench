@@ -1,5 +1,6 @@
 use crate::dpop::default_dpop_dir;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,10 @@ pub struct DesktopConfig {
     pub recent_repos: Vec<String>,
     #[serde(default)]
     pub dev_diagnostics: bool,
+    #[serde(default)]
+    pub default_models: BTreeMap<String, String>,
+    #[serde(default)]
+    pub default_reasoning_efforts: BTreeMap<String, String>,
 }
 
 impl Default for DesktopConfig {
@@ -42,6 +47,8 @@ impl Default for DesktopConfig {
             remote_insecure: false,
             recent_repos: Vec::new(),
             dev_diagnostics: false,
+            default_models: BTreeMap::new(),
+            default_reasoning_efforts: BTreeMap::new(),
         }
     }
 }
@@ -97,6 +104,36 @@ impl DesktopConfig {
             .cloned()
     }
 
+    pub fn default_model_for(&self, driver: &str) -> String {
+        let key = normalize_driver_pref_key(driver);
+        self.default_models.get(&key).cloned().unwrap_or_default()
+    }
+
+    pub fn default_reasoning_for(&self, driver: &str) -> String {
+        let key = normalize_driver_pref_key(driver);
+        self.default_reasoning_efforts
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_driver_defaults(&mut self, driver: &str, model: &str, reasoning_effort: &str) {
+        let key = normalize_driver_pref_key(driver);
+        let model = model.trim();
+        if model.is_empty() || model.eq_ignore_ascii_case("default") {
+            self.default_models.remove(&key);
+        } else {
+            self.default_models.insert(key.clone(), model.to_string());
+        }
+        let effort = reasoning_effort.trim();
+        if effort.is_empty() || effort.eq_ignore_ascii_case("default") {
+            self.default_reasoning_efforts.remove(&key);
+        } else {
+            self.default_reasoning_efforts
+                .insert(key, effort.to_string());
+        }
+    }
+
     fn dedup_recent_repos(&mut self) {
         let mut seen = Vec::with_capacity(self.recent_repos.len());
         for p in self.recent_repos.drain(..) {
@@ -109,6 +146,15 @@ impl DesktopConfig {
             }
         }
         self.recent_repos = seen;
+    }
+}
+
+fn normalize_driver_pref_key(driver: &str) -> String {
+    let trimmed = driver.trim();
+    if trimmed.is_empty() {
+        "omp-rpc".to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -159,7 +205,11 @@ mod tests {
             remote_insecure: true,
             recent_repos: Vec::new(),
             dev_diagnostics: true,
+            default_models: BTreeMap::new(),
+            default_reasoning_efforts: BTreeMap::new(),
         };
+        cfg.set_driver_defaults("codex-acp", "gpt-5.3-codex", "high");
+        cfg.set_driver_defaults("omp-rpc", "anthropic/claude-sonnet-4-5", "default");
         cfg.record_recent_repo("/nonexistent/stale-repo");
         cfg.record_recent_repo(repo_a.to_str().unwrap());
         cfg.record_recent_repo("/nonexistent/stale-repo"); // moves to front
@@ -178,6 +228,7 @@ mod tests {
         assert!(!raw.contains("remoteToken"));
         assert!(!raw.contains("glToken"));
         assert!(!raw.contains("bearer"));
+        assert!(!raw.contains("apiKey"));
 
         let loaded = DesktopConfig::load_from_dir(&dir);
         assert_eq!(loaded.transport_mode, "wss");
@@ -186,6 +237,15 @@ mod tests {
         assert_eq!(loaded.remote_ca_path, "/etc/ssl/ca.pem");
         assert!(loaded.remote_insecure);
         assert!(loaded.dev_diagnostics);
+        assert_eq!(loaded.default_model_for("codex-acp"), "gpt-5.3-codex");
+        assert_eq!(loaded.default_reasoning_for("codex-acp"), "high");
+        assert_eq!(
+            loaded.default_model_for("omp-rpc"),
+            "anthropic/claude-sonnet-4-5"
+        );
+        assert_eq!(loaded.default_reasoning_for("omp-rpc"), "");
+        assert_eq!(loaded.default_model_for("claude-code-acp"), "");
+        assert_eq!(loaded.default_reasoning_for("claude-code-acp"), "");
         assert_eq!(
             loaded.recent_repos,
             vec![
