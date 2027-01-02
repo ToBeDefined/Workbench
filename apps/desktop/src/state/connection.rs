@@ -79,6 +79,8 @@ impl Store {
         cfg.remote_insecure = self.settings.remote_insecure.get();
         cfg.recent_repos = self.launch.recent_repos.get();
         cfg.dev_diagnostics = self.settings.dev_diagnostics.get();
+        cfg.default_models = self.settings.default_models.get();
+        cfg.default_reasoning_efforts = self.settings.default_reasoning_efforts.get();
         let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 

@@ -176,6 +176,8 @@ pub struct LaunchComposerStore {
     pub launch_auto: Signal<String>,
     pub launch_driver: Signal<String>,
     pub launch_acp_cmd: Signal<String>,
+    pub launch_model: Signal<String>,
+    pub launch_reasoning_effort: Signal<String>,
     pub launch_max_attempts: Signal<String>,
     pub launch_budget: Signal<String>,
     pub launch_mobile_on: Signal<bool>,
@@ -303,6 +305,12 @@ pub struct SettingsAuthStore {
     pub step_up_error: Signal<String>,
     pub step_up_busy: Signal<bool>,
     pub dev_diagnostics: Signal<bool>,
+    pub default_models: Signal<BTreeMap<String, String>>,
+    pub default_reasoning_efforts: Signal<BTreeMap<String, String>>,
+    pub settings_model_driver: Signal<String>,
+    pub settings_default_model: Signal<String>,
+    pub settings_default_reasoning: Signal<String>,
+    pub settings_model_status: Signal<String>,
 }
 
 #[derive(Clone)]
