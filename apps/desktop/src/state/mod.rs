@@ -7,9 +7,8 @@ use crate::rpc::{
     call_typed,
 };
 use crate::timeline::{
-    TimelineRawStore, append_timeline_events_arc, build_mobile_steps_from_text,
-    build_timeline_arc_with_open_tools, check_newer_stream_terminal_event, min_event_seq,
-    split_protected_paths, split_verify_commands,
+    append_timeline_events_arc, build_mobile_steps_from_text, build_timeline_arc_with_open_tools,
+    check_newer_stream_terminal_event, min_event_seq, split_protected_paths, split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -18,7 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +26,7 @@ mod builder;
 mod connection;
 mod diff_code;
 mod engine;
+pub mod feature_runtime;
 mod gates;
 mod gitlab;
 mod intents;
@@ -122,8 +122,7 @@ pub struct StoreInfra {
     pub last_dirty_ms: AtomicU64,
     pub pending_connect_notice: AtomicBool,
     pub toast_expire_ms: AtomicU64,
-    pub pending_gate: Mutex<Option<PendingGate>>,
-    pub gate_note_signals: Mutex<std::collections::HashMap<String, Signal<String>>>,
+    pub gates: feature_runtime::GatesRuntime,
     pub reqs: RequestTrackers,
     pub started: AtomicBool,
     pub intervals_started: AtomicBool,
@@ -134,34 +133,13 @@ pub struct StoreInfra {
     pub hub_push_active_epoch: AtomicU64,
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
-    pub last_shot_req: Mutex<String>,
-    pub last_all_shot_req: Mutex<String>,
-    pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
+    pub screenshots: feature_runtime::ScreenshotsRuntime,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
-    pub timeline_raw_events: Mutex<TimelineRawStore>,
-    pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
-    pub timeline_latest_seq: AtomicI64,
-    pub timeline_fallback_seq: AtomicI64,
-    pub diff_loaded_task_id: Mutex<String>,
-    pub diff_loaded_paths: Mutex<std::collections::HashSet<String>>,
-    pub diff_patch_loaded: AtomicBool,
+    pub timeline: feature_runtime::TimelineRuntime,
+    pub diff: feature_runtime::DiffRuntime,
     pub mention_loaded_key: Mutex<String>,
-    pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
-    pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
-    pub studio_autosave_due_ms: AtomicU64,
-    pub studio_layout_due_ms: AtomicU64,
-    pub studio_local_val_due_ms: AtomicU64,
-    pub studio_last_poll_ms: AtomicU64,
-    pub studio_last_val_edit_ms: AtomicU64,
-    pub studio_last_val_req_ms: AtomicU64,
-    pub studio_val_inflight: AtomicBool,
-    pub studio_val_dirty: AtomicBool,
-    pub studio_doc_epoch: AtomicU64,
-    pub studio_tpl_seq: AtomicU64,
-    pub studio_rt_seq: AtomicU64,
-    pub studio_history_seq: AtomicU64,
-    pub omni_search_due_ms: AtomicU64,
-    pub omni_last_sent_query: Mutex<String>,
+    pub studio: feature_runtime::StudioRuntime,
+    pub omni: feature_runtime::OmniRuntime,
     pub mr_last_poll_ms: AtomicU64,
 }
 

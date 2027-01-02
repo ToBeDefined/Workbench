@@ -382,7 +382,7 @@ impl Store {
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
-                &self.infra.last_all_shot_req,
+                &self.infra.screenshots.last_all_request,
                 &self.infra.reqs.all_shot,
             )
         } else {
@@ -390,7 +390,7 @@ impl Store {
                 self.mobile.mobile_sel_run,
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
-                &self.infra.last_shot_req,
+                &self.infra.screenshots.last_request,
                 &self.infra.reqs.shot,
             )
         };
@@ -459,7 +459,7 @@ impl Store {
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
-                &self.infra.last_all_shot_req,
+                &self.infra.screenshots.last_all_request,
                 &self.infra.reqs.all_shot,
             )
         } else {
@@ -467,7 +467,7 @@ impl Store {
                 self.mobile.mobile_sel_run,
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
-                &self.infra.last_shot_req,
+                &self.infra.screenshots.last_request,
                 &self.infra.reqs.shot,
             )
         };
@@ -506,14 +506,21 @@ impl Store {
         let p = path.to_string();
         let req_ticket = if from_all {
             let ticket = self.infra.reqs.all_shot.begin(p.clone());
-            *self.infra.last_all_shot_req.lock().unwrap() = p.clone();
+            *self.infra.screenshots.last_all_request.lock().unwrap() = p.clone();
             ticket
         } else {
             let ticket = self.infra.reqs.shot.begin(p.clone());
-            *self.infra.last_shot_req.lock().unwrap() = p.clone();
+            *self.infra.screenshots.last_request.lock().unwrap() = p.clone();
             ticket
         };
-        let cached = self.infra.shot_path_cache.lock().unwrap().get(&p).cloned();
+        let cached = self
+            .infra
+            .screenshots
+            .paths
+            .lock()
+            .unwrap()
+            .get(&p)
+            .cloned();
         let tr = self.transport();
         let st = self.clone();
         let p_cache = p.clone();
@@ -534,7 +541,7 @@ impl Store {
             match join {
                 Ok(Ok(file)) => {
                     {
-                        let mut cache = st.infra.shot_path_cache.lock().unwrap();
+                        let mut cache = st.infra.screenshots.paths.lock().unwrap();
                         if cache.len() >= MAX_SHOT_CACHE_ENTRIES
                             && !cache.contains_key(&p_cache)
                             && let Some(evict_key) = cache.keys().next().cloned()

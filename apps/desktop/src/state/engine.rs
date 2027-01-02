@@ -340,10 +340,7 @@ impl Store {
             });
             self.infra.stream_sub_keys.lock().unwrap().clear();
             // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
-            self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
-            self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
-            self.infra.timeline_raw_events.lock().unwrap().clear();
-            self.infra.timeline_open_tools.lock().unwrap().clear();
+            self.infra.timeline.reset();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
             self.subscribe_streams_if_needed();
             self.refresh_capabilities();

@@ -10,7 +10,7 @@ use workstation_desktop_core::{ModalKind, StudioEvent, StudioIntent};
 impl Store {
     pub fn refresh_studio_templates(&self) {
         self.wf_studio.tpl_list_loading.set(true);
-        let my_seq = self.infra.studio_tpl_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self.infra.studio.tpl_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let category = self.wf_studio.tpl_category.get();
         let query = self.wf_studio.tpl_search.get();
         self.rpc_silent::<TemplateListResp, _>(
@@ -18,7 +18,7 @@ impl Store {
             json!({ "category": category, "query": query, "includeArchived": false, "limit": 100 }),
             15,
             move |st, res| {
-                if st.infra.studio_tpl_seq.load(Ordering::SeqCst) != my_seq { return; }
+                if st.infra.studio.tpl_seq.load(Ordering::SeqCst) != my_seq { return; }
                 st.wf_studio.tpl_list_loading.set(false);
                 match res {
                     Ok(r) => {
@@ -435,7 +435,7 @@ impl Store {
                     st.wf_studio.loaded_from_draft.set(false);
                     st.studio_note_published_baseline();
                     st.wf_studio.autosave_status.set(format!("已发布 v{} · {}", ver, format_time_hms(saved_at)));
-                    st.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
+                    st.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
                     st.set_notice(format!("已发布模板版本 v{}（不可变快照已入库）", ver), "ok");
                     st.studio_refresh_versions();
                     st.refresh_studio_templates();

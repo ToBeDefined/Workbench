@@ -15,7 +15,7 @@ impl Store {
     }
 
     pub(super) fn clear_studio_history(&self) {
-        self.infra.studio_history.lock().unwrap().clear();
+        self.infra.studio.history.lock().unwrap().clear();
         self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
@@ -24,7 +24,8 @@ impl Store {
         let snap = self.snapshot_studio_doc();
         let pushed = self
             .infra
-            .studio_history
+            .studio
+            .history
             .lock()
             .unwrap()
             .push(tag, now, snap);
@@ -34,16 +35,16 @@ impl Store {
     }
 
     pub fn studio_can_undo(&self) -> bool {
-        self.infra.studio_history.lock().unwrap().can_undo()
+        self.infra.studio.history.lock().unwrap().can_undo()
     }
 
     pub fn studio_can_redo(&self) -> bool {
-        self.infra.studio_history.lock().unwrap().can_redo()
+        self.infra.studio.history.lock().unwrap().can_redo()
     }
 
     pub fn studio_undo(&self) {
         let cur = self.snapshot_studio_doc();
-        let prev = self.infra.studio_history.lock().unwrap().undo(cur);
+        let prev = self.infra.studio.history.lock().unwrap().undo(cur);
         if let Some(p) = prev {
             self.apply_studio_snapshot(p);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
@@ -52,7 +53,7 @@ impl Store {
 
     pub fn studio_redo(&self) {
         let cur = self.snapshot_studio_doc();
-        let next = self.infra.studio_history.lock().unwrap().redo(cur);
+        let next = self.infra.studio.history.lock().unwrap().redo(cur);
         if let Some(n) = next {
             self.apply_studio_snapshot(n);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
@@ -129,14 +130,15 @@ impl Store {
     }
 
     pub fn flush_studio_local_validation_if_pending(&self) {
-        if self.infra.studio_local_val_due_ms.swap(0, Ordering::SeqCst) > 0 {
+        if self.infra.studio.local_val_due_ms.swap(0, Ordering::SeqCst) > 0 {
             self.studio_recompute_local_validation();
         }
     }
 
     pub fn studio_recompute_local_validation(&self) {
         self.infra
-            .studio_local_val_due_ms
+            .studio
+            .local_val_due_ms
             .store(0, Ordering::SeqCst);
         let s = &self.wf_studio;
         let mp = s.max_parallel.get().trim().parse::<usize>().unwrap_or(3);
@@ -178,14 +180,7 @@ impl Store {
         }
         self.studio_on_local_doc_edited(mark_draft_dirty);
         let now = now_ms();
-        self.infra
-            .studio_local_val_due_ms
-            .store(now + 250, Ordering::SeqCst);
-        self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
-        self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
-        self.infra
-            .studio_last_val_edit_ms
-            .store(now, Ordering::SeqCst);
+        self.infra.studio.schedule_validation(now);
         if mark_draft_dirty {
             let s = &self.wf_studio;
             if s.mode.get() == "template"
@@ -193,7 +188,8 @@ impl Store {
                 && !s.current_tpl_id.get().is_empty()
             {
                 self.infra
-                    .studio_autosave_due_ms
+                    .studio
+                    .autosave_due_ms
                     .store(now + 1200, Ordering::SeqCst);
                 s.autosave_status.set("正在编辑…将自动保存草稿".into());
             }
@@ -205,10 +201,11 @@ impl Store {
         self.studio_on_local_doc_edited(mark_draft_dirty);
         self.studio_recompute_local_validation();
         let now = now_ms();
-        self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
-        self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
+        self.infra.studio.doc_epoch.fetch_add(1, Ordering::SeqCst);
+        self.infra.studio.val_dirty.store(true, Ordering::SeqCst);
         self.infra
-            .studio_last_val_edit_ms
+            .studio
+            .last_val_edit_ms
             .store(now, Ordering::SeqCst);
         if mark_draft_dirty {
             let s = &self.wf_studio;
@@ -217,7 +214,8 @@ impl Store {
                 && !s.current_tpl_id.get().is_empty()
             {
                 self.infra
-                    .studio_autosave_due_ms
+                    .studio
+                    .autosave_due_ms
                     .store(now + 1200, Ordering::SeqCst);
                 s.autosave_status.set("正在编辑…将自动保存草稿".into());
             }
@@ -226,7 +224,8 @@ impl Store {
 
     pub(super) fn schedule_studio_layout_save(&self) {
         self.infra
-            .studio_layout_due_ms
+            .studio
+            .layout_due_ms
             .store(now_ms() + 1400, Ordering::SeqCst);
         self.wf_studio.layout_dirty.set(true);
         self.studio_on_positions_changed_for_layout();
@@ -268,15 +267,16 @@ impl Store {
         self.studio_clear_core_banner_only();
         s.history_diff_title.set(String::new());
         s.history_diff_lines.set(Vec::new());
-        self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-        self.infra.studio_layout_due_ms.store(0, Ordering::SeqCst);
+        self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
+        self.infra.studio.layout_due_ms.store(0, Ordering::SeqCst);
         self.clear_studio_history();
         self.sync_selected_form();
         self.studio_recompute_local_validation();
-        self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
-        self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
+        self.infra.studio.doc_epoch.fetch_add(1, Ordering::SeqCst);
+        self.infra.studio.val_dirty.store(true, Ordering::SeqCst);
         self.infra
-            .studio_last_val_edit_ms
+            .studio
+            .last_val_edit_ms
             .store(now_ms(), Ordering::SeqCst);
         self.studio_reset_core_doc_from_signals(false);
         // Center canvas on content for a clean first impression.

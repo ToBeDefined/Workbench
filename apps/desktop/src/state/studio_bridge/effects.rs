@@ -17,13 +17,15 @@ impl Store {
                 Effect::ScheduleAutosave { after_ms } => {
                     let now = now_ms();
                     self.infra
-                        .studio_autosave_due_ms
+                        .studio
+                        .autosave_due_ms
                         .store(now + after_ms.max(0) as u64, Ordering::SeqCst);
                 }
                 Effect::ScheduleLayoutSave { after_ms } => {
                     let now = now_ms();
                     self.infra
-                        .studio_layout_due_ms
+                        .studio
+                        .layout_due_ms
                         .store(now + after_ms.max(0) as u64, Ordering::SeqCst);
                 }
                 Effect::ShowNotice { text, tone } => {

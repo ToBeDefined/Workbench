@@ -52,9 +52,9 @@ impl Store {
             if !draft_dirty
                 && s.mode.get_untracked() == "template"
                 && !draft_saving
-                && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0
+                && self.infra.studio.autosave_due_ms.load(Ordering::SeqCst) != 0
             {
-                self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
+                self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
             }
             return;
         }
@@ -209,10 +209,10 @@ impl Store {
         if !patch.vm.draft_dirty
             && s.mode.get() == "template"
             && !patch.vm.draft_saving
-            && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0
+            && self.infra.studio.autosave_due_ms.load(Ordering::SeqCst) != 0
         {
             // Keep any future user edit scheduling intact; clear stale pending autosave when clean.
-            self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
+            self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
         }
 
         if let Some(base_nodes) = patch.base_nodes {

@@ -410,8 +410,8 @@ impl Store {
         self.omni.omni_remote_tasks.set(Vec::new());
         self.omni.omni_remote_events.set(Vec::new());
         self.omni.omni_searching.set(false);
-        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
-        self.infra.omni_last_sent_query.lock().unwrap().clear();
+        self.infra.omni.search_due_ms.store(0, Ordering::SeqCst);
+        self.infra.omni.last_sent_query.lock().unwrap().clear();
         self.omni.omni_open.set(true);
     }
 
@@ -419,12 +419,12 @@ impl Store {
         self.omni.omni_open.set(false);
         self.omni.omni_dispatch_mode.set(false);
         self.omni.omni_searching.set(false);
-        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        self.infra.omni.search_due_ms.store(0, Ordering::SeqCst);
     }
 
     pub fn enter_omni_dispatch_mode(&self, prefill: &str) {
         self.omni.omni_searching.set(false);
-        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        self.infra.omni.search_due_ms.store(0, Ordering::SeqCst);
         if !prefill.trim().is_empty() {
             self.omni.omni_goal.set(prefill.trim().to_string());
         }
@@ -446,14 +446,15 @@ impl Store {
         self.omni.omni_selected_idx.set(0);
         let trimmed = query.trim();
         if trimmed.is_empty() {
-            self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
-            self.infra.omni_last_sent_query.lock().unwrap().clear();
+            self.infra.omni.search_due_ms.store(0, Ordering::SeqCst);
+            self.infra.omni.last_sent_query.lock().unwrap().clear();
             self.omni.omni_remote_tasks.set(Vec::new());
             self.omni.omni_remote_events.set(Vec::new());
             self.omni.omni_searching.set(false);
         } else {
             self.infra
-                .omni_search_due_ms
+                .omni
+                .search_due_ms
                 .store(now_ms().saturating_add(150), Ordering::SeqCst);
         }
     }
@@ -462,11 +463,11 @@ impl Store {
         if !self.omni.omni_open.get_untracked() || self.omni.omni_dispatch_mode.get_untracked() {
             return;
         }
-        let due = self.infra.omni_search_due_ms.load(Ordering::SeqCst);
+        let due = self.infra.omni.search_due_ms.load(Ordering::SeqCst);
         if due == 0 || now_ms() < due {
             return;
         }
-        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        self.infra.omni.search_due_ms.store(0, Ordering::SeqCst);
         let query = self.omni.omni_query.get_untracked().trim().to_string();
         if query.is_empty() {
             self.omni.omni_remote_tasks.set(Vec::new());
@@ -475,7 +476,7 @@ impl Store {
             return;
         }
         {
-            let mut last = self.infra.omni_last_sent_query.lock().unwrap();
+            let mut last = self.infra.omni.last_sent_query.lock().unwrap();
             if *last == query {
                 return;
             }

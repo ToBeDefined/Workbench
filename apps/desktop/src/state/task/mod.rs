@@ -250,7 +250,7 @@ impl Store {
             self.mission.timeline_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
-        let after_seq = self.infra.timeline_latest_seq.load(Ordering::SeqCst);
+        let after_seq = self.infra.timeline.latest_seq.load(Ordering::SeqCst);
         let is_incremental = after_seq > 0;
         let params = if is_incremental {
             json!({"taskId": tid, "afterSeq": after_seq, "limit": 200})
@@ -270,12 +270,13 @@ impl Store {
                         serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
                             .unwrap_or_default();
                     let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                    let prev_latest = st.infra.timeline_latest_seq.load(Ordering::SeqCst);
+                    let prev_latest = st.infra.timeline.latest_seq.load(Ordering::SeqCst);
                     let (should_clear, new_latest) =
                         check_newer_stream_terminal_event(&events, prev_latest);
                     if new_latest > prev_latest {
                         st.infra
-                            .timeline_latest_seq
+                            .timeline
+                            .latest_seq
                             .store(new_latest, Ordering::SeqCst);
                     }
                     if should_clear {
@@ -307,9 +308,9 @@ impl Store {
                         let mut is_empty = false;
                         st.mission.timeline.update(|arc_items| {
                             let items = Arc::make_mut(arc_items);
-                            let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
+                            let mut open_tools = st.infra.timeline.open_tools.lock().unwrap();
                             let mut fallback_seq =
-                                st.infra.timeline_fallback_seq.load(Ordering::SeqCst);
+                                st.infra.timeline.fallback_seq.load(Ordering::SeqCst);
                             append_timeline_events_arc(
                                 items,
                                 &mut open_tools,
@@ -318,12 +319,13 @@ impl Store {
                                 None,
                             );
                             st.infra
-                                .timeline_fallback_seq
+                                .timeline
+                                .fallback_seq
                                 .store(fallback_seq, Ordering::SeqCst);
                             is_empty = items.is_empty();
                         });
                         {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
                             raw.insert_batch(fresh_events);
                         }
                         st.mission.timeline_state.set(if is_empty {
@@ -334,7 +336,7 @@ impl Store {
                     } else {
                         let incoming_min = min_event_seq(&events);
                         let (built, open_tools, fallback_seq, oldest_seq, update_has_more) = {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
                             let prev_min = raw.min_seq();
                             raw.insert_batch(events);
                             let merged_min = raw.min_seq().unwrap_or(0);
@@ -347,9 +349,10 @@ impl Store {
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min, should_update_has_more)
                         };
-                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
-                            .timeline_fallback_seq
+                            .timeline
+                            .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);
                         st.mission.timeline_oldest_seq.set(oldest_seq);
                         if update_has_more {
@@ -402,16 +405,17 @@ impl Store {
                         let has_more = !older_events.is_empty()
                             && v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
                         let (built, open_tools, fallback_seq, oldest_seq) = {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
                             raw.insert_batch(older_events);
                             let merged_min = raw.min_seq().unwrap_or(0);
                             let (items, tools, fb_seq) =
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min)
                         };
-                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
-                            .timeline_fallback_seq
+                            .timeline
+                            .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);
                         st.mission.timeline_oldest_seq.set(oldest_seq);
                         st.mission.timeline_has_more.set(has_more);

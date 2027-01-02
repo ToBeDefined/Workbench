@@ -78,9 +78,7 @@ impl Store {
         self.diff.diff_patch.set(Arc::new(String::new()));
         self.diff.diff_summary.set(String::new());
         self.diff.diff_error.set(String::new());
-        self.infra.diff_loaded_task_id.lock().unwrap().clear();
-        self.infra.diff_loaded_paths.lock().unwrap().clear();
-        self.infra.diff_patch_loaded.store(false, Ordering::SeqCst);
+        self.infra.diff.reset();
         self.diff.diff_discard_target.set(String::new());
         self.diff.diff_discard_untracked.set(false);
         self.diff.diff_discard_hunk_header.set(String::new());
@@ -98,17 +96,14 @@ impl Store {
         self.mobile.mobile_sel_run.set(0);
         self.mobile.mobile_sel_shot.set(0);
         self.mobile.mobile_shot_uri.set(String::new());
-        self.infra.last_shot_req.lock().unwrap().clear();
+        self.infra.screenshots.last_request.lock().unwrap().clear();
         self.mobile.mobile_runs_state.set(LoadState::Loading);
         let m = self.mission.ledger.get();
         if m.task.id != task_id {
             self.mission.ledger.set(Arc::new(Mission::default()));
         }
         self.mission.ledger_state.set(LoadState::Loading);
-        self.infra.timeline_raw_events.lock().unwrap().clear();
-        self.infra.timeline_open_tools.lock().unwrap().clear();
-        self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
-        self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
+        self.infra.timeline.reset();
         self.mission.timeline_has_more.set(false);
         self.mission.timeline_oldest_seq.set(0);
         self.mission.timeline_loading_older.set(false);
@@ -165,10 +160,11 @@ impl Store {
                             .max()
                             .unwrap_or(0);
                         st.infra
-                            .timeline_latest_seq
+                            .timeline
+                            .latest_seq
                             .store(max_seq, Ordering::SeqCst);
                         let (built, open_tools, fallback_seq, oldest_seq) = {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
                             raw.clear();
                             raw.insert_batch(events);
                             let merged_min = raw.min_seq().unwrap_or(0);
@@ -176,9 +172,10 @@ impl Store {
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min)
                         };
-                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
-                            .timeline_fallback_seq
+                            .timeline
+                            .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);
                         st.mission.timeline_oldest_seq.set(oldest_seq);
                         st.mission.timeline_has_more.set(has_more);
