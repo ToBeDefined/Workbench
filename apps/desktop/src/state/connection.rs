@@ -74,18 +74,18 @@ impl Store {
             "uds".to_string()
         };
         cfg.local_socket_path = self.local_socket_path();
-        cfg.remote_url = self.remote_url.get().trim().to_string();
-        cfg.remote_ca_path = self.remote_ca_path.get().trim().to_string();
-        cfg.remote_insecure = self.remote_insecure.get();
-        cfg.recent_repos = self.recent_repos.get();
-        cfg.dev_diagnostics = self.dev_diagnostics.get();
-        cfg.default_models = self.default_models.get();
-        cfg.default_reasoning_efforts = self.default_reasoning_efforts.get();
+        cfg.remote_url = self.settings.remote_url.get().trim().to_string();
+        cfg.remote_ca_path = self.settings.remote_ca_path.get().trim().to_string();
+        cfg.remote_insecure = self.settings.remote_insecure.get();
+        cfg.recent_repos = self.launch.recent_repos.get();
+        cfg.dev_diagnostics = self.settings.dev_diagnostics.get();
+        cfg.default_models = self.settings.default_models.get();
+        cfg.default_reasoning_efforts = self.settings.default_reasoning_efforts.get();
         let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 
     pub fn set_dev_diagnostics(&self, enabled: bool) {
-        self.dev_diagnostics.set(enabled);
+        self.settings.dev_diagnostics.set(enabled);
         if !enabled {
             set_fps_enabled(false);
         }
@@ -95,7 +95,8 @@ impl Store {
     }
 
     pub fn most_recent_valid_repo(&self) -> Option<String> {
-        self.recent_repos
+        self.launch
+            .recent_repos
             .get()
             .into_iter()
             .find(|p| !p.trim().is_empty() && std::path::Path::new(p.trim()).is_dir())
@@ -107,9 +108,9 @@ impl Store {
             return;
         }
         let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
-        cfg.recent_repos = self.recent_repos.get();
+        cfg.recent_repos = self.launch.recent_repos.get();
         cfg.record_recent_repo(trimmed);
-        self.recent_repos.set(cfg.recent_repos.clone());
+        self.launch.recent_repos.set(cfg.recent_repos.clone());
         let _ = cfg.save_to_dir(&self.infra.config_dir);
     }
 
@@ -118,13 +119,13 @@ impl Store {
         if trimmed.is_empty() {
             return;
         }
-        self.launch_cwd.set(trimmed.to_string());
+        self.launch.launch_cwd.set(trimmed.to_string());
         self.record_recent_repo(trimmed);
     }
 
     pub fn recent_repo_candidates(&self) -> Vec<String> {
-        let recent = self.recent_repos.get();
-        let ov = self.overview.get();
+        let recent = self.launch.recent_repos.get();
+        let ov = self.nav.overview.get();
         let mission_dirs: Vec<(&str, &str)> = ov
             .missions
             .iter()
@@ -134,10 +135,10 @@ impl Store {
     }
 
     pub fn retry_connection(&self) {
-        if self.conn_mode.get() == "wss" {
+        if self.conn.conn_mode.get() == "wss" {
             self.connect_remote();
         } else {
-            let sock = self.local_socket_input.get();
+            let sock = self.settings.local_socket_input.get();
             self.connect_local(&sock);
         }
     }
@@ -184,7 +185,7 @@ impl Store {
             socket_path.trim().to_string()
         };
         *self.infra.local_socket.lock().unwrap() = path.clone();
-        self.local_socket_input.set(path.clone());
+        self.settings.local_socket_input.set(path.clone());
         *self.infra.last_seen_seq.lock().unwrap() = 0;
         self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
         self.reset_push_health();
@@ -192,7 +193,7 @@ impl Store {
 
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.capabilities.update(|cap| {
+        self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
                 workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
@@ -201,7 +202,7 @@ impl Store {
         self.close_active_transports();
         self.set_connection_state(workstation_desktop_core::ConnectionState::Connecting);
         self.set_dock_badge(0);
-        self.last_conn_error.set(String::new());
+        self.conn.last_conn_error.set(String::new());
         self.infra
             .pending_connect_notice
             .store(persist, Ordering::SeqCst);
@@ -211,9 +212,11 @@ impl Store {
         let tr: Arc<dyn RpcTransport> = client.clone();
         self.infra.local_client.lock().unwrap().replace(client);
         self.infra.transport.lock().unwrap().replace(tr);
-        self.conn_mode.set("uds".to_string());
-        self.conn_endpoint.set(path);
-        self.active_scopes.set("本机全权 (local UDS)".to_string());
+        self.conn.conn_mode.set("uds".to_string());
+        self.conn.conn_endpoint.set(path);
+        self.conn
+            .active_scopes
+            .set("本机全权 (local UDS)".to_string());
         if persist {
             self.persist_connection_config("uds");
             self.set_notice("正在连接本地 UDS 服务…", "info");
@@ -225,21 +228,21 @@ impl Store {
     }
 
     pub fn connect_remote(&self) {
-        let raw_url = self.remote_url.get().trim().to_string();
-        let token = self.remote_token.get().trim().to_string();
+        let raw_url = self.settings.remote_url.get().trim().to_string();
+        let token = self.settings.remote_token.get().trim().to_string();
         if raw_url.is_empty() || token.is_empty() {
             let msg = "远程连接需要填写 wss:// 地址与 Token（可点下方一键签发 Token）";
-            self.last_conn_error.set(msg.to_string());
+            self.conn.last_conn_error.set(msg.to_string());
             self.set_notice(msg, "warn");
             return;
         }
         if let Err(e) = WsClient::validate_url(&raw_url) {
             let msg = format!("创建远程连接失败: {e}");
-            self.last_conn_error.set(msg.clone());
+            self.conn.last_conn_error.set(msg.clone());
             self.set_notice(msg, "bad");
             return;
         }
-        let ca_path = self.remote_ca_path.get().trim().to_string();
+        let ca_path = self.settings.remote_ca_path.get().trim().to_string();
         let ca_pem = if ca_path.is_empty() {
             None
         } else {
@@ -247,7 +250,7 @@ impl Store {
                 Ok(b) => Some(b),
                 Err(e) => {
                     let msg = format!("读取 CA 证书失败: {e}");
-                    self.last_conn_error.set(msg.clone());
+                    self.conn.last_conn_error.set(msg.clone());
                     self.set_notice(msg, "bad");
                     return;
                 }
@@ -255,7 +258,7 @@ impl Store {
         };
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.capabilities.update(|cap| {
+        self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
                 workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
@@ -264,8 +267,10 @@ impl Store {
         self.close_active_transports();
         self.set_connection_state(workstation_desktop_core::ConnectionState::Connecting);
         self.set_dock_badge(0);
-        self.last_conn_error.set(String::new());
-        self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+        self.conn.last_conn_error.set(String::new());
+        self.conn
+            .active_scopes
+            .set("正在完成 DPoP 鉴权…".to_string());
         *self.infra.last_seen_seq.lock().unwrap() = 0;
         self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
         self.reset_push_health();
@@ -280,22 +285,22 @@ impl Store {
             &token,
             self.infra.dpop.clone(),
             ca_pem,
-            self.remote_insecure.get(),
+            self.settings.remote_insecure.get(),
             lifecycle_cb,
             push_cb,
         ) {
             Ok(ws) => {
                 let tr: Arc<dyn RpcTransport> = ws;
                 self.infra.transport.lock().unwrap().replace(tr);
-                self.conn_mode.set("wss".to_string());
-                self.conn_endpoint.set(raw_url);
+                self.conn.conn_mode.set("wss".to_string());
+                self.conn.conn_endpoint.set(raw_url);
                 self.persist_connection_config("wss");
                 self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
             }
             Err(e) => {
                 self.set_connection_state(workstation_desktop_core::ConnectionState::Disconnected);
                 let msg = format!("创建远程连接失败: {e}");
-                self.last_conn_error.set(msg.clone());
+                self.conn.last_conn_error.set(msg.clone());
                 self.set_notice(msg, "bad");
             }
         }

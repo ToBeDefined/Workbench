@@ -1,5 +1,104 @@
+use crate::db::Db;
+use crate::outbox::now_ms;
+use crate::util::{map_repo_anyhow, new_id};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::sync::Arc;
+use workstation_application::{BoxFuture, PolicyRuleRepository};
 use workstation_protocol::PolicyRuleRecord;
+
+pub struct SqlitePolicyRuleRepo {
+    pub db: Db,
+}
+
+impl SqlitePolicyRuleRepo {
+    pub fn new(db: Db) -> Arc<Self> {
+        Arc::new(Self { db })
+    }
+}
+
+impl PolicyRuleRepository for SqlitePolicyRuleRepo {
+    fn list_policy_rules(
+        &self,
+        scope: Option<String>,
+        workspace_root: Option<String>,
+    ) -> BoxFuture<'_, Vec<PolicyRuleRecord>> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.read(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
+                Ok(list_policy_rules_conn(
+                    conn,
+                    scope.as_deref(),
+                    workspace_root.as_deref(),
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn list_active_policy_rules_for_workspace(
+        &self,
+        workspace_root: &str,
+    ) -> BoxFuture<'_, Vec<PolicyRuleRecord>> {
+        let db = self.db.clone();
+        let ws = workspace_root.to_string();
+        Box::pin(async move {
+            db.read(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
+                Ok(list_active_policy_rules_for_workspace_conn(conn, &ws)?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn upsert_policy_rule(
+        &self,
+        scope: &str,
+        workspace_root: &str,
+        program: &str,
+        prefix_tokens: Vec<String>,
+        max_risk_class: &str,
+        created_by: &str,
+    ) -> BoxFuture<'_, PolicyRuleRecord> {
+        let db = self.db.clone();
+        let scope_norm = scope.to_string();
+        let ws_norm = workspace_root.to_string();
+        let prog_norm = program.to_string();
+        let risk_norm = max_risk_class.to_string();
+        let creator = created_by.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<PolicyRuleRecord> {
+                let id = new_id("pr");
+                let now = now_ms();
+                Ok(upsert_policy_rule_conn(
+                    conn,
+                    &id,
+                    &scope_norm,
+                    &ws_norm,
+                    &prog_norm,
+                    &prefix_tokens,
+                    &risk_norm,
+                    now,
+                    &creator,
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, usize> {
+        let db = self.db.clone();
+        let rid = id.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<usize> {
+                Ok(delete_policy_rule_conn(conn, &rid)?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+}
 
 pub fn policy_rule_from_row(r: &Row) -> rusqlite::Result<PolicyRuleRecord> {
     let tokens_json: String = r.get(4)?;
@@ -178,5 +277,135 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn policy_rule_reads_complete_while_sqlite_writer_is_blocked() {
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("policy.db")).await.unwrap();
+        let repo = SqlitePolicyRuleRepo::new(db.clone());
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        repo.upsert_policy_rule(
+            "workspace",
+            &ws_str,
+            "cargo",
+            vec!["check".into()],
+            "low",
+            "tester",
+        )
+        .await
+        .unwrap();
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let db_for_writer = db.clone();
+        let writer_handle = tokio::spawn(async move {
+            db_for_writer
+                .run(move |_conn| {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        });
+
+        entered_rx.await.unwrap();
+
+        let started = Instant::now();
+        let active = tokio::time::timeout(
+            Duration::from_millis(500),
+            repo.list_active_policy_rules_for_workspace(&ws_str),
+        )
+        .await
+        .expect("list_active_policy_rules_for_workspace must not stall behind writer")
+        .unwrap();
+        let listed = tokio::time::timeout(
+            Duration::from_millis(500),
+            repo.list_policy_rules(Some("workspace".into()), Some(ws_str.clone())),
+        )
+        .await
+        .expect("list_policy_rules must not stall behind writer")
+        .unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(active.len(), 1);
+        assert_eq!(listed.len(), 1);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "WAL reads should complete promptly while writer is blocked, took {elapsed:?}"
+        );
+
+        let _ = release_tx.send(());
+        writer_handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn policy_rule_reads_stay_fast_under_concurrent_writer_load() {
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("policy.db")).await.unwrap();
+        let repo = SqlitePolicyRuleRepo::new(db.clone());
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        repo.upsert_policy_rule(
+            "workspace",
+            &ws_str,
+            "cargo",
+            vec!["test".into()],
+            "low",
+            "tester",
+        )
+        .await
+        .unwrap();
+
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_w = stop.clone();
+        let db_w = db.clone();
+        let writer = tokio::spawn(async move {
+            while !stop_w.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = db_w
+                    .run(|_conn| {
+                        std::thread::sleep(Duration::from_millis(15));
+                        Ok(())
+                    })
+                    .await;
+            }
+        });
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        db.reset_read_count();
+
+        let mut samples = Vec::with_capacity(40);
+        for _ in 0..40 {
+            let t0 = Instant::now();
+            let rules = repo
+                .list_active_policy_rules_for_workspace(&ws_str)
+                .await
+                .unwrap();
+            let dt = t0.elapsed();
+            assert_eq!(rules.len(), 1);
+            samples.push(dt);
+        }
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.await.unwrap();
+
+        samples.sort();
+        let p50 = samples[samples.len() / 2];
+        let p95 = samples[(samples.len() * 95) / 100];
+        assert_eq!(db.read_count(), 40);
+        assert!(
+            p95 < Duration::from_millis(50),
+            "expected p95 policy read latency < 50ms under 15ms writer jobs, got p50={p50:?} p95={p95:?}"
+        );
     }
 }

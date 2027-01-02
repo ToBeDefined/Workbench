@@ -27,7 +27,8 @@ pub fn task_sidebar(st: Store) -> View {
                         .child(
                             text(move || {
                                 k::sh(
-                                    st.overview
+                                    st.nav
+                                        .overview
                                         .get()
                                         .missions
                                         .iter()
@@ -48,7 +49,7 @@ pub fn task_sidebar(st: Store) -> View {
     let search_ref_eff = search_ref;
     let st_focus = st.clone();
     effect(move || {
-        if st_focus.sidebar_search_focus_seq.get() > 0 {
+        if st_focus.nav.sidebar_search_focus_seq.get() > 0 {
             search_ref_eff.focus();
         }
     });
@@ -58,7 +59,7 @@ pub fn task_sidebar(st: Store) -> View {
         .pb(px(8.0))
         .child(k::labeled_text_field_with(
             "搜索任务",
-            st.task_search,
+            st.nav.task_search,
             "标题、目标或目录…",
             "input-task-search",
             false,
@@ -67,7 +68,7 @@ pub fn task_sidebar(st: Store) -> View {
         ));
 
     let filter_row = view().px(px(12.0)).pb(px(8.0)).child({
-        let overview = st.overview;
+        let overview = st.nav.overview;
         let st_filter = st.clone();
         k::select_pills_full(
             vec![
@@ -99,7 +100,7 @@ pub fn task_sidebar(st: Store) -> View {
                 k::SegmentedOption::new("active", "进行中"),
                 k::SegmentedOption::new("archived", "已归档"),
             ],
-            st.task_filter,
+            st.nav.task_filter,
             move |v| st_filter.set_task_filter(&v),
             "filter-task-",
         )
@@ -168,18 +169,18 @@ fn mission_matches_sidebar_filter(m: &TaskSummary, q: &str, f: &str) -> bool {
 }
 
 pub(crate) fn has_matching_mission(st: &Store) -> bool {
-    let ov = st.overview.get();
-    let q = st.task_search.get().trim().to_lowercase();
-    let f = st.task_filter.get();
+    let ov = st.nav.overview.get();
+    let q = st.nav.task_search.get().trim().to_lowercase();
+    let f = st.nav.task_filter.get();
     ov.missions
         .iter()
         .any(|m| mission_matches_sidebar_filter(m, &q, &f))
 }
 
 pub(crate) fn filter_missions(st: &Store) -> Vec<TaskSummary> {
-    let ov = st.overview.get();
-    let q = st.task_search.get().trim().to_lowercase();
-    let f = st.task_filter.get();
+    let ov = st.nav.overview.get();
+    let q = st.nav.task_search.get().trim().to_lowercase();
+    let f = st.nav.task_filter.get();
     let filtered: Vec<TaskSummary> = ov
         .missions
         .iter()
@@ -210,17 +211,17 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
         .border_curve(BorderCurve::Continuous)
         .border(px(1.0))
         .selected(move || {
-            st_sel.effective_tab() == "task" && st_sel.selected_id.get() == item.get().id
+            st_sel.effective_tab() == "task" && st_sel.nav.selected_id.get() == item.get().id
         })
         .bg(move || {
-            if st_bg.effective_tab() == "task" && st_bg.selected_id.get() == item.get().id {
+            if st_bg.effective_tab() == "task" && st_bg.nav.selected_id.get() == item.get().id {
                 t::selected_row_bg()
             } else {
                 t::hover_tint(0.0)
             }
         })
         .border_color(move || {
-            if st_bd.effective_tab() == "task" && st_bd.selected_id.get() == item.get().id {
+            if st_bd.effective_tab() == "task" && st_bd.nav.selected_id.get() == item.get().id {
                 t::selected_row_border()
             } else {
                 t::hover_tint(0.0)
@@ -230,8 +231,8 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
         .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| {
-            let active =
-                st_hover.effective_tab() == "task" && st_hover.selected_id.get() == item.get().id;
+            let active = st_hover.effective_tab() == "task"
+                && st_hover.nav.selected_id.get() == item.get().id;
             if !active { s.bg(t::hover_row_bg()) } else { s }
         })
         .child(
@@ -461,7 +462,7 @@ fn utility_section(st: Store) -> View {
                     k::BtnKind::Ghost,
                     "btn-open-term-window",
                     move || {
-                        st_t.term_window_open.set(true);
+                        st_t.windows.term_window_open.set(true);
                     },
                 ))
                 .child(when(
@@ -541,13 +542,13 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
 fn gate_focus_banner(st: Store) -> AnyElement {
     let st_cond = st.clone();
     when(
-        move || st_cond.overview.get().stats.open_gates > 0,
+        move || st_cond.nav.overview.get().stats.open_gates > 0,
         move || {
             let st_press = st.clone();
             let st_txt = st.clone();
             let st_sub = st.clone();
             k::interactive_row("btn-focus-gates", move || {
-                let next = if st_press.task_filter.get() == "gates" {
+                let next = if st_press.nav.task_filter.get() == "gates" {
                     "all"
                 } else {
                     "gates"
@@ -571,8 +572,8 @@ fn gate_focus_banner(st: Store) -> AnyElement {
             .duration(150.0)
             .child(
                 text(move || {
-                    let n = st_txt.overview.get().stats.open_gates;
-                    let action = if st_sub.task_filter.get() == "gates" {
+                    let n = st_txt.nav.overview.get().stats.open_gates;
+                    let action = if st_sub.nav.task_filter.get() == "gates" {
                         "显示全部"
                     } else {
                         "一键聚焦"
@@ -588,6 +589,7 @@ fn gate_focus_banner(st: Store) -> AnyElement {
     )
     .into_element()
 }
+
 pub(crate) fn format_nav_task_meta(m: &TaskSummary) -> String {
     let spend = workstation_desktop_core::format_spend_compact(m.spent_usd, m.cost_known, 2);
     format!("#{}/{} · {}", m.attempt, m.max_attempts, spend)

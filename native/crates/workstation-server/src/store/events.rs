@@ -1,6 +1,7 @@
-use super::{Store, emit_event_tx, infra_events, truncate_chars};
+use super::Store;
 use crate::types::*;
 use serde_json::{Value, json};
+use workstation_application::OutboxEvent;
 
 impl Store {
     async fn emit_event(
@@ -10,16 +11,21 @@ impl Store {
         kind: &str,
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
-        let k = kind.to_string();
-        self.tx(move |conn, _hub| -> anyhow::Result<EventEnvelope> {
-            let tx = conn.transaction()?;
-            let ev = emit_event_tx(&tx, task_id.as_deref(), run_id.as_deref(), &k, payload)?;
-            tx.commit()?;
-            _hub.publish_event(ev.clone());
-            Ok(ev)
-        })
-        .await
-        .map_err(RpcError::internal)
+        self.events
+            .append_event(task_id, run_id, kind, payload)
+            .await
+            .map_err(RpcError::from)
+    }
+
+    pub async fn append_events_batch(
+        &self,
+        events: Vec<OutboxEvent>,
+        broadcast: bool,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        self.events
+            .append_events_batch(events, broadcast)
+            .await
+            .map_err(RpcError::from)
     }
 
     pub async fn append_event(
@@ -118,17 +124,10 @@ impl Store {
         after_seq: i64,
         limit: i64,
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
-        self.db
-            .read(move |conn| {
-                Ok(infra_events::events_after_page_conn(
-                    conn,
-                    task_id.as_deref(),
-                    after_seq,
-                    limit,
-                )?)
-            })
+        self.events
+            .events_after_page(task_id, after_seq, limit)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn recent_events(&self, task_id: &str, limit: i64) -> Vec<EventEnvelope> {
@@ -143,26 +142,14 @@ impl Store {
         before_seq: Option<i64>,
         limit: i64,
     ) -> (Vec<EventEnvelope>, bool) {
-        self.db
-            .read(move |conn| {
-                Ok(infra_events::recent_events_page_conn(
-                    conn,
-                    task_id.as_deref(),
-                    before_seq,
-                    limit,
-                )?)
-            })
+        self.events
+            .recent_events_page(task_id, before_seq, limit)
             .await
             .unwrap_or_else(|_| (Vec::new(), false))
     }
 
     pub(crate) async fn last_agent_message(&self, task_id: &str) -> Option<String> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| Ok(infra_events::last_agent_message_conn(conn, &tid)?))
-            .await
-            .ok()
-            .flatten()
+        self.events.last_agent_message(task_id).await.ok().flatten()
     }
 
     pub async fn search_tasks_and_events(
@@ -172,18 +159,10 @@ impl Store {
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<TaskSearchResponse> {
-        self.db
-            .read(move |conn| {
-                Ok(infra_events::search_tasks_and_events_conn(
-                    conn,
-                    &query,
-                    limit,
-                    include_gates,
-                    include_evidence,
-                )?)
-            })
+        self.events
+            .search_tasks_and_events(query, limit, include_gates, include_evidence)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     #[cfg(test)]
@@ -191,23 +170,16 @@ impl Store {
         &self,
         events: Vec<(Option<String>, String, Value)>,
     ) -> RpcResult<Vec<EventEnvelope>> {
-        self.tx(move |conn, _hub| -> anyhow::Result<Vec<EventEnvelope>> {
-            let tx = conn.transaction()?;
-            let mut out = Vec::with_capacity(events.len());
-            for (task_id, kind, payload) in events {
-                out.push(emit_event_tx(
-                    &tx,
-                    task_id.as_deref(),
-                    None,
-                    &kind,
-                    payload,
-                )?);
-            }
-            tx.commit()?;
-            Ok(out)
-        })
-        .await
-        .map_err(RpcError::internal)
+        let batch = events
+            .into_iter()
+            .map(|(task_id, kind, payload)| OutboxEvent {
+                task_id,
+                run_id: None,
+                kind,
+                payload,
+            })
+            .collect();
+        self.append_events_batch(batch, false).await
     }
 }
 
@@ -416,14 +388,9 @@ mod pagination_tests {
             assert!(r.is_ok(), "query {tricky:?} failed: {:?}", r.err());
         }
 
-        // Deleting the event row must trigger events_fts_ad and remove it from FTS5.
-        let seq_to_delete = ev_hit.seq;
-        db.run(move |conn| {
-            conn.execute("DELETE FROM events WHERE seq = ?1", [seq_to_delete])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        // Deleting the task removes its event rows, triggering events_fts_ad to remove them from FTS5.
+        let _ = ev_hit.seq;
+        store.archive_or_delete_task(&task.id, true).await.unwrap();
         let after_delete = store
             .search_tasks_and_events("ECONNREFUSED".to_string(), Some(20), true, true)
             .await

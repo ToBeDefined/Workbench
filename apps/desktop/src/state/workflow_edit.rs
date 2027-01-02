@@ -98,15 +98,15 @@ pub fn remove_bypass_preview(nodes: &[NodeViewDto], remove_id: &str) -> String {
 
 impl Store {
     pub fn wf_active_nodes(&self) -> Vec<NodeViewDto> {
-        if self.wf_graph_supported.get() {
-            self.wf_graph_nodes.get()
+        if self.wf.wf_graph_supported.get() {
+            self.wf.wf_graph_nodes.get()
         } else {
-            self.ledger.get().workflow_nodes.clone()
+            self.mission.ledger.get().workflow_nodes.clone()
         }
     }
 
     pub fn refresh_workflow_graph(&self) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }
@@ -117,24 +117,24 @@ impl Store {
             json!({ "taskId": tid }),
             15,
             move |st, res| {
-                if st.selected_id.get() != tid_check || st.infra.wf_graph_req_seq.load(Ordering::SeqCst) != my_seq {
+                if st.nav.selected_id.get() != tid_check || st.infra.wf_graph_req_seq.load(Ordering::SeqCst) != my_seq {
                     return;
                 }
                 match res {
                     Ok(g) => {
-                        st.wf_graph_supported.set(g.supported);
-                        st.wf_graph_version.set(g.graph_version);
-                        st.wf_max_parallel.set(if g.max_parallel > 0 { g.max_parallel } else { 3 }.to_string());
-                        st.wf_graph_nodes.set(g.nodes);
-                        st.wf_graph_error.set(String::new());
+                        st.wf.wf_graph_supported.set(g.supported);
+                        st.wf.wf_graph_version.set(g.graph_version);
+                        st.wf.wf_max_parallel.set(if g.max_parallel > 0 { g.max_parallel } else { 3 }.to_string());
+                        st.wf.wf_graph_nodes.set(g.nodes);
+                        st.wf.wf_graph_error.set(String::new());
                     }
                     Err(e) => {
-                        st.wf_graph_supported.set(false);
+                        st.wf.wf_graph_supported.set(false);
                         let msg_l = e.message.to_lowercase();
                         if e.code == "METHOD_NOT_FOUND" || msg_l.contains("method not found") || msg_l.contains("unknown method") {
-                            st.wf_graph_error.set("后台 workstation-server 版本较旧，暂不支持动态图 RPC（当前展示只读节点状态）。方便时运行 make install-local 重启后台服务即可解锁在线增删改。".to_string());
+                            st.wf.wf_graph_error.set("后台 workstation-server 版本较旧，暂不支持动态图 RPC（当前展示只读节点状态）。方便时运行 make install-local 重启后台服务即可解锁在线增删改。".to_string());
                         } else {
-                            st.wf_graph_error.set(format!("动态图信息暂不可用：{}（已展示只读节点状态）", e.message));
+                            st.wf.wf_graph_error.set(format!("动态图信息暂不可用：{}（已展示只读节点状态）", e.message));
                         }
                     }
                 }
@@ -170,16 +170,16 @@ impl Store {
         } else {
             self.wf_leaf_deps("")
         };
-        self.wf_edit_target_id.set(String::new());
-        self.wf_node_id.set(String::new());
-        self.wf_node_title.set(String::new());
-        self.wf_node_kind.set("command".to_string());
-        self.wf_node_goal.set(String::new());
-        self.wf_node_command.set(String::new());
-        self.wf_node_deps.set(deps);
-        self.wf_node_reset_rerun.set(false);
-        self.wf_busy.set(false);
-        self.wf_node_modal_open.set(true);
+        self.wf.wf_edit_target_id.set(String::new());
+        self.wf.wf_node_id.set(String::new());
+        self.wf.wf_node_title.set(String::new());
+        self.wf.wf_node_kind.set("command".to_string());
+        self.wf.wf_node_goal.set(String::new());
+        self.wf.wf_node_command.set(String::new());
+        self.wf.wf_node_deps.set(deps);
+        self.wf.wf_node_reset_rerun.set(false);
+        self.wf.wf_busy.set(false);
+        self.wf.wf_node_modal_open.set(true);
     }
 
     pub fn open_wf_edit_node(&self, node_id: &str) {
@@ -191,56 +191,59 @@ impl Store {
             self.set_notice("未找到该节点，请先刷新工作流图", "warn");
             return;
         };
-        self.wf_edit_target_id.set(n.node_id.clone());
-        self.wf_node_id.set(n.node_id.clone());
-        self.wf_node_title.set(n.title.clone());
-        self.wf_node_kind.set(if n.kind.is_empty() {
+        self.wf.wf_edit_target_id.set(n.node_id.clone());
+        self.wf.wf_node_id.set(n.node_id.clone());
+        self.wf.wf_node_title.set(n.title.clone());
+        self.wf.wf_node_kind.set(if n.kind.is_empty() {
             "command".to_string()
         } else {
             n.kind.clone()
         });
-        self.wf_node_goal.set(n.goal.clone().unwrap_or_default());
-        self.wf_node_command
+        self.wf.wf_node_goal.set(n.goal.clone().unwrap_or_default());
+        self.wf
+            .wf_node_command
             .set(n.command.clone().unwrap_or_default());
-        self.wf_node_deps.set(n.depends_on.join(","));
-        self.wf_node_reset_rerun
+        self.wf.wf_node_deps.set(n.depends_on.join(","));
+        self.wf
+            .wf_node_reset_rerun
             .set(matches!(n.status.as_str(), "failed" | "cancelled"));
-        self.wf_busy.set(false);
-        self.wf_node_modal_open.set(true);
+        self.wf.wf_busy.set(false);
+        self.wf.wf_node_modal_open.set(true);
     }
 
     pub fn toggle_wf_draft_dep(&self, dep_id: &str) {
-        if dep_id == self.wf_edit_target_id.get() {
+        if dep_id == self.wf.wf_edit_target_id.get() {
             return;
         }
-        let next = toggle_dep_in_list(&self.wf_node_deps.get(), dep_id);
-        self.wf_node_deps.set(next);
+        let next = toggle_dep_in_list(&self.wf.wf_node_deps.get(), dep_id);
+        self.wf.wf_node_deps.set(next);
     }
 
     pub fn wf_draft_deps_preset(&self, preset: &str) {
         if preset == "root" {
-            self.wf_node_deps.set(String::new());
+            self.wf.wf_node_deps.set(String::new());
         } else {
-            self.wf_node_deps
-                .set(self.wf_leaf_deps(&self.wf_edit_target_id.get()));
+            self.wf
+                .wf_node_deps
+                .set(self.wf_leaf_deps(&self.wf.wf_edit_target_id.get()));
         }
     }
 
     pub fn save_wf_node(&self) {
-        if self.wf_busy.get() {
+        if self.wf.wf_busy.get() {
             return;
         }
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             self.set_notice("请先选择工作流任务", "warn");
             return;
         }
-        let title = self.wf_node_title.get().trim().to_string();
+        let title = self.wf.wf_node_title.get().trim().to_string();
         if title.is_empty() {
             self.set_notice("请填写节点标题", "warn");
             return;
         }
-        let kind = self.wf_node_kind.get();
+        let kind = self.wf.wf_node_kind.get();
         let kind = if kind.is_empty() {
             "command".to_string()
         } else {
@@ -250,18 +253,18 @@ impl Store {
             self.set_notice("节点类型必须是 command / agent / mobile", "warn");
             return;
         }
-        let goal = self.wf_node_goal.get().trim().to_string();
-        let command = self.wf_node_command.get().trim().to_string();
-        let deps = parse_dep_list(&self.wf_node_deps.get());
-        if deps.iter().any(|d| d == &self.wf_edit_target_id.get()) {
+        let goal = self.wf.wf_node_goal.get().trim().to_string();
+        let command = self.wf.wf_node_command.get().trim().to_string();
+        let deps = parse_dep_list(&self.wf.wf_node_deps.get());
+        if deps.iter().any(|d| d == &self.wf.wf_edit_target_id.get()) {
             self.set_notice("节点不能依赖自身", "bad");
             return;
         }
 
-        let edit_id = self.wf_edit_target_id.get();
+        let edit_id = self.wf.wf_edit_target_id.get();
         let mut ops: Vec<Value> = Vec::new();
         if edit_id.is_empty() {
-            let new_id = self.wf_node_id.get().trim().to_string();
+            let new_id = self.wf.wf_node_id.get().trim().to_string();
             let node_json = json!({
                 "id": new_id,
                 "title": title,
@@ -289,7 +292,7 @@ impl Store {
                 .map(|n| n.depends_on.clone())
                 .unwrap_or_default();
             let is_done_like = matches!(orig_status.as_str(), "done" | "skipped");
-            let reset_rerun = self.wf_node_reset_rerun.get();
+            let reset_rerun = self.wf.wf_node_reset_rerun.get();
             if is_done_like && !reset_rerun {
                 self.set_notice("该节点已完成；修改参数或依赖请勾选「保存后立即重跑」，或关闭弹窗后直接点击「重跑」", "warn");
                 return;
@@ -317,17 +320,17 @@ impl Store {
             "reason": if edit_id.is_empty() { "桌面添加工作流节点" } else { "桌面编辑工作流节点" },
             "idempotencyKey": format!("ui-save-{}-{}", tid, now_ms()),
         });
-        let gv = self.wf_graph_version.get();
+        let gv = self.wf.wf_graph_version.get();
         if gv > 0 {
             params["expectedGraphVersion"] = json!(gv);
         }
 
-        self.wf_busy.set(true);
+        self.wf.wf_busy.set(true);
         self.rpc_silent::<Value, _>("workflow.mutate", params, 20, move |st, res| {
-            st.wf_busy.set(false);
+            st.wf.wf_busy.set(false);
             match res {
                 Ok(v) => {
-                    st.wf_node_modal_open.set(false);
+                    st.wf.wf_node_modal_open.set(false);
                     let ver = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
                     let rewired = v.get("rewiredEdges").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
                     let warn0 = v
@@ -373,22 +376,22 @@ impl Store {
                 preview
             );
         }
-        self.wf_remove_target_id.set(node_id.to_string());
-        self.wf_remove_preview.set(preview);
-        self.wf_busy.set(false);
-        self.wf_remove_open.set(true);
+        self.wf.wf_remove_target_id.set(node_id.to_string());
+        self.wf.wf_remove_preview.set(preview);
+        self.wf.wf_busy.set(false);
+        self.wf.wf_remove_open.set(true);
     }
 
     pub fn cancel_wf_remove(&self) {
-        self.wf_remove_open.set(false);
+        self.wf.wf_remove_open.set(false);
     }
 
     pub fn confirm_wf_remove(&self) {
-        if self.wf_busy.get() {
+        if self.wf.wf_busy.get() {
             return;
         }
-        let tid = self.selected_id.get();
-        let target = self.wf_remove_target_id.get();
+        let tid = self.nav.selected_id.get();
+        let target = self.wf.wf_remove_target_id.get();
         if tid.is_empty() || target.is_empty() {
             return;
         }
@@ -399,16 +402,16 @@ impl Store {
             "reason": "桌面移除工作流节点（bypass 接线）",
             "idempotencyKey": format!("ui-rm-{}-{}-{}", tid, target, now_ms()),
         });
-        let gv = self.wf_graph_version.get();
+        let gv = self.wf.wf_graph_version.get();
         if gv > 0 {
             params["expectedGraphVersion"] = json!(gv);
         }
-        self.wf_busy.set(true);
+        self.wf.wf_busy.set(true);
         self.rpc_silent::<Value, _>("workflow.mutate", params, 20, move |st, res| {
-            st.wf_busy.set(false);
+            st.wf.wf_busy.set(false);
             match res {
                 Ok(v) => {
-                    st.wf_remove_open.set(false);
+                    st.wf.wf_remove_open.set(false);
                     let ver = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
                     st.set_notice(
                         format!("节点已移除，下游已按 bypass 自动接线（图 v{}）", ver),
@@ -431,8 +434,8 @@ impl Store {
     }
 
     pub fn retry_wf_node(&self, node_id: &str, include_downstream: bool) {
-        let tid = self.selected_id.get();
-        if tid.is_empty() || self.wf_busy.get() {
+        let tid = self.nav.selected_id.get();
+        if tid.is_empty() || self.wf.wf_busy.get() {
             return;
         }
         let mut params = json!({
@@ -442,13 +445,13 @@ impl Store {
             "reason": "桌面重跑工作流节点",
             "idempotencyKey": format!("ui-retry-{}-{}-{}", tid, node_id, now_ms()),
         });
-        let gv = self.wf_graph_version.get();
+        let gv = self.wf.wf_graph_version.get();
         if gv > 0 {
             params["expectedGraphVersion"] = json!(gv);
         }
-        self.wf_busy.set(true);
+        self.wf.wf_busy.set(true);
         self.rpc_silent::<Value, _>("workflow.mutate", params, 20, move |st, res| {
-            st.wf_busy.set(false);
+            st.wf.wf_busy.set(false);
             match res {
                 Ok(v) => {
                     let ver = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
@@ -472,21 +475,21 @@ impl Store {
 
     pub fn set_wf_max_parallel(&self, val: &str) {
         let Ok(mp) = val.parse::<usize>() else { return };
-        if !(1..=16).contains(&mp) || self.wf_busy.get() {
+        if !(1..=16).contains(&mp) || self.wf.wf_busy.get() {
             return;
         }
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }
-        self.wf_max_parallel.set(mp.to_string());
+        self.wf.wf_max_parallel.set(mp.to_string());
         let mut params = json!({
             "taskId": tid,
             "ops": [{ "op": "setMaxParallel", "maxParallel": mp }],
             "actor": "desktop-nsh",
             "reason": "桌面调整工作流并发上限",
         });
-        let gv = self.wf_graph_version.get();
+        let gv = self.wf.wf_graph_version.get();
         if gv > 0 {
             params["expectedGraphVersion"] = json!(gv);
         }

@@ -43,7 +43,7 @@ fn TestShellApp() -> impl IntoElement {
         .clone()
         .expect("test transport must be configured");
     let st = Store::with_transport(transport);
-    st.dev_diagnostics.set(false);
+    st.settings.dev_diagnostics.set(false);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     *captured_store().lock().unwrap() = Some(st.clone());
@@ -503,10 +503,11 @@ fn connection_states_empty_onboarding_and_sectioned_settings() {
 
     // 6. Simulate remote WSS Disconnected state -> mode-aware banner without local socket command.
     run_on_store(&mut app, |st| {
-        st.conn_mode.set("wss".to_string());
-        st.conn_endpoint
+        st.conn.conn_mode.set("wss".to_string());
+        st.conn
+            .conn_endpoint
             .set("wss://remote.example.com/ws".to_string());
-        st.last_conn_error.set("remote wss closed".to_string());
+        st.conn.last_conn_error.set("remote wss closed".to_string());
         st.set_connection_state(ConnectionState::Disconnected);
     });
     let remote_disc_screen = all_text(&app);
@@ -659,7 +660,7 @@ fn capability_gating_typed_driver_pills_and_gated_views() {
     let driver_after = Arc::new(Mutex::new(String::new()));
     let driver_after_c = driver_after.clone();
     run_on_store(&mut app, move |st| {
-        *driver_after_c.lock().unwrap() = st.launch_driver.get();
+        *driver_after_c.lock().unwrap() = st.launch.launch_driver.get();
     });
     assert_eq!(
         *driver_after.lock().unwrap(),
@@ -703,7 +704,7 @@ fn capability_gating_typed_driver_pills_and_gated_views() {
     let tab_after = Arc::new(Mutex::new(String::new()));
     let tab_after_c = tab_after.clone();
     run_on_store(&mut app, move |st| {
-        *tab_after_c.lock().unwrap() = st.active_tab.get();
+        *tab_after_c.lock().unwrap() = st.nav.active_tab.get();
     });
     assert_eq!(
         *tab_after.lock().unwrap(),
@@ -721,7 +722,7 @@ fn EmptyWorkspaceRoot() -> impl IntoElement {
         .clone()
         .expect("test transport must be configured");
     let st = Store::with_transport(transport);
-    st.selected_id.set(String::new());
+    st.nav.selected_id.set(String::new());
     workstation_desktop::views::task_workspace::task_workspace(st)
 }
 

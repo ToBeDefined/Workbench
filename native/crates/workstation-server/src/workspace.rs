@@ -382,29 +382,14 @@ pub(crate) async fn release_workspace(
 
 pub(crate) async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_id: &str) {
     let exp = now_ms() + 30 * 60_000;
-    let scope = ws.writer_scope.clone();
-    let holder = ws.lease_holder.clone();
-    let tid = task_id.to_string();
-    let sid = ws.pool_slot_id.clone();
     let _ = store
-        .db
-        .run(move |conn| -> anyhow::Result<()> {
-            conn.execute(
-                "UPDATE writer_leases SET expires_at=?1 WHERE scope=?2 AND holder_task_id=?3",
-                rusqlite::params![exp, scope, holder],
-            )?;
-            conn.execute(
-                "UPDATE writer_leases SET expires_at=?1 WHERE scope=?2 AND holder_task_id=?3",
-                rusqlite::params![exp, scope, tid],
-            )?;
-            if let Some(s) = sid {
-                conn.execute(
-                    "UPDATE pool_slots SET lease_expires_at=? WHERE id=? AND holder_task_id=?",
-                    rusqlite::params![exp, s, holder],
-                )?;
-            }
-            Ok(())
-        })
+        .renew_workspace_lease(
+            &ws.writer_scope,
+            &ws.lease_holder,
+            task_id,
+            ws.pool_slot_id.clone(),
+            exp,
+        )
         .await;
 }
 

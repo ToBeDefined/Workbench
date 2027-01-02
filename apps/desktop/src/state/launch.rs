@@ -2,18 +2,18 @@ use super::*;
 
 impl Store {
     pub fn set_steer_mode(&self, mode: String) {
-        self.steer_mode.set(mode);
+        self.mission.steer_mode.set(mode);
     }
 
     pub fn submit_steer(&self) {
-        let tid = self.selected_id.get();
-        let text = self.steer_text.get().trim().to_string();
-        let atts = self.steer_attachments.get();
+        let tid = self.nav.selected_id.get();
+        let text = self.mission.steer_text.get().trim().to_string();
+        let atts = self.mission.steer_attachments.get();
         if tid.is_empty() || (text.is_empty() && atts.is_empty()) {
             self.set_notice("插话前请先选择任务并填写内容或添加附件", "warn");
             return;
         }
-        let mode = self.steer_mode.get();
+        let mode = self.mission.steer_mode.get();
         let mode = if mode.is_empty() {
             "auto".to_string()
         } else {
@@ -29,7 +29,7 @@ impl Store {
                 .and_then(Value::as_str)
                 .unwrap_or("ok")
                 .to_string();
-            st.steer_text.set(String::new());
+            st.mission.steer_text.set(String::new());
             st.clear_attachments(workstation_desktop_core::ComposerTarget::Steer);
             st.set_notice(format!("插话已送达 Core 仲裁（{status}）"), "ok");
             st.refresh_ledger();
@@ -43,14 +43,14 @@ impl Store {
         submit_now: bool,
     ) {
         let resolved = workstation_desktop_core::resolve_slash_command_text(cmd);
-        self.steer_text.set(resolved);
+        self.mission.steer_text.set(resolved);
         if submit_now {
             self.submit_steer();
         }
     }
 
     pub fn switch_harness(&self, target: &str) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }
@@ -68,16 +68,16 @@ impl Store {
     }
 
     pub fn open_composer(&self) {
-        self.launch_busy.set(false);
-        self.composer_advanced_open.set(false);
-        self.composer_open.set(true);
+        self.launch.launch_busy.set(false);
+        self.launch.composer_advanced_open.set(false);
+        self.launch.composer_open.set(true);
         self.refresh_studio_templates();
-        let driver = self.launch_driver.get();
+        let driver = self.launch.launch_driver.get();
         self.apply_driver_defaults_to_composer(&driver);
-        if self.launch_cwd.get().is_empty() {
-            let cwd = self.ledger.get().task.effective_cwd.clone();
+        if self.launch.launch_cwd.get().is_empty() {
+            let cwd = self.mission.ledger.get().task.effective_cwd.clone();
             if !cwd.is_empty() {
-                self.launch_cwd.set(cwd);
+                self.launch.launch_cwd.set(cwd);
             }
         }
     }
@@ -89,37 +89,39 @@ impl Store {
             driver.trim()
         };
         let def_model = self
+            .settings
             .default_models
             .get()
             .get(key)
             .cloned()
             .unwrap_or_default();
         let def_effort = self
+            .settings
             .default_reasoning_efforts
             .get()
             .get(key)
             .cloned()
             .unwrap_or_default();
-        self.launch_model.set(def_model);
-        self.launch_reasoning_effort.set(def_effort);
+        self.launch.launch_model.set(def_model);
+        self.launch.launch_reasoning_effort.set(def_effort);
     }
 
     pub fn select_composer_driver(&self, driver: String) {
-        self.launch_driver.set(driver.clone());
+        self.launch.launch_driver.set(driver.clone());
         self.apply_driver_defaults_to_composer(&driver);
     }
 
     pub fn set_launch_model(&self, model: String) {
-        self.launch_model.set(model);
+        self.launch.launch_model.set(model);
     }
 
     pub fn set_launch_reasoning_effort(&self, effort: String) {
-        self.launch_reasoning_effort.set(effort);
+        self.launch.launch_reasoning_effort.set(effort);
     }
 
     pub fn close_composer(&self) {
-        self.composer_open.set(false);
-        self.composer_advanced_open.set(false);
+        self.launch.composer_open.set(false);
+        self.launch.composer_advanced_open.set(false);
     }
 }
 
@@ -259,45 +261,45 @@ pub fn build_omni_launch_params(draft: &OmniLaunchDraft, idempotency_key: String
 
 impl Store {
     pub fn reset_composer_draft(&self) {
-        self.launch_goal.set(String::new());
-        self.launch_verify.set(String::new());
-        self.launch_protected.set(String::new());
-        self.launch_mode.set("autonomy".to_string());
-        self.launch_tpl_choice.set(String::new());
-        self.launch_iso.set("auto".to_string());
-        self.launch_auto.set("A2".to_string());
-        self.launch_driver.set("omp-rpc".to_string());
-        self.launch_acp_cmd.set(String::new());
+        self.launch.launch_goal.set(String::new());
+        self.launch.launch_verify.set(String::new());
+        self.launch.launch_protected.set(String::new());
+        self.launch.launch_mode.set("autonomy".to_string());
+        self.launch.launch_tpl_choice.set(String::new());
+        self.launch.launch_iso.set("auto".to_string());
+        self.launch.launch_auto.set("A2".to_string());
+        self.launch.launch_driver.set("omp-rpc".to_string());
+        self.launch.launch_acp_cmd.set(String::new());
         self.apply_driver_defaults_to_composer("omp-rpc");
-        self.launch_max_attempts.set("4".to_string());
-        self.launch_budget.set(String::new());
-        self.launch_mobile_on.set(false);
-        self.launch_mobile_plat.set("ios".to_string());
-        self.launch_mobile_assert.set(String::new());
-        self.composer_advanced_open.set(false);
+        self.launch.launch_max_attempts.set("4".to_string());
+        self.launch.launch_budget.set(String::new());
+        self.launch.launch_mobile_on.set(false);
+        self.launch.launch_mobile_plat.set("ios".to_string());
+        self.launch.launch_mobile_assert.set(String::new());
+        self.launch.composer_advanced_open.set(false);
         self.clear_attachments(workstation_desktop_core::ComposerTarget::NewTask);
     }
 
     pub fn build_composer_launch_params(&self, goal: &str) -> Value {
         let draft = ComposerLaunchDraft {
             goal: goal.to_string(),
-            mode: self.launch_mode.get(),
-            cwd: self.launch_cwd.get(),
-            verify: self.launch_verify.get(),
-            protected: self.launch_protected.get(),
-            tpl_choice: self.launch_tpl_choice.get(),
-            iso: self.launch_iso.get(),
-            auto: self.launch_auto.get(),
-            driver: self.launch_driver.get(),
-            acp_cmd: self.launch_acp_cmd.get(),
-            model: self.launch_model.get(),
-            reasoning_effort: self.launch_reasoning_effort.get(),
-            max_attempts: self.launch_max_attempts.get(),
-            budget: self.launch_budget.get(),
-            mobile_on: self.launch_mobile_on.get(),
-            mobile_plat: self.launch_mobile_plat.get(),
-            mobile_assert: self.launch_mobile_assert.get(),
-            attachments: self.launch_attachments.get(),
+            mode: self.launch.launch_mode.get(),
+            cwd: self.launch.launch_cwd.get(),
+            verify: self.launch.launch_verify.get(),
+            protected: self.launch.launch_protected.get(),
+            tpl_choice: self.launch.launch_tpl_choice.get(),
+            iso: self.launch.launch_iso.get(),
+            auto: self.launch.launch_auto.get(),
+            driver: self.launch.launch_driver.get(),
+            acp_cmd: self.launch.launch_acp_cmd.get(),
+            model: self.launch.launch_model.get(),
+            reasoning_effort: self.launch.launch_reasoning_effort.get(),
+            max_attempts: self.launch.launch_max_attempts.get(),
+            budget: self.launch.launch_budget.get(),
+            mobile_on: self.launch.launch_mobile_on.get(),
+            mobile_plat: self.launch.launch_mobile_plat.get(),
+            mobile_assert: self.launch.launch_mobile_assert.get(),
+            attachments: self.launch.launch_attachments.get(),
         };
         build_composer_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
@@ -305,35 +307,35 @@ impl Store {
     pub fn build_omni_launch_params(&self, goal: &str) -> Value {
         let draft = OmniLaunchDraft {
             goal: goal.to_string(),
-            mode: self.omni_mode.get(),
-            cwd: self.launch_cwd.get(),
-            attachments: self.omni_attachments.get(),
+            mode: self.omni.omni_mode.get(),
+            cwd: self.launch.launch_cwd.get(),
+            attachments: self.omni.omni_attachments.get(),
         };
         build_omni_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
 
     pub fn launch_from_composer(&self) {
-        let goal = self.launch_goal.get().trim().to_string();
+        let goal = self.launch.launch_goal.get().trim().to_string();
         if goal.is_empty() {
             self.set_notice("请先输入任务目标（Goal）", "bad");
             return;
         }
-        if self.launch_busy.get() {
+        if self.launch.launch_busy.get() {
             return;
         }
-        let cwd = self.launch_cwd.get().trim().to_string();
+        let cwd = self.launch.launch_cwd.get().trim().to_string();
         if !cwd.is_empty() {
             self.record_recent_repo(&cwd);
         }
-        self.launch_busy.set(true);
+        self.launch.launch_busy.set(true);
         let params = self.build_composer_launch_params(&goal);
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, |st, res| {
-            st.launch_busy.set(false);
+            st.launch.launch_busy.set(false);
             match res {
                 Ok(r) => {
-                    st.composer_open.set(false);
+                    st.launch.composer_open.set(false);
                     st.reset_composer_draft();
-                    st.omni_open.set(false);
+                    st.omni.omni_open.set(false);
                     st.select_task(&r.task_id);
                     st.set_notice(
                         format!("任务已启动：{}（进入 Super-agent 自主闭环）", r.task_id),
@@ -346,29 +348,29 @@ impl Store {
     }
 
     pub fn launch_omni(&self) {
-        let goal = self.omni_goal.get().trim().to_string();
+        let goal = self.omni.omni_goal.get().trim().to_string();
         if goal.is_empty() {
             self.set_notice("请填写任务目标后再快速派发", "warn");
             return;
         }
-        if self.launch_busy.get() {
+        if self.launch.launch_busy.get() {
             return;
         }
-        let cwd = self.launch_cwd.get().trim().to_string();
+        let cwd = self.launch.launch_cwd.get().trim().to_string();
         if !cwd.is_empty() {
             self.record_recent_repo(&cwd);
         }
-        self.launch_busy.set(true);
+        self.launch.launch_busy.set(true);
         let params = self.build_omni_launch_params(&goal);
-        let warroom = self.omni_warroom.get();
+        let warroom = self.omni.omni_warroom.get();
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, move |st, res| {
-            st.launch_busy.set(false);
+            st.launch.launch_busy.set(false);
             match res {
                 Ok(r) => {
-                    st.omni_open.set(false);
-                    st.omni_dispatch_mode.set(false);
-                    st.omni_query.set(String::new());
-                    st.omni_goal.set(String::new());
+                    st.omni.omni_open.set(false);
+                    st.omni.omni_dispatch_mode.set(false);
+                    st.omni.omni_query.set(String::new());
+                    st.omni.omni_goal.set(String::new());
                     st.clear_attachments(workstation_desktop_core::ComposerTarget::Omni);
                     st.select_task(&r.task_id);
                     if warroom {
@@ -389,55 +391,55 @@ impl Store {
     }
 
     pub fn open_omni_palette(&self) {
-        self.composer_open.set(false);
-        self.shortcuts_modal_open.set(false);
-        self.omni_dispatch_mode.set(false);
-        self.omni_query.set(String::new());
-        self.omni_selected_idx.set(0);
-        self.omni_remote_tasks.set(Vec::new());
-        self.omni_remote_events.set(Vec::new());
-        self.omni_searching.set(false);
+        self.launch.composer_open.set(false);
+        self.conn.shortcuts_modal_open.set(false);
+        self.omni.omni_dispatch_mode.set(false);
+        self.omni.omni_query.set(String::new());
+        self.omni.omni_selected_idx.set(0);
+        self.omni.omni_remote_tasks.set(Vec::new());
+        self.omni.omni_remote_events.set(Vec::new());
+        self.omni.omni_searching.set(false);
         self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
         self.infra.omni_last_sent_query.lock().unwrap().clear();
-        self.omni_open.set(true);
+        self.omni.omni_open.set(true);
     }
 
     pub fn close_omni_palette(&self) {
-        self.omni_open.set(false);
-        self.omni_dispatch_mode.set(false);
-        self.omni_searching.set(false);
+        self.omni.omni_open.set(false);
+        self.omni.omni_dispatch_mode.set(false);
+        self.omni.omni_searching.set(false);
         self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
     }
 
     pub fn enter_omni_dispatch_mode(&self, prefill: &str) {
-        self.omni_searching.set(false);
+        self.omni.omni_searching.set(false);
         self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
         if !prefill.trim().is_empty() {
-            self.omni_goal.set(prefill.trim().to_string());
+            self.omni.omni_goal.set(prefill.trim().to_string());
         }
-        if self.launch_cwd.get().is_empty() {
-            let cwd = self.ledger.get().task.effective_cwd.clone();
+        if self.launch.launch_cwd.get().is_empty() {
+            let cwd = self.mission.ledger.get().task.effective_cwd.clone();
             if !cwd.is_empty() {
-                self.launch_cwd.set(cwd);
+                self.launch.launch_cwd.set(cwd);
             }
         }
-        self.omni_dispatch_mode.set(true);
+        self.omni.omni_dispatch_mode.set(true);
     }
 
     pub fn exit_omni_dispatch_mode(&self) {
-        self.omni_dispatch_mode.set(false);
+        self.omni.omni_dispatch_mode.set(false);
     }
 
     pub fn set_omni_query(&self, query: String) {
-        self.omni_query.set(query.clone());
-        self.omni_selected_idx.set(0);
+        self.omni.omni_query.set(query.clone());
+        self.omni.omni_selected_idx.set(0);
         let trimmed = query.trim();
         if trimmed.is_empty() {
             self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
             self.infra.omni_last_sent_query.lock().unwrap().clear();
-            self.omni_remote_tasks.set(Vec::new());
-            self.omni_remote_events.set(Vec::new());
-            self.omni_searching.set(false);
+            self.omni.omni_remote_tasks.set(Vec::new());
+            self.omni.omni_remote_events.set(Vec::new());
+            self.omni.omni_searching.set(false);
         } else {
             self.infra
                 .omni_search_due_ms
@@ -446,7 +448,7 @@ impl Store {
     }
 
     pub fn tick_omni_search(&self) {
-        if !self.omni_open.get_untracked() || self.omni_dispatch_mode.get_untracked() {
+        if !self.omni.omni_open.get_untracked() || self.omni.omni_dispatch_mode.get_untracked() {
             return;
         }
         let due = self.infra.omni_search_due_ms.load(Ordering::SeqCst);
@@ -454,11 +456,11 @@ impl Store {
             return;
         }
         self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
-        let query = self.omni_query.get_untracked().trim().to_string();
+        let query = self.omni.omni_query.get_untracked().trim().to_string();
         if query.is_empty() {
-            self.omni_remote_tasks.set(Vec::new());
-            self.omni_remote_events.set(Vec::new());
-            self.omni_searching.set(false);
+            self.omni.omni_remote_tasks.set(Vec::new());
+            self.omni.omni_remote_events.set(Vec::new());
+            self.omni.omni_searching.set(false);
             return;
         }
         {
@@ -473,7 +475,7 @@ impl Store {
             .omni_search_req_seq
             .fetch_add(1, Ordering::SeqCst)
             + 1;
-        self.omni_searching.set(true);
+        self.omni.omni_searching.set(true);
         self.rpc_silent::<TaskSearchResponse, _>(
             "task.search",
             json!({"query": query, "limit": 20}),
@@ -482,15 +484,15 @@ impl Store {
                 if st.infra.omni_search_req_seq.load(Ordering::SeqCst) != req_seq {
                     return;
                 }
-                st.omni_searching.set(false);
+                st.omni.omni_searching.set(false);
                 match res {
                     Ok(resp) => {
-                        st.omni_remote_tasks.set(resp.tasks);
-                        st.omni_remote_events.set(resp.events);
+                        st.omni.omni_remote_tasks.set(resp.tasks);
+                        st.omni.omni_remote_events.set(resp.events);
                     }
                     Err(_) => {
-                        st.omni_remote_tasks.set(Vec::new());
-                        st.omni_remote_events.set(Vec::new());
+                        st.omni.omni_remote_tasks.set(Vec::new());
+                        st.omni.omni_remote_events.set(Vec::new());
                     }
                 }
             },
@@ -498,18 +500,18 @@ impl Store {
     }
 
     pub fn palette_items(&self) -> Vec<crate::store_logic::PaletteItem> {
-        let q = self.omni_query.get();
-        let ov = self.overview.get();
-        let remote_tasks = self.omni_remote_tasks.get();
-        let remote_events = self.omni_remote_events.get();
+        let q = self.omni.omni_query.get();
+        let ov = self.nav.overview.get();
+        let remote_tasks = self.omni.omni_remote_tasks.get();
+        let remote_events = self.omni.omni_remote_events.get();
         crate::store_logic::build_palette_items(&q, &ov.missions, &remote_tasks, &remote_events)
     }
 
     pub fn move_omni_selection(&self, delta: isize) {
         let len = self.palette_items().len();
-        let cur = self.omni_selected_idx.get();
+        let cur = self.omni.omni_selected_idx.get();
         let next = crate::store_logic::step_palette_selection(cur, delta, len);
-        self.omni_selected_idx.set(next);
+        self.omni.omni_selected_idx.set(next);
     }
 
     pub fn execute_selected_palette_item(&self) {
@@ -517,8 +519,10 @@ impl Store {
         if items.is_empty() {
             return;
         }
-        let idx =
-            crate::store_logic::clamp_palette_selection(self.omni_selected_idx.get(), items.len());
+        let idx = crate::store_logic::clamp_palette_selection(
+            self.omni.omni_selected_idx.get(),
+            items.len(),
+        );
         self.execute_palette_action(items[idx].action.clone());
     }
 
@@ -534,7 +538,7 @@ impl Store {
             }
             PaletteAction::ToggleSidebar => {
                 self.close_omni_palette();
-                self.sidebar_open.update(|v| *v = !*v);
+                self.nav.sidebar_open.update(|v| *v = !*v);
             }
             PaletteAction::FocusSidebarSearch => {
                 self.close_omni_palette();
@@ -542,7 +546,7 @@ impl Store {
             }
             PaletteAction::OpenThemePicker => {
                 self.close_omni_palette();
-                self.theme_modal_open.set(true);
+                self.conn.theme_modal_open.set(true);
             }
             PaletteAction::OpenShortcuts => {
                 self.close_omni_palette();
@@ -564,23 +568,24 @@ impl Store {
     }
 
     pub fn open_shortcuts_modal(&self) {
-        self.shortcuts_modal_open.set(true);
+        self.conn.shortcuts_modal_open.set(true);
     }
 
     pub fn close_shortcuts_modal(&self) {
-        self.shortcuts_modal_open.set(false);
+        self.conn.shortcuts_modal_open.set(false);
     }
 
     pub fn toggle_shortcuts_modal(&self) {
-        self.shortcuts_modal_open.update(|v| *v = !*v);
+        self.conn.shortcuts_modal_open.update(|v| *v = !*v);
     }
 
     pub fn focus_sidebar_search(&self) {
-        self.sidebar_open.set(true);
-        if self.active_tab.get() == "workflow_studio" {
+        self.nav.sidebar_open.set(true);
+        if self.nav.active_tab.get() == "workflow_studio" {
             self.set_tab("task");
         }
-        self.sidebar_search_focus_seq
+        self.nav
+            .sidebar_search_focus_seq
             .update(|seq| *seq = seq.saturating_add(1));
     }
 }

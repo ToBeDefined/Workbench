@@ -8,6 +8,7 @@ pub mod model;
 pub mod reducer;
 pub mod settings;
 pub mod store_helpers;
+pub mod store_logic;
 pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
@@ -27,9 +28,9 @@ pub use capabilities::{
     DriverOption, reduce_capabilities,
 };
 pub use diff_review::{
-    DiffReviewComment, PreparedReviewSubmission, add_review_comment, clear_review_comments,
-    format_diff_summary, format_review_comments_prompt, null_to_default, prepare_review_submission,
-    remove_review_comment, sort_diff_items_and_select,
+    DiffReviewComment, PreparedReviewSubmission, add_review_comment, build_single_hunk_patch,
+    clear_review_comments, format_diff_summary, format_hunk_header, format_review_comments_prompt,
+    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
 };
 pub use gates::{
     GateEffect, GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError,
@@ -64,6 +65,13 @@ pub use store_helpers::{
     format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
     resolve_overview_error, should_flush_dirty_window, should_skip_fallback_ledger_poll,
     toast_ttl_ms, truncate_chars,
+};
+pub use store_logic::{
+    ConnectionEvent, EnterAction, EscapeAction, PIPELINE_STAGE_LABELS, PushBatchOutcome,
+    PushNotificationEvent, STREAM_THOUGHT_MAX_BYTES, ShellModalState, SidebarMissionSortKey,
+    StageState, append_bounded_thought, mission_pipeline, mission_status_rank, reduce_push_batch,
+    resolve_detail_tab_shortcut, resolve_escape_action, resolve_mod_enter_action,
+    sort_missions_for_sidebar,
 };
 pub use studio_bridge::{
     StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,

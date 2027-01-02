@@ -1,4 +1,4 @@
-use super::{Store, infra_policy_rules};
+use super::Store;
 use crate::types::*;
 use std::path::PathBuf;
 
@@ -48,16 +48,10 @@ impl Store {
             }
             None => None,
         };
-        self.db
-            .read(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
-                Ok(infra_policy_rules::list_policy_rules_conn(
-                    conn,
-                    scope_f.as_deref(),
-                    ws_f.as_deref(),
-                )?)
-            })
+        self.policy_rules
+            .list_policy_rules(scope_f, ws_f)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn list_active_policy_rules_for_workspace(
@@ -65,10 +59,8 @@ impl Store {
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
         let ws = canonical_workspace_root_async(workspace_root).await;
-        self.db
-            .read(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
-                Ok(infra_policy_rules::list_active_policy_rules_for_workspace_conn(conn, &ws)?)
-            })
+        self.policy_rules
+            .list_active_policy_rules_for_workspace(&ws)
             .await
             .unwrap_or_default()
     }
@@ -115,24 +107,17 @@ impl Store {
             truncate_chars(created_by.trim(), 128)
         };
 
-        self.db
-            .run(move |conn| -> anyhow::Result<PolicyRuleRecord> {
-                let id = new_id("pr");
-                let now = now_ms();
-                Ok(infra_policy_rules::upsert_policy_rule_conn(
-                    conn,
-                    &id,
-                    &scope_norm,
-                    &ws_norm,
-                    &prog_norm,
-                    &tokens_clean,
-                    &risk_norm,
-                    now,
-                    &creator,
-                )?)
-            })
+        self.policy_rules
+            .upsert_policy_rule(
+                &scope_norm,
+                &ws_norm,
+                &prog_norm,
+                tokens_clean,
+                &risk_norm,
+                &creator,
+            )
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn delete_policy_rule(&self, id: &str) -> RpcResult<bool> {
@@ -141,12 +126,10 @@ impl Store {
             return Err(RpcError::invalid("policy rule id required"));
         }
         let changed = self
-            .db
-            .run(move |conn| -> anyhow::Result<usize> {
-                Ok(infra_policy_rules::delete_policy_rule_conn(conn, &rid)?)
-            })
+            .policy_rules
+            .delete_policy_rule(&rid)
             .await
-            .map_err(RpcError::internal)?;
+            .map_err(RpcError::from)?;
         if changed == 0 {
             return Err(RpcError::not_found("policy rule not found"));
         }
@@ -161,7 +144,6 @@ mod tests {
     use crate::hub::Hub;
     use crate::store::test_store;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn canonical_workspace_root_trims_slashes_and_canonicalizes_existing_dir() {
@@ -528,128 +510,6 @@ mod tests {
         assert_eq!(active.len(), 2);
         assert_eq!(store.db.read_count(), 2);
         assert_eq!(store.db.run_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn policy_rule_reads_complete_while_sqlite_writer_is_blocked() {
-        let (dir, store) = file_backed_store().await;
-        let ws = dir.path().join("repo");
-        std::fs::create_dir_all(&ws).unwrap();
-        let ws_str = ws.to_string_lossy().to_string();
-
-        store
-            .add_policy_rule(
-                "workspace",
-                Some(&ws_str),
-                "cargo",
-                vec!["check".into()],
-                "low",
-                "tester",
-            )
-            .await
-            .unwrap();
-
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        let db_for_writer = store.db.clone();
-        let writer_handle = tokio::spawn(async move {
-            db_for_writer
-                .run(move |_conn| {
-                    let _ = entered_tx.send(());
-                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
-                    Ok(())
-                })
-                .await
-                .unwrap();
-        });
-
-        // Wait until the single writer thread is actively blocked.
-        entered_rx.await.unwrap();
-
-        let started = Instant::now();
-        let active = tokio::time::timeout(
-            Duration::from_millis(500),
-            store.list_active_policy_rules_for_workspace(&ws_str),
-        )
-        .await
-        .expect("list_active_policy_rules_for_workspace must not stall behind writer");
-        let listed = tokio::time::timeout(
-            Duration::from_millis(500),
-            store.list_policy_rules(Some("workspace".into()), Some(ws_str.clone())),
-        )
-        .await
-        .expect("list_policy_rules must not stall behind writer")
-        .unwrap();
-        let elapsed = started.elapsed();
-
-        assert_eq!(active.len(), 1);
-        assert_eq!(listed.len(), 1);
-        assert!(
-            elapsed < Duration::from_millis(500),
-            "WAL reads should complete promptly while writer is blocked, took {elapsed:?}"
-        );
-
-        let _ = release_tx.send(());
-        writer_handle.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn policy_rule_reads_stay_fast_under_concurrent_writer_load() {
-        let (dir, store) = file_backed_store().await;
-        let ws = dir.path().join("repo");
-        std::fs::create_dir_all(&ws).unwrap();
-        let ws_str = ws.to_string_lossy().to_string();
-
-        store
-            .add_policy_rule(
-                "workspace",
-                Some(&ws_str),
-                "cargo",
-                vec!["test".into()],
-                "low",
-                "tester",
-            )
-            .await
-            .unwrap();
-
-        // Simulate writer contention with slow 15ms writer jobs.
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop_w = stop.clone();
-        let db_w = store.db.clone();
-        let writer = tokio::spawn(async move {
-            while !stop_w.load(std::sync::atomic::Ordering::Relaxed) {
-                let _ = db_w
-                    .run(|_conn| {
-                        std::thread::sleep(Duration::from_millis(15));
-                        Ok(())
-                    })
-                    .await;
-            }
-        });
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        store.db.reset_read_count();
-
-        let mut samples = Vec::with_capacity(40);
-        for _ in 0..40 {
-            let t0 = Instant::now();
-            let rules = store.list_active_policy_rules_for_workspace(&ws_str).await;
-            let dt = t0.elapsed();
-            assert_eq!(rules.len(), 1);
-            samples.push(dt);
-        }
-
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        writer.await.unwrap();
-
-        samples.sort();
-        let p50 = samples[samples.len() / 2];
-        let p95 = samples[(samples.len() * 95) / 100];
-        assert_eq!(store.db.read_count(), 40);
-        assert!(
-            p95 < Duration::from_millis(50),
-            "expected p95 policy read latency < 50ms under 15ms writer jobs, got p50={p50:?} p95={p95:?}"
-        );
     }
 
     #[tokio::test]

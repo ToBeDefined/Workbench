@@ -42,22 +42,25 @@ pub fn task_verify_tab(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "iOS 验证",
                             "验证中…",
-                            st.mobile_busy,
+                            st.mobile.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-verify-ios",
                             move || {
-                                st_ios.mobile_platform_filter.set("ios".to_string());
+                                st_ios.mobile.mobile_platform_filter.set("ios".to_string());
                                 st_ios.run_mobile_for_task();
                             },
                         ))
                         .child(k::btn_small_loading(
                             "Android 验证",
                             "验证中…",
-                            st.mobile_busy,
+                            st.mobile.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-verify-android",
                             move || {
-                                st_and.mobile_platform_filter.set("android".to_string());
+                                st_and
+                                    .mobile
+                                    .mobile_platform_filter
+                                    .set("android".to_string());
                                 st_and.run_mobile_for_task();
                             },
                         ))
@@ -93,8 +96,8 @@ pub fn pool_view(st: Store) -> View {
                         ("worktrees", "Git Worktrees"),
                         ("devices", "移动模拟器与验证"),
                     ],
-                    st.pool_subtab,
-                    move |v| st_sub.pool_subtab.set(v),
+                    st.pool.pool_subtab,
+                    move |v| st_sub.pool.pool_subtab.set(v),
                     "pool-sub-",
                 )),
         )
@@ -109,15 +112,15 @@ fn pool_router(st: Store) -> AnyElement {
         .flex_1()
         .h_full()
         .child(when(
-            move || s1.pool_subtab.get() == "pool",
+            move || s1.pool.pool_subtab.get() == "pool",
             move || pool_slots_section(s1.clone()).into_element(),
         ))
         .child(when(
-            move || s2.pool_subtab.get() == "worktrees",
+            move || s2.pool.pool_subtab.get() == "worktrees",
             move || worktrees_section(s2.clone()).into_element(),
         ))
         .child(when(
-            move || s3.pool_subtab.get() == "devices",
+            move || s3.pool.pool_subtab.get() == "devices",
             move || devices_section(s3.clone()).into_element(),
         ))
         .into_element()
@@ -146,7 +149,7 @@ fn pool_slots_section(st: Store) -> View {
                         .child(
                             k::labeled_text_field(
                                 "工程目录路径",
-                                st.pool_path,
+                                st.pool.pool_path,
                                 crate::ui_copy::POOL_PATH_PLACEHOLDER,
                                 "input-pool-path",
                                 false,
@@ -172,7 +175,7 @@ fn pool_slots_section(st: Store) -> View {
                         .gap(px(8.0))
                         .p(px(12.0))
                         .child(when(
-                            move || st_empty.resources.get().pool_slots.is_empty(),
+                            move || st_empty.pool.resources.get().pool_slots.is_empty(),
                             || {
                                 k::empty_state(
                                     "",
@@ -183,7 +186,7 @@ fn pool_slots_section(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_list.resources.get().pool_slots,
+                            move || st_list.pool.resources.get().pool_slots,
                             |p: &PoolSlot| p.id.clone(),
                             |item: ReadSignal<PoolSlot>, _| -> AnyElement {
                                 pool_slot_row(&item.get()).into_element()
@@ -301,7 +304,7 @@ fn worktrees_section(st: Store) -> View {
                         .gap(px(8.0))
                         .p(px(12.0))
                         .child(when(
-                            move || st_empty.resources.get().worktrees.is_empty(),
+                            move || st_empty.pool.resources.get().worktrees.is_empty(),
                             || {
                                 k::empty_state(
                                     "",
@@ -312,7 +315,7 @@ fn worktrees_section(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_list.resources.get().worktrees,
+                            move || st_list.pool.resources.get().worktrees,
                             |w: &WorktreeEntry| w.path.clone(),
                             move |item: ReadSignal<WorktreeEntry>, _| -> AnyElement {
                                 worktree_row(&item.get(), st_row.clone()).into_element()
@@ -530,7 +533,7 @@ fn devices_section(st: Store) -> View {
                         .gap(px(10.0))
                         .child(k::select_pills(
                             &[("ios", "iOS"), ("android", "Android"), ("all", "全部")],
-                            st.mobile_platform_filter,
+                            st.mobile.mobile_platform_filter,
                             move |v| st_pf.set_mobile_platform_filter(&v),
                             "mob-pf-",
                         ))
@@ -566,8 +569,8 @@ fn devices_section(st: Store) -> View {
                                 .gap(px(6.0))
                                 .child(when(
                                     move || {
-                                        st_dev_load.mobile_devices_state.get().is_loading()
-                                            && st_dev_load.mobile_devices.get().is_empty()
+                                        st_dev_load.mobile.mobile_devices_state.get().is_loading()
+                                            && st_dev_load.mobile.mobile_devices.get().is_empty()
                                     },
                                     || {
                                         k::loading_state(
@@ -579,11 +582,12 @@ fn devices_section(st: Store) -> View {
                                 ))
                                 .child(when(
                                     move || {
-                                        st_dev_err_c.mobile_devices_state.get().is_error()
-                                            && st_dev_err_c.mobile_devices.get().is_empty()
+                                        st_dev_err_c.mobile.mobile_devices_state.get().is_error()
+                                            && st_dev_err_c.mobile.mobile_devices.get().is_empty()
                                     },
                                     move || {
                                         let msg = st_dev_err_b
+                                            .mobile
                                             .mobile_devices_state
                                             .get()
                                             .error_message()
@@ -602,11 +606,12 @@ fn devices_section(st: Store) -> View {
                                 ))
                                 .child(when(
                                     move || {
-                                        st_dev_inline_c.mobile_devices_state.get().is_error()
-                                            && !st_dev_inline_c.mobile_devices.get().is_empty()
+                                        st_dev_inline_c.mobile.mobile_devices_state.get().is_error()
+                                            && !st_dev_inline_c.mobile.mobile_devices.get().is_empty()
                                     },
                                     move || {
                                         let msg = st_dev_inline_b
+                                            .mobile
                                             .mobile_devices_state
                                             .get()
                                             .error_message()
@@ -623,9 +628,9 @@ fn devices_section(st: Store) -> View {
                                 ))
                                 .child(when(
                                     move || {
-                                        !st_dev_empty.mobile_devices_state.get().is_loading()
-                                            && !st_dev_empty.mobile_devices_state.get().is_error()
-                                            && st_dev_empty.mobile_devices.get().is_empty()
+                                        !st_dev_empty.mobile.mobile_devices_state.get().is_loading()
+                                            && !st_dev_empty.mobile.mobile_devices_state.get().is_error()
+                                            && st_dev_empty.mobile.mobile_devices.get().is_empty()
                                     },
                                     move || {
                                         let st_r = st_dev_empty_act.clone();
@@ -642,7 +647,7 @@ fn devices_section(st: Store) -> View {
                                     },
                                 ))
                                 .child(each(
-                                    move || st_dev_ref.mobile_devices.get(),
+                                    move || st_dev_ref.mobile.mobile_devices.get(),
                                     |d: &MobileDevice| device_key(d),
                                     {
                                         let st_row = st.clone();
@@ -859,24 +864,24 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
 
 fn mobile_runs_split(st: Store, from_all: bool) -> View {
     let runs_sig = if from_all {
-        st.mobile_all_runs
+        st.mobile.mobile_all_runs
     } else {
-        st.mobile_runs
+        st.mobile.mobile_runs
     };
     let runs_state_sig = if from_all {
-        st.mobile_all_runs_state
+        st.mobile.mobile_all_runs_state
     } else {
-        st.mobile_runs_state
+        st.mobile.mobile_runs_state
     };
     let sel_run_sig = if from_all {
-        st.mobile_all_sel_run
+        st.mobile.mobile_all_sel_run
     } else {
-        st.mobile_sel_run
+        st.mobile.mobile_sel_run
     };
     let shot_uri_sig = if from_all {
-        st.mobile_all_shot_uri
+        st.mobile.mobile_all_shot_uri
     } else {
-        st.mobile_shot_uri
+        st.mobile.mobile_shot_uri
     };
 
     let st_err_retry = st.clone();
@@ -1083,7 +1088,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                                 move || {
                                     if !shot_uri_sig.get().is_empty() {
                                         st_zoom.set_mobile_sel_from_all(from_all);
-                                        st_zoom.shot_zoom_open.set(true);
+                                        st_zoom.mobile.shot_zoom_open.set(true);
                                     }
                                 },
                             )
@@ -1164,30 +1169,33 @@ pub fn format_screenshot_caption(run: Option<&MobileRun>, shot_idx: usize) -> St
 }
 
 fn current_mobile_run(st: &Store, from_all: Option<bool>) -> Option<MobileRun> {
-    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all.get());
+    let use_all = from_all.unwrap_or_else(|| st.mobile.mobile_sel_from_all.get());
     let (runs, idx) = if use_all {
-        (st.mobile_all_runs.get(), st.mobile_all_sel_run.get())
+        (
+            st.mobile.mobile_all_runs.get(),
+            st.mobile.mobile_all_sel_run.get(),
+        )
     } else {
-        (st.mobile_runs.get(), st.mobile_sel_run.get())
+        (st.mobile.mobile_runs.get(), st.mobile.mobile_sel_run.get())
     };
     runs.get(idx).cloned()
 }
 
 fn current_mobile_shot_idx(st: &Store, from_all: Option<bool>) -> usize {
-    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all.get());
+    let use_all = from_all.unwrap_or_else(|| st.mobile.mobile_sel_from_all.get());
     if use_all {
-        st.mobile_all_sel_shot.get()
+        st.mobile.mobile_all_sel_shot.get()
     } else {
-        st.mobile_sel_shot.get()
+        st.mobile.mobile_sel_shot.get()
     }
 }
 
 fn current_mobile_shot_uri(st: &Store, from_all: Option<bool>) -> String {
-    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all.get());
+    let use_all = from_all.unwrap_or_else(|| st.mobile.mobile_sel_from_all.get());
     if use_all {
-        st.mobile_all_shot_uri.get()
+        st.mobile.mobile_all_shot_uri.get()
     } else {
-        st.mobile_shot_uri.get()
+        st.mobile.mobile_shot_uri.get()
     }
 }
 
@@ -1249,19 +1257,19 @@ fn captioned_screenshot(st: Store, from_all: Option<bool>, caption_test_id: &str
 
 fn screenshot_strip(st: Store, from_all: bool) -> View {
     let runs_sig = if from_all {
-        st.mobile_all_runs
+        st.mobile.mobile_all_runs
     } else {
-        st.mobile_runs
+        st.mobile.mobile_runs
     };
     let sel_run_sig = if from_all {
-        st.mobile_all_sel_run
+        st.mobile.mobile_all_sel_run
     } else {
-        st.mobile_sel_run
+        st.mobile.mobile_sel_run
     };
     let sel_shot_sig = if from_all {
-        st.mobile_all_sel_shot
+        st.mobile.mobile_all_sel_shot
     } else {
-        st.mobile_sel_shot
+        st.mobile.mobile_sel_shot
     };
     let st_row = st;
     view()
@@ -1349,7 +1357,7 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
 }
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {
-    let st_open = st.shot_zoom_open;
+    let st_open = st.mobile.shot_zoom_open;
     let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_shot = st.clone();
@@ -1358,7 +1366,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
         "modal-shot-zoom",
         820.0,
         620.0,
-        move || st_dismiss.shot_zoom_open.set(false),
+        move || st_dismiss.mobile.shot_zoom_open.set(false),
         move || {
             let st_close_in = st_close.clone();
             let st_shot_in = st_shot.clone();
@@ -1368,7 +1376,7 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
                     "验证截图放大",
                     "Server 原始 PNG 证据",
                     move || {
-                        st_close_in.shot_zoom_open.set(false);
+                        st_close_in.mobile.shot_zoom_open.set(false);
                     },
                     "btn-close-shot-zoom",
                 ))

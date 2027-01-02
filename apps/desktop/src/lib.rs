@@ -86,11 +86,11 @@ pub fn App() -> impl IntoElement {
     theme::init_from_storage();
     theme::apply_active_theme();
     let st = Store::from_paths(DesktopPaths::from_env());
-    if st.launch_cwd.get().is_empty() {
+    if st.launch.launch_cwd.get().is_empty() {
         let initial_cwd = st
             .most_recent_valid_repo()
             .unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
-        st.launch_cwd.set(initial_cwd);
+        st.launch.launch_cwd.set(initial_cwd);
     }
     st.start_engine_loops();
 
@@ -104,7 +104,7 @@ pub fn App() -> impl IntoElement {
         let st_for_shell = st.clone();
         let st_for_epoch = st.clone();
         view().w_full().h_full().child(each(
-            move || vec![st_for_epoch.theme_epoch.get()],
+            move || vec![st_for_epoch.conn.theme_epoch.get()],
             |e: &u64| e.to_string(),
             move |_e: ReadSignal<u64>, _i: ReadSignal<usize>| -> AnyElement {
                 let st_app = st_for_shell.clone();
