@@ -546,6 +546,8 @@ mod tests {
         });
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&task.id, &initial_spec.to_string())
             .await
             .unwrap();
@@ -566,12 +568,15 @@ mod tests {
                     .unwrap_or(false);
                 let n_done = st
                     .store
+                    .repos
+                    .workflows
                     .list_workflow_nodes(&tid)
                     .await
-                    .iter()
-                    .find(|n| n.get("nodeId").and_then(Value::as_str) == Some(target_node.as_str()))
-                    .and_then(|n| n.get("status").and_then(Value::as_str))
-                    == Some("done");
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|n| n.node_id == target_node)
+                    .map(|n| n.status == "done")
+                    == Some(true);
                 if t_done && n_done {
                     return;
                 }

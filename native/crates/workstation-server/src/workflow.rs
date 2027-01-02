@@ -182,6 +182,8 @@ mod tests {
         };
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&task.id, &serde_json::to_string(&spec).unwrap())
             .await
             .unwrap();
@@ -320,7 +322,16 @@ mod tests {
         .await
         .unwrap();
 
-        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let rows = state
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<Value>>();
         let status_of = |id: &str| {
             rows.iter()
                 .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(id))
@@ -459,7 +470,16 @@ mod tests {
             .expect("expected open workflow_node_failed gate");
         assert_eq!(gate.kind, "workflow_node_failed");
 
-        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let rows = state
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<Value>>();
         let a_status = rows
             .iter()
             .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
@@ -526,7 +546,16 @@ mod tests {
             "expected open workflow_approval gate"
         );
 
-        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let rows = state
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<Value>>();
         let ap_status = rows
             .iter()
             .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("ap"))

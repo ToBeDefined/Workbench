@@ -17,7 +17,13 @@ impl Supervisor {
             let t = state.store.get_task(tid).await.ok().flatten();
             if let Some(t) = &t {
                 if t.mode == "workflow" {
-                    let kids = state.store.list_child_paused_tasks(tid).await;
+                    let kids = state
+                        .store
+                        .repos
+                        .workflows
+                        .list_child_paused_tasks(tid)
+                        .await
+                        .unwrap_or_default();
                     for cid in kids {
                         let open_g = state
                             .store

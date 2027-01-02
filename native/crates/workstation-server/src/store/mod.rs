@@ -1,6 +1,5 @@
 mod pool_reset;
 mod tasks;
-mod workflows;
 
 pub use pool_reset::{
     PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,

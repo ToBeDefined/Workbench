@@ -731,6 +731,8 @@ mod tests {
             serde_json::from_value(cmd_spec.clone()).unwrap();
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&wf_task.id, &cmd_spec.to_string())
             .await
             .unwrap();

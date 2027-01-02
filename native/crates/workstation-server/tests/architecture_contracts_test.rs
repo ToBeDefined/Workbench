@@ -57,11 +57,15 @@ async fn setup_workflow_store() -> (
     let (task, _) = store.create_task(&req, "workflow").await.unwrap();
     let spec = base_spec();
     store
+        .repos
+        .workflows
         .set_task_workflow_spec(&task.id, &serde_json::to_string(&spec).unwrap())
         .await
         .unwrap();
     for n in &spec.nodes {
         store
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &task.id,
                 &n.id,
@@ -340,7 +344,12 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
     );
 
     // Replaying the original idempotency key MUST still return idempotentReplay=true and NOT create a new version.
-    let before_gv = store.get_workflow_graph_version(&tid).await;
+    let before_gv = store
+        .repos
+        .workflows
+        .get_workflow_graph_version(&tid)
+        .await
+        .unwrap_or(1);
     let replay = svc.mutate(WorkflowMutateRequest {
         task_id: tid.clone(),
         ops: vec![serde_json::from_value(json!({ "op": "addNode", "node": { "id": "first_extra", "title": "first", "kind": "command", "command": "true" } })).unwrap()],
@@ -350,7 +359,12 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
     assert_eq!(replay.result["idempotentReplay"], json!(true));
     assert_eq!(replay.result["graphVersion"], json!(2));
     assert_eq!(
-        store.get_workflow_graph_version(&tid).await,
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
         before_gv,
         "late replay after snapshot pruning must be a pure replay without new version"
     );
@@ -709,7 +723,12 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
     assert_eq!(err.rpc_code(), "POLICY_DENIED");
     assert_eq!(err.reason_code(), Some("local_only"));
     assert_eq!(
-        store.get_workflow_graph_version(&tid).await,
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
         2,
         "denied remote rollback must not advance graphVersion"
     );
@@ -730,5 +749,13 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
         .await
         .unwrap();
     assert_eq!(rolled.result["graphVersion"], json!(3));
-    assert_eq!(store.get_workflow_graph_version(&tid).await, 3);
+    assert_eq!(
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
+        3
+    );
 }

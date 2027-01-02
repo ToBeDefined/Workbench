@@ -2,7 +2,7 @@ use super::loop_runner::ensure_spec_node_rows;
 use super::scheduler::sync_plan;
 use super::{ParentContext, builtin_workflow_with_verify, validate_dag};
 use crate::supervisor::LoopCtx;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use workstation_domain::{TaskStatus, WorkflowNodeSpec, WorkflowSpec};
@@ -26,9 +26,26 @@ pub(super) async fn initialize_workflow_run(
         .await
         .map_err(|e| anyhow::anyhow!(e.message))?
         .ok_or_else(|| anyhow::anyhow!("workflow task not found"))?;
-    let parent_mobile = state.store.get_task_mobile_spec(task_id).await;
+    let parent_mobile = state
+        .store
+        .repos
+        .workflows
+        .get_task_mobile_spec(task_id)
+        .await
+        .ok()
+        .flatten();
 
-    if state.store.get_workflow_spec(task_id).await.is_none() {
+    if state
+        .store
+        .repos
+        .workflows
+        .get_workflow_spec(task_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<WorkflowSpec>(&s).ok())
+        .is_none()
+    {
         let s = builtin_workflow_with_verify(
             first_prompt.unwrap_or(&task.objective),
             parent_mobile.clone(),
@@ -36,6 +53,8 @@ pub(super) async fn initialize_workflow_run(
         );
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(task_id, &serde_json::to_string(&s)?)
             .await
             .ok();
@@ -65,14 +84,29 @@ pub(super) async fn initialize_workflow_run(
 
     // Initialize rows ONLY for nodes that do not yet have a runtime row: never reset done/skipped/waiting_gate.
     ensure_spec_node_rows(state, task_id, &initial_spec).await;
-    let rows_sync = state.store.list_workflow_nodes(task_id).await;
+    let rows_sync = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(task_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<Value>>();
     sync_plan(&state.store, task_id, &initial_spec, &rows_sync).await;
     state
         .store
         .transition_task_status(task_id, TaskStatus::Running, None)
         .await
         .ok();
-    let initial_gv = state.store.get_workflow_graph_version(task_id).await;
+    let initial_gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(task_id)
+        .await
+        .unwrap_or(1);
     state
         .store
         .repos
@@ -99,7 +133,13 @@ pub(super) async fn refresh_cached_spec(
     cached_spec: &mut WorkflowSpec,
     cached_spec_by_id: &mut HashMap<String, WorkflowNodeSpec>,
 ) -> bool {
-    let cur_gv = state.store.get_workflow_graph_version(task_id).await;
+    let cur_gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(task_id)
+        .await
+        .unwrap_or(1);
     if cur_gv == *cached_graph_version {
         return true;
     }
@@ -182,7 +222,11 @@ pub(super) fn build_parent_context(
 async fn load_spec(state: &Arc<LoopCtx>, task_id: &str) -> Option<WorkflowSpec> {
     state
         .store
+        .repos
+        .workflows
         .get_workflow_spec(task_id)
         .await
-        .and_then(|v| serde_json::from_value::<WorkflowSpec>(v).ok())
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<WorkflowSpec>(&s).ok())
 }

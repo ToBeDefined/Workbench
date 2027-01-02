@@ -19,7 +19,14 @@ pub(super) async fn run_if_needed(
     let task_id = &task.id;
     if (ver.status == "passed" || ver.status == "none_configured")
         && task.mode != "session"
-        && let Some(m_spec) = state.store.get_task_mobile_spec(task_id).await
+        && let Some(m_spec) = state
+            .store
+            .repos
+            .workflows
+            .get_task_mobile_spec(task_id)
+            .await
+            .ok()
+            .flatten()
     {
         state
             .store

@@ -68,7 +68,16 @@ pub(super) async fn process_resolved_gates(
                     continue;
                 };
                 if *rows_dirty {
-                    *rows = state.store.list_workflow_nodes(task_id).await;
+                    *rows = state
+                        .store
+                        .repos
+                        .workflows
+                        .list_workflow_nodes(task_id)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|row| row.to_value())
+                        .collect::<Vec<Value>>();
                     *rows_dirty = false;
                 }
                 let Some(row) = rows
@@ -121,6 +130,8 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::ApproveNode => {
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,
@@ -186,6 +197,8 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::SkipApprovalNode => {
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,
@@ -231,6 +244,8 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,
@@ -250,6 +265,8 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::RetryFailedNode => {
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,
@@ -285,6 +302,8 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::SkipFailedNode => {
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,
@@ -327,6 +346,8 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
+                            .workflows
                             .upsert_workflow_node(
                                 task_id,
                                 &nid,

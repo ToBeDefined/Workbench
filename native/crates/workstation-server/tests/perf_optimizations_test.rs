@@ -847,8 +847,26 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
         .expect("hub broadcast ok");
     assert_eq!(ev.kind, "task_created");
     assert_eq!(ev.task_id.as_deref(), Some(task_id.as_str()));
-    assert!(store.get_workflow_spec(&task_id).await.is_some());
-    assert_eq!(store.list_workflow_nodes(&task_id).await.len(), 64);
+    assert!(
+        store
+            .repos
+            .workflows
+            .get_workflow_spec(&task_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    assert_eq!(
+        store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .len(),
+        64
+    );
     assert_eq!(
         store
             .repos

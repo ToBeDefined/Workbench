@@ -18,7 +18,13 @@ pub(in crate::workflow) async fn try_complete_workflow(
     // Re-check graph version and pending reactivation before persisting terminal `done`
     // so a concurrent workflow.mutate/apply landing during completion evaluation is
     // executed immediately rather than overwritten with `done`.
-    let latest_gv = state.store.get_workflow_graph_version(task_id).await;
+    let latest_gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(task_id)
+        .await
+        .unwrap_or(1);
     if latest_gv != cached_graph_version || rt.has_pending_restart() {
         return CompletionCheck::NeedsReloop;
     }
@@ -89,13 +95,15 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
         } => {
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &node.id,
                     &node.title,
                     &node.kind,
                     "pending",
-                    child_task_id,
+                    child_task_id.map(str::to_string),
                     &message,
                     None,
                 )
@@ -123,13 +131,15 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
         NodeFailureDecision::SkipByPolicy { optional, message } => {
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &node.id,
                     &node.title,
                     &node.kind,
                     "skipped",
-                    child_task_id,
+                    child_task_id.map(str::to_string),
                     &message,
                     None,
                 )
@@ -160,13 +170,15 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
             // observing the gate immediately sees the node in waiting_gate status.
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &node.id,
                     &node.title,
                     &node.kind,
                     "waiting_gate",
-                    child_task_id,
+                    child_task_id.map(str::to_string),
                     summary,
                     None,
                 )
@@ -207,7 +219,16 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
     rt: &Arc<crate::supervisor::TaskRuntime>,
 ) {
     rt.set_cancel(true);
-    let rows = state.store.list_workflow_nodes(task_id).await;
+    let rows = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(task_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<Value>>();
     for r in &rows {
         let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");
         let st = r.get("status").and_then(Value::as_str).unwrap_or("");
@@ -219,6 +240,8 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
         if nid == failed_node_id {
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     nid,
@@ -243,6 +266,8 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
             }
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     nid,

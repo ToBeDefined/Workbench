@@ -21,11 +21,15 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
         .unwrap();
     state
         .store
+        .repos
+        .workflows
         .upsert_workflow_node(&task.id, "a", "A", "command", "running", None, "", Some(1))
         .await
         .unwrap();
     state
         .store
+        .repos
+        .workflows
         .upsert_workflow_node(&task.id, "b", "B", "command", "pending", None, "", Some(0))
         .await
         .unwrap();
@@ -43,7 +47,16 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
 
     let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
     assert_eq!(updated.status, "failed");
-    let rows = state.store.list_workflow_nodes(&task.id).await;
+    let rows = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(&task.id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<Value>>();
     let status_of = |id: &str| {
         rows.iter()
             .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(id))

@@ -261,9 +261,23 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
     assert_eq!(src_after.status, "running");
 
     // Verify isolation from workflow parent_task_id queries
-    let child_gates = srv.state.store.list_child_open_gates(&src_id).await;
+    let child_gates = srv
+        .state
+        .store
+        .repos
+        .workflows
+        .list_child_open_gates(&src_id)
+        .await
+        .unwrap_or_default();
     assert!(child_gates.is_empty());
-    let child_spent = srv.state.store.sum_child_spent(&src_id).await;
+    let child_spent = srv
+        .state
+        .store
+        .repos
+        .workflows
+        .sum_child_spent(&src_id)
+        .await
+        .unwrap_or(0.0);
     assert_eq!(child_spent, 0.0);
 
     // Verify task_forked event was recorded

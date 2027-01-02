@@ -45,7 +45,16 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         limit: i64,
     ) -> BoxFuture<'_, MobileRunListResponse> {
         Box::pin(async move {
-            let runs = self.store.list_mobile_runs(task_id, limit).await;
+            let runs = self
+                .store
+                .repos
+                .workflows
+                .list_mobile_runs(task_id, limit)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|run| serde_json::to_value(run).ok())
+                .collect::<Vec<_>>();
             decode_dto(json!({ "runs": runs }))
         })
     }
@@ -114,7 +123,14 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
             let Some(task) = self.store.get_task(&tid).await.map_err(app_err_from_rpc)? else {
                 return Ok(None);
             };
-            let mobile_spec = self.store.get_task_mobile_spec(&tid).await;
+            let mobile_spec = self
+                .store
+                .repos
+                .workflows
+                .get_task_mobile_spec(&tid)
+                .await
+                .ok()
+                .flatten();
             Ok(Some(MobileTaskContext {
                 task_id: task.id,
                 effective_cwd: task.effective_cwd,
