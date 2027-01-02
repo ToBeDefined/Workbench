@@ -669,22 +669,17 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
     let arr = slots["slots"].as_array().unwrap();
     assert_eq!(arr.len(), 2);
 
-    // Direct lease contention & release ownership test via store calls
-    let s_a = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    // Direct lease contention & release ownership test via repos.leases / Store 编排
+    let store = &env.handle.as_ref().unwrap().state.store;
+    let s_a = store
+        .repos
+        .leases
         .acquire_pool_slot(&ta, None, 60_000)
         .await
         .unwrap();
-    let s_b = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    let s_b = store
+        .repos
+        .leases
         .acquire_pool_slot(&tb, None, 60_000)
         .await
         .unwrap();
@@ -693,44 +688,25 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
         "two concurrent tasks must get DIFFERENT directory slots"
     );
     // Third task fails with WORKSPACE_BUSY (pool exhausted, no shared slot clobbering)
-    let busy = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    let busy = store
+        .repos
+        .leases
         .acquire_pool_slot("task_third", None, 60_000)
-        .await;
+        .await
+        .map_err(workstation_server::types::RpcError::from);
     assert!(busy.is_err());
     assert_eq!(busy.unwrap_err().code, "WORKSPACE_BUSY");
 
     // Task B cannot release Task A's slot
-    let wrong_rel = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
-        .release_pool_slot(&s_a.id, &tb, false)
-        .await;
+    let wrong_rel = store.release_pool_slot(&s_a.id, &tb, false).await;
     assert!(wrong_rel.is_err());
     assert_eq!(s_a.holder_task_id.as_deref(), Some(ta.as_str()));
 
     // Correct holders release -> third now succeeds
-    env.handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
-        .release_pool_slot(&s_a.id, &ta, false)
-        .await
-        .unwrap();
-    let s_c = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    store.release_pool_slot(&s_a.id, &ta, false).await.unwrap();
+    let s_c = store
+        .repos
+        .leases
         .acquire_pool_slot("task_third", None, 60_000)
         .await
         .unwrap();

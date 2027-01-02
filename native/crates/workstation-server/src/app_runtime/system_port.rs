@@ -1,10 +1,9 @@
 use super::handles::ServerSystemOpsPort;
 use super::launch_ops::{
     build_capability_manifest, doctor_payload, execute_workstation_launch, list_drivers_payload,
-    resolve_pool_import_paths,
 };
 use super::worktree_ops::{execute_worktree_prune, execute_worktree_remove};
-use super::{app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app};
+use super::{app_err_from_rpc, check_remote_verify_commands_app};
 use crate::drivers;
 use crate::read_model;
 use crate::types::*;
@@ -12,6 +11,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{ActorContext, AppError, BoxFuture, SystemOpsPort, VerifyTaskInfo};
+mod leases;
 mod mcp;
 mod meta;
 mod policy;
@@ -129,12 +129,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_pool_slots(&self) -> BoxFuture<'_, PoolSlotsResponse> {
-        let store = self.handles.store.clone();
-        Box::pin(async move {
-            Ok(PoolSlotsResponse {
-                slots: store.list_pool_slots().await,
-            })
-        })
+        leases::list_pool_slots(self.handles.store.clone())
     }
 
     fn import_pool_slots(
@@ -144,27 +139,15 @@ impl SystemOpsPort for ServerSystemOpsPort {
         reset_cmd: Option<String>,
         actor: &ActorContext,
     ) -> BoxFuture<'_, PoolSlotsResponse> {
-        let roots = Arc::clone(&self.handles.roots);
-        let store = self.handles.store.clone();
-        let hub = Arc::clone(&self.handles.hub);
-        let auth = auth_from_actor(actor);
-        Box::pin(async move {
-            let paths = resolve_pool_import_paths(&roots, &store, &auth, &raw_paths)
-                .await
-                .map_err(app_err_from_rpc)?;
-            if let Some(cmd) = reset_cmd.as_deref() {
-                workstation_application::policy::validate_pool_reset_command(cmd, &paths[0])
-                    .map_err(|reason| {
-                        AppError::forbidden_with_reason(reason, "command_policy_denied")
-                    })?;
-            }
-            let slots = store
-                .import_pool_slots(paths, labels, reset_cmd)
-                .await
-                .map_err(app_err_from_rpc)?;
-            hub.publish_push("overview", json!({ "reason": "pool_changed" }));
-            Ok(PoolSlotsResponse { slots })
-        })
+        leases::import_pool_slots(
+            Arc::clone(&self.handles.roots),
+            self.handles.store.clone(),
+            Arc::clone(&self.handles.hub),
+            actor,
+            raw_paths,
+            labels,
+            reset_cmd,
+        )
     }
 
     fn release_pool_slot(
@@ -173,15 +156,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         task_id: &str,
         quarantine: bool,
     ) -> BoxFuture<'_, ()> {
-        let store = self.handles.store.clone();
-        let sid = slot_id.to_string();
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .release_pool_slot(&sid, &tid, quarantine)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        leases::release_pool_slot(self.handles.store.clone(), slot_id, task_id, quarantine)
     }
 
     fn worktree_remove(&self, input: WorktreeRemoveInput) -> BoxFuture<'_, WorktreeRemoveResponse> {
@@ -227,27 +202,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         task_id: &str,
         ttl_ms: i64,
     ) -> BoxFuture<'_, DeviceLease> {
-        let store = self.handles.store.clone();
-        let did = device_id.to_string();
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .acquire_device(&did, &tid, ttl_ms)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        leases::acquire_device(self.handles.store.clone(), device_id, task_id, ttl_ms)
     }
 
     fn release_device(&self, device_id: &str, task_id: &str) -> BoxFuture<'_, ()> {
-        let store = self.handles.store.clone();
-        let did = device_id.to_string();
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .release_device(&did, &tid)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        leases::release_device(self.handles.store.clone(), device_id, task_id)
     }
 
     fn get_verify_task(&self, task_id: &str) -> BoxFuture<'_, Option<VerifyTaskInfo>> {

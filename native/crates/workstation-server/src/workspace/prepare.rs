@@ -14,7 +14,12 @@ pub async fn prepare_workspace(
             if gitops::is_git_repo(&cwd).await && !has_nested_git_async(&cwd).await {
                 "worktree".to_string()
             } else {
-                let slots = store.list_pool_slots().await;
+                let slots = store
+                    .repos
+                    .leases
+                    .list_pool_slots()
+                    .await
+                    .unwrap_or_default();
                 let has_idle = slots.iter().any(|s| s.state == "idle");
                 if has_idle {
                     "pool".to_string()
@@ -29,8 +34,11 @@ pub async fn prepare_workspace(
         "pool" => {
             // Global lock order: pool slot (implies its slot writer lease atomically in DB) -> later device leases.
             let slot = store
+                .repos
+                .leases
                 .acquire_pool_slot(&task.id, task.pool_slot_id.clone(), 30 * 60_000)
-                .await?;
+                .await
+                .map_err(RpcError::from)?;
             Ok(PreparedWorkspace {
                 effective_cwd: slot.root_path.clone(),
                 workspace_mode: "pool".into(),
@@ -85,9 +93,20 @@ pub async fn prepare_workspace(
                 .parent_task_id
                 .clone()
                 .unwrap_or_else(|| task.id.clone());
-            store
+            let existing = store
+                .repos
+                .leases
                 .acquire_writer_lease(&scope, &holder, 30 * 60_000)
-                .await?;
+                .await
+                .map_err(RpcError::from)?;
+            if let Some(busy_holder) = existing
+                && busy_holder != holder
+            {
+                return Err(RpcError::new(
+                    "WORKSPACE_BUSY",
+                    format!("工作区 {} 已被任务 {} 占用", scope, busy_holder),
+                ));
+            }
             Ok(PreparedWorkspace {
                 effective_cwd: canon.to_string_lossy().into_owned(),
                 workspace_mode: "in-place".into(),
@@ -143,12 +162,16 @@ pub(crate) async fn release_workspace(
         "in-place" => {
             if !ws.family_shared {
                 let _ = store
+                    .repos
+                    .leases
                     .release_writer_lease(&ws.writer_scope, &ws.lease_holder)
                     .await;
             }
         }
         "worktree" => {
             let _ = store
+                .repos
+                .leases
                 .release_writer_lease(&ws.writer_scope, &ws.lease_holder)
                 .await;
         }
@@ -159,6 +182,8 @@ pub(crate) async fn release_workspace(
 pub(crate) async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_id: &str) {
     let exp = now_ms() + 30 * 60_000;
     let _ = store
+        .repos
+        .leases
         .renew_workspace_lease(
             &ws.writer_scope,
             &ws.lease_holder,

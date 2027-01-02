@@ -16,7 +16,7 @@ pub struct StoreMobileAdapter {
 impl MobileDeviceLeaseStore for StoreMobileAdapter {
     fn list_devices(&self) -> PortFuture<'_, Vec<DeviceLease>> {
         let store = self.store.clone();
-        Box::pin(async move { store.list_devices().await })
+        Box::pin(async move { store.repos.leases.list_devices().await.unwrap_or_default() })
     }
 
     fn acquire_device<'a>(
@@ -29,10 +29,19 @@ impl MobileDeviceLeaseStore for StoreMobileAdapter {
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            store
+            let (lease, acquired) = store
+                .repos
+                .leases
                 .acquire_device(&did, &tid, ttl_ms)
-                .await
-                .map_err(app_err_from_rpc)
+                .await?;
+            if !acquired {
+                return Err(AppError::infra(
+                    "WORKSPACE_BUSY",
+                    format!("设备 {} 已被任务 {:?} 占用", did, lease.holder_task_id),
+                    false,
+                ));
+            }
+            Ok(lease)
         })
     }
 
@@ -40,22 +49,12 @@ impl MobileDeviceLeaseStore for StoreMobileAdapter {
         let store = self.store.clone();
         let did = device_id.to_string();
         let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .release_device(&did, &tid)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        Box::pin(async move { store.repos.leases.release_device(&did, &tid).await })
     }
 
     fn upsert_devices(&self, devices: Vec<DeviceLease>) -> BoxFuture<'_, Vec<DeviceLease>> {
         let store = self.store.clone();
-        Box::pin(async move {
-            store
-                .upsert_devices(devices)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        Box::pin(async move { store.repos.leases.upsert_devices(devices).await })
     }
 }
 

@@ -105,7 +105,12 @@ pub(crate) async fn discover_devices_with_tools(
     }
 
     if devices.is_empty() {
-        return store.list_devices().await;
+        return store.repos.leases.list_devices().await.unwrap_or_default();
     }
-    store.upsert_devices(devices).await.unwrap_or_default()
+    store
+        .repos
+        .leases
+        .upsert_devices(devices)
+        .await
+        .unwrap_or_default()
 }

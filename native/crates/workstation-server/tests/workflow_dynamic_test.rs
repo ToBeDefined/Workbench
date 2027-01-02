@@ -1658,6 +1658,8 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let s = handle2
         .state
         .store
+        .repos
+        .leases
         .acquire_pool_slot("brand_new_task", None, 60_000)
         .await
         .unwrap();
@@ -1927,7 +1929,12 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
     let store = &env.handle.as_ref().unwrap().state.store;
     let dl = Instant::now() + Duration::from_secs(10);
     loop {
-        let s1_slots = store.list_pool_slots().await;
+        let s1_slots = store
+            .repos
+            .leases
+            .list_pool_slots()
+            .await
+            .unwrap_or_default();
         let s1_after = s1_slots
             .iter()
             .find(|s| s.root_path == s1.to_string_lossy())
@@ -1942,8 +1949,11 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let s1_after = store
+        .repos
+        .leases
         .list_pool_slots()
         .await
+        .unwrap()
         .into_iter()
         .find(|s| s.root_path == s1.to_string_lossy())
         .unwrap();
@@ -1971,13 +1981,15 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         )
         .await
         .unwrap();
-    let all_slots = store.list_pool_slots().await;
+    let all_slots = store.repos.leases.list_pool_slots().await.unwrap();
     let s2_rec = all_slots
         .iter()
         .find(|s| s.root_path == s2.to_string_lossy())
         .unwrap()
         .clone();
     let leased = store
+        .repos
+        .leases
         .acquire_pool_slot("manual_task_x", Some(s2_rec.id.clone()), 60_000)
         .await
         .unwrap();
@@ -1987,8 +1999,11 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         .await
         .unwrap();
     let after = store
+        .repos
+        .leases
         .list_pool_slots()
         .await
+        .unwrap()
         .into_iter()
         .find(|s| s.id == leased.id)
         .unwrap();

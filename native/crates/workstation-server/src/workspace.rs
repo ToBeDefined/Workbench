@@ -108,7 +108,12 @@ impl WorkspaceRootsCache {
         // Observe generation before querying SQLite so concurrent import_pool_slots commits
         // bump the generation past observed_gen and force the next caller to refresh.
         let observed_gen = store.pool_roots_generation();
-        let raw_roots = store.list_registered_workspace_roots().await;
+        let raw_roots = store
+            .repos
+            .leases
+            .list_registered_workspace_roots()
+            .await
+            .unwrap_or_default();
         let mut roots = Vec::with_capacity(raw_roots.len());
         for raw in raw_roots {
             if let Ok(canon_root) = tokio::fs::canonicalize(&raw).await

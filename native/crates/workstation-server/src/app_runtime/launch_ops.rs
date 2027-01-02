@@ -96,7 +96,13 @@ pub(super) async fn resolve_pool_import_paths(
     raw_paths: &[String],
 ) -> RpcResult<Vec<String>> {
     let mut existing_by_canon = std::collections::HashMap::<PathBuf, String>::new();
-    for slot in store.list_pool_slots().await {
+    for slot in store
+        .repos
+        .leases
+        .list_pool_slots()
+        .await
+        .unwrap_or_default()
+    {
         if let Ok(existing_canon) = tokio::fs::canonicalize(&slot.root_path).await {
             existing_by_canon
                 .entry(existing_canon)

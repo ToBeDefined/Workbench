@@ -136,7 +136,12 @@ pub(crate) async fn build_resources(
     config: &crate::ServerConfig,
 ) -> Value {
     // 资源面板只依赖 store/hub/config，避免经 AppState 过渡桥。
-    let pool = store.list_pool_slots().await;
+    let pool = store
+        .repos
+        .leases
+        .list_pool_slots()
+        .await
+        .unwrap_or_default();
     let devices = hub
         .device_cache
         .get_or_refresh(|| async {

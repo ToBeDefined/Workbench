@@ -123,7 +123,7 @@ impl AppState {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
-                        s.store.reconcile_leases().await.ok();
+                        s.store.repos.leases.reconcile_leases().await.ok();
                         if s.store
                             .repos
                             .sweep_storage_and_unlink(20_000)

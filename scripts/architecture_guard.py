@@ -1074,6 +1074,13 @@ def check_guard4_server(
             "(decode helpers live next to callers in store/tasks.rs)"
         )
 
+    # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排留在 pool_reset。
+    if (srv / "store/leases.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/leases.rs must remain deleted "
+            "(route callers via store.repos.leases / store.release_pool_slot)"
+        )
+
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
         raise SystemExit(f"ARCH_GUARD_FAIL: missing {store_mod}")

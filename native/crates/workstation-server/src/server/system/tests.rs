@@ -167,7 +167,13 @@ async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
         .expect_err("remote pool.import with unregistered path must be forbidden");
     assert_eq!(err_path.code, "POLICY_DENIED");
     assert_eq!(err_path.reason_code.as_deref(), Some("local_only"));
-    let roots = state.store.list_registered_workspace_roots().await;
+    let roots = state
+        .store
+        .repos
+        .leases
+        .list_registered_workspace_roots()
+        .await
+        .unwrap_or_default();
     assert!(
         !roots
             .iter()
@@ -210,6 +216,8 @@ async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
     std::fs::write(&dirty, "leftover").unwrap();
     state
         .store
+        .repos
+        .leases
         .acquire_pool_slot("task_preserve_reset", Some(slot_id.clone()), 60_000)
         .await
         .unwrap();
@@ -307,6 +315,8 @@ async fn pool_import_reuses_existing_slot_through_symlinked_root() {
     std::fs::write(&dirty, "leftover").unwrap();
     state
         .store
+        .repos
+        .leases
         .acquire_pool_slot("task_symlink_preserve", Some(slot_id.clone()), 60_000)
         .await
         .unwrap();
@@ -571,6 +581,8 @@ async fn system_methods_enforce_scopes_validation_remote_guards_and_happy_paths(
     assert_eq!(pool_list["slots"].as_array().unwrap().len(), 1);
     state
         .store
+        .repos
+        .leases
         .acquire_pool_slot(&tid, Some(slot_id.clone()), 60_000)
         .await
         .unwrap();
