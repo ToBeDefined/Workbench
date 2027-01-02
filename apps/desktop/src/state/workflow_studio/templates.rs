@@ -46,14 +46,14 @@ impl Store {
     }
 
     pub fn load_studio_template(&self, tpl_id: &str) {
-        let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.studio.begin(format!("template:{tpl_id}"));
         self.wf_studio.busy.set(true);
         self.rpc_silent::<TemplateDetailResp, _>(
             "workflow.getTemplate",
             json!({ "id": tpl_id }),
             20,
             move |st, res| {
-                if st.infra.studio_req_seq.load(Ordering::SeqCst) != my_seq {
+                if !st.infra.reqs.studio.is_current(&req_ticket) {
                     return;
                 }
                 st.wf_studio.busy.set(false);

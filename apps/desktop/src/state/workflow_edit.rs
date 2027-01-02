@@ -111,13 +111,13 @@ impl Store {
             return;
         }
         let tid_check = tid.clone();
-        let my_seq = self.infra.wf_graph_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.wf_graph.begin(tid_check.clone());
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
             move |st, res| {
-                if st.nav.selected_id.get() != tid_check || st.infra.wf_graph_req_seq.load(Ordering::SeqCst) != my_seq {
+                if st.nav.selected_id.get() != tid_check || !st.infra.reqs.wf_graph.is_current(&req_ticket) {
                     return;
                 }
                 match res {

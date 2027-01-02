@@ -481,18 +481,14 @@ impl Store {
             }
             *last = query.clone();
         }
-        let req_seq = self
-            .infra
-            .omni_search_req_seq
-            .fetch_add(1, Ordering::SeqCst)
-            + 1;
+        let req_ticket = self.infra.reqs.omni_search.begin(query.clone());
         self.omni.omni_searching.set(true);
         self.rpc_silent::<TaskSearchResponse, _>(
             "task.search",
             json!({"query": query, "limit": 20}),
             10,
             move |st, res| {
-                if st.infra.omni_search_req_seq.load(Ordering::SeqCst) != req_seq {
+                if !st.infra.reqs.omni_search.is_current(&req_ticket) {
                     return;
                 }
                 st.omni.omni_searching.set(false);

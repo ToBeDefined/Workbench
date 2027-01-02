@@ -153,7 +153,7 @@ impl Store {
             self.mission.ledger_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
-        let req_seq = self.infra.mission_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.mission.begin(tid_check.clone());
         let cached_is_wf = self
             .nav
             .overview
@@ -174,7 +174,7 @@ impl Store {
             15,
             move |st, res| {
                 if st.nav.selected_id.get_untracked() != tid_check
-                    || st.infra.mission_req_seq.load(Ordering::SeqCst) != req_seq
+                    || !st.infra.reqs.mission.is_current(&req_ticket)
                 {
                     return;
                 }
@@ -225,7 +225,7 @@ impl Store {
                                 st.wf.wf_graph_nodes.set(Vec::new());
                             }
                             if prefetched_wf_graph {
-                                st.infra.wf_graph_req_seq.fetch_add(1, Ordering::SeqCst);
+                                st.infra.reqs.wf_graph.invalidate();
                                 if !st.wf.wf_graph_error.get_untracked().is_empty() {
                                     st.wf.wf_graph_error.set(String::new());
                                 }
@@ -256,10 +256,10 @@ impl Store {
         } else {
             json!({"taskId": tid, "limit": 160, "tail": true})
         };
-        let req_seq = self.infra.timeline_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.timeline.begin(tid_check.clone());
         self.rpc_silent::<Value, _>("context.events", params, 15, move |st, res| {
             if st.nav.selected_id.get() != tid_check
-                || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
+                || !st.infra.reqs.timeline.is_current(&req_ticket)
             {
                 return;
             }
@@ -516,7 +516,7 @@ impl Store {
         self.diff.code_path_menu_open.set(false);
         self.reset_draft_pr_state();
         self.mobile.mobile_runs.set(Vec::new());
-        self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
+        self.infra.reqs.shot.invalidate();
         self.mobile.mobile_sel_run.set(0);
         self.mobile.mobile_sel_shot.set(0);
         self.mobile.mobile_shot_uri.set(String::new());
@@ -562,7 +562,7 @@ impl Store {
         }
         self.mission.highlighted_event_seq.set(target_seq);
         let tid_check = task_id.to_string();
-        let req_seq = self.infra.timeline_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.timeline.begin(tid_check.clone());
         let before_seq = target_seq.saturating_add(80);
         self.mission.timeline_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
@@ -571,7 +571,7 @@ impl Store {
             15,
             move |st, res| {
                 if st.nav.selected_id.get() != tid_check
-                    || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
+                    || !st.infra.reqs.timeline.is_current(&req_ticket)
                 {
                     return;
                 }

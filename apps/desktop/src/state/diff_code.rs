@@ -57,11 +57,11 @@ impl Store {
         }
 
         let requested_tid = task_id.to_string();
-        let req_seq = self.infra.diff_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.diff.begin(requested_tid.clone());
         self.diff.diff_loading.set(true);
         self.diff.diff_error.set(String::new());
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
-            if st.infra.diff_req_seq.load(Ordering::SeqCst) != req_seq {
+            if !st.infra.reqs.diff.is_current(&req_ticket) {
                 return;
             }
             st.diff.diff_loading.set(false);
@@ -175,7 +175,7 @@ impl Store {
         };
         let requested_tid = self.nav.selected_id.get();
         let requested_path = path.to_string();
-        let req_seq = self.infra.diff_file_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.diff_file.begin(requested_path.clone());
         self.rpc_silent::<DiffFileEntry, _>("repo.diffFile", params, 20, move |st, res| {
             if !requested_tid.is_empty() && st.nav.selected_id.get() != requested_tid {
                 return;
@@ -186,7 +186,7 @@ impl Store {
                 .get()
                 .get(st.diff.diff_sel.get())
                 .map(|f| f.path.clone());
-            if st.infra.diff_file_req_seq.load(Ordering::SeqCst) != req_seq
+            if !st.infra.reqs.diff_file.is_current(&req_ticket)
                 && current_active_path.as_deref() != Some(requested_path.as_str())
             {
                 return;
@@ -251,10 +251,10 @@ impl Store {
             p["cwd"] = json!(cwd);
         }
         let requested_tid = task_id;
-        let req_seq = self.infra.diff_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.diff.begin(format!("patch:{requested_tid}"));
         self.diff.diff_loading.set(true);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
-            if st.infra.diff_req_seq.load(Ordering::SeqCst) != req_seq {
+            if !st.infra.reqs.diff.is_current(&req_ticket) {
                 return;
             }
             st.diff.diff_loading.set(false);

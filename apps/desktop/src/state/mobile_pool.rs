@@ -377,13 +377,13 @@ impl Store {
     }
 
     pub(super) fn reconcile_mobile_selection(&self, from_all: bool, runs: &[MobileRun]) {
-        let (sel_run_sig, sel_shot_sig, shot_uri_sig, req_lock, req_seq) = if from_all {
+        let (sel_run_sig, sel_shot_sig, shot_uri_sig, req_lock, req_slot) = if from_all {
             (
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
                 &self.infra.last_all_shot_req,
-                &self.infra.all_shot_req_seq,
+                &self.infra.reqs.all_shot,
             )
         } else {
             (
@@ -391,7 +391,7 @@ impl Store {
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
                 &self.infra.last_shot_req,
-                &self.infra.shot_req_seq,
+                &self.infra.reqs.shot,
             )
         };
 
@@ -405,7 +405,7 @@ impl Store {
             if !shot_uri_sig.get_untracked().is_empty() {
                 shot_uri_sig.set(String::new());
             }
-            req_seq.fetch_add(1, Ordering::SeqCst);
+            req_slot.invalidate();
             req_lock.lock().unwrap().clear();
             return;
         }
@@ -444,7 +444,7 @@ impl Store {
         if !cur_uri.is_empty() {
             shot_uri_sig.set(String::new());
         }
-        req_seq.fetch_add(1, Ordering::SeqCst);
+        req_slot.invalidate();
         req_lock.lock().unwrap().clear();
     }
 
@@ -454,13 +454,13 @@ impl Store {
         } else {
             self.mobile.mobile_runs.get()
         };
-        let (sel_run_sig, sel_shot_sig, shot_uri_sig, req_lock, req_seq) = if from_all {
+        let (sel_run_sig, sel_shot_sig, shot_uri_sig, req_lock, req_slot) = if from_all {
             (
                 self.mobile.mobile_all_sel_run,
                 self.mobile.mobile_all_sel_shot,
                 self.mobile.mobile_all_shot_uri,
                 &self.infra.last_all_shot_req,
-                &self.infra.all_shot_req_seq,
+                &self.infra.reqs.all_shot,
             )
         } else {
             (
@@ -468,7 +468,7 @@ impl Store {
                 self.mobile.mobile_sel_shot,
                 self.mobile.mobile_shot_uri,
                 &self.infra.last_shot_req,
-                &self.infra.shot_req_seq,
+                &self.infra.reqs.shot,
             )
         };
         if let Some(r) = runs.get(idx) {
@@ -476,7 +476,7 @@ impl Store {
             if let Some(path) = r.screenshots.first() {
                 self.select_mobile_shot_at_scoped(from_all, 0, path);
             } else {
-                req_seq.fetch_add(1, Ordering::SeqCst);
+                req_slot.invalidate();
                 sel_shot_sig.set(0);
                 shot_uri_sig.set(String::new());
                 req_lock.lock().unwrap().clear();
@@ -504,14 +504,14 @@ impl Store {
     pub fn select_mobile_shot_scoped(&self, from_all: bool, path: &str) {
         const MAX_SHOT_CACHE_ENTRIES: usize = 128;
         let p = path.to_string();
-        let my_seq = if from_all {
-            let seq = self.infra.all_shot_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = if from_all {
+            let ticket = self.infra.reqs.all_shot.begin(p.clone());
             *self.infra.last_all_shot_req.lock().unwrap() = p.clone();
-            seq
+            ticket
         } else {
-            let seq = self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            let ticket = self.infra.reqs.shot.begin(p.clone());
             *self.infra.last_shot_req.lock().unwrap() = p.clone();
-            seq
+            ticket
         };
         let cached = self.infra.shot_path_cache.lock().unwrap().get(&p).cloned();
         let tr = self.transport();
@@ -523,12 +523,12 @@ impl Store {
                 resolve_mobile_shot_blocking(&p, tr.as_ref(), cached, &dir)
             })
             .await;
-            let current_seq = if from_all {
-                st.infra.all_shot_req_seq.load(Ordering::SeqCst)
+            let is_current = if from_all {
+                st.infra.reqs.all_shot.is_current(&req_ticket)
             } else {
-                st.infra.shot_req_seq.load(Ordering::SeqCst)
+                st.infra.reqs.shot.is_current(&req_ticket)
             };
-            if current_seq != my_seq {
+            if !is_current {
                 return;
             }
             match join {

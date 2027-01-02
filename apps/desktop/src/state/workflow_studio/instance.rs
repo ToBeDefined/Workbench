@@ -19,14 +19,14 @@ impl Store {
         s.mode.set("instance".into());
         s.instance_task_id.set(task_id.to_string());
         self.wf_studio.busy.set(true);
-        let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let req_ticket = self.infra.reqs.studio.begin(format!("instance:{task_id}"));
         let tid = task_id.to_string();
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             20,
             move |st, res| {
-                if st.infra.studio_req_seq.load(Ordering::SeqCst) != my_seq {
+                if !st.infra.reqs.studio.is_current(&req_ticket) {
                     return;
                 }
                 st.wf_studio.busy.set(false);

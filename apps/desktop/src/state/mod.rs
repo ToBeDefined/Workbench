@@ -124,7 +124,7 @@ pub struct StoreInfra {
     pub toast_expire_ms: AtomicU64,
     pub pending_gate: Mutex<Option<PendingGate>>,
     pub gate_note_signals: Mutex<std::collections::HashMap<String, Signal<String>>>,
-    pub wf_graph_req_seq: AtomicU64,
+    pub reqs: RequestTrackers,
     pub started: AtomicBool,
     pub intervals_started: AtomicBool,
     pub conn_epoch: AtomicU64,
@@ -136,21 +136,15 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_all_shot_req: Mutex<String>,
-    pub shot_req_seq: AtomicU64,
-    pub all_shot_req_seq: AtomicU64,
     pub shot_path_cache: Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<TimelineRawStore>,
     pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
     pub timeline_latest_seq: AtomicI64,
     pub timeline_fallback_seq: AtomicI64,
-    pub timeline_req_seq: AtomicU64,
-    pub mission_req_seq: AtomicU64,
     pub diff_loaded_task_id: Mutex<String>,
     pub diff_loaded_paths: Mutex<std::collections::HashSet<String>>,
     pub diff_patch_loaded: AtomicBool,
-    pub diff_req_seq: AtomicU64,
-    pub diff_file_req_seq: AtomicU64,
     pub mention_loaded_key: Mutex<String>,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
@@ -163,14 +157,45 @@ pub struct StoreInfra {
     pub studio_val_inflight: AtomicBool,
     pub studio_val_dirty: AtomicBool,
     pub studio_doc_epoch: AtomicU64,
-    pub studio_req_seq: AtomicU64,
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
     pub studio_history_seq: AtomicU64,
     pub omni_search_due_ms: AtomicU64,
-    pub omni_search_req_seq: AtomicU64,
     pub omni_last_sent_query: Mutex<String>,
     pub mr_last_poll_ms: AtomicU64,
+}
+
+/// Thread-safe desktop wrapper around `workstation_desktop_core::RequestTracker<String>` (`DSK-06`).
+#[derive(Default)]
+pub struct RequestSlot {
+    inner: Mutex<workstation_desktop_core::RequestTracker<String>>,
+}
+
+impl RequestSlot {
+    pub fn begin(&self, key: impl Into<String>) -> workstation_desktop_core::RequestTicket<String> {
+        self.inner.lock().unwrap().begin(key.into())
+    }
+
+    pub fn is_current(&self, ticket: &workstation_desktop_core::RequestTicket<String>) -> bool {
+        self.inner.lock().unwrap().is_current(ticket)
+    }
+
+    pub fn invalidate(&self) {
+        self.inner.lock().unwrap().invalidate();
+    }
+}
+
+#[derive(Default)]
+pub struct RequestTrackers {
+    pub wf_graph: RequestSlot,
+    pub shot: RequestSlot,
+    pub all_shot: RequestSlot,
+    pub timeline: RequestSlot,
+    pub mission: RequestSlot,
+    pub diff: RequestSlot,
+    pub diff_file: RequestSlot,
+    pub studio: RequestSlot,
+    pub omni_search: RequestSlot,
 }
 
 #[derive(Clone)]
