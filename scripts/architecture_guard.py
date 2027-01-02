@@ -1067,6 +1067,13 @@ def check_guard4_server(
             "(route callers via store.repos.tasks)"
         )
 
+    # Phase 3：Value→TaskPatch 解码已并入 store/tasks.rs 调用方，禁止回流独立 store 模块。
+    if (srv / "store/task_patch.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/task_patch.rs must remain deleted "
+            "(decode helpers live next to callers in store/tasks.rs)"
+        )
+
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
         raise SystemExit(f"ARCH_GUARD_FAIL: missing {store_mod}")
