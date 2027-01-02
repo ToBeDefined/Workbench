@@ -903,7 +903,8 @@ fn agent_fields(st: Store) -> View {
                 .flex_col()
                 .gap(px(5.0))
                 .child(field_label(ui_copy::STUDIO_FIELD_DRIVER))
-                .child(k::select_pills_dynamic(
+                .child(crate::views::shell::driver_picker(
+                    st.clone(),
                     {
                         let c = st.clone();
                         move || c.studio_driver_options(true)

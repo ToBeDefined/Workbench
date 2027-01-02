@@ -377,6 +377,9 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
     // 8. Check Settings tab: FPS & engine details hidden by default, revealed when Developer Diagnostics enabled
     app.press("连接与设置").expect("open settings tab");
     advance(&mut app, 150);
+    app.press("id:settings-nav-diagnostics")
+        .expect("open diagnostics section");
+    advance(&mut app, 150);
     let screen_settings_off = all_screen_text(&app);
     assert!(!screen_settings_off.contains("0700"));
     assert!(!screen_settings_off.contains("0600"));

@@ -285,9 +285,12 @@ fn gate_input_request_prefill_note_submission_and_settings_policy_rules_manageme
     assert_eq!(prefill_call.1["choice"], "submit");
     assert_eq!(prefill_call.1["note"], "v2.0.0 release notes");
 
-    // Switch to settings tab -> loads policy rules and renders the allowlist card.
+    // Switch to settings tab -> open allowlist section -> loads policy rules and renders the allowlist card.
     app.press("role:button[连接与设置]")
         .expect("open settings tab");
+    advance(&mut app, 100);
+    app.press("id:settings-nav-allowlist")
+        .expect("open allowlist section");
     assert!(
         pump_until(&mut app, "命令自动放行白名单"),
         "expected allowlist rules card in settings view"

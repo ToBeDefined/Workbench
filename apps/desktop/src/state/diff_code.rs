@@ -367,7 +367,8 @@ impl Store {
     }
 
     pub fn toggle_diff_review(&self) {
-        self.diff_review_open.set(!self.diff_review_open.get());
+        let next = !self.diff_review_open.get();
+        self.diff_review_open.set(next);
         self.diff_review_confirm_clear.set(false);
     }
 
