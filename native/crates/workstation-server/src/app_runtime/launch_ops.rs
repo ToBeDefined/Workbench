@@ -90,12 +90,13 @@ pub(crate) fn doctor_payload(
 }
 
 pub(super) async fn resolve_pool_import_paths(
-    state: &AppState,
+    roots: &crate::workspace::WorkspaceRootsCache,
+    store: &crate::store::Store,
     auth: &ConnAuth,
     raw_paths: &[String],
 ) -> RpcResult<Vec<String>> {
     let mut existing_by_canon = std::collections::HashMap::<PathBuf, String>::new();
-    for slot in state.store.list_pool_slots().await {
+    for slot in store.list_pool_slots().await {
         if let Ok(existing_canon) = tokio::fs::canonicalize(&slot.root_path).await {
             existing_by_canon
                 .entry(existing_canon)
@@ -104,7 +105,7 @@ pub(super) async fn resolve_pool_import_paths(
     }
     let mut paths = Vec::with_capacity(raw_paths.len());
     for p in raw_paths {
-        let canon = crate::workspace::resolve_allowed_workspace_root(state, auth, p).await?;
+        let canon = crate::workspace::resolve_workspace_root(roots, store, auth, p).await?;
         let chosen = if let Some(existing_root) = existing_by_canon.get(&canon) {
             existing_root.clone()
         } else {

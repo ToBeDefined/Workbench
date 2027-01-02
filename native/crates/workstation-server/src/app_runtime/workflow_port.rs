@@ -212,14 +212,15 @@ impl WorkflowPort for ServerWorkflowPort {
         req: WorkflowValidateRequest,
         actor: &ActorContext,
     ) -> BoxFuture<'_, WorkflowValidateResponse> {
-        let state = &self.handles.app;
+        let roots = Arc::clone(&self.handles.roots);
+        let store = self.handles.store.clone();
         let auth = auth_from_actor(actor);
         Box::pin(async move {
             let mode = req.mode.unwrap_or_else(|| "instance".to_string());
             let verify_commands = req.verify_commands.unwrap_or_default();
             let cwd = match req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(c) => {
-                    let canon = crate::workspace::resolve_allowed_workspace_root(state, &auth, c)
+                    let canon = crate::workspace::resolve_workspace_root(&roots, &store, &auth, c)
                         .await
                         .map_err(app_err_from_rpc)?;
                     Some(canon.to_string_lossy().into_owned())

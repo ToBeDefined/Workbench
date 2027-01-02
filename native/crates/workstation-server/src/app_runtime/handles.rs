@@ -22,8 +22,7 @@ pub(crate) struct AppHandles {
     pub config: ServerConfig,
     /// 鉴权句柄：token/step-up 等路径直接使用，避免经 `app` 桥。
     pub auth: Arc<AuthManager>,
-    /// 供后续 workspace 解析去 AppState 化；当前仍多经 `app` 桥接。
-    #[allow(dead_code)]
+    /// 工作区根缓存：池导入/校验等路径直接使用，避免经 `app` 桥。
     pub roots: Arc<WorkspaceRootsCache>,
     pub started_at: i64,
     pub templates: Arc<TemplateAppService>,

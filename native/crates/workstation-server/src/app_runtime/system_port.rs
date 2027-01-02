@@ -115,8 +115,12 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn resources(&self) -> BoxFuture<'_, SystemResourcesResponse> {
-        let state = &self.handles.app;
-        Box::pin(async move { decode_dto(read_model::build_resources(state).await) })
+        let store = self.handles.store.clone();
+        let hub = Arc::clone(&self.handles.hub);
+        let config = self.handles.config.clone();
+        Box::pin(
+            async move { decode_dto(read_model::build_resources(&store, &hub, &config).await) },
+        )
     }
 
     fn new_subscription_id(&self) -> String {
@@ -139,10 +143,12 @@ impl SystemOpsPort for ServerSystemOpsPort {
         reset_cmd: Option<String>,
         actor: &ActorContext,
     ) -> BoxFuture<'_, PoolSlotsResponse> {
-        let state = &self.handles.app;
+        let roots = Arc::clone(&self.handles.roots);
+        let store = self.handles.store.clone();
+        let hub = Arc::clone(&self.handles.hub);
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let paths = resolve_pool_import_paths(state, &auth, &raw_paths)
+            let paths = resolve_pool_import_paths(&roots, &store, &auth, &raw_paths)
                 .await
                 .map_err(app_err_from_rpc)?;
             if let Some(cmd) = reset_cmd.as_deref() {
@@ -151,14 +157,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
                         AppError::forbidden_with_reason(reason, "command_policy_denied")
                     })?;
             }
-            let slots = state
-                .store
+            let slots = store
                 .import_pool_slots(paths, labels, reset_cmd)
                 .await
                 .map_err(app_err_from_rpc)?;
-            state
-                .hub
-                .publish_push("overview", json!({ "reason": "pool_changed" }));
+            hub.publish_push("overview", json!({ "reason": "pool_changed" }));
             Ok(PoolSlotsResponse { slots })
         })
     }
@@ -199,9 +202,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_devices(&self) -> BoxFuture<'_, DeviceListResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
+        let hub = Arc::clone(&self.handles.hub);
+        let config = self.handles.config.clone();
         Box::pin(async move {
-            let devices = read_model::build_resources(state)
+            let devices = read_model::build_resources(&store, &hub, &config)
                 .await
                 .get("devices")
                 .cloned()

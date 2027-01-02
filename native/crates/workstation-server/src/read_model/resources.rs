@@ -1,13 +1,17 @@
-use crate::AppState;
+use crate::hub::Hub;
+use crate::store::Store;
 use crate::types::*;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-pub(crate) async fn build_worktree_inventory(state: &AppState) -> Vec<WorktreeEntry> {
+pub(crate) async fn build_worktree_inventory(
+    store: &Store,
+    worktrees_home: &std::path::Path,
+) -> Vec<WorktreeEntry> {
     use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
 
-    let tasks = state
-        .store
+    let tasks = store
         .list_tasks_with_archive(
             None,
             crate::store::ArchiveFilter::IncludeAll,
@@ -18,7 +22,7 @@ pub(crate) async fn build_worktree_inventory(state: &AppState) -> Vec<WorktreeEn
         .await
         .unwrap_or_default();
 
-    let worktrees_root = PathBuf::from(&state.config.home).join("worktrees");
+    let worktrees_root = worktrees_home.join("worktrees");
     let mut entries: Vec<WorktreeEntry> = Vec::new();
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
     let mut tasks_by_id: HashMap<String, TaskRecord> = HashMap::new();
@@ -126,22 +130,26 @@ pub(crate) async fn build_worktree_inventory(state: &AppState) -> Vec<WorktreeEn
     entries
 }
 
-pub(crate) async fn build_resources(state: &AppState) -> Value {
-    let pool = state.store.list_pool_slots().await;
-    let devices = state
-        .hub
+pub(crate) async fn build_resources(
+    store: &Store,
+    hub: &Arc<Hub>,
+    config: &crate::ServerConfig,
+) -> Value {
+    // 资源面板只依赖 store/hub/config，避免经 AppState 过渡桥。
+    let pool = store.list_pool_slots().await;
+    let devices = hub
         .device_cache
         .get_or_refresh(|| async {
-            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+            let tools = crate::app_runtime::mobile_tool_bins(config);
             crate::workspace::discover_devices_with_tools(
-                &state.store,
+                store,
                 &tools,
                 crate::workspace::DEVICE_PROBE_TIMEOUT_MS,
             )
             .await
         })
         .await;
-    let worktrees = build_worktree_inventory(state).await;
+    let worktrees = build_worktree_inventory(store, std::path::Path::new(&config.home)).await;
     let leased_slots = pool.iter().filter(|s| s.state == "leased").count();
     let dirty_worktrees = worktrees.iter().filter(|w| !w.clean).count();
     let orphan_worktrees = worktrees.iter().filter(|w| w.orphan).count();
