@@ -22,9 +22,10 @@ pub use workstation_protocol::{
 };
 
 pub use git_repo::{
-    DiffFile, DiffResponse, DiffSummary, GitLabConfig, GitLabProject, GitLabProjectsResponse,
-    MRItem, MRListResponse, PrCheckItem, PrChecksResponse, PrChecksSummary, PrCommentItem,
-    PrCommentsResponse, RepoBranchInfo, RepoEntry, RepoFile, RepoTree,
+    ApplyToBaseFeedback, DiffFile, DiffResponse, DiffSummary, GitLabConfig, GitLabProject,
+    GitLabProjectsResponse, MRItem, MRListResponse, PrCheckItem, PrChecksResponse, PrChecksSummary,
+    PrCommentItem, PrCommentsResponse, RepoApplyToBaseResp, RepoBranchInfo, RepoEntry, RepoFile,
+    RepoTree,
 };
 pub use mission::{
     AttentionBlock, AttentionItem, Budget, Decision, Gate, Hypothesis, LaunchResult, Mission,

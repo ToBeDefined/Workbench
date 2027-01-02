@@ -3,6 +3,8 @@
 -- `tern acp` is a pane program (runs an agent's chat in the pane it runs in), so launching it after
 -- `tern new tab --cwd DIR --keep-open --` opens the chat inside the new tab instead of spawning a nested shell command string.
 
+local processAdapter = require("./process-adapter")
+
 local M = {}
 
 local function validStr(v): boolean
@@ -91,11 +93,11 @@ function M.openTaskChatPane(cx, opts, deps, cb)
 	if cwd then
 		runOpts.cwd = cwd
 	end
-	return tern.process.run(argv, runOpts, function(r, _wcx)
+	return processAdapter.run(argv, runOpts, function(r, _wcx)
 		if cb then
 			pcall(cb, r and r.status == 0, r and r.status or -1)
 		end
-	end)
+	end, deps, o)
 end
 
 return M
