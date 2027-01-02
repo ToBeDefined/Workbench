@@ -2,25 +2,20 @@ use super::launch_ops::{
     build_capability_manifest, doctor_payload, execute_workstation_launch, execute_worktree_prune,
     execute_worktree_remove, list_drivers_payload, resolve_pool_import_paths,
 };
-use super::{app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app, upgrade_state};
-use crate::AppState;
+use super::{app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app};
+
 use crate::drivers;
 use crate::read_model;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Weak;
+
 use workstation_application::{ActorContext, AppError, BoxFuture, SystemOpsPort, VerifyTaskInfo};
 
-pub(super) struct ServerSystemOpsPort {
-    pub(super) state: Weak<AppState>,
-}
-
-impl SystemOpsPort for ServerSystemOpsPort {
+impl SystemOpsPort for super::RequestPorts<'_> {
     fn health(&self, include_paths: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let db_stats = state.store.db_stats().await;
             let mut resp = json!({
                 "ok": true,
@@ -45,57 +40,43 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn capabilities(&self, include_binary_path: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let manifest = build_capability_manifest(&state, include_binary_path);
+            let manifest = build_capability_manifest(state, include_binary_path);
             serde_json::to_value(manifest).map_err(|e| AppError::internal(e.to_string()))
         })
     }
 
     fn launch(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let actor = actor.clone();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            execute_workstation_launch(&state, params, &actor).await
-        })
+        Box::pin(async move { execute_workstation_launch(state, params, &actor).await })
     }
 
     fn overview(&self, limit: i64, params: Value, include_gates: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
             Ok(
-                read_model::build_overview_with_filter(
-                    &state,
-                    limit,
-                    archive_filter,
-                    include_gates,
-                )
-                .await,
+                read_model::build_overview_with_filter(state, limit, archive_filter, include_gates)
+                    .await,
             )
         })
     }
 
     fn mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            read_model::build_mission(&state, &tid, include_gates)
+            read_model::build_mission(state, &tid, include_gates)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn resources(&self) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            Ok(read_model::build_resources(&state).await)
-        })
+        let state = self.state;
+        Box::pin(async move { Ok(read_model::build_resources(state).await) })
     }
 
     fn new_subscription_id(&self) -> String {
@@ -103,11 +84,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_pool_slots(&self) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            Ok(json!({ "slots": state.store.list_pool_slots().await }))
-        })
+        let state = self.state;
+        Box::pin(async move { Ok(json!({ "slots": state.store.list_pool_slots().await })) })
     }
 
     fn import_pool_slots(
@@ -117,11 +95,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
         reset_cmd: Option<String>,
         actor: &ActorContext,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let paths = resolve_pool_import_paths(&state, &auth, &raw_paths)
+            let paths = resolve_pool_import_paths(state, &auth, &raw_paths)
                 .await
                 .map_err(app_err_from_rpc)?;
             if let Some(cmd) = reset_cmd.as_deref() {
@@ -148,11 +125,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
         task_id: &str,
         quarantine: bool,
     ) -> BoxFuture<'_, ()> {
-        let weak = self.state.clone();
+        let state = self.state;
         let sid = slot_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .release_pool_slot(&sid, &tid, quarantine)
@@ -162,30 +138,27 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn worktree_remove(&self, params: Value) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            execute_worktree_remove(&state, &params)
+            execute_worktree_remove(state, &params)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn worktree_prune(&self, params: Value) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            execute_worktree_prune(&state, &params)
+            execute_worktree_prune(state, &params)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn list_devices(&self) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            let devices = read_model::build_resources(&state)
+            let devices = read_model::build_resources(state)
                 .await
                 .get("devices")
                 .cloned()
@@ -195,11 +168,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn acquire_device(&self, device_id: &str, task_id: &str, ttl_ms: i64) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let lease = state
                 .store
                 .acquire_device(&did, &tid, ttl_ms)
@@ -210,11 +182,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn release_device(&self, device_id: &str, task_id: &str) -> BoxFuture<'_, ()> {
-        let weak = self.state.clone();
+        let state = self.state;
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .release_device(&did, &tid)
@@ -224,10 +195,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn get_verify_task(&self, task_id: &str) -> BoxFuture<'_, Option<VerifyTaskInfo>> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let t = state.store.get_task(&tid).await.map_err(app_err_from_rpc)?;
             Ok(t.map(|t| VerifyTaskInfo {
                 id: t.id,
@@ -249,14 +219,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn effective_verify_policy_profile(&self, task_id: &str, default_profile: &str) -> String {
-        if let Some(state) = self.state.upgrade() {
-            state
-                .supervisor
-                .effective_verify_policy_profile(task_id, default_profile)
-                .to_string()
-        } else {
-            default_profile.to_string()
-        }
+        let state = self.state;
+        state
+            .supervisor
+            .effective_verify_policy_profile(task_id, default_profile)
+            .to_string()
     }
 
     fn execute_verify(&self, task: &VerifyTaskInfo, policy_profile: &str) -> BoxFuture<'_, Value> {
@@ -293,12 +260,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         cwd: &str,
         autonomy_profile: &str,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let cmd = command.to_string();
         let cwd = cwd.to_string();
         let prof = autonomy_profile.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let rules = state
                 .store
                 .list_active_policy_rules_for_workspace(&cwd)
@@ -321,9 +287,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
         scope: Option<String>,
         workspace_root: Option<String>,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let rules = state
                 .store
                 .list_policy_rules(scope, workspace_root)
@@ -334,10 +299,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn add_policy_rule(&self, params: Value, created_by: &str) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let created_by = created_by.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let workspace_root = params
                 .get("workspaceRoot")
                 .and_then(Value::as_str)
@@ -403,10 +367,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, ()> {
-        let weak = self.state.clone();
+        let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .delete_policy_rule(&id)
@@ -417,17 +380,13 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_drivers(&self, include_binary_path: bool) -> Value {
-        if let Some(state) = self.state.upgrade() {
-            list_drivers_payload(&state, include_binary_path)
-        } else {
-            json!({ "drivers": [] })
-        }
+        let state = self.state;
+        list_drivers_payload(state, include_binary_path)
     }
 
     fn doctor(&self, include_paths: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
             let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
                 true
@@ -462,11 +421,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
         jwk: Option<Value>,
         kind: &str,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let pid = principal_id.to_string();
         let kind = kind.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .auth
                 .create_token(&pid, scopes, ttl_ms, jwk, &kind)
@@ -476,11 +434,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn step_up(&self, params: Value, actor: &ActorContext, peer: &str) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let actor = actor.clone();
         let peer = peer.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             if peer == "uds" {
                 return state
                     .auth
@@ -532,20 +489,16 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn setting_get(&self, key: &str) -> BoxFuture<'_, Option<String>> {
-        let weak = self.state.clone();
+        let state = self.state;
         let key = key.to_string();
-        Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            Ok(state.store.meta_get(&key).await)
-        })
+        Box::pin(async move { Ok(state.store.meta_get(&key).await) })
     }
 
     fn setting_set(&self, key: &str, value: &str) -> BoxFuture<'_, ()> {
-        let weak = self.state.clone();
+        let state = self.state;
         let key = key.to_string();
         let value = value.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .meta_set(&key, &value)
@@ -555,9 +508,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn mcp_list(&self, params: Value) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let ws_filter = params
                 .get("workspaceRoot")
                 .and_then(Value::as_str)
@@ -579,10 +531,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let actor = actor.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let raw_input = params.get("server").unwrap_or(&params);
             let input: crate::mcp::McpServerUpsertInput = serde_json::from_value(raw_input.clone())
                 .map_err(|e| AppError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
@@ -660,10 +611,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn mcp_delete(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let actor = actor.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let target = params
                 .get("id")
                 .or_else(|| params.get("serverId"))

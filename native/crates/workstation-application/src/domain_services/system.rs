@@ -5,14 +5,13 @@ use crate::security_policy::{
     check_writable_setting_key, is_readable_setting_key, reject_remote_pool_reset_cmd,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
 
-pub struct SystemOpsAppService {
-    port: Arc<dyn SystemOpsPort>,
+pub struct SystemOpsAppService<'a> {
+    port: &'a dyn SystemOpsPort,
 }
 
-impl SystemOpsAppService {
-    pub fn new(port: Arc<dyn SystemOpsPort>) -> Self {
+impl<'a> SystemOpsAppService<'a> {
+    pub fn new(port: &'a dyn SystemOpsPort) -> Self {
         Self { port }
     }
 

@@ -13,13 +13,13 @@ use workstation_protocol::{
     WorkflowValidateRequest,
 };
 
-pub struct WorkflowAppService {
-    port: Arc<dyn WorkflowPort>,
+pub struct WorkflowAppService<'a> {
+    port: &'a dyn WorkflowPort,
     templates: Arc<TemplateAppService>,
 }
 
-impl WorkflowAppService {
-    pub fn new(port: Arc<dyn WorkflowPort>, templates: Arc<TemplateAppService>) -> Self {
+impl<'a> WorkflowAppService<'a> {
+    pub fn new(port: &'a dyn WorkflowPort, templates: Arc<TemplateAppService>) -> Self {
         Self { port, templates }
     }
 

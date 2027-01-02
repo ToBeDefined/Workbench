@@ -245,10 +245,11 @@ fn workflow_app_service_get_graph_returns_graph_and_propagates_not_found() {
         "wf-1".into(),
         json!({ "taskId": "wf-1", "supported": true, "graphVersion": 2, "nodes": [{ "id": "impl" }] }),
     );
+    let port = FakeWorkflowPort {
+        graphs: Mutex::new(map),
+    };
     let svc = WorkflowAppService::new(
-        Arc::new(FakeWorkflowPort {
-            graphs: Mutex::new(map),
-        }),
+        &port,
         Arc::new(TemplateAppService::new(
             Arc::new(FakeTemplateGateway::new()),
         )),
@@ -610,7 +611,7 @@ fn gate_resolve_enforces_step_up_and_cleans_up_ephemeral_secrets_on_failure() {
         pushes: Mutex::new(Vec::new()),
         fail_resolve: Mutex::new(false),
     });
-    let svc = TaskGateAppService::new(port.clone());
+    let svc = TaskGateAppService::new(port.as_ref());
 
     let remote_basic = ActorContext::from_transport("remote", false, vec!["gate:resolve".into()]);
     let err = block_on(svc.gate_resolve(
@@ -859,7 +860,7 @@ fn verify_run_enforces_remote_policy_and_selects_profile_by_actor() {
         tasks: Mutex::new(tasks),
         profiles_used: Mutex::new(Vec::new()),
     });
-    let svc = SystemOpsAppService::new(port.clone());
+    let svc = SystemOpsAppService::new(port.as_ref());
 
     let remote = ActorContext::from_transport("remote", false, vec!["task:submit".into()]);
     let local = ActorContext::from_transport("local", true, vec!["local:all".into()]);

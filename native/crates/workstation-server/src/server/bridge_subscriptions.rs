@@ -286,9 +286,8 @@ impl BridgeSubscriptionCoordinator {
             );
             if topic == "overview" {
                 let actor = actor_from_auth(auth);
-                let snap = state
-                    .app_runtime
-                    .system
+                let snap = crate::app_runtime::RequestPorts::new(state)
+                    .system()
                     .overview(100, json!({}), &actor)
                     .await
                     .map_err(RpcError::from)?;
@@ -459,9 +458,8 @@ impl BridgeSubscriptionCoordinator {
                 return Err(RpcError::internal("subscription removed during replay"));
             }
             let from_seq = ev_state.lock().last_seq;
-            let batch = state
-                .app_runtime
-                .task_gate
+            let batch = crate::app_runtime::RequestPorts::new(state)
+                .task_gate()
                 .events_after(task_filter.clone(), from_seq, 500)
                 .await
                 .map_err(RpcError::from)?;

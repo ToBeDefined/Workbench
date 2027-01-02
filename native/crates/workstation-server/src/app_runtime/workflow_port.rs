@@ -1,24 +1,19 @@
-use super::{app_err_from_rpc, auth_from_actor, upgrade_state};
-use crate::AppState;
+use super::{app_err_from_rpc, auth_from_actor};
+
 use crate::read_model;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Weak;
+
 use workstation_application::{ActorContext, BoxFuture, WorkflowPort, WorkflowRollbackRequest};
 use workstation_protocol::{
     ApplyGraphRequest, TemplateListQuery, WorkflowMutateRequest, WorkflowValidateRequest,
 };
 
-pub(super) struct ServerWorkflowPort {
-    pub(super) state: Weak<AppState>,
-}
-
-impl WorkflowPort for ServerWorkflowPort {
+impl WorkflowPort for super::RequestPorts<'_> {
     fn get_nodes_snapshot(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let snap = state
                 .store
                 .get_workflow_nodes_snapshot(&tid)
@@ -33,35 +28,32 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn get_graph(&self, task_id: &str) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
-            read_model::build_workflow_graph(&state, &tid)
+            read_model::build_workflow_graph(state, &tid)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn mutate_workflow(&self, req: WorkflowMutateRequest) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .supervisor
-                .mutate_workflow_request(&state, req)
+                .mutate_workflow_request(state, req)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn apply_workflow_spec(&self, req: ApplyGraphRequest) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .supervisor
-                .apply_workflow_request(&state, req)
+                .apply_workflow_request(state, req)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -72,22 +64,20 @@ impl WorkflowPort for ServerWorkflowPort {
         req: WorkflowRollbackRequest,
         actor: &ActorContext,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let actor = actor.clone();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .supervisor
-                .rollback_workflow_request(&state, req, &actor)
+                .rollback_workflow_request(state, req, &actor)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn list_templates(&self, query: TemplateListQuery) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .list_templates(
@@ -103,10 +93,9 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn get_template(&self, id: &str) -> BoxFuture<'_, Option<Value>> {
-        let weak = self.state.clone();
+        let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .get_template(&id)
@@ -121,10 +110,9 @@ impl WorkflowPort for ServerWorkflowPort {
         limit: i64,
         offset: i64,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .list_template_versions(&tid, limit, offset)
@@ -138,10 +126,9 @@ impl WorkflowPort for ServerWorkflowPort {
         template_id: &str,
         version: i64,
     ) -> BoxFuture<'_, Option<Value>> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .get_template_version(&tid, version)
@@ -156,10 +143,9 @@ impl WorkflowPort for ServerWorkflowPort {
         name: Option<String>,
         version: Option<i64>,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .duplicate_template(&id, name, version)
@@ -169,10 +155,9 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn archive_template(&self, id: &str, archived: bool) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .archive_template(&id, archived)
@@ -186,15 +171,14 @@ impl WorkflowPort for ServerWorkflowPort {
         req: WorkflowValidateRequest,
         actor: &ActorContext,
     ) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let auth = auth_from_actor(actor);
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             let mode = req.mode.unwrap_or_else(|| "instance".to_string());
             let verify_commands = req.verify_commands.unwrap_or_default();
             let cwd = match req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(c) => {
-                    let canon = crate::workspace::resolve_allowed_workspace_root(&state, &auth, c)
+                    let canon = crate::workspace::resolve_allowed_workspace_root(state, &auth, c)
                         .await
                         .map_err(app_err_from_rpc)?;
                     Some(canon.to_string_lossy().into_owned())
@@ -225,10 +209,9 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value> {
-        let weak = self.state.clone();
+        let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let state = upgrade_state(&weak)?;
             state
                 .store
                 .list_workflow_graph_history(&tid, limit)

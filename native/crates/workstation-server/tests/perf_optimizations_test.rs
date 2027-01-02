@@ -476,9 +476,8 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     };
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new_cyclic(|weak| AppState {
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
             &cfg,
             &gitlab,
             workspace_roots_cache.clone(),
@@ -734,9 +733,8 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new_cyclic(|weak| AppState {
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
             &cfg,
             &gitlab,
             workspace_roots_cache.clone(),
@@ -931,9 +929,8 @@ async fn workflow_launch_64_nodes_10_criteria_latency_benchmark_20_iters() {
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new_cyclic(|weak| AppState {
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
             &cfg,
             &gitlab,
             workspace_roots_cache.clone(),

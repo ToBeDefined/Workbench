@@ -178,9 +178,8 @@ impl AppState {
         let (shutdown_tx, _) = watch::channel(false);
         let workspace_roots_cache = workspace::WorkspaceRootsCache::new(&config);
         let workspace_roots_cache = Arc::new(workspace_roots_cache);
-        let state = Arc::new_cyclic(|weak| {
+        let state = Arc::new({
             let app_runtime = Arc::new(app_runtime::AppRuntime::new(
-                weak.clone(),
                 &config,
                 &gitlab,
                 workspace_roots_cache.clone(),

@@ -676,9 +676,8 @@ async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
     let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
     let gitlab = GitlabClient::from_env();
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new_cyclic(|weak| AppState {
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
-            weak.clone(),
             &cfg,
             &gitlab,
             workspace_roots_cache.clone(),

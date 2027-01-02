@@ -29,9 +29,8 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     let gitlab = GitlabClient::from_env();
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    Arc::new_cyclic(|weak| AppState {
+    Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
             &cfg,
             &gitlab,
             workspace_roots_cache.clone(),

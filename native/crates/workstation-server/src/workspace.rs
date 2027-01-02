@@ -741,9 +741,8 @@ JSON
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let gitlab = crate::gitlab::GitlabClient::from_env();
         let workspace_roots_cache = Arc::new(workspace_roots_cache);
-        Arc::new_cyclic(|weak| crate::AppState {
+        Arc::new(crate::AppState {
             app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
-                weak.clone(),
                 &config,
                 &gitlab,
                 workspace_roots_cache.clone(),

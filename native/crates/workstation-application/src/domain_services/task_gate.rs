@@ -8,15 +8,14 @@ use crate::security_policy::{
     validate_gate_resolution_input,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
 use workstation_protocol::EventEnvelope;
 
-pub struct TaskGateAppService {
-    port: Arc<dyn TaskGatePort>,
+pub struct TaskGateAppService<'a> {
+    port: &'a dyn TaskGatePort,
 }
 
-impl TaskGateAppService {
-    pub fn new(port: Arc<dyn TaskGatePort>) -> Self {
+impl<'a> TaskGateAppService<'a> {
+    pub fn new(port: &'a dyn TaskGatePort) -> Self {
         Self { port }
     }
 

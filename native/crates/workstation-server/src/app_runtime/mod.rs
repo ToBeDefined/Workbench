@@ -6,7 +6,7 @@ use crate::store::Store;
 use crate::types::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use workstation_application::{
     ActorContext, AppError, BackgroundJob, BackgroundJobPort, BoxFuture, CommandOutcome,
     EventBroadcaster, GitOpsAppService, InstanceGraphAppService, MobileDeviceLeaseStore,
@@ -47,16 +47,12 @@ impl BackgroundJobPort for TokioBackgroundJobPort {
 pub struct AppRuntime {
     pub graph: InstanceGraphAppService<SqliteUnitOfWork>,
     pub templates: Arc<TemplateAppService>,
-    pub workflow: WorkflowAppService,
-    pub task_gate: TaskGateAppService,
     pub mobile: MobileVerifyAppService,
-    pub system: SystemOpsAppService,
     pub gitops: GitOpsAppService,
 }
 
 impl AppRuntime {
     pub fn new(
-        weak_state: Weak<AppState>,
         config: &ServerConfig,
         gitlab: &crate::gitlab::GitlabClient,
         roots: Arc<crate::workspace::WorkspaceRootsCache>,
@@ -70,15 +66,6 @@ impl AppRuntime {
         )));
         let jobs: Arc<dyn BackgroundJobPort> = Arc::new(TokioBackgroundJobPort);
 
-        let workflow = WorkflowAppService::new(
-            Arc::new(workflow_port::ServerWorkflowPort {
-                state: weak_state.clone(),
-            }),
-            templates.clone(),
-        );
-        let task_gate = TaskGateAppService::new(Arc::new(task_gate_port::ServerTaskGatePort {
-            state: weak_state.clone(),
-        }));
         let mobile = MobileVerifyAppService::new(
             Arc::new(mobile_port::ServerMobileVerifyPort {
                 store: store.clone(),
@@ -88,9 +75,6 @@ impl AppRuntime {
             }),
             jobs,
         );
-        let system = SystemOpsAppService::new(Arc::new(system_port::ServerSystemOpsPort {
-            state: weak_state,
-        }));
         let gitops = GitOpsAppService::new(Arc::new(gitops_port::ServerGitOpsPort {
             store,
             roots,
@@ -103,18 +87,34 @@ impl AppRuntime {
         Self {
             graph,
             templates,
-            workflow,
-            task_gate,
             mobile,
-            system,
             gitops,
         }
     }
 }
 
-pub(super) fn upgrade_state(weak: &Weak<AppState>) -> Result<Arc<AppState>, AppError> {
-    weak.upgrade()
-        .ok_or_else(|| AppError::internal("server state unavailable"))
+/// These adapters borrow the request's server handle. They cannot be retained
+/// by the long-lived runtime or outlive the dispatch that created them.
+pub(crate) struct RequestPorts<'a> {
+    state: &'a Arc<AppState>,
+}
+
+impl<'a> RequestPorts<'a> {
+    pub(crate) fn new(state: &'a Arc<AppState>) -> Self {
+        Self { state }
+    }
+
+    pub(crate) fn system(&self) -> SystemOpsAppService<'_> {
+        SystemOpsAppService::new(self)
+    }
+
+    pub(crate) fn task_gate(&self) -> TaskGateAppService<'_> {
+        TaskGateAppService::new(self)
+    }
+
+    pub(crate) fn workflow(&self) -> WorkflowAppService<'_> {
+        WorkflowAppService::new(self, self.state.app_runtime.templates.clone())
+    }
 }
 
 pub(super) fn auth_from_actor(actor: &ActorContext) -> ConnAuth {
