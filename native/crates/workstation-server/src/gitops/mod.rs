@@ -1,8 +1,11 @@
 mod apply_base;
+mod branch_metadata;
 mod branch_push;
 mod checkpoints;
 mod diff;
+mod diff_io;
 mod github_pr;
+mod github_response;
 mod index_hunk;
 #[cfg(test)]
 mod tests;
@@ -10,10 +13,13 @@ mod tree_files;
 mod worktree;
 
 pub use apply_base::*;
+pub use branch_metadata::*;
 pub use branch_push::*;
 pub use checkpoints::*;
 pub use diff::*;
+pub use diff_io::*;
 pub use github_pr::*;
+use github_response::*;
 pub use index_hunk::*;
 pub use tree_files::*;
 pub use worktree::*;

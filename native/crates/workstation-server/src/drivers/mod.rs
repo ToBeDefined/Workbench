@@ -1,9 +1,13 @@
 mod acp;
+mod acp_session;
+mod acp_updates;
 mod omp;
 #[cfg(test)]
 mod tests;
 
-pub use acp::*;
+use acp::*;
+pub use acp_session::*;
+pub(crate) use acp_updates::*;
 pub(crate) use omp::*;
 
 use crate::attachments::{ResolvedAttachment, format_context_attachments_for_text};
