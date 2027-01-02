@@ -3,13 +3,12 @@ use super::{Store, now_ms};
 use crate::studio_model as m;
 
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
 use workstation_desktop_core::{
     ApplyAckOk, BannerKind, DocSnapshot, DraftAckOk, Effect, ModalKind, StudioEvent, StudioIntent,
-    StudioSessionState, WireFailure, build_merge_rows, spec_value_from_snapshot, studio_nodes_vec,
-    to_view_model,
+    StudioSessionState, WireFailure, build_merge_rows, snapshot_from_parts,
+    spec_value_from_snapshot, studio_nodes_vec, to_view_model,
 };
 pub use workstation_desktop_core::{
     MergeConflictKind, StudioMergeRowVm, from_domain_node, to_domain_node,
@@ -1401,20 +1400,4 @@ impl Store {
 
 fn c_saving_any(c: &StudioSessionState) -> bool {
     c.apply_saving() || c.draft_saving()
-}
-
-fn snapshot_from_parts(
-    nodes: &[m::StudioNodeSpec],
-    name: &str,
-    positions: &HashMap<String, (f64, f64)>,
-    mp_str: &str,
-) -> DocSnapshot {
-    DocSnapshot {
-        nodes: nodes.iter().map(to_domain_node).collect(),
-        positions: positions.clone(),
-        name: name.to_string(),
-        max_parallel: mp_str.trim().parse::<usize>().ok().or(Some(3)),
-        graph_version: 1,
-        updated_at: 0,
-    }
 }

@@ -452,5 +452,43 @@ mod tests {
         assert!(!rows[2].is_field);
         assert_eq!(rows[2].kind_label, "合并后连线拓扑冲突");
         assert_eq!(rows[2].title, "节点 n3");
+
+        // Cover remote_deleted side and long string/JSON truncation.
+        let long_str = "a".repeat(60);
+        let long_arr =
+            json!([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000]);
+        s.pending_merge = Some(PendingMerge {
+            local_orig: DocSnapshot::default(),
+            remote: DocSnapshot::default(),
+            conflicts: vec![
+                workstation_domain::MergeConflict {
+                    key: "n4:goal".into(),
+                    kind: MergeConflictKind::Field,
+                    node_id: "n4".into(),
+                    field: Some("goal".into()),
+                    base: Value::Null,
+                    local: json!(long_str),
+                    remote: long_arr,
+                    side: None,
+                },
+                workstation_domain::MergeConflict {
+                    key: "n5:del".into(),
+                    kind: MergeConflictKind::DeleteEdit,
+                    node_id: "n5".into(),
+                    field: None,
+                    base: Value::Null,
+                    local: Value::Null,
+                    remote: Value::Null,
+                    side: Some("remote_deleted".into()),
+                },
+            ],
+            resolutions: Default::default(),
+            owner_window_id: "main".into(),
+        });
+        let rows2 = build_merge_rows(&s);
+        assert_eq!(rows2.len(), 2);
+        assert!(rows2[0].local_label.contains('…'));
+        assert!(rows2[0].remote_label.contains('…'));
+        assert_eq!(rows2[1].local_label, "线上删除了该节点，但本地修改了它");
     }
 }

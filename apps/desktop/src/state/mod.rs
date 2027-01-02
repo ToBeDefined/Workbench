@@ -41,7 +41,7 @@ mod tests;
 mod workflow_edit;
 pub mod workflow_studio;
 
-pub use connection::default_local_socket;
+pub use connection::{DesktopPaths, default_local_socket};
 pub use gitlab::{DraftMrResult, DraftStepStatus};
 pub use intents::{DesktopIntent, DiffTarget};
 pub(crate) use rpc::rpc_spawn;
@@ -94,6 +94,9 @@ impl<T> LoadState<T> {
 pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
 pub struct StoreInfra {
+    pub config_dir: std::path::PathBuf,
+    pub default_socket: String,
+    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
     pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
     pub local_client: Mutex<Option<Arc<UdsClient>>>,
     pub local_socket: Mutex<String>,
@@ -143,7 +146,6 @@ pub struct StoreInfra {
     pub diff_file_req_seq: AtomicU64,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
-    pub studio_coalesce: Mutex<(String, u64)>,
     pub studio_autosave_due_ms: AtomicU64,
     pub studio_layout_due_ms: AtomicU64,
     pub studio_local_val_due_ms: AtomicU64,
