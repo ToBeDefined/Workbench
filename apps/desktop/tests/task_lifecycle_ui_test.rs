@@ -1,3 +1,5 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
@@ -6,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -218,19 +220,11 @@ impl RpcTransport for LifecycleMockTransport {
     fn close(&self) {}
 }
 
-static ACTIVE_TRANSPORT: std::sync::OnceLock<Arc<LifecycleMockTransport>> =
-    std::sync::OnceLock::new();
-static MULTI_TRANSPORT: std::sync::OnceLock<Arc<LifecycleMockTransport>> =
-    std::sync::OnceLock::new();
-
 #[component]
 fn ActiveTaskRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = ACTIVE_TRANSPORT
-        .get()
-        .expect("ACTIVE_TRANSPORT initialized")
-        .clone();
-    let st = Store::with_transport(mock);
+    let (mock, paths): (Arc<LifecycleMockTransport>, DesktopPaths) = common::take_fixture();
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -239,11 +233,8 @@ fn ActiveTaskRoot() -> impl IntoElement {
 #[component]
 fn MultiStateRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = MULTI_TRANSPORT
-        .get()
-        .expect("MULTI_TRANSPORT initialized")
-        .clone();
-    let st = Store::with_transport(mock);
+    let (mock, paths): (Arc<LifecycleMockTransport>, DesktopPaths) = common::take_fixture();
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -282,19 +273,18 @@ where
 
 #[test]
 fn headless_active_controls_and_cancel_confirmation_modal() {
+    let guard = common::TestPathsGuard::new("task-lifecycle-active");
     let tr = Arc::new(LifecycleMockTransport::new(vec![MockTask {
         id: "task_active_1".into(),
         title: "运行中生命周期测试任务".into(),
         status: "running".into(),
         archived_at: None,
     }]));
-    let _ = ACTIVE_TRANSPORT.set(tr.clone());
 
     let mut config = EngineConfig::new(Root::of::<ActiveTaskRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start ActiveTaskRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (tr.clone(), guard.paths()));
 
     assert!(
         pump_until_id(&mut app, "btn-interrupt-turn"),
@@ -375,6 +365,7 @@ fn headless_active_controls_and_cancel_confirmation_modal() {
 
 #[test]
 fn headless_paused_terminal_verify_and_archived_filter_controls() {
+    let guard = common::TestPathsGuard::new("task-lifecycle-multi");
     let tr = Arc::new(LifecycleMockTransport::new(vec![
         MockTask {
             id: "task_paused_1".into(),
@@ -395,13 +386,11 @@ fn headless_paused_terminal_verify_and_archived_filter_controls() {
             archived_at: Some(1500),
         },
     ]));
-    let _ = MULTI_TRANSPORT.set(tr.clone());
 
     let mut config = EngineConfig::new(Root::of::<MultiStateRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start MultiStateRoot Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (tr.clone(), guard.paths()));
 
     // 1. Paused task shows Resume + Verify + Cancel; archived task is hidden by default
     assert!(

@@ -112,25 +112,29 @@ fn app_bundle_exists(spec: &EditorSpec, home_dir: Option<&Path>) -> bool {
     false
 }
 
+pub fn parse_detected_editors_override(override_raw: &str) -> Vec<DetectedEditor> {
+    let mut out = Vec::new();
+    for tok in override_raw.split(',') {
+        let trimmed = tok.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(ed) = find_editor_spec(trimmed)
+            && !out
+                .iter()
+                .any(|existing: &DetectedEditor| existing.id == ed.id)
+        {
+            out.push(ed);
+        }
+    }
+    out
+}
+
 /// Detects installed macOS / PATH editors on demand.
 /// Supports `WORKSTATION_DETECTED_EDITORS` (comma-separated IDs) for deterministic tests.
 pub fn detect_installed_editors() -> Vec<DetectedEditor> {
     if let Ok(override_raw) = std::env::var("WORKSTATION_DETECTED_EDITORS") {
-        let mut out = Vec::new();
-        for tok in override_raw.split(',') {
-            let trimmed = tok.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Some(ed) = find_editor_spec(trimmed)
-                && !out
-                    .iter()
-                    .any(|existing: &DetectedEditor| existing.id == ed.id)
-            {
-                out.push(ed);
-            }
-        }
-        return out;
+        return parse_detected_editors_override(&override_raw);
     }
 
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);

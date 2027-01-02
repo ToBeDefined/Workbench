@@ -1394,9 +1394,7 @@ fn review_drawer(
                                         "确认清空?",
                                         k::BtnKind::Danger,
                                         &format!("{p_clr_confirm}btn-clear-review-confirm"),
-                                        move || {
-                                            st_c.clear_diff_review_comments();
-                                        },
+                                        move || st_c.clear_diff_review_comments(),
                                     ))
                                     .child(k::btn_small(
                                         "取消",
