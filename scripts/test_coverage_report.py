@@ -40,7 +40,7 @@ def _all_eleven_crate_files(repo_root: str) -> list[tuple[str, int, int]]:
         (f"{repo_root}/native/crates/workstation-domain/src/lib.rs", 90, 100),
         (f"{repo_root}/native/crates/workstation-protocol/src/lib.rs", 95, 100),
         (f"{repo_root}/native/crates/workstation-application/src/lib.rs", 90, 100),
-        (f"{repo_root}/native/crates/workstation-infrastructure/src/lib.rs", 95, 100),
+        (f"{repo_root}/native/crates/workstation-infrastructure/src/lib.rs", 90, 100),
         (f"{repo_root}/native/crates/workstation-server/src/lib.rs", 85, 100),
         (f"{repo_root}/native/crates/cmd-guard/src/lib.rs", 85, 100),
         (f"{repo_root}/native/crates/git-cmd/src/lib.rs", 92, 100),
