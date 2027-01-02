@@ -391,9 +391,12 @@ impl SystemOpsPort for super::RequestPorts<'_> {
             let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
                 true
             } else {
-                let mut cmd = tokio::process::Command::new("git");
-                cmd.arg("--version")
-                    .stdin(std::process::Stdio::null())
+                let std_cmd =
+                    workstation_git_cmd::HardenedGitCommand::read_only(&state.config.home)
+                        .arg("--version")
+                        .build_std();
+                let mut cmd = tokio::process::Command::from(std_cmd);
+                cmd.stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .kill_on_drop(true);

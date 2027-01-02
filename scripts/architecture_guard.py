@@ -842,6 +842,15 @@ def check_guard4_server(
                 f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code "
                 "(process-group teardown for mobile belongs in workstation-infrastructure)"
             )
+        if (
+            f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+            and re.search(r'Command::new\(\s*"git"\s*\)', prod_txt)
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} spawns git via Command::new(\"git\") in production code "
+                "(build git subprocesses through workstation-git-cmd HardenedGitCommand)"
+            )
 
     for mobile_cli_rel in guarded_sources:
         for f in _rs_files(srv / mobile_cli_rel):

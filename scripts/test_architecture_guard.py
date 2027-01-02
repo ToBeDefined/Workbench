@@ -451,6 +451,35 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_guard4_rejects_raw_git_spawn_outside_tests(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "gitops/tests.rs",
+                'fn t() { let _ = Command::new("git"); }\n',
+            )
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn ok() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = tokio::process::Command::new("git"); }\n}\n',
+            )
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn bad() { let _ = Command::new( "git" ); }\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n',
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn('Command::new("git")', str(ctx.exception))
+
     def test_workstation_server_rusqlite_and_db_run_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
