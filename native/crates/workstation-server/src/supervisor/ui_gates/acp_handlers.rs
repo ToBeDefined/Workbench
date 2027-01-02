@@ -134,10 +134,12 @@ impl Supervisor {
                     GateChoice {
                         id: "allow_once".into(),
                         label: "批准一次".into(),
+                        rule_prefixes: Vec::new(),
                     },
                     GateChoice {
                         id: "reject_once".into(),
                         label: "拒绝".into(),
+                        rule_prefixes: Vec::new(),
                     },
                 ],
                 Some("reject_once".into()),
@@ -278,10 +280,18 @@ impl Supervisor {
         }
 
         let (mut g_choices, mut choice_map) = build_choices_from_acp(&options);
-        if decide.risk_class != "high"
+        let allow_workspace_prefixes: Vec<String> = if decide.risk_class != "high"
             && decide.risk_class != "critical"
             && !command.is_empty()
-            && !policy::extract_rule_specs_from_command(command).is_empty()
+        {
+            policy::extract_rule_specs_from_command(command)
+                .into_iter()
+                .map(|(prog, toks)| policy::format_rule_prefix(&prog, &toks))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !allow_workspace_prefixes.is_empty()
             && let Some(allow_opt_id) = pick_acp_option(&options, true)
             && !g_choices.iter().any(|c| c.id == "allow_workspace")
         {
@@ -291,10 +301,8 @@ impl Supervisor {
                 .unwrap_or(g_choices.len());
             g_choices.insert(
                 insert_pos,
-                GateChoice {
-                    id: "allow_workspace".into(),
-                    label: "当前工作区始终允许".into(),
-                },
+                GateChoice::new("allow_workspace", "当前工作区始终允许")
+                    .with_rule_prefixes(allow_workspace_prefixes),
             );
             if let Some(map) = choice_map.as_object_mut() {
                 map.insert(

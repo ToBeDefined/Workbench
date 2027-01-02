@@ -1942,15 +1942,20 @@ impl SystemOpsPort for ServerSystemOpsPort {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                workstation_application::policy::parse_command_prefix_rule(cmd_prefix)
-                    .map_err(AppError::invalid)?
+                workstation_application::policy::parse_command_prefix_rule_detailed(cmd_prefix)
+                    .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
             } else {
                 let prog = params
                     .get("program")
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| AppError::invalid("commandPrefix or program is required"))?;
+                    .ok_or_else(|| {
+                        AppError::invalid_with_reason(
+                            "commandPrefix or program is required",
+                            "policy_prefix_empty",
+                        )
+                    })?;
                 let tokens: Vec<String> = params
                     .get("prefixTokens")
                     .and_then(Value::as_array)
@@ -1960,8 +1965,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
                             .collect()
                     })
                     .unwrap_or_default();
-                workstation_application::policy::validate_policy_rule_spec(prog, &tokens)
-                    .map_err(AppError::invalid)?
+                workstation_application::policy::validate_policy_rule_spec_detailed(prog, &tokens)
+                    .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
             };
             let rule = state
                 .store
