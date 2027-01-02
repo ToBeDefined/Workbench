@@ -238,7 +238,7 @@ All new features, refactors, and UI changes MUST follow the normative constraint
 
 Key enforced rules at a glance:
 
-1. **File & Function Budgets**: New production `.rs` files (excluding trailing `#[cfg(test)]`) MUST stay `<= 500` lines; legacy monoliths `> 800` lines MUST only shrink (never grow); server RPC `match method` arms MUST stay `<= 18` non-empty lines (`Guard 4`).
+1. **File & Function Budgets**: Production `.rs` files under `src/` (excluding `tests.rs`, `tests/` directories and `#[cfg(test)]` modules) MUST stay `<= 500` lines (`Guard 4` `FILE_BUDGET_MAX_LINES = 500`); server RPC `match method` arms MUST stay `<= 18` non-empty lines (`Guard 4`).
 2. **Backend Unidirectional Layering**: New tables, SQL queries, and Outbox events MUST live in `workstation-infrastructure` via `SqliteUnitOfWork`; MUST NOT add `Weak<AppState>` reverse-callback Ports, raw `serde_json::Value` business contracts, direct `rusqlite` outside infrastructure, or new `Store::append_event` calls.
 3. **Desktop Feature-Slice MVI**: New client state machines, validation, and `ViewModel` projections MUST live in pure `workstation-desktop-core` reducers with zero UI/IO dependencies; MUST NOT dump new `*_req_seq` atomics or feature state into root `StoreInfra`.
 4. **UI Kit Decoupling (Re-design Readiness)**: New and refactored presenter views under `apps/desktop/src/views/` MUST NOT contain raw `px(...)`, raw hex colors, direct palette `t::*()` calls, or `.set(...)`/`.update(...)` Signal mutations; build missing layout/composite controls in `workstation-ui-kit` first.
