@@ -1,6 +1,10 @@
 use crate::error::AppError;
 use crate::policy::{ActorContext, GraphMutationPolicy};
-use crate::ports::{Clock, OutboxEvent, TemplateGateway, UnitOfWork};
+use crate::ports::{Clock, OutboxEvent, TemplateGateway, UnitOfWork, WorkflowRollbackRequest};
+use crate::security_policy::{
+    reject_remote_workflow_mutate_overrides, reject_remote_workflow_spec_overrides,
+};
+use crate::workflow_policy::complete_layout;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use workstation_domain::planner::{
@@ -57,6 +61,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
             }
             .into());
         }
+        reject_remote_workflow_spec_overrides(actor, &req.spec)?;
         let opts = ApplySpecOptions {
             reset_done_ids: req.reset_done_node_ids.clone(),
             reset_changed_done: req.reset_changed_done,
@@ -102,6 +107,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         if req.ops.is_empty() {
             return Err(DomainError::invalid("workflow.mutate ops 不能为空").into());
         }
+        reject_remote_workflow_mutate_overrides(actor, &req)?;
         let reason = req.reason.clone().unwrap_or_default();
         let actor_id = req.actor.clone().unwrap_or_else(|| actor.actor_id.clone());
         let ops_for_plan = req.ops.clone();
@@ -300,6 +306,62 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         })
     }
 
+    pub async fn rollback(
+        &self,
+        req: WorkflowRollbackRequest,
+        actor: &ActorContext,
+    ) -> Result<ApplyGraphOutcome, AppError> {
+        let policy = GraphMutationPolicy::for_actor(actor);
+        if req.force_locked && !policy.allow_force_locked {
+            return Err(DomainError::PolicyDenied {
+                rule: "当前调用方无权使用 forceLocked 绕过 locked 关键锚点保护".to_string(),
+            }
+            .into());
+        }
+        let task_id = req.task_id.clone();
+        let target_gv = req.target_graph_version;
+        let (spec, cur_layout) = self
+            .uow
+            .run(Box::new(move |tx, _events| {
+                let entry = tx
+                    .graph_version_entry(&task_id, target_gv)?
+                    .ok_or_else(|| {
+                        AppError::not_found(format!("图版本 v{} 快照不存在", target_gv))
+                    })?;
+                let spec: WorkflowSpec =
+                    serde_json::from_value(entry.get("spec").cloned().unwrap_or(Value::Null))
+                        .map_err(|e| {
+                            AppError::internal(format!("历史快照 spec 解析失败: {}", e))
+                        })?;
+                let (_, layout_js) = tx.load_spec_and_layout(&task_id)?;
+                let cur_layout = layout_js
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .unwrap_or_else(|| json!({}));
+                Ok((spec, cur_layout))
+            }))
+            .await?;
+
+        reject_remote_workflow_spec_overrides(actor, &spec)?;
+        let layout = complete_layout(Some(&cur_layout), &spec);
+        let apply_req = ApplyGraphRequest {
+            task_id: req.task_id,
+            spec,
+            expected_graph_version: req.expected_graph_version,
+            idempotency_key: None,
+            actor: Some("rollback".to_string()),
+            reason: Some(format!("回滚到图 v{}（生成新版本）", target_gv)),
+            layout: Some(layout),
+            start: req.start,
+            reset_done_node_ids: req.reset_done_node_ids,
+            reset_changed_done: false,
+            force_locked: req.force_locked,
+            cancel_node_ids: Vec::new(),
+            detach_removed: false,
+        };
+        self.apply_spec(apply_req, actor).await
+    }
+
     pub async fn diff(&self, q: DiffGraphQuery) -> Result<Value, AppError> {
         if let (Some(b), Some(t)) = (q.base_spec.clone(), q.target_spec.clone()) {
             return Ok(diff_workflow_specs(&b, &t));
@@ -463,6 +525,9 @@ impl TemplateAppService {
                 rule: "Agent/远程调用方不允许 force=true 强写覆盖他人模板草稿，请携带 expectedUpdatedAt 做 CAS 保存".to_string(),
             }.into());
         }
+        if let Some(sp) = input.spec.as_ref() {
+            reject_remote_workflow_spec_overrides(actor, sp)?;
+        }
         self.gateway.save_draft(input).await
     }
 
@@ -478,6 +543,9 @@ impl TemplateAppService {
                     .to_string(),
             }
             .into());
+        }
+        if let Some(sp) = input.spec.as_ref() {
+            reject_remote_workflow_spec_overrides(actor, sp)?;
         }
         self.gateway.publish_template(input).await
     }

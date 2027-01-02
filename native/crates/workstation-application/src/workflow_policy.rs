@@ -1,10 +1,53 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use workstation_domain::model::truncate_chars;
 use workstation_domain::{
-    NodeRunState, TaskStatus, WorkflowFacts, WorkflowNodeSpec, WorkflowSpec, derive_workflow_status,
+    NodeRunState, TaskStatus, WorkflowFacts, WorkflowNodeSpec, WorkflowSpec,
+    derive_workflow_status, topo_layers,
 };
 use workstation_protocol::{GateChoice, NodeViewDto, NodeViewRuntime, build_node_view_dto};
+
+fn finite_num(val: Option<&Value>, fallback: f64, min: f64, max: f64) -> f64 {
+    val.and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map(|n| n.clamp(min, max))
+        .unwrap_or(fallback)
+}
+
+/// Build a complete layout JSON: keeps existing coordinates for surviving nodes, fills sensible
+/// layer-based coordinates for nodes without saved positions, and drops stale node keys.
+pub fn complete_layout(layout: Option<&Value>, spec: &WorkflowSpec) -> Value {
+    let layers = topo_layers(spec);
+    let mut nodes_obj = serde_json::Map::new();
+    let empty_nodes = Value::Object(serde_json::Map::new());
+    let saved_nodes = layout.and_then(|l| l.get("nodes")).unwrap_or(&empty_nodes);
+
+    for (li, layer_ids) in layers.iter().enumerate() {
+        for (ii, id) in layer_ids.iter().enumerate() {
+            let default_x = 40.0 + (li as f64) * 276.0;
+            let default_y = 48.0 + (ii as f64) * 150.0;
+            let pos = saved_nodes.get(id);
+            let x = finite_num(pos.and_then(|p| p.get("x")), default_x, -20000.0, 20000.0);
+            let y = finite_num(pos.and_then(|p| p.get("y")), default_y, -20000.0, 20000.0);
+            nodes_obj.insert(id.clone(), json!({ "x": x, "y": y }));
+        }
+    }
+
+    let pan_x = finite_num(
+        layout.and_then(|l| l.get("panX")),
+        24.0,
+        -1_000_000.0,
+        1_000_000.0,
+    );
+    let pan_y = finite_num(
+        layout.and_then(|l| l.get("panY")),
+        24.0,
+        -1_000_000.0,
+        1_000_000.0,
+    );
+    let zoom = finite_num(layout.and_then(|l| l.get("zoom")), 1.0, 0.5, 2.0);
+    json!({ "nodes": nodes_obj, "panX": pan_x, "panY": pan_y, "zoom": zoom })
+}
 
 pub fn node_kind_label(kind: &str) -> &'static str {
     match kind {
