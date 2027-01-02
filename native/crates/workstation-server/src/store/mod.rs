@@ -503,7 +503,17 @@ impl Store {
             };
             let mut interrupted = Vec::new();
             for (tid, mode, old_st) in candidates {
-                tx.execute("UPDATE tasks SET status='paused', active_run_id=NULL, updated_at=? WHERE id=?", params![now, tid])?;
+                let from = workstation_domain::TaskStatus::parse(&old_st)
+                    .map_err(anyhow::Error::new)?;
+                workstation_domain::validate_task_status_transition(
+                    from,
+                    workstation_domain::TaskStatus::Paused,
+                )
+                .map_err(anyhow::Error::new)?;
+                tx.execute(
+                    "UPDATE tasks SET status=?1, active_run_id=NULL, updated_at=?2 WHERE id=?3",
+                    params![workstation_domain::TaskStatus::Paused.as_str(), now, tid],
+                )?;
                 if let Ok(ev) = emit_event_tx(&tx, Some(&tid), None, "task_interrupted", json!({ "reason": "server_restart", "previousStatus": old_st, "mode": mode })) { evs.push(ev); }
                 let open_cnt: i64 = tx.query_row("SELECT COUNT(*) FROM gates WHERE task_id=? AND status='open'", params![tid], |r| r.get(0)).unwrap_or(0);
                 interrupted.push((tid, mode, open_cnt == 0));
@@ -528,7 +538,13 @@ impl Store {
                 ).await
                     && created {
                         gates_created += 1;
-                        self.patch_task(tid, json!({ "status": "waiting_gate" })).await.ok();
+                        self.transition_task_status(
+                            tid,
+                            workstation_domain::TaskStatus::WaitingGate,
+                            None,
+                        )
+                        .await
+                        .ok();
                         self.hub.publish_push("overview", json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }));
                     }
         }
@@ -808,7 +824,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
         let (perm_gate, _) = store

@@ -29,8 +29,9 @@ pub use planner::{
     diff_workflow_specs, exec_params_changed,
 };
 pub use task_status::{
-    LifecycleIntent, NodeRunState, TaskStatus, WorkflowFacts, can_mark_workflow_done,
-    derive_workflow_status,
+    LifecycleIntent, NodeRunState, SingleTaskFacts, TaskStatus, TaskStatusFacts, WorkflowFacts,
+    can_mark_workflow_done, can_transition_task_status, derive_single_task_status,
+    derive_task_status, derive_workflow_status, validate_task_status_transition,
 };
 pub use validate::{
     PreflightContext, PreflightIssue, PreflightReport, PreflightStats, preflight_validate_nodes,

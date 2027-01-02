@@ -498,9 +498,11 @@ impl Supervisor {
             );
         state
             .store
-            .patch_task(
+            .transition_task_status_with_patch(
                 task_id,
-                json!({ "threadId": Value::Null, "status": "ready", "activeRunId": Value::Null }),
+                workstation_domain::TaskStatus::Ready,
+                json!({ "threadId": Value::Null, "activeRunId": Value::Null }),
+                None,
             )
             .await
             .ok();
