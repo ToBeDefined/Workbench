@@ -47,6 +47,18 @@ local STATUS_TEXT_CN = {
 	canceled = "已取消",
 	open = "待审批",
 	resolved = "已处理",
+	opened = "进行中",
+	merged = "已合并",
+	closed = "已关闭",
+	success = "通过",
+	manual = "手动",
+	pending = "等待中",
+}
+
+local MR_STATUS_TEXT_CN_OVERRIDES = {
+	open = "进行中",
+	passed = "通过",
+	running = "运行中",
 }
 
 function M.statusLabel(status): string
@@ -169,6 +181,11 @@ end
 function M.statusTextCn(status): string
 	local s = tostring(status or ""):lower()
 	return STATUS_TEXT_CN[s] or (tostring(status or "") ~= "" and tostring(status) or "未知")
+end
+
+function M.mrStatusTextCn(status): string
+	local s = tostring(status or ""):lower()
+	return MR_STATUS_TEXT_CN_OVERRIDES[s] or STATUS_TEXT_CN[s] or (tostring(status or "") ~= "" and tostring(status) or "未知")
 end
 
 return M

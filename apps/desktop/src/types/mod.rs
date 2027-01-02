@@ -22,8 +22,10 @@ pub use workstation_protocol::{
 };
 
 pub use git_repo::{
-    DiffFile, DiffResponse, DiffSummary, GitLabConfig, GitLabProject, GitLabProjectsResponse,
-    MRItem, MRListResponse, RepoBranchInfo, RepoEntry, RepoFile, RepoTree,
+    ApplyToBaseFeedback, DiffFile, DiffResponse, DiffSummary, GitLabConfig, GitLabProject,
+    GitLabProjectsResponse, MRItem, MRListResponse, PrCheckItem, PrChecksResponse, PrChecksSummary,
+    PrCommentItem, PrCommentsResponse, RepoApplyToBaseResp, RepoBranchInfo, RepoEntry, RepoFile,
+    RepoTree,
 };
 pub use mission::{
     AttentionBlock, AttentionItem, Budget, Decision, Gate, Hypothesis, LaunchResult, Mission,
@@ -31,8 +33,9 @@ pub use mission::{
     TaskSummary, TimelineItem, Verification, VerificationInner, WorkUnit,
 };
 pub use resources::{
-    DeviceLease, DoctorCheck, DoctorReport, MobileDevice, MobileDevicesResponse, MobileRun,
-    MobileRunsResponse, MobileStepResult, PoolSlot, Resources, SystemHealth,
+    DeviceLease, DoctorCheck, DoctorReport, InstructionFileItem, McpServerEntry, McpServerListResp,
+    McpServerSummaryItem, MobileDevice, MobileDevicesResponse, MobileRun, MobileRunsResponse,
+    MobileStepResult, PoolSlot, Resources, SystemHealth, TaskCommandsResp, TaskInstructionsResp,
 };
 pub use status::{status_label_zh, status_tone};
 pub use workflow::{

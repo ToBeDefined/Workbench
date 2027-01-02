@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{DiffFile, DiffReviewComment};
+use crate::types::{ApplyToBaseFeedback, DiffFile, DiffReviewComment};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{DiffHunk, DiffLayout, DiffView, DiffViewApi, diff_view};
@@ -84,8 +84,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_stage.clone();
                     let st_op = st_stage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "暂存",
+                        Some("暂存中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Ok,
                         &format!("{p_stage}btn-stage-file"),
                         move || {
@@ -94,13 +96,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -120,8 +115,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_unstage.clone();
                     let st_op = st_unstage_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "取消暂存",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Secondary,
                         &format!("{p_unstage}btn-unstage-file"),
                         move || {
@@ -130,13 +127,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -152,8 +142,10 @@ pub fn diff_panel(
                 move || {
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
-                    k::btn_small(
+                    k::async_action_button_small(
                         "丢弃",
+                        Some("处理中…"),
+                        move || st_op.diff_mutating.get(),
                         k::BtnKind::Danger,
                         &format!("{p_disc}btn-discard-file"),
                         move || {
@@ -163,13 +155,6 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
                     .into_element()
                 },
             )
@@ -192,6 +177,28 @@ pub fn diff_panel(
                 move || st_rev_act.diff_review_open.get(),
                 &format!("{prefix}btn-toggle-review"),
                 move || st_rev_tog.toggle_diff_review(),
+            )
+            .into_element(),
+        );
+
+        let st_apply_vis = st.clone();
+        let st_apply_act = st.clone();
+        let p_apply = prefix.clone();
+        right_tools.push(
+            when(
+                move || st_apply_vis.is_active_task_worktree(),
+                move || {
+                    let st_c = st_apply_act.clone();
+                    k::btn_small_loading(
+                        "Apply to Local",
+                        "Applying…",
+                        st_c.diff_apply_busy,
+                        k::BtnKind::Secondary,
+                        &format!("{p_apply}btn-apply-to-local"),
+                        move || st_c.apply_worktree_to_base(),
+                    )
+                    .into_element()
+                },
             )
             .into_element(),
         );
@@ -532,6 +539,9 @@ pub fn diff_panel(
         ));
 
     let st_list = st.clone();
+    let st_fb_cond = st.clone();
+    let st_fb_body = st.clone();
+    let prefix_fb = prefix.clone();
     let mut root = view()
         .relative()
         .flex_1()
@@ -539,6 +549,10 @@ pub fn diff_panel(
         .flex_col()
         .gap(px(10.0))
         .child(toolbar)
+        .child(when(
+            move || interactive && st_fb_cond.diff_apply_feedback.get().is_some(),
+            move || apply_feedback_banner(st_fb_body.clone(), &prefix_fb).into_element(),
+        ))
         .child(
             view()
                 .flex_1()
@@ -635,6 +649,110 @@ pub fn diff_panel(
         root = root.child(discard_confirm_modal(st, &prefix));
     }
     root
+}
+
+fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
+    let st_msg = st.clone();
+    let st_act_lbl = st.clone();
+    let st_act_click = st.clone();
+    let st_dismiss = st.clone();
+    let st_tone_border = st.clone();
+    let st_tone_text = st.clone();
+    let prefix = id_prefix.to_string();
+
+    view()
+        .w_full()
+        .px(px(12.0))
+        .py(px(7.0))
+        .rounded(px(9.0))
+        .bg(t::card_alt())
+        .border(px(1.0))
+        .border_color(move || match st_tone_border.diff_apply_feedback.get() {
+            Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+            _ => t::bad(),
+        })
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .test_id(&format!("{prefix}apply-feedback-banner"))
+        .child(
+            text(move || match st_msg.diff_apply_feedback.get() {
+                Some(ApplyToBaseFeedback::Success {
+                    file_count,
+                    additions,
+                    deletions,
+                    base_path,
+                    worktree_kept,
+                }) => {
+                    let kept = if worktree_kept {
+                        " · Worktree kept intact"
+                    } else {
+                        ""
+                    };
+                    k::sh(format!(
+                        "✓ Applied {file_count} files (+{additions} -{deletions}) to local checkout {base_path}{kept}"
+                    ))
+                }
+                Some(ApplyToBaseFeedback::Error { message, .. }) => k::sh(format!("✕ {message}")),
+                None => k::sh(""),
+            })
+            .text_size(px(11.8))
+            .text_color(move || match st_tone_text.diff_apply_feedback.get() {
+                Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+                _ => t::bad(),
+            })
+            .flex_shrink(1.0),
+        )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    k::interactive_row(&format!("{prefix}btn-apply-open-target"), move || {
+                        match st_act_click.diff_apply_feedback.get() {
+                            Some(ApplyToBaseFeedback::Success { base_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&base_path);
+                            }
+                            Some(ApplyToBaseFeedback::Error { worktree_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&worktree_path);
+                            }
+                            None => {}
+                        }
+                    })
+                    .px(px(8.0))
+                    .py(px(3.5))
+                    .rounded(px(6.0))
+                    .bg(t::btn_sec())
+                    .hover(|s| s.bg(t::btn_sec_hover()))
+                    .child(
+                        text(move || {
+                            let ed = st_act_lbl.preferred_editor_label();
+                            match st_act_lbl.diff_apply_feedback.get() {
+                                Some(ApplyToBaseFeedback::Success { .. }) => {
+                                    k::sh(format!("Open Base Repo in {ed} ↗"))
+                                }
+                                Some(ApplyToBaseFeedback::Error { .. }) => {
+                                    k::sh(format!("Open Worktree in {ed} ↗"))
+                                }
+                                None => k::sh(""),
+                            }
+                        })
+                        .text_size(px(11.2))
+                        .text_color(t::accent_soft()),
+                    ),
+                )
+                .child(k::icon_button(
+                    Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                    "关闭",
+                    "关闭应用状态提示",
+                    k::BtnKind::Ghost,
+                    &format!("{prefix}btn-apply-dismiss"),
+                    move || st_dismiss.clear_apply_feedback(),
+                )),
+        )
 }
 
 fn file_row(
@@ -778,7 +896,7 @@ fn file_row(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .child(when(
                     move || {
                         let f = item.get();
@@ -788,16 +906,15 @@ fn file_row(
                         let st_c = st_stage.clone();
                         let st_op = st_stage_op.clone();
                         let tid = format!("{p_st}row-stage-{}", idx.get());
-                        row_action_btn("暂存", "ok", &tid, move || {
-                            st_c.stage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "暂存",
+                            "ok",
+                            move || st_op.diff_mutating.get(),
+                            &tid,
+                            move || {
+                                st_c.stage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -807,16 +924,15 @@ fn file_row(
                         let st_c = st_unstage.clone();
                         let st_op = st_unstage_op.clone();
                         let tid = format!("{p_un}row-unstage-{}", idx.get());
-                        row_action_btn("撤暂存", "muted", &tid, move || {
-                            st_c.unstage_diff_file(&item.get().path);
-                        })
-                        .opacity(move || {
-                            if st_op.diff_mutating.get() {
-                                0.45_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
+                        k::action_chip_async(
+                            "撤暂存",
+                            "muted",
+                            move || st_op.diff_mutating.get(),
+                            &tid,
+                            move || {
+                                st_c.unstage_diff_file(&item.get().path);
+                            },
+                        )
                         .into_element()
                     },
                 ))
@@ -824,18 +940,17 @@ fn file_row(
                     let st_c = st_disc.clone();
                     let st_op = st_disc_op.clone();
                     let tid = format!("{p_di}row-discard-{}", idx.get());
-                    row_action_btn("丢弃", "bad", &tid, move || {
-                        let f = item.get();
-                        let untracked = f.status == "added" && !f.staged;
-                        st_c.request_discard_diff_file(&f.path, untracked);
-                    })
-                    .opacity(move || {
-                        if st_op.diff_mutating.get() {
-                            0.45_f32
-                        } else {
-                            1.0_f32
-                        }
-                    })
+                    k::action_chip_async(
+                        "丢弃",
+                        "bad",
+                        move || st_op.diff_mutating.get(),
+                        &tid,
+                        move || {
+                            let f = item.get();
+                            let untracked = f.status == "added" && !f.staged;
+                            st_c.request_discard_diff_file(&f.path, untracked);
+                        },
+                    )
                 }),
         );
     }
@@ -993,7 +1108,6 @@ fn hunk_action_bar(
 
     bar
 }
-
 fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_open = st.clone();
     let st_dismiss = st.clone();
@@ -1164,7 +1278,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.close_diff_review(),
                 )),
         )
         .child(
@@ -1239,9 +1353,7 @@ fn review_drawer(
                                     "清空",
                                     k::BtnKind::Ghost,
                                     &format!("{p_clr}btn-clear-review"),
-                                    move || {
-                                        st_ck.request_clear_diff_review_comments();
-                                    },
+                                    move || st_ck.request_clear_diff_review_comments(),
                                 )
                                 .disabled(move || st_dis.diff_review_queue.get().is_empty())
                                 .opacity(move || {
@@ -1285,11 +1397,26 @@ fn review_drawer(
                                     .into_element()
                             },
                         ))
-                        .child(
-                            k::btn_small_loading(
-                                "发送评审",
-                                "发送中…",
-                                st.diff_review_sending,
+                        .child({
+                            let st_send_txt = st_send_op.clone();
+                            k::async_action_button_small(
+                                move || {
+                                    if st_send_txt.diff_review_sending.get() {
+                                        k::sh("发送中…")
+                                    } else {
+                                        k::sh("发送评审")
+                                    }
+                                },
+                                None,
+                                move || {
+                                    st_send_op.diff_review_sending.get()
+                                        || (st_send_lbl.diff_review_queue.get().is_empty()
+                                            && st_send_lbl
+                                                .diff_review_input
+                                                .get()
+                                                .trim()
+                                                .is_empty())
+                                },
                                 k::BtnKind::Primary,
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
@@ -1299,18 +1426,7 @@ fn review_drawer(
                                     st_send.submit_diff_review_comments(&p);
                                 },
                             )
-                            .opacity(move || {
-                                if st_send_op.diff_review_sending.get() {
-                                    0.60_f32
-                                } else if st_send_lbl.diff_review_queue.get().is_empty()
-                                    && st_send_lbl.diff_review_input.get().trim().is_empty()
-                                {
-                                    0.55_f32
-                                } else {
-                                    1.0_f32
-                                }
-                            }),
-                        ),
+                        }),
                 ),
         )
         .child(

@@ -13,48 +13,14 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, uuid::Uuid::new_v4().simple())
 }
 
-pub(crate) fn sha256_hex(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(data);
-    hex::encode(h.finalize())
-}
-
-pub(crate) fn canonical_json(v: &Value) -> String {
-    fn canon(v: &Value) -> String {
-        match v {
-            Value::Object(map) => {
-                let mut keys: Vec<&String> = map.keys().collect();
-                keys.sort();
-                let inner: Vec<String> = keys
-                    .into_iter()
-                    .map(|k| {
-                        format!(
-                            "{}:{}",
-                            serde_json::to_string(k).unwrap_or_default(),
-                            canon(&map[k])
-                        )
-                    })
-                    .collect();
-                format!("{{{}}}", inner.join(","))
-            }
-            Value::Array(arr) => {
-                let items: Vec<String> = arr.iter().map(canon).collect();
-                format!("[{}]", items.join(","))
-            }
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
-    }
-    canon(v)
-}
-
-pub fn action_digest(action: &Value) -> String {
-    format!("sha256:{}", sha256_hex(canonical_json(action).as_bytes()))
-}
+pub use workstation_application::policy::{action_digest, canonical_json, sha256_hex};
 
 pub use workstation_domain::model::truncate_chars;
 
-pub use workstation_protocol::{CheckpointRecord, GateChoice, PolicyRuleRecord, TaskRecord};
+pub use workstation_protocol::{
+    CheckpointRecord, DeviceLease, GateChoice, MobileRunResult, MobileStepResult, PolicyRuleRecord,
+    TaskRecord,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -163,17 +129,6 @@ pub struct PoolSlot {
     pub project_mode: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceLease {
-    pub device_id: String,
-    pub platform: String,
-    pub name: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-}
-
 pub use workstation_protocol::event::EventEnvelope;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -272,6 +227,27 @@ pub struct RepoPushResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseRequest {
+    #[serde(alias = "id")]
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseResponse {
+    pub ok: bool,
+    pub task_id: String,
+    pub worktree_path: String,
+    pub base_path: String,
+    pub applied_files: Vec<String>,
+    pub untracked_files: Vec<String>,
+    pub additions: i64,
+    pub deletions: i64,
+    pub worktree_kept: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GithubCreateDraftPrRequest {
     #[serde(default)]
     pub task_id: Option<String>,
@@ -301,6 +277,86 @@ pub struct GithubCreateDraftPrResponse {
     pub target_branch: String,
     pub title: String,
     pub policy_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrItem {
+    pub iid: i64,
+    pub number: i64,
+    pub title: String,
+    pub state: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub web_url: String,
+    pub author: String,
+    pub draft: bool,
+    pub description: String,
+    pub head_sha: String,
+    pub updated_at: String,
+    pub ci_status: String,
+    pub checks_passed: i64,
+    pub checks_failed: i64,
+    pub checks_pending: i64,
+    pub checks_total: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubListPrsResponse {
+    pub prs: Vec<GithubPrItem>,
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCheckItem {
+    pub name: String,
+    pub status: String,
+    pub raw_state: String,
+    pub workflow: String,
+    pub description: String,
+    pub link: String,
+    pub started_at: String,
+    pub completed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrChecksSummary {
+    pub total: i64,
+    pub passed: i64,
+    pub failed: i64,
+    pub pending: i64,
+    pub ci_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrChecksResponse {
+    pub number: i64,
+    pub checks: Vec<GithubPrCheckItem>,
+    pub summary: GithubPrChecksSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCommentItem {
+    pub id: String,
+    pub kind: String,
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<i64>,
+    pub created_at: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCommentsResponse {
+    pub number: i64,
+    pub comments: Vec<GithubPrCommentItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -352,11 +408,13 @@ pub struct LaunchRequest {
     #[serde(default)]
     pub driver_command: Option<String>,
     #[serde(default)]
-    pub mobile: Option<crate::mobile::MobileVerifySpec>,
+    pub mobile: Option<workstation_domain::MobileVerifySpec>,
     #[serde(default)]
     pub workflow_spec: Option<serde_json::Value>,
     #[serde(default)]
     pub template_id: Option<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<Value>,
     #[serde(default)]
     pub template_version: Option<i64>,
     #[serde(default)]
@@ -470,6 +528,10 @@ impl RpcError {
         self.reason_code = Some(r.to_string());
         self
     }
+    pub(crate) fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(Box::new(details));
+        self
+    }
     pub fn to_value(&self) -> Value {
         workstation_protocol::WireErrorPayload {
             code: self.code.clone(),
@@ -569,6 +631,22 @@ pub fn export_json_schemas() -> Value {
     );
     add("gateRecord", schemars::schema_for!(GateRecord));
     add("policyRuleRecord", schemars::schema_for!(PolicyRuleRecord));
+    add(
+        "mcpServerView",
+        schemars::schema_for!(crate::mcp::McpServerView),
+    );
+    add(
+        "mcpServerSummary",
+        schemars::schema_for!(crate::mcp::McpServerSummary),
+    );
+    add(
+        "instructionFileEntry",
+        schemars::schema_for!(crate::mcp::InstructionFileEntry),
+    );
+    add(
+        "slashCommandEntry",
+        schemars::schema_for!(crate::mcp::SlashCommandEntry),
+    );
     add("poolSlot", schemars::schema_for!(PoolSlot));
     add("deviceLease", schemars::schema_for!(DeviceLease));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
@@ -584,6 +662,14 @@ pub fn export_json_schemas() -> Value {
     );
     add("repoPushRequest", schemars::schema_for!(RepoPushRequest));
     add("repoPushResponse", schemars::schema_for!(RepoPushResponse));
+    add(
+        "repoApplyToBaseRequest",
+        schemars::schema_for!(RepoApplyToBaseRequest),
+    );
+    add(
+        "repoApplyToBaseResponse",
+        schemars::schema_for!(RepoApplyToBaseResponse),
+    );
     add(
         "githubCreateDraftPrRequest",
         schemars::schema_for!(GithubCreateDraftPrRequest),
@@ -604,15 +690,15 @@ pub fn export_json_schemas() -> Value {
     );
     add(
         "mobileStep",
-        schemars::schema_for!(crate::mobile::MobileStep),
+        schemars::schema_for!(workstation_domain::MobileStep),
     );
     add(
         "mobileVerifySpec",
-        schemars::schema_for!(crate::mobile::MobileVerifySpec),
+        schemars::schema_for!(workstation_domain::MobileVerifySpec),
     );
     add(
         "mobileRunResult",
-        schemars::schema_for!(crate::mobile::MobileRunResult),
+        schemars::schema_for!(workstation_protocol::MobileRunResult),
     );
     add(
         "workflowNodeSpec",

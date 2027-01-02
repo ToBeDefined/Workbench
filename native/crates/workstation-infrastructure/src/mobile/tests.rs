@@ -8,27 +8,28 @@ use super::devices::{
     parse_android_screen_size_output, parse_emulator_avds_output, parse_ios_screen_size_json,
     parse_ios_simulators_json,
 };
-use super::ports::{MobileClock, MobileCommandRunner, MobileContext, MobileEnv, ToolRawOutput};
+use super::ports::MobileContext;
 use super::runner::run_mobile_verify_with_ctx;
 use super::tools::{
-    MobileToolBins, adb_bin_with, android_home_with, baguette_bin_with, emulator_bin_with,
-    safe_name, shell_quote, xcrun_bin_with,
+    adb_bin_with, android_home_with, baguette_bin_with, emulator_bin_with, safe_name, shell_quote,
+    xcrun_bin_with,
 };
 use super::ui::{
     android_parse_nodes, collect_label_points, parse_ios_describe_ui_text, poll_text, xml_unescape,
 };
-use crate::db::Db;
-use crate::hub::Hub;
-use crate::store::Store;
-use crate::types::now_ms;
-use crate::verify::CommandOutcome;
-use futures::future::BoxFuture;
+use crate::clock::SystemClock;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use workstation_application::ports::{
+    CommandOutcome, MobileClock, MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv,
+    MobileRunPersistence, MobileShellRunner, MobileToolBins, PortFuture, ToolRawOutput,
+};
+use workstation_application::{AppError, BoxFuture, Clock};
+use workstation_protocol::{DeviceLease, MobileRunResult};
 
 // ---------------------------------------------------------------------------
 // Manual test fakes (zero external mocking crates, zero real sleeps)
@@ -87,7 +88,7 @@ impl MobileCommandRunner for FakeCommandRunner {
         args: &'a [String],
         timeout_ms: u64,
         cwd: Option<&'a Path>,
-    ) -> BoxFuture<'a, ToolRawOutput> {
+    ) -> PortFuture<'a, ToolRawOutput> {
         self.calls.lock().push((program.to_string(), args.to_vec()));
         let out = (self.tool_responder)(program, args, timeout_ms, cwd);
         Box::pin(std::future::ready(out))
@@ -99,7 +100,7 @@ impl MobileCommandRunner for FakeCommandRunner {
         cwd: &'a Path,
         _timeout_ms: u64,
         autonomy_profile: &'a str,
-    ) -> BoxFuture<'a, CommandOutcome> {
+    ) -> PortFuture<'a, CommandOutcome> {
         self.shell_calls.lock().push((
             command.to_string(),
             cwd.to_path_buf(),
@@ -206,7 +207,7 @@ impl MobileClock for FakeMobileClock {
         self.state.lock().monotonic_ms
     }
 
-    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
+    fn sleep(&self, duration: Duration) -> PortFuture<'_, ()> {
         let mut st = self.state.lock();
         let ms = duration.as_millis() as u64;
         st.monotonic_ms = st.monotonic_ms.saturating_add(ms);
@@ -216,12 +217,155 @@ impl MobileClock for FakeMobileClock {
     }
 }
 
-async fn make_test_store() -> (tempfile::TempDir, Store) {
+pub(super) struct NoopShellRunner;
+
+impl MobileShellRunner for NoopShellRunner {
+    fn run_shell_with_policy<'a>(
+        &'a self,
+        command: &'a str,
+        _cwd: &'a Path,
+        _timeout_ms: u64,
+        _autonomy_profile: &'a str,
+    ) -> PortFuture<'a, CommandOutcome> {
+        let cmd = command.to_string();
+        Box::pin(std::future::ready(CommandOutcome {
+            command: cmd,
+            exit_code: 0,
+            timed_out: false,
+            cancelled: false,
+            duration_ms: 1,
+            stdout: String::new(),
+            stderr: String::new(),
+        }))
+    }
+}
+
+pub(super) struct FakeMobileStore {
+    artifacts_dir: PathBuf,
+    devices: Mutex<Vec<DeviceLease>>,
+    runs: Mutex<Vec<MobileRunResult>>,
+}
+
+impl FakeMobileStore {
+    pub(super) fn with_artifacts_dir(artifacts_dir: PathBuf) -> Self {
+        Self {
+            artifacts_dir,
+            devices: Mutex::new(Vec::new()),
+            runs: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl MobileDeviceLeaseStore for FakeMobileStore {
+    fn list_devices(&self) -> PortFuture<'_, Vec<DeviceLease>> {
+        let mut out = self.devices.lock().clone();
+        out.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+        Box::pin(std::future::ready(out))
+    }
+
+    fn acquire_device<'a>(
+        &'a self,
+        device_id: &'a str,
+        task_id: &'a str,
+        ttl_ms: i64,
+    ) -> BoxFuture<'a, DeviceLease> {
+        let now = SystemClock.now_ms();
+        let exp = now + ttl_ms;
+        let mut guard = self.devices.lock();
+        if let Some(existing) = guard.iter_mut().find(|d| d.device_id == device_id) {
+            if existing.state == "leased"
+                && existing.holder_task_id.as_deref() != Some(task_id)
+                && existing.lease_expires_at.unwrap_or(0) > now
+            {
+                return Box::pin(std::future::ready(Err(AppError::Infra {
+                    code: "DEVICE_BUSY".into(),
+                    message: format!("device {} is leased by another task", device_id),
+                    retryable: true,
+                })));
+            }
+            existing.state = "leased".into();
+            existing.holder_task_id = Some(task_id.to_string());
+            existing.lease_expires_at = Some(exp);
+            return Box::pin(std::future::ready(Ok(existing.clone())));
+        }
+        let lease = DeviceLease {
+            device_id: device_id.to_string(),
+            platform: if device_id.starts_with("android") {
+                "android".into()
+            } else {
+                "ios".into()
+            },
+            name: device_id.to_string(),
+            state: "leased".into(),
+            holder_task_id: Some(task_id.to_string()),
+            lease_expires_at: Some(exp),
+        };
+        guard.push(lease.clone());
+        Box::pin(std::future::ready(Ok(lease)))
+    }
+
+    fn release_device<'a>(&'a self, device_id: &'a str, task_id: &'a str) -> BoxFuture<'a, ()> {
+        let mut guard = self.devices.lock();
+        if let Some(existing) = guard.iter_mut().find(|d| d.device_id == device_id)
+            && (existing.holder_task_id.as_deref() == Some(task_id)
+                || existing.holder_task_id.is_none())
+        {
+            existing.state = "idle".into();
+            existing.holder_task_id = None;
+            existing.lease_expires_at = None;
+        }
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn upsert_devices(&self, devices: Vec<DeviceLease>) -> BoxFuture<'_, Vec<DeviceLease>> {
+        let mut guard = self.devices.lock();
+        for d in devices {
+            if let Some(existing) = guard.iter_mut().find(|e| e.device_id == d.device_id) {
+                existing.name = d.name;
+                existing.platform = d.platform;
+            } else {
+                guard.push(DeviceLease {
+                    state: "idle".into(),
+                    holder_task_id: None,
+                    lease_expires_at: None,
+                    ..d
+                });
+            }
+        }
+        let mut out = guard.clone();
+        out.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+        Box::pin(std::future::ready(Ok(out)))
+    }
+}
+
+impl MobileRunPersistence for FakeMobileStore {
+    fn artifacts_dir(&self) -> PathBuf {
+        self.artifacts_dir.clone()
+    }
+
+    fn insert_mobile_run<'a>(
+        &'a self,
+        run: &'a MobileRunResult,
+        _evidence: &'a Value,
+    ) -> BoxFuture<'a, ()> {
+        self.runs.lock().push(run.clone());
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn append_mobile_event<'a>(
+        &'a self,
+        _task_id: Option<String>,
+        _run_id: Option<String>,
+        _kind: &'a str,
+        _payload: Value,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+async fn make_test_store() -> (tempfile::TempDir, FakeMobileStore) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db = Db::open(&dir.path().join("test.db"))
-        .await
-        .expect("open test db");
-    let store = Store::new(db, Arc::new(Hub::new()));
+    let store = FakeMobileStore::with_artifacts_dir(dir.path().join("artifacts"));
     (dir, store)
 }
 
@@ -517,7 +661,7 @@ async fn acquire_session_reports_infra_busy_when_all_ios_sims_leased() {
         }
         (0, Vec::new(), String::new(), false)
     }));
-    let clock = Arc::new(FakeMobileClock::new(now_ms()));
+    let clock = Arc::new(FakeMobileClock::new(SystemClock.now_ms()));
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
@@ -561,7 +705,7 @@ async fn acquire_session_retries_with_fake_clock_until_lease_wait_timeout() {
         }
         (0, Vec::new(), String::new(), false)
     }));
-    let clock = Arc::new(FakeMobileClock::new(now_ms()));
+    let clock = Arc::new(FakeMobileClock::new(SystemClock.now_ms()));
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
@@ -621,7 +765,7 @@ async fn acquire_session_takes_over_expired_lease() {
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
 
     let sess = acquire_session_with(
@@ -664,7 +808,7 @@ async fn ios_boot_falls_back_from_baguette_to_xcrun_simctl() {
     let ctx = MobileContext {
         runner: runner.clone(),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
 
     let sess = acquire_session_with(
@@ -715,7 +859,7 @@ async fn ios_boot_double_failure_releases_lease() {
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
 
     let err = acquire_session_with(
@@ -763,7 +907,7 @@ async fn android_avd_boot_timeout_kills_process_group_and_releases_lease() {
     }));
     runner.push_spawn_result(Ok(9876));
 
-    let clock = Arc::new(FakeMobileClock::new(now_ms()));
+    let clock = Arc::new(FakeMobileClock::new(SystemClock.now_ms()));
     let ctx = MobileContext {
         runner: runner.clone(),
         env: Arc::new(FakeMobileEnv::default()),
@@ -820,7 +964,7 @@ async fn android_avd_spawn_failure_releases_lease() {
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
 
     let err = acquire_session_with(
@@ -858,7 +1002,7 @@ async fn build_ios_app_failure_and_success_branches() {
             (0, Vec::new(), String::new(), false)
         })),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let err = build_ios_app(
         tmp.path(),
@@ -894,7 +1038,7 @@ async fn build_ios_app_failure_and_success_branches() {
             )
         })),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let err = build_ios_app(
         tmp.path(),
@@ -934,7 +1078,7 @@ async fn build_ios_app_failure_and_success_branches() {
             (0, Vec::new(), String::new(), false)
         })),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let (ap, bid) = build_ios_app(
         tmp.path(),
@@ -974,7 +1118,7 @@ async fn build_android_apk_failure_timeout_and_success_branches() {
     let ctx_fail = MobileContext {
         runner: runner_fail,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let err = build_android_apk(tmp.path(), &ctx_fail)
         .await
@@ -988,7 +1132,7 @@ async fn build_android_apk_failure_timeout_and_success_branches() {
     let ctx_empty = MobileContext {
         runner: runner_empty,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let err = build_android_apk(tmp.path(), &ctx_empty)
         .await
@@ -1023,7 +1167,7 @@ async fn build_android_apk_failure_timeout_and_success_branches() {
     let ctx_ok = MobileContext {
         runner: runner_ok,
         env: Arc::new(env_ok),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let (apk, pkg, act) = build_android_apk(tmp.path(), &ctx_ok)
         .await
@@ -1047,7 +1191,7 @@ async fn poll_text_times_out_deterministically_without_real_sleep() {
             false,
         )
     }));
-    let clock = Arc::new(FakeMobileClock::new(now_ms()));
+    let clock = Arc::new(FakeMobileClock::new(SystemClock.now_ms()));
     let ctx = MobileContext {
         runner: runner.clone(),
         env: Arc::new(FakeMobileEnv::default()),
@@ -1097,7 +1241,7 @@ async fn run_mobile_verify_reports_shell_policy_blocked_build_command() {
     let ctx = MobileContext {
         runner,
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
 
     let mut spec = default_spec("ios");
@@ -1180,7 +1324,7 @@ async fn run_install_phase_ios_confines_app_path_to_cwd_and_art_dir() {
         let ctx = MobileContext {
             runner: runner.clone(),
             env: Arc::new(FakeMobileEnv::default()),
-            clock: Arc::new(FakeMobileClock::new(now_ms())),
+            clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
         };
         let mut spec = default_spec("ios");
         spec.skip_build = Some(true);
@@ -1228,7 +1372,7 @@ async fn run_install_phase_ios_confines_app_path_to_cwd_and_art_dir() {
     let ctx_rel = MobileContext {
         runner: runner_rel.clone(),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let mut spec_rel = default_spec("ios");
     spec_rel.skip_build = Some(true);
@@ -1295,7 +1439,7 @@ async fn run_install_phase_ios_confines_app_path_to_cwd_and_art_dir() {
     let ctx_art = MobileContext {
         runner: runner_art.clone(),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let mut spec_art = default_spec("ios");
     spec_art.skip_build = Some(true);
@@ -1351,7 +1495,7 @@ async fn run_install_phase_ios_confines_app_path_to_cwd_and_art_dir() {
         let ctx_plist = MobileContext {
             runner: runner_plist.clone(),
             env: Arc::new(FakeMobileEnv::default()),
-            clock: Arc::new(FakeMobileClock::new(now_ms())),
+            clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
         };
         assert!(
             read_ios_bundle_id(&plist_escape_app, &ctx_plist)
@@ -1429,7 +1573,7 @@ async fn run_install_phase_android_confines_apk_path_to_cwd_and_art_dir() {
         let ctx = MobileContext {
             runner: runner.clone(),
             env: Arc::new(FakeMobileEnv::default()),
-            clock: Arc::new(FakeMobileClock::new(now_ms())),
+            clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
         };
         let mut spec = default_spec("android");
         spec.device_id = Some("emulator-5554".into());
@@ -1473,7 +1617,7 @@ async fn run_install_phase_android_confines_apk_path_to_cwd_and_art_dir() {
     let ctx_rel = MobileContext {
         runner: runner_rel.clone(),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let mut spec_rel = default_spec("android");
     spec_rel.device_id = Some("emulator-5554".into());
@@ -1531,7 +1675,7 @@ async fn run_install_phase_android_confines_apk_path_to_cwd_and_art_dir() {
     let ctx_art = MobileContext {
         runner: runner_art.clone(),
         env: Arc::new(FakeMobileEnv::default()),
-        clock: Arc::new(FakeMobileClock::new(now_ms())),
+        clock: Arc::new(FakeMobileClock::new(SystemClock.now_ms())),
     };
     let mut spec_art = default_spec("android");
     spec_art.device_id = Some("emulator-5554".into());

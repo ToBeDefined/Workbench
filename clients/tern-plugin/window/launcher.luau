@@ -3,6 +3,7 @@
 -- Zero top-level side effects. All cx namespaces may be mlua userdata, never only tables.
 
 local urlRoute = require("../src/url-route")
+local processAdapter = require("./process-adapter")
 
 local M = {}
 
@@ -37,19 +38,6 @@ end
 
 M.shellQuote = shellQuote
 
-local function resolveGetenv(opts: any, deps: any?): ((string) -> string?)?
-	if type(opts) == "table" and type(opts.getenv) == "function" then
-		return opts.getenv
-	end
-	if type(deps) == "table" and type(deps.getenv) == "function" then
-		return deps.getenv
-	end
-	if tern ~= nil and type(tern.getenv) == "function" then
-		return tern.getenv
-	end
-	return nil
-end
-
 local function resolveNow(deps: any?): () -> number
 	if type(deps) == "table" and type(deps.now) == "function" then
 		return deps.now
@@ -59,32 +47,9 @@ local function resolveNow(deps: any?): () -> number
 	end
 end
 
-local function resolveProcessRun(deps: any?): (({ string }, any, any) -> any)
-	if type(deps) == "table" then
-		if type(deps.processRun) == "function" then
-			return deps.processRun
-		end
-		if type(deps.process) == "table" and type(deps.process.run) == "function" then
-			return deps.process.run
-		end
-	end
-	return function(argv: { string }, runOpts: any, cb: any)
-		return tern.process.run(argv, runOpts, cb)
-	end
-end
-
 local function defaultTernExe(opts: any, deps: any?): string
-	if type(opts) == "table" and type(opts.ternExe) == "string" and opts.ternExe ~= "" then
-		return opts.ternExe
-	end
-	local getenvFn = resolveGetenv(opts, deps)
-	if getenvFn ~= nil then
-		local envT = getenvFn("WORKSTATION_TERN_BIN")
-		if type(envT) == "string" and envT ~= "" then
-			return envT
-		end
-	end
-	return "/Applications/Tern.app/Contents/MacOS/tern"
+	local explicitExe = type(opts) == "table" and opts.ternExe or nil
+	return processAdapter.resolveTernExe(explicitExe, opts, deps)
 end
 
 local function safeAgentId(opts: any): string
@@ -285,9 +250,8 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 			end
 			return false
 		end
-		local argv = M.buildAcpDiscreteArgv({ cwd = cwd, threadId = p.threadId, placement = p.placement == "split" and "split" or "tab", dir = p.dir, getenv = d.getenv })
-		local processRun = resolveProcessRun(d)
-		processRun(argv, { timeout_ms = 15000 }, function(_r) end)
+		local argv = M.buildAcpDiscreteArgv({ cwd = cwd, threadId = p.threadId, placement = p.placement == "split" and "split" or "tab", dir = p.dir, getenv = d.getenv, processAdapter = d.processAdapter })
+		processAdapter.run(argv, { timeout_ms = 15000 }, function(_r) end, d)
 		return true
 	elseif action == "open_file" then
 		local path = p.path
@@ -299,8 +263,7 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 		end
 		if type(tonumber(p.line)) == "number" and tonumber(p.line) > 0 then
 			local target = path .. ":" .. tostring(math.floor(tonumber(p.line)))
-			local processRun = resolveProcessRun(d)
-			processRun({ defaultTernExe(p, d), "open", target }, { timeout_ms = 10000 }, function() end)
+			processAdapter.run({ defaultTernExe(p, d), "open", target }, { timeout_ms = 10000 }, function() end, d)
 		end
 		return true
 	elseif action == "open_url" then

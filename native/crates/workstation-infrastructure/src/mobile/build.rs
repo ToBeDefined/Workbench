@@ -1,8 +1,9 @@
 use super::MobileVerifySpec;
 use super::ports::{MobileContext, run_tool_with};
-use super::tools::{MobileToolBins, android_home_with, shell_quote, svec};
+use super::tools::{MobileToolBinsExt, android_home_with, shell_quote, svec};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use workstation_application::ports::MobileToolBins;
 
 pub(super) async fn read_ios_bundle_id(app: &Path, ctx: &MobileContext) -> Option<String> {
     let info = app.join("Info.plist");
@@ -16,7 +17,7 @@ pub(super) async fn read_ios_bundle_id(app: &Path, ctx: &MobileContext) -> Optio
     let canon_app = std::fs::canonicalize(app).ok()?;
     let canon_info = std::fs::canonicalize(&info).ok()?;
     if !canon_info.starts_with(&canon_app)
-        || crate::drivers::has_sensitive_dir_component(&canon_info)
+        || workstation_application::driver_policy::has_sensitive_dir_component(&canon_info)
     {
         return None;
     }
@@ -173,7 +174,7 @@ pub(crate) fn resolve_confined_ios_container_path(
         )
     })?;
     if !canon_candidate.starts_with(&canon_root)
-        || crate::drivers::has_sensitive_dir_component(&canon_candidate)
+        || workstation_application::driver_policy::has_sensitive_dir_component(&canon_candidate)
     {
         return Err(format!(
             "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
@@ -237,8 +238,8 @@ pub(crate) fn resolve_confined_mobile_artifact_path(
         .as_ref()
         .is_some_and(|art| canon_candidate.starts_with(art));
     if (!in_cwd && !in_art_dir)
-        || crate::drivers::has_sensitive_dir_component(raw_path)
-        || crate::drivers::has_sensitive_dir_component(&canon_candidate)
+        || workstation_application::driver_policy::has_sensitive_dir_component(raw_path)
+        || workstation_application::driver_policy::has_sensitive_dir_component(&canon_candidate)
     {
         return Err(format!(
             "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",

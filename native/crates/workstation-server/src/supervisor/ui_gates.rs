@@ -5,7 +5,6 @@ use super::helpers::{
 use super::{Clock, Supervisor, TaskRuntime};
 use crate::AppState;
 use crate::drivers::UiResponder;
-use crate::policy;
 use crate::types::*;
 use crate::verify;
 use serde_json::{Value, json};
@@ -13,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::broadcast;
+use workstation_application::policy;
 use workstation_application::supervisor_policy;
 
 impl Supervisor {

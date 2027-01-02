@@ -1,5 +1,6 @@
 pub mod driver_policy;
 pub mod error;
+pub mod mobile_policy;
 pub mod policy;
 pub mod ports;
 pub mod security_policy;
@@ -15,10 +16,19 @@ pub use driver_policy::{
     validate_relative_subpath,
 };
 pub use error::AppError;
-pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
+pub use mobile_policy::validate_mobile_spec;
+pub use policy::{
+    ActorContext, ActorKind, GraphMutationPolicy, PolicyDecision, action_digest, autonomy_rank,
+    canonical_json, classify_analysis, evaluate_shell, evaluate_shell_with_analysis,
+    evaluate_shell_with_rules, extract_rule_specs_from_command, gate_choices_for,
+    invocation_matches_rule, matches_persistent_allowlist, parse_command_prefix_rule, risk_rank,
+    sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
+};
 pub use ports::{
-    BoxFuture, Clock, EngineControlPort, EventBroadcaster, GraphVersionInsert,
-    IdempotencyRepository, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkFn,
+    BoxFuture, Clock, CommandOutcome, EngineControlPort, EventBroadcaster, GraphVersionInsert,
+    IdempotencyRepository, MobileClock, MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv,
+    MobileRunPersistence, MobileShellRunner, MobileStore, MobileToolBins, OutboxEvent, PortFuture,
+    TaskHeader, TemplateGateway, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
     UnitOfWorkTx,
 };
 pub use security_policy::{

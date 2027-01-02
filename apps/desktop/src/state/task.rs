@@ -24,6 +24,7 @@ impl Store {
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
+                self.load_mcp_servers();
             }
             _ => {}
         }
@@ -177,10 +178,10 @@ impl Store {
                         } else {
                             LoadState::Ready(())
                         };
-                        st.pick_first_screenshot(&m.mobile_runs);
                         if st.mobile_runs.get_untracked() != m.mobile_runs {
                             st.mobile_runs.set(m.mobile_runs.clone());
                         }
+                        st.reconcile_mobile_selection(false, &m.mobile_runs);
                         if st.mobile_runs_state.get_untracked() != next_mobile_state {
                             st.mobile_runs_state.set(next_mobile_state);
                         }
@@ -490,10 +491,16 @@ impl Store {
         self.diff_review_line_range.set(String::new());
         self.diff_review_input.set(String::new());
         self.diff_review_queue.set(Vec::new());
+        self.diff_apply_feedback.set(None);
+        self.workspace_path_menu_open.set(false);
+        self.code_path_menu_open.set(false);
         self.reset_draft_pr_state();
+        self.mobile_runs.set(Vec::new());
         self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
         self.mobile_sel_run.set(0);
+        self.mobile_sel_shot.set(0);
         self.mobile_shot_uri.set(String::new());
+        self.infra.last_shot_req.lock().unwrap().clear();
         self.mobile_runs_state.set(LoadState::Loading);
         let m = self.ledger.get();
         if m.task.id != task_id {
@@ -516,9 +523,59 @@ impl Store {
         self.subscribe_streams_if_needed();
         self.refresh_ledger();
         self.load_timeline();
+        self.load_task_commands();
+        if self.ctx_subtab.get() == "rules" {
+            self.load_task_instructions();
+        }
         if self.diff_window_open.get() {
             self.load_diff();
         }
+    }
+
+    pub fn load_task_instructions(&self) {
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            self.task_instructions.set(TaskInstructionsResp::default());
+            self.task_instructions_error.set(String::new());
+            return;
+        }
+        self.task_instructions_loading.set(true);
+        self.task_instructions_error.set(String::new());
+        self.rpc_silent::<TaskInstructionsResp, _>(
+            "context.instructions",
+            json!({ "taskId": tid }),
+            15,
+            |st, res| {
+                st.task_instructions_loading.set(false);
+                match res {
+                    Ok(resp) => {
+                        st.task_instructions.set(resp);
+                    }
+                    Err(e) => {
+                        st.task_instructions_error
+                            .set(format!("加载项目指令与 MCP 失败: {e}"));
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn load_task_commands(&self) {
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            self.task_commands.set(Vec::new());
+            return;
+        }
+        self.rpc_silent::<TaskCommandsResp, _>(
+            "context.commands",
+            json!({ "taskId": tid }),
+            15,
+            |st, res| {
+                if let Ok(resp) = res {
+                    st.task_commands.set(resp.commands);
+                }
+            },
+        );
     }
 
     pub fn set_tab(&self, tab: &str) {
@@ -552,9 +609,14 @@ impl Store {
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
+                self.load_mcp_servers();
             }
             _ => {}
         }
+    }
+
+    pub fn open_term_window(&self) {
+        self.term_window_open.set(true);
     }
 
     pub fn set_detail_tab(&self, tab: &str) {
@@ -640,24 +702,66 @@ impl Store {
         });
     }
 
-    pub fn interrupt_turn(&self, task_id: &str) {
+    pub fn task_lifecycle_busy_action(&self, task_id: &str) -> Option<&'static str> {
+        if task_id.is_empty() {
+            return None;
+        }
+        self.lifecycle_busy.get().get(task_id).copied()
+    }
+
+    pub fn is_task_lifecycle_busy(&self, task_id: &str) -> bool {
+        self.task_lifecycle_busy_action(task_id).is_some()
+    }
+
+    pub(crate) fn try_begin_lifecycle_action(&self, task_id: &str, action: &'static str) -> bool {
+        if task_id.is_empty() || self.lifecycle_busy.get_untracked().contains_key(task_id) {
+            return false;
+        }
+        let mut acquired = false;
+        self.lifecycle_busy.update(|map| {
+            if !map.contains_key(task_id) {
+                map.insert(task_id.to_string(), action);
+                acquired = true;
+            }
+        });
+        acquired
+    }
+
+    pub(crate) fn finish_lifecycle_action(&self, task_id: &str) {
         if task_id.is_empty() {
             return;
         }
-        let tid = task_id.to_string();
-        self.rpc_silent::<Value, _>("turn.interrupt", json!({"taskId": tid}), 15, |st, res| {
-            if let Err(e) = res {
-                st.set_notice(format!("中断轮次失败: {e}"), "bad");
-            } else {
-                st.set_notice("已停止当前轮次", "info");
-                st.refresh_overview();
-                st.refresh_ledger();
-            }
+        self.lifecycle_busy.update(|map| {
+            map.remove(task_id);
         });
     }
 
+    pub fn interrupt_turn(&self, task_id: &str) {
+        if !self.try_begin_lifecycle_action(task_id, "interrupt") {
+            return;
+        }
+        let tid = task_id.to_string();
+        let tid_done = tid.clone();
+        self.rpc_silent::<Value, _>(
+            "turn.interrupt",
+            json!({"taskId": tid}),
+            15,
+            move |st, res| {
+                st.finish_lifecycle_action(&tid_done);
+                if let Err(e) = res {
+                    st.set_notice(format!("中断轮次失败: {e}"), "bad");
+                } else {
+                    st.set_notice("已停止当前轮次", "info");
+                    st.refresh_overview();
+                    st.refresh_ledger();
+                }
+            },
+        );
+    }
+
     pub fn pause_or_resume_task(&self, task_id: &str, pause: bool) {
-        if task_id.is_empty() {
+        let action = if pause { "pause" } else { "resume" };
+        if !self.try_begin_lifecycle_action(task_id, action) {
             return;
         }
         let method = if pause { "task.pause" } else { "task.resume" };
@@ -666,7 +770,9 @@ impl Store {
         } else {
             "任务已恢复运行"
         };
+        let tid_done = task_id.to_string();
         self.rpc_silent::<Value, _>(method, json!({"taskId": task_id}), 15, move |st, res| {
+            st.finish_lifecycle_action(&tid_done);
             if let Err(e) = res {
                 st.set_notice(format!("操作失败: {e}"), "bad");
             } else {
@@ -678,11 +784,13 @@ impl Store {
     }
 
     pub fn retry_task(&self, task_id: &str) {
-        if task_id.is_empty() {
+        if !self.try_begin_lifecycle_action(task_id, "retry") {
             return;
         }
         let tid = task_id.to_string();
-        self.rpc_silent::<Value, _>("task.retry", json!({"taskId": tid}), 15, |st, res| {
+        let tid_done = tid.clone();
+        self.rpc_silent::<Value, _>("task.retry", json!({"taskId": tid}), 15, move |st, res| {
+            st.finish_lifecycle_action(&tid_done);
             if let Err(e) = res {
                 st.set_notice(format!("重试任务失败: {e}"), "bad");
             } else {
@@ -694,57 +802,60 @@ impl Store {
     }
 
     pub fn run_verify(&self, task_id: &str) {
-        if task_id.is_empty() {
+        if !self.try_begin_lifecycle_action(task_id, "verify") {
             return;
         }
         let tid = task_id.to_string();
+        let tid_done = tid.clone();
         self.set_notice("正在执行独立验证…", "info");
-        self.rpc_silent::<Value, _>(
-            "verify.run",
-            json!({"taskId": tid}),
-            60,
-            |st, res| match res {
+        self.rpc_silent::<Value, _>("verify.run", json!({"taskId": tid}), 60, move |st, res| {
+            st.finish_lifecycle_action(&tid_done);
+            match res {
                 Ok(v) => {
                     let status = v.get("status").and_then(Value::as_str).unwrap_or("unknown");
                     let summary = v.get("summary").and_then(Value::as_str).unwrap_or("");
-                    let (msg, tone) =
-                        workstation_desktop_core::format_verify_run_notice(status, summary);
+                    let (msg, tone) = crate::ui_copy::format_verify_run_notice(status, summary);
                     st.set_notice(msg, tone);
                     st.refresh_overview();
                     st.refresh_ledger();
                 }
                 Err(e) => st.set_notice(format!("验证执行失败: {e}"), "bad"),
-            },
-        );
+            }
+        });
     }
 
     pub fn set_task_archived(&self, task_id: &str, archived: bool) {
-        if task_id.is_empty() {
+        let action = if archived { "archive" } else { "restore" };
+        if !self.try_begin_lifecycle_action(task_id, action) {
             return;
         }
         let tid = task_id.to_string();
+        let tid_done = tid.clone();
         self.rpc_silent::<Value, _>(
             "task.archive",
             json!({"taskId": tid, "archived": archived}),
             15,
-            move |st, res| match res {
-                Ok(_) => {
-                    st.set_notice(
-                        if archived {
-                            "任务已归档"
-                        } else {
-                            "任务已恢复到列表"
-                        },
-                        "ok",
-                    );
-                    st.refresh_overview();
-                    st.refresh_ledger();
-                }
-                Err(e) => {
-                    st.set_notice(
-                        format!("{}失败: {e}", if archived { "归档" } else { "恢复" }),
-                        "bad",
-                    );
+            move |st, res| {
+                st.finish_lifecycle_action(&tid_done);
+                match res {
+                    Ok(_) => {
+                        st.set_notice(
+                            if archived {
+                                "任务已归档"
+                            } else {
+                                "任务已恢复到列表"
+                            },
+                            "ok",
+                        );
+                        st.refresh_overview();
+                        st.refresh_ledger();
+                    }
+                    Err(e) => {
+                        st.set_notice(
+                            format!("{}失败: {e}", if archived { "归档" } else { "恢复" }),
+                            "bad",
+                        );
+                    }
                 }
             },
         );
