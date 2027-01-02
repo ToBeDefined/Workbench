@@ -134,14 +134,8 @@ impl Supervisor {
                             .ok();
                         state
                             .store
-                            .append_event(
-                                Some(tid.clone()),
-                                None,
-                                "task_failed",
-                                json!({ "error": msg }),
-                            )
-                            .await
-                            .ok();
+                            .record_task_event(&tid, None, "task_failed", json!({ "error": msg }))
+                            .await;
                         state.hub.publish_push(
                             "overview",
                             json!({ "reason": "task_failed", "taskId": tid }),
@@ -441,7 +435,7 @@ impl Supervisor {
                             if cost_usd.is_finite() && cost_usd > 0.0 {
                                 fallback_msg_cost += cost_usd;
                             }
-                            state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
+                            state.store.record_agent_message(task_id, &text).await;
                             emit_stream_end("assistant_message");
                         }
                         AgentEvent::Usage {
@@ -499,10 +493,10 @@ impl Supervisor {
                         }
                         AgentEvent::ToolStart { id, name, args } => {
                             let short_args = truncate_json(&args, 800);
-                            state.store.append_event(Some(task_id.to_string()), None, "tool_started", json!({ "id": id, "toolName": name, "args": short_args })).await.ok();
+                            state.store.record_tool_started(task_id, &id, &name, short_args).await;
                         }
                         AgentEvent::ToolEnd { id, name, is_error, preview } => {
-                            state.store.append_event(Some(task_id.to_string()), None, "tool_finished", json!({ "id": id, "toolName": name, "isError": is_error, "preview": preview })).await.ok();
+                            state.store.record_tool_finished(task_id, &id, &name, is_error, &preview).await;
                         }
                         AgentEvent::PlanUpdated { items } => {
                             if let Some(arr) = items.as_array() {

@@ -38,6 +38,91 @@ impl Store {
         self.emit_event(task_id, run_id, kind, payload).await
     }
 
+    /// Persists a domain event through the single Store event gateway.
+    pub async fn record_domain_event(
+        &self,
+        task_id: Option<String>,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) -> RpcResult<EventEnvelope> {
+        self.emit_event(task_id, run_id, kind, payload).await
+    }
+
+    /// Records a best-effort task-scoped lifecycle or telemetry event.
+    pub async fn record_task_event(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) {
+        self.emit_event(Some(task_id.to_string()), run_id, kind, payload)
+            .await
+            .ok();
+    }
+
+    pub async fn record_prompt_sent(
+        &self,
+        task_id: &str,
+        steered: bool,
+        text: &str,
+        attachments: Vec<Value>,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "prompt_sent",
+            json!({
+                "steered": steered,
+                "preview": truncate_chars(text, 120),
+                "attachments": attachments,
+            }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_agent_message(&self, task_id: &str, text: &str) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "agent_message",
+            json!({ "text": truncate_chars(text, 4000) }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_tool_started(&self, task_id: &str, id: &str, tool_name: &str, args: Value) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "tool_started",
+            json!({ "id": id, "toolName": tool_name, "args": args }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_tool_finished(
+        &self,
+        task_id: &str,
+        id: &str,
+        tool_name: &str,
+        is_error: bool,
+        preview: &str,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "tool_finished",
+            json!({ "id": id, "toolName": tool_name, "isError": is_error, "preview": preview }),
+        )
+        .await
+        .ok();
+    }
+
     pub async fn record_prompt_submitted(
         &self,
         task_id: &str,
@@ -214,7 +299,7 @@ mod pagination_tests {
 
         for i in 1..=10 {
             store
-                .append_event(
+                .record_domain_event(
                     Some(t1.id.clone()),
                     None,
                     "agent_message",
@@ -225,7 +310,7 @@ mod pagination_tests {
         }
         // Interleave another task's events to verify task_id scoping.
         store
-            .append_event(
+            .record_domain_event(
                 Some(t2.id.clone()),
                 None,
                 "agent_message",

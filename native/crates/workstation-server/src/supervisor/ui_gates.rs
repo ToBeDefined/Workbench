@@ -23,9 +23,8 @@ impl Supervisor {
     ) {
         state
             .store
-            .append_event(Some(task_id.to_string()), None, kind, payload)
-            .await
-            .ok();
+            .record_task_event(task_id, None, kind, payload)
+            .await;
     }
 
     #[allow(clippy::too_many_arguments)]

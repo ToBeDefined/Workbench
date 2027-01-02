@@ -198,14 +198,13 @@ impl Supervisor {
         {
             state
                 .store
-                .append_event(
-                    Some(task_id.clone()),
+                .record_task_event(
+                    task_id,
                     None,
                     "mobile_verify_started",
                     json!({ "platform": m_spec.platform, "attempt": attempt }),
                 )
-                .await
-                .ok();
+                .await;
             let tools = crate::app_runtime::mobile_tool_bins(&state.config);
             let m_res = crate::app_runtime::mobile_run_verify(
                 &state.store,

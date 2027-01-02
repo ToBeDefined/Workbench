@@ -134,7 +134,7 @@ impl Store {
         run_id: Option<String>,
         payload: workstation_protocol::TaskDonePayload,
     ) -> RpcResult<EventEnvelope> {
-        self.append_event(
+        self.record_domain_event(
             Some(task_id.to_string()),
             run_id,
             workstation_protocol::event::TASK_DONE_KIND,
@@ -148,7 +148,7 @@ impl Store {
         task_id: &str,
         passed: bool,
     ) -> RpcResult<EventEnvelope> {
-        self.append_event(
+        self.record_domain_event(
             Some(task_id.to_string()),
             None,
             "mobile_adhoc_done",

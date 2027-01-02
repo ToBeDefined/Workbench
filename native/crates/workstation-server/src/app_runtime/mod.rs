@@ -236,7 +236,7 @@ impl MobileRunPersistence for StoreMobileAdapter {
         let kind = kind.to_string();
         Box::pin(async move {
             store
-                .append_event(task_id, run_id, &kind, payload)
+                .record_domain_event(task_id, run_id, &kind, payload)
                 .await
                 .map(|_| ())
                 .map_err(app_err_from_rpc)

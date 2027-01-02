@@ -121,14 +121,8 @@ async fn initialize_workflow_run(
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
-                None,
-                "workflow_invalid",
-                json!({ "error": e }),
-            )
-            .await
-            .ok();
+            .record_task_event(task_id, None, "workflow_invalid", json!({ "error": e }))
+            .await;
         return Ok(None);
     }
 
@@ -144,8 +138,8 @@ async fn initialize_workflow_run(
     let initial_gv = state.store.get_workflow_graph_version(task_id).await;
     state
         .store
-        .append_event(
-            Some(task_id.to_string()),
+        .record_task_event(
+            task_id,
             None,
             "workflow_started",
             json!({
@@ -155,8 +149,7 @@ async fn initialize_workflow_run(
                 "integrationCwd": base_cwd
             }),
         )
-        .await
-        .ok();
+        .await;
     Ok(Some((task, parent_mobile, initial_spec, initial_gv)))
 }
 
@@ -472,14 +465,13 @@ async fn refresh_cached_spec(
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
+            .record_task_event(
+                task_id,
                 None,
                 "task_failed",
                 json!({ "error": "工作流 spec 丢失或解析失败" }),
             )
-            .await
-            .ok();
+            .await;
         return false;
     };
     if let Err(e) = validate_dag(&new_spec) {
@@ -490,14 +482,13 @@ async fn refresh_cached_spec(
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
+            .record_task_event(
+                task_id,
                 None,
                 "task_failed",
                 json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
             )
-            .await
-            .ok();
+            .await;
         return false;
     }
     *cached_spec_by_id = new_spec

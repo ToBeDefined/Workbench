@@ -142,8 +142,8 @@ pub(super) async fn drain_and_apply_outcomes(
         if cur_st != "running" || cur_att != out.attempt {
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "workflow_stale_outcome_ignored",
                     json!({
@@ -153,8 +153,7 @@ pub(super) async fn drain_and_apply_outcomes(
                         "currentAttempt": cur_att
                     }),
                 )
-                .await
-                .ok();
+                .await;
             continue;
         }
 
@@ -176,14 +175,13 @@ pub(super) async fn drain_and_apply_outcomes(
                 .ok();
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "workflow_node_cancelled",
                     json!({ "nodeId": out.node_id, "summary": out.summary }),
                 )
-                .await
-                .ok();
+                .await;
         } else if out.ok {
             if let Ok(r) = state
                 .store
@@ -214,8 +212,8 @@ pub(super) async fn drain_and_apply_outcomes(
                 .ok();
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "workflow_node_failed",
                     json!({
@@ -225,8 +223,7 @@ pub(super) async fn drain_and_apply_outcomes(
                         "summary": out.summary
                     }),
                 )
-                .await
-                .ok();
+                .await;
             match apply_node_failure_policy(
                 state,
                 task_id,
@@ -351,14 +348,13 @@ pub(super) async fn schedule_ready_nodes(
                     status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
                     state
                         .store
-                        .append_event(
-                            Some(task_id.to_string()),
+                        .record_task_event(
+                            task_id,
                             None,
                             "workflow_approval_requested",
                             json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt }),
                         )
-                        .await
-                        .ok();
+                        .await;
                     state.hub.publish_push(
                         "overview",
                         json!({
@@ -414,8 +410,8 @@ pub(super) async fn schedule_ready_nodes(
                 status_map.insert(n.id.clone(), ("failed".into(), new_attempt));
                 state
                     .store
-                    .append_event(
-                        Some(task_id.to_string()),
+                    .record_task_event(
+                        task_id,
                         None,
                         "workflow_node_finished",
                         json!({
@@ -425,8 +421,7 @@ pub(super) async fn schedule_ready_nodes(
                             "attempt": new_attempt
                         }),
                     )
-                    .await
-                    .ok();
+                    .await;
                 continue;
             }
         };
@@ -643,8 +638,8 @@ async fn apply_node_failure_policy(
                 .ok();
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "workflow_node_auto_retry",
                     json!({
@@ -655,8 +650,7 @@ async fn apply_node_failure_policy(
                         "summary": summary,
                     }),
                 )
-                .await
-                .ok();
+                .await;
             FailureOutcome::Handled
         }
         NodeFailureDecision::SkipByPolicy { optional, message } => {
@@ -676,14 +670,13 @@ async fn apply_node_failure_policy(
                 .ok();
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "workflow_node_skipped_by_policy",
                     json!({ "nodeId": node.id, "attempt": attempt, "optional": optional }),
                 )
-                .await
-                .ok();
+                .await;
             FailureOutcome::Handled
         }
         NodeFailureDecision::TerminateWorkflow { reason } => {
@@ -809,8 +802,8 @@ pub(super) async fn finalize_workflow_failed(
         .ok();
     state
         .store
-        .append_event(
-            Some(task_id.to_string()),
+        .record_task_event(
+            task_id,
             None,
             "task_failed",
             json!({
@@ -819,8 +812,7 @@ pub(super) async fn finalize_workflow_failed(
                 "graphVersion": spec.graph_version,
             }),
         )
-        .await
-        .ok();
+        .await;
     state.hub.publish_push(
         "overview",
         json!({ "reason": "task_failed", "taskId": task_id }),

@@ -327,14 +327,13 @@ impl Supervisor {
             };
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "policy_auto_allowed",
                     json!({ "title": title, "policy": policy_reason }),
                 )
-                .await
-                .ok();
+                .await;
             return;
         }
 

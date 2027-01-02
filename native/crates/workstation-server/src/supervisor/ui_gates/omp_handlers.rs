@@ -106,17 +106,10 @@ impl Supervisor {
                 let url = params.get("url").and_then(Value::as_str).unwrap_or("");
                 state
                     .store
-                    .append_event(
-                        Some(task_id.to_string()),
-                        None,
-                        "agent_open_url",
-                        json!({
+                    .record_task_event(task_id, None, "agent_open_url", json!({
                             "url": truncate_chars(url, 500),
                             "instructions": truncate_chars(params.get("instructions").and_then(Value::as_str).unwrap_or(""), 300)
-                        }),
-                    )
-                    .await
-                    .ok();
+                        }),).await;
                 state.hub.publish_push(
                     &format!("task_stream:{}", task_id),
                     json!({ "kind": "open_url", "url": url }),
@@ -223,14 +216,13 @@ impl Supervisor {
             };
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .record_task_event(
+                    task_id,
                     None,
                     "policy_auto_allowed",
                     json!({ "title": dlg.title, "policy": policy_reason }),
                 )
-                .await
-                .ok();
+                .await;
             return;
         }
 

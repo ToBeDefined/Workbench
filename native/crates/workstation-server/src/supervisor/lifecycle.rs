@@ -103,8 +103,8 @@ impl Supervisor {
             let loop_running_now = rt.flags.loop_running.load(Ordering::SeqCst);
             state
                 .store
-                .append_event(
-                    Some(task_id.clone()),
+                .record_task_event(
+                    &task_id,
                     None,
                     "workflow_user_prompt",
                     json!({
@@ -114,8 +114,7 @@ impl Supervisor {
                         "attachments": att_summary,
                     }),
                 )
-                .await
-                .ok();
+                .await;
             if forwarded > 0 {
                 return Ok(
                     json!({ "localPromptId": new_id("lp"), "status": "forwarded", "taskId": task_id, "forwardedCount": forwarded }),
@@ -166,7 +165,10 @@ impl Supervisor {
                             let _ = h.interrupt().await;
                         }
                     }
-                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "interrupt", "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
+                    state
+                        .store
+                        .record_prompt_queued(&task_id, &sid, "interrupt", &req.text, att_summary)
+                        .await;
                     return Ok(
                         json!({ "localPromptId": sid, "status": "interrupting", "taskId": task_id }),
                     );
@@ -200,7 +202,10 @@ impl Supervisor {
                             }
                         };
                         if steered {
-                            state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
+                            state
+                                .store
+                                .record_prompt_sent(&task_id, true, &req.text, att_summary)
+                                .await;
                             return Ok(
                                 json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
                             );
@@ -258,14 +263,8 @@ impl Supervisor {
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.clone()),
-                None,
-                "prompt_submitted",
-                json!({ "text": truncate_chars(&req.text, 500), "attachments": att_summary }),
-            )
-            .await
-            .ok();
+            .record_prompt_submitted(&task_id, &req.text, &req.attachments)
+            .await;
         self.spawn_loop_with_attachments(
             state.clone(),
             &task_id,
@@ -398,8 +397,8 @@ impl Supervisor {
             .await?;
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
+            .record_task_event(
+                task_id,
                 None,
                 "task_retried",
                 json!({
@@ -409,8 +408,7 @@ impl Supervisor {
                     "maxAttempts": updated.max_attempts,
                 }),
             )
-            .await
-            .ok();
+            .await;
         self.ensure_loop_running(state.clone(), task_id, None)
             .await?;
         state.hub.publish_push(
