@@ -4,6 +4,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use workstation_domain::{DomainError, TaskStatus, validate_task_status_transition};
 
+pub(super) fn normalize_optional_launch_setting(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+        None
+    } else {
+        Some(truncate_chars(trimmed, 200))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchWorkflowNodeSeed {
     pub node_id: String,
@@ -297,11 +306,13 @@ impl Store {
             let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
             let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
             let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+            let model = normalize_optional_launch_setting(req_c.model.as_deref());
+            let reasoning_effort = normalize_optional_launch_setting(req_c.reasoning_effort.as_deref());
             let plan_mode_int: i64 = if req_c.plan_mode { 1 } else { 0 };
             let initial_plan_phase: Option<&str> = if req_c.plan_mode { Some("planning") } else { None };
             tx.execute(
-                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key, plan_mode_int, initial_plan_phase],
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key, model, reasoning_effort, plan_mode_int, initial_plan_phase],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_created", serde_json::to_value(&t).unwrap_or(Value::Null))?;
@@ -362,9 +373,18 @@ impl Store {
             let max_attempts = bundle.req.max_attempts.unwrap_or(4).clamp(1, 20);
             let vj = serde_json::to_string(&bundle.req.verify_commands).unwrap_or_default();
             let pj = serde_json::to_string(&bundle.req.protected_paths).unwrap_or_default();
+            let model = normalize_optional_launch_setting(bundle.req.model.as_deref());
+            let reasoning_effort =
+                normalize_optional_launch_setting(bundle.req.reasoning_effort.as_deref());
+            let plan_mode_int: i64 = if bundle.req.plan_mode { 1 } else { 0 };
+            let initial_plan_phase: Option<&str> = if bundle.req.plan_mode {
+                Some("planning")
+            } else {
+                None
+            };
 
             tx.execute(
-                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version,model,reasoning_effort,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 params![
                     id,
                     title,
@@ -388,6 +408,10 @@ impl Store {
                     now,
                     bundle.req.idempotency_key,
                     1i64,
+                    model,
+                    reasoning_effort,
+                    plan_mode_int,
+                    initial_plan_phase,
                 ],
             )?;
             let t: TaskRecord = tx.query_row(

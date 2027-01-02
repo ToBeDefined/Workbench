@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use workstation_protocol::TaskRecord;
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,plan_mode,plan_phase,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,plan_mode,plan_phase,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -34,15 +34,17 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
         archived_at: r.get(26)?,
-        plan_mode: r.get::<_, i64>(27).unwrap_or(0) != 0,
-        plan_phase: r.get(28)?,
-        worktree_repo_root: r.get(29)?,
-        worktree_path: r.get(30)?,
-        pr_provider: r.get(31)?,
-        pr_url: r.get(32)?,
-        pr_number: r.get(33)?,
-        pr_head_sha: r.get(34)?,
-        ci_status: r.get(35)?,
+        model: r.get(27)?,
+        reasoning_effort: r.get(28)?,
+        plan_mode: r.get::<_, i64>(29).unwrap_or(0) != 0,
+        plan_phase: r.get(30)?,
+        worktree_repo_root: r.get(31)?,
+        worktree_path: r.get(32)?,
+        pr_provider: r.get(33)?,
+        pr_url: r.get(34)?,
+        pr_number: r.get(35)?,
+        pr_head_sha: r.get(36)?,
+        ci_status: r.get(37)?,
     })
 }
 

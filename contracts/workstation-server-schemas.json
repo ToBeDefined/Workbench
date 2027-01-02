@@ -2691,6 +2691,13 @@
           "null"
         ]
       },
+      "model": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "parentTaskId": {
         "default": null,
         "type": [
@@ -2715,6 +2722,13 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "reasoningEffort": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "templateId": {
         "default": null,
@@ -4573,6 +4587,13 @@
       "mode": {
         "type": "string"
       },
+      "model": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "objective": {
         "type": "string"
       },
@@ -4632,6 +4653,13 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "reasoningEffort": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "repeatFailCount": {
         "format": "int64",

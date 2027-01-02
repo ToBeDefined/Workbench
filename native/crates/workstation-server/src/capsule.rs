@@ -206,6 +206,8 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at: None,
+            model: None,
+            reasoning_effort: None,
             plan_mode: false,
             plan_phase: None,
             worktree_repo_root: None,

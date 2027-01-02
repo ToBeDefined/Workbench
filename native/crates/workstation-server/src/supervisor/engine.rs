@@ -1530,6 +1530,8 @@ mod tests {
                     template_version: None,
                     workflow_layout: None,
                     plan_mode: true,
+                    model: None,
+                    reasoning_effort: None,
                     attachments: vec![],
                 },
                 &ws_dir.to_string_lossy(),

@@ -383,6 +383,10 @@ pub struct TaskRecord {
     #[serde(default)]
     pub archived_at: Option<i64>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
     pub plan_mode: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_phase: Option<String>,

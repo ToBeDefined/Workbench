@@ -241,13 +241,17 @@ fn workspace_header(st: Store) -> View {
                                                     workstation_desktop_core::task_mode_label_zh(
                                                         mode,
                                                     );
-                                                k::sh(format!(
-                                                    "{} · {}",
-                                                    label,
-                                                    crate::timeline::driver_label(
-                                                        &l.task.driver_kind
-                                                    )
-                                                ))
+                                                let drv = crate::timeline::driver_label(
+                                                    &l.task.driver_kind,
+                                                );
+                                                let badge = workstation_desktop_core::format_model_reasoning_badge(
+                                                    l.task.model.as_deref(),
+                                                    l.task.reasoning_effort.as_deref(),
+                                                );
+                                                match badge {
+                                                    Some(b) => k::sh(format!("{label} · {drv} · {b}")),
+                                                    None => k::sh(format!("{label} · {drv}")),
+                                                }
                                             })
                                             .text_size(px(10.5))
                                             .font_family("SF Mono, Menlo, monospace")

@@ -39,6 +39,9 @@ fn new_task_composer(st: Store) -> AnyElement {
             let st_m = st.clone();
             let st_i = st.clone();
             let st_mode = st.clone();
+            let st_model_opts = st.clone();
+            let st_model_set = st.clone();
+            let st_reason_set = st.clone();
             let st_adv_lbl = st.clone();
             let st_adv_bg = st.clone();
             let st_adv_set = st.clone();
@@ -110,10 +113,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             },
                             move || st_pm_bg.launch_plan_mode.get(),
                             "btn-launch-plan-mode",
-                            move || {
-                                let cur = st_pm_set.launch_plan_mode.get();
-                                st_pm_set.launch_plan_mode.set(!cur);
-                            },
+                            move || st_pm_set.toggle_launch_plan_mode(),
                         ))
                         .child(k::text_label(
                             "开启后先只读分析并生成计划，经批准后再允许写入文件",
@@ -133,6 +133,45 @@ fn new_task_composer(st: Store) -> AnyElement {
                                 .into_element()
                         }
                     },
+                ))
+                .child(option_row(
+                    "模型预设",
+                    k::select_pills_dynamic(
+                        move || {
+                            let acp = st_model_opts.launch_acp_cmd.get();
+                            let drv = if !acp.trim().is_empty() {
+                                acp
+                            } else {
+                                st_model_opts.launch_driver.get()
+                            };
+                            workstation_desktop_core::model_presets_for_driver(&drv)
+                        },
+                        st.launch_model,
+                        move |v| st_model_set.set_launch_model(v),
+                        "launch-model-",
+                    ),
+                ))
+                .child(k::labeled_text_field(
+                    "自定义模型 ID（留空沿用驱动默认）",
+                    st.launch_model,
+                    "例如 anthropic/claude-opus-4-1 或 gpt-5.3-codex",
+                    "input-launch-model",
+                    false,
+                    34.0,
+                ))
+                .child(option_row(
+                    "推理强度",
+                    k::select_pills(
+                        &[
+                            ("", "默认"),
+                            ("low", "Low"),
+                            ("medium", "Medium"),
+                            ("high", "High"),
+                        ],
+                        st.launch_reasoning_effort,
+                        move |v| st_reason_set.set_launch_reasoning_effort(v),
+                        "launch-reasoning-",
+                    ),
                 ))
                 .child(view().flex_row().pt(px(2.0)).child(k::disclosure_btn(
                     move || {
@@ -212,7 +251,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                                     st_drv_p,
                                     move || st_drv_opts.driver_options(false),
                                     st_adv_body.launch_driver,
-                                    move |v| st_drv.launch_driver.set(v),
+                                    move |v| st_drv.select_composer_driver(v),
                                     "launch-driver-",
                                 )
                             }))
