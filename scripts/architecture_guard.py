@@ -676,15 +676,38 @@ def check_guard3_views(
     if raw_px_errors:
         raise SystemExit("\n".join(raw_px_errors))
 
+    # 直接调色板取色 t::foo(…) 棘轮：只减不增，逼业务视图改用 Paint / SurfaceTone。
+    direct_palette_re = re.compile(r"\bt::[A-Za-z_][A-Za-z0-9_]*\s*\(")
+    direct_palette_counts: dict[str, int] = {}
+    for f in all_view_files:
+        rel = str(f.relative_to(views))
+        txt = f.read_text(encoding="utf-8")
+        count = len(direct_palette_re.findall(txt))
+        if count > 0:
+            direct_palette_counts[rel] = count
+
+    direct_palette_errors = evaluate_ratchet(
+        direct_palette_counts,
+        baseline.get("guard3_view_direct_palette", {}),
+        section="guard3_view_direct_palette",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="direct palette t::*() calls",
+    )
+    if direct_palette_errors:
+        raise SystemExit("\n".join(direct_palette_errors))
+
     non_studio_total = sum(non_studio_counts.values())
     non_studio_files_count = len(all_view_files) - len(pure_view_files)
     raw_px_total = sum(raw_px_counts.values())
+    direct_palette_total = sum(direct_palette_counts.values())
     print(
         f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs pure MVI; "
         f"all {len(all_view_files)} desktop views clean of raw nsh_base::input, unlabeled glyph buttons, "
         f"and RPC/IO/domain/business-Signal mutations ({non_studio_files_count} non-studio views "
         f"ratcheted at {non_studio_total} Signal mutations); "
-        f"raw px(digit) ratcheted at {raw_px_total} across {len(raw_px_counts)} files"
+        f"raw px(digit) ratcheted at {raw_px_total} across {len(raw_px_counts)} files; "
+        f"direct palette t::*() ratcheted at {direct_palette_total} across {len(direct_palette_counts)} files"
     )
 
 

@@ -1,8 +1,8 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 mod chrome;
@@ -351,7 +351,7 @@ pub(crate) fn capability_unavailable_card(
                 .child(
                     text(feature.unavailable_description_zh())
                         .text_size(Metric::TypeControl.points())
-                        .text_color(t::text_sec())
+                        .text_color(Paint::Secondary.color())
                         .line_height(px(19.0)),
                 )
                 .child(
@@ -434,7 +434,7 @@ pub(crate) fn driver_picker(
                             ))
                         })
                         .text_size(Metric::TypeCaption.points())
-                        .text_color(t::text_muted()),
+                        .text_color(Paint::Hint.color()),
                     )
                     .child(k::btn_small(
                         "前往连接与设置",

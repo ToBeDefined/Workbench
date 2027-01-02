@@ -1,9 +1,8 @@
 use super::diagnostics::{check_view, history_view};
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use crate::views::workflow_studio::format_min_sec;
 use nsh_core::prelude::*;
 
@@ -31,9 +30,9 @@ pub(in super::super) fn right_inspector(st: Store, window_id: &str) -> View {
         .min_w(px(296.0))
         .h_full()
         .flex_col()
-        .bg(t::bg_side())
+        .bg(Paint::Sidebar.color())
         .border_l(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .child(
             view()
                 .p(Metric::InsetField.points())
@@ -185,7 +184,7 @@ fn global_props_view(st: Store, window_id: &str) -> View {
             } else {
                 "实例编排设置"
             },
-            t::typography::SIZE_MD,
+            k::Space::Lg.px_value(),
         ))
         .child(k::labeled_text_field_on_change(
             ui_copy::STUDIO_FIELD_GRAPH_NAME,
@@ -226,8 +225,8 @@ fn global_props_view(st: Store, window_id: &str) -> View {
                         .child(text({
                             let s = cb.wf_studio.clone();
                             move || k::sh(s.instance_source_tpl_id.get())
-                        }).text_size(Metric::TypeTimestamp.points()).font_family("SF Mono, Menlo, monospace").text_color(t::accent_soft()))
-                        .child(k::text_label(text_val_source_ver(&cb.wf_studio), 10.8, t::text_muted()))
+                        }).text_size(Metric::TypeTimestamp.points()).font_family("SF Mono, Menlo, monospace").text_color(Paint::ActionSurface.color()))
+                        .child(k::text_label(text_val_source_ver(&cb.wf_studio), 10.8, Paint::Hint.color()))
                         .child(k::btn_small("在模板工坊打开源模板", k::BtnKind::Secondary, "studio-view-source-tpl-btn", {
                             let a = cb.clone(); move || {
                                 let id = a.wf_studio.instance_source_tpl_id.get();
@@ -241,14 +240,14 @@ fn global_props_view(st: Store, window_id: &str) -> View {
         .child(
             card_section()
                 .child(k::field_label("画布可用模板变量（运行时自动替换）"))
-                .child(k::mono_label("{{goal}} / {{task.goal}} → 父任务总目标", 10.5, t::text_sec()))
-                .child(k::mono_label("{{task.cwd}} → 父工作区集成目录", 10.5, t::text_sec()))
-                .child(k::mono_label("{{node.id}} / {{node.title}} → 节点信息", 10.5, t::text_sec())),
+                .child(k::mono_label("{{goal}} / {{task.goal}} → 父任务总目标", 10.5, Paint::Secondary.color()))
+                .child(k::mono_label("{{task.cwd}} → 父工作区集成目录", 10.5, Paint::Secondary.color()))
+                .child(k::mono_label("{{node.id}} / {{node.title}} → 节点信息", 10.5, Paint::Secondary.color())),
         )
         .child(
             card_section()
                 .child(k::field_label("操作提示"))
-                .child(k::text_label("点击画布节点编辑其属性；点击右侧圆点进入连线模式后点目标节点即可连线（自动防环）。", 10.8, t::text_muted()))
+                .child(k::text_label("点击画布节点编辑其属性；点击右侧圆点进入连线模式后点目标节点即可连线（自动防环）。", 10.8, Paint::Hint.color()))
                 .child(
                     view().flex_row().gap(k::Space::Sm.to_points())
                         .child(k::btn_small("另存/编辑模板信息", k::BtnKind::Secondary, "studio-global-save-as", {

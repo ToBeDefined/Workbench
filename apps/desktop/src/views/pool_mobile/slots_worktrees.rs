@@ -1,9 +1,8 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::types::{PoolSlot, WorktreeEntry, status_label_zh, status_tone};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn pool_slots_section(st: Store) -> View {
@@ -106,7 +105,7 @@ fn pool_slot_row(slot: &PoolSlot) -> View {
                                 s.label.clone()
                             },
                             12.8,
-                            t::text(),
+                            Paint::Body.color(),
                         ))
                         .child(k::pill(
                             if s.project_mode.is_empty() {
@@ -117,9 +116,13 @@ fn pool_slot_row(slot: &PoolSlot) -> View {
                             "accent",
                         )),
                 )
-                .child(k::mono_label(s.root_path, 11.0, t::text_muted()))
+                .child(k::mono_label(s.root_path, 11.0, Paint::Hint.color()))
                 .when(has_lease, move |v| {
-                    v.child(k::text_label(lease.clone(), 11.0, t::accent_soft()))
+                    v.child(k::text_label(
+                        lease.clone(),
+                        11.0,
+                        Paint::ActionSurface.color(),
+                    ))
                 }),
         )
         .child(k::pill(status_label_zh(&s.state), status_tone(&s.state)))
@@ -150,7 +153,7 @@ pub(super) fn worktrees_section(st: Store) -> View {
                         .child(k::text_label(
                             "管理单仓任务自动创建的隔离工作树；存在未提交或领先提交的目录受脏状态保护，需显式强制移除",
                             11.2,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(
@@ -267,13 +270,17 @@ fn worktree_row(wt: &WorktreeEntry, st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(k::Space::Md.to_points())
-                        .child(k::text_label(title, 12.6, t::text()))
+                        .child(k::text_label(title, 12.6, Paint::Body.color()))
                         .child(k::pill(state_label, state_tone))
                         .when(w.orphan, |v| v.child(k::pill("孤立", "bad"))),
                 )
-                .child(k::mono_label(w.path, 11.0, t::text_muted()))
+                .child(k::mono_label(w.path, 11.0, Paint::Hint.color()))
                 .when(has_repo, move |v| {
-                    v.child(k::mono_label(repo_label.clone(), 10.5, t::text_sec()))
+                    v.child(k::mono_label(
+                        repo_label.clone(),
+                        10.5,
+                        Paint::Secondary.color(),
+                    ))
                 }),
         )
         .child(

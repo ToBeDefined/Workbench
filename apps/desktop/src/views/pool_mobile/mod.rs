@@ -1,8 +1,7 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 mod devices;
@@ -38,7 +37,7 @@ pub fn task_verify_tab(st: Store) -> View {
                         .child(k::text_label(
                             "Server 自动申请设备租约（互斥防冲突），执行验证步骤并留存截图证据",
                             11.2,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(
@@ -143,17 +142,21 @@ pub(super) fn inline_error_strip(
         .px(Metric::InsetField.points())
         .py(k::Space::Sm.to_points())
         .rounded(Metric::CornerControl.points())
-        .bg(t::bad().opacity(0.08))
+        .bg(Paint::Error.color().opacity(0.08))
         .border(Metric::StrokeOutline.points())
-        .border_color(t::bad().opacity(0.28))
+        .border_color(Paint::Error.color().opacity(0.28))
         .flex_row()
         .items_center()
         .justify_between()
         .gap(k::Space::Md.to_points())
         .child(
-            k::text_label(format!("刷新失败：{detail}"), 11.0, t::tone_color("bad"))
-                .flex_1()
-                .number_of_lines(2),
+            k::text_label(
+                format!("刷新失败：{detail}"),
+                11.0,
+                Paint::Status("bad").color(),
+            )
+            .flex_1()
+            .number_of_lines(2),
         )
         .child(k::btn_small(
             "重试",

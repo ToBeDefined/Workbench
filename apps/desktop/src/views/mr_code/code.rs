@@ -1,9 +1,8 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::types::RepoEntry;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_base::editor;
 use nsh_core::prelude::*;
 
@@ -127,73 +126,82 @@ fn code_breadcrumb(st: Store) -> View {
             })
             .text_size(Metric::TypeLabel.points())
             .font_family("Menlo, monospace")
-            .text_color(t::accent_soft()),
+            .text_color(Paint::ActionSurface.color()),
         )
 }
 
 fn code_tree_pane(st: Store) -> View {
     let st_list = st.clone();
     let st_empty = st.clone();
-    card().w(px(300.0)).min_w(px(300.0)).h_full().child(
-        scroll().w_full().h_full().child(
-            view()
-                .flex_col()
-                .gap(k::Space::Xxs.to_points())
-                .p(k::Space::Md.to_points())
-                .child(when(
-                    move || {
-                        !st_empty.code_loading().get() && st_empty.code_entries().get().is_empty()
-                    },
-                    || {
-                        k::empty_state(
-                            "",
-                            "暂无文件列表",
-                            "输入工程路径并点击「打开工程」，或点击「打开当前任务目录」",
-                        )
-                        .into_element()
-                    },
-                ))
-                .child(each(
-                    move || st_list.code_entries().get(),
-                    |e: &RepoEntry| e.path.clone(),
-                    {
-                        let st_row = st.clone();
-                        move |item: ReadSignal<RepoEntry>, _| -> AnyElement {
-                            let e = item.get();
-                            let icon = if e.is_dir { "▸" } else { "≡" };
-                            k::interactive_row("", {
-                                let st_c = st_row.clone();
-                                let e_cl = e.clone();
-                                move || st_c.enter_code_entry(&e_cl)
-                            })
-                            .w_full()
-                            .flex_row()
-                            .items_center()
-                            .gap(Metric::InsetRowPlus.points())
-                            .px(k::Space::Md.to_points())
-                            .py(Metric::InsetDense.points())
-                            .rounded(Metric::CornerButton.points())
-                            .hover(|s| s.bg(t::hover_tint(0.05)))
-                            .child(k::text_label(
-                                icon.to_string(),
-                                11.0,
-                                if e.is_dir {
-                                    t::accent_soft()
-                                } else {
-                                    t::text_muted()
-                                },
-                            ))
-                            .child(k::text_label(
-                                e.name.clone(),
-                                12.0,
-                                if e.is_dir { t::text() } else { t::text_sec() },
-                            ))
+    card()
+        .w(Metric::HeightList.points())
+        .min_w(Metric::HeightList.points())
+        .h_full()
+        .child(
+            scroll().w_full().h_full().child(
+                view()
+                    .flex_col()
+                    .gap(k::Space::Xxs.to_points())
+                    .p(k::Space::Md.to_points())
+                    .child(when(
+                        move || {
+                            !st_empty.code_loading().get()
+                                && st_empty.code_entries().get().is_empty()
+                        },
+                        || {
+                            k::empty_state(
+                                "",
+                                "暂无文件列表",
+                                "输入工程路径并点击「打开工程」，或点击「打开当前任务目录」",
+                            )
                             .into_element()
-                        }
-                    },
-                )),
-        ),
-    )
+                        },
+                    ))
+                    .child(each(
+                        move || st_list.code_entries().get(),
+                        |e: &RepoEntry| e.path.clone(),
+                        {
+                            let st_row = st.clone();
+                            move |item: ReadSignal<RepoEntry>, _| -> AnyElement {
+                                let e = item.get();
+                                let icon = if e.is_dir { "▸" } else { "≡" };
+                                k::interactive_row("", {
+                                    let st_c = st_row.clone();
+                                    let e_cl = e.clone();
+                                    move || st_c.enter_code_entry(&e_cl)
+                                })
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(Metric::InsetRowPlus.points())
+                                .px(k::Space::Md.to_points())
+                                .py(Metric::InsetDense.points())
+                                .rounded(Metric::CornerButton.points())
+                                .hover(|s| s.bg(Paint::HoverQuiet.color()))
+                                .child(k::text_label(
+                                    icon.to_string(),
+                                    11.0,
+                                    if e.is_dir {
+                                        Paint::ActionSurface.color()
+                                    } else {
+                                        Paint::Hint.color()
+                                    },
+                                ))
+                                .child(k::text_label(
+                                    e.name.clone(),
+                                    12.0,
+                                    if e.is_dir {
+                                        Paint::Body.color()
+                                    } else {
+                                        Paint::Secondary.color()
+                                    },
+                                ))
+                                .into_element()
+                            }
+                        },
+                    )),
+            ),
+        )
 }
 
 fn code_file_pane(st: Store) -> View {
@@ -227,12 +235,12 @@ fn code_file_pane(st: Store) -> View {
                     })
                     .text_size(Metric::TypeLabel.points())
                     .font_family("Menlo, monospace")
-                    .text_color(t::text()),
+                    .text_color(Paint::Body.color()),
                 )
                 .child(
                     text(move || k::sh(st_info.get()))
                         .text_size(Metric::TypeCaption.points())
-                        .text_color(t::text_muted()),
+                        .text_color(Paint::Hint.color()),
                 ),
         )
         .child(
@@ -243,8 +251,12 @@ fn code_file_pane(st: Store) -> View {
                 .child(when(
                     move || !st_err.get().is_empty(),
                     move || {
-                        k::text_label_dyn(move || k::sh(st_err_txt.get()), 12.0, t::bad())
-                            .into_element()
+                        k::text_label_dyn(
+                            move || k::sh(st_err_txt.get()),
+                            12.0,
+                            Paint::Error.color(),
+                        )
+                        .into_element()
                     },
                 ))
                 .child(

@@ -1,9 +1,8 @@
 use super::card_section;
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn agent_fields(st: Store) -> View {
@@ -149,7 +148,7 @@ pub(super) fn command_fields(st: Store) -> View {
         .child(k::text_label(
             ui_copy::STUDIO_FIELD_COMMAND_ORDER_HINT,
             10.3,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
 }
 
@@ -200,7 +199,7 @@ pub(super) fn mobile_fields(st: Store) -> View {
                             k::sh(ui_copy::STUDIO_FIELD_MOBILE_ID_IOS)
                         }
                     }
-                }).text_size(Metric::TypeCaption.points()).font_weight(FontWeight::MEDIUM).text_color(t::text_sec()))
+                }).text_size(Metric::TypeCaption.points()).font_weight(FontWeight::MEDIUM).text_color(Paint::Secondary.color()))
                 .child(k::text_field_on_change(
                     {
                         let sig = s.sel_mobile_platform;
@@ -247,7 +246,7 @@ pub(super) fn mobile_fields(st: Store) -> View {
                 move |v| c.studio_set_sel_mobile_steps(v)
             },
         ))
-        .child(k::text_label("支持语法：tap_text: / type_text: / assert_text: / assert_not_text: / screenshot: / wait: ms，或直接写一行 JSON（如 {\"action\":\"swipe\",...}）。", 10.2, t::text_muted()))
+        .child(k::text_label("支持语法：tap_text: / type_text: / assert_text: / assert_not_text: / screenshot: / wait: ms，或直接写一行 JSON（如 {\"action\":\"swipe\",...}）。", 10.2, Paint::Hint.color()))
 }
 
 pub(super) fn gate_fields(st: Store) -> View {
@@ -268,7 +267,7 @@ pub(super) fn gate_fields(st: Store) -> View {
         .child(k::text_label(
             ui_copy::STUDIO_FIELD_GATE_HINT,
             10.8,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
 }
 
@@ -307,7 +306,7 @@ pub(super) fn policy_fields(st: Store) -> View {
                 .child(k::text_label(
                     ui_copy::STUDIO_FIELD_ON_FAILURE_HINT,
                     10.2,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 )),
         )
         .child(

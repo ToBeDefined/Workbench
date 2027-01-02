@@ -2,8 +2,8 @@ use crate::state::{Store, node_status_zh};
 use crate::theme as t;
 use crate::types::{NodeViewDto, status_tone};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn dag_view(st: Store) -> View {
@@ -46,7 +46,7 @@ pub(super) fn dag_view(st: Store) -> View {
                                     })
                                     .text_size(Metric::TypeSmall.points())
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t::accent_soft()),
+                                    .text_color(Paint::ActionSurface.color()),
                                 )
                                 .child(when(
                                     {
@@ -86,7 +86,7 @@ pub(super) fn dag_view(st: Store) -> View {
                         k::text_label(
                             "支持可视化画布拖拽编排、连线与自动防环、节点级自动重试与失败策略、模板保存与版本回滚；点击「打开编排画布」进入完整编辑面板。",
                             11.5,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )
                         .into_element()
                     },
@@ -98,10 +98,10 @@ pub(super) fn dag_view(st: Store) -> View {
                             .w_full()
                             .p(Metric::InsetField.points())
                             .rounded(Metric::CornerInput.points())
-                            .bg(t::warn().opacity(0.12))
+                            .bg(Paint::Warning.color().opacity(0.12))
                             .border(Metric::StrokeOutline.points())
-                            .border_color(t::warn().opacity(0.4))
-                            .child(k::text_label(st_err_txt.wf_graph_error().get(), 11.5, t::text_sec()))
+                            .border_color(Paint::Warning.color().opacity(0.4))
+                            .child(k::text_label(st_err_txt.wf_graph_error().get(), 11.5, Paint::Secondary.color()))
                             .into_element()
                     },
                 ))
@@ -113,7 +113,7 @@ pub(super) fn dag_view(st: Store) -> View {
                             .flex_row()
                             .items_center()
                             .gap(Metric::InsetField.points())
-                            .child(k::text_label("并发上限", 11.5, t::text_sec()))
+                            .child(k::text_label("并发上限", 11.5, Paint::Secondary.color()))
                             .child(k::select_pills(
                                 &[
                                     ("1", "1 路"),
@@ -142,12 +142,12 @@ pub(super) fn dag_view(st: Store) -> View {
                             .gap(Metric::InsetField.points())
                             .p(k::Space::Xxxl.to_points())
                             .rounded(Metric::CornerCard.points())
-                            .bg(t::card_alt())
+                            .bg(Paint::AlternatePanel.color())
                             .border(Metric::StrokeOutline.points())
-                            .border_color(t::border())
+                            .border_color(Paint::Outline.color())
                             .items_center()
-                            .child(k::text_label("当前任务尚未采用工作流 DAG 编排", 13.0, t::text()))
-                            .child(k::text_label("新建任务时选择「工作流」模式（或使用自定义 workflowSpec），即可在此动态增删节点、重跑失败分支并共享集成工作区成果。", 11.5, t::text_muted()))
+                            .child(k::text_label("当前任务尚未采用工作流 DAG 编排", 13.0, Paint::Body.color()))
+                            .child(k::text_label("新建任务时选择「工作流」模式（或使用自定义 workflowSpec），即可在此动态增删节点、重跑失败分支并共享集成工作区成果。", 11.5, Paint::Hint.color()))
                             .child(
                                 k::btn_small("以工作流模式新建任务", k::BtnKind::Primary, "btn-wf-new-workflow", move || {
                                     st_b.studio_open_workflow_composer();
@@ -201,7 +201,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
         dep_block = dep_block.child(k::text_label(
             "并行起点（无前置依赖）",
             10.8,
-            t::text_muted(),
+            Paint::Hint.color(),
         ));
     } else {
         let mut idx = 0;
@@ -303,10 +303,10 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
 
     let mut card_v = view()
         .p(px(13.0))
-        .rounded(px(11.0))
+        .rounded(Metric::InsetPanel.points())
         .border(Metric::StrokeOutline.points())
-        .border_color(t::border())
-        .bg(t::card_alt())
+        .border_color(Paint::Outline.color())
+        .bg(Paint::AlternatePanel.color())
         .flex_col()
         .gap(Metric::InsetRowPlus.points())
         .test_id(&format!("wf-card-{}", node_id))
@@ -321,11 +321,11 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
                         .items_center()
                         .gap(k::Space::Md.to_points())
                         .child(k::pill(kind_lbl, "accent"))
-                        .child(k::text_label(title, 12.5, t::text()))
+                        .child(k::text_label(title, 12.5, Paint::Body.color()))
                         .child(k::text_label(
                             format!("尝试 {}", n.attempt),
                             10.5,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(k::pill(node_status_zh(&status), status_tone(&status))),
@@ -335,7 +335,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
                 .flex_row()
                 .items_center()
                 .gap(k::Space::Md.to_points())
-                .child(k::text_label("依赖", 10.8, t::text_muted()))
+                .child(k::text_label("依赖", 10.8, Paint::Hint.color()))
                 .child(dep_block),
         );
 
@@ -346,18 +346,18 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
                 .px(Metric::InsetField.points())
                 .py(k::Space::Sm.to_points())
                 .rounded(Metric::CornerButton.points())
-                .bg(t::well())
+                .bg(Paint::Recessed.color())
                 .child(k::mono_label(format!("$ {}", cmd), 11.0, t::code_fg())),
         );
     } else if has_goal {
         card_v = card_v.child(k::text_label(
             crate::timeline::truncate_chars(goal.trim(), 120),
             11.2,
-            t::text_muted(),
+            Paint::Hint.color(),
         ));
     }
     if has_summary {
-        card_v = card_v.child(k::text_label(summary, 11.5, t::text_sec()));
+        card_v = card_v.child(k::text_label(summary, 11.5, Paint::Secondary.color()));
     }
     if !btns.is_empty() {
         card_v = card_v.child(

@@ -1,8 +1,7 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn dpop_card(st: Store) -> View {
@@ -25,7 +24,7 @@ pub(super) fn dpop_card(st: Store) -> View {
         .child(k::text_label(
             "为远程连接签发与本机设备绑定的访问令牌，仅需在本机连接下操作。",
             11.3,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .child(
             view()
@@ -56,7 +55,7 @@ pub(super) fn dpop_card(st: Store) -> View {
         .child(k::text_label_dyn(
             move || k::sh(st_mstat.mint_status().get()),
             11.3,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
         .child(when(
             move || !st_tok_cond.minted_token().get().is_empty(),
@@ -69,7 +68,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                     .child(k::mono_label(
                         "访问令牌已生成并填入上方输入框（点击复制）",
                         11.0,
-                        t::ok(),
+                        Paint::Success.color(),
                     ))
                     .child(k::btn_small(
                         "复制令牌",
@@ -92,7 +91,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::text_label("高级协议与设备密钥详情", 12.0, t::text_sec()))
+                .child(k::text_label("高级协议与设备密钥详情", 12.0, Paint::Secondary.color()))
                 .child(k::toggle_btn(
                     move || {
                         if st_adv_lbl.settings_advanced_protocol_open().get() {
@@ -122,7 +121,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                     .child(k::text_label(
                         crate::ui_copy::DPOP_DESCRIPTION,
                         11.2,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     ))
                     .child(k::kv_row("公钥指纹 JKT", move || {
                         k::sh(st_jkt_inner.dpop_jkt().get())
@@ -132,7 +131,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
+                            .child(k::text_label("设备公钥 JWK", 12.0, Paint::Hint.color()))
                             .child(k::btn_small(
                                 "复制公钥 JWK",
                                 k::BtnKind::Ghost,
@@ -149,7 +148,7 @@ pub(super) fn dpop_card(st: Store) -> View {
                     .child(k::mono_label(
                         "底层协议：Unix Domain Socket (UDS) · WSS + TLS + DPoP · RPC: doctor / system.health / system.capabilities",
                         10.6,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     ))
                     .into_element()
             },
@@ -204,7 +203,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             k::live_text_alert(
                                 move || k::sh(st_e.step_up_error().get()),
                                 11.5,
-                                t::bad(),
+                                Paint::Error.color(),
                             )
                             .test_id("step-up-error"),
                         )

@@ -1,9 +1,8 @@
 use crate::state::{DiffTarget, Store};
-use crate::theme as t;
 use crate::types::{PrCheckItem, PrCommentItem};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
 
@@ -27,7 +26,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .gap(k::Space::Md.to_points())
-                .child(k::text_label("CI Checks", 12.2, t::text()))
+                .child(k::text_label("CI Checks", 12.2, Paint::Body.color()))
                 .child(
                     view()
                         .flex_row()
@@ -50,7 +49,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                                 }
                             },
                             10.8,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                         .child(k::btn_small_loading(
                             "↻",
@@ -76,7 +75,7 @@ fn mr_ci_checks_card(st: Store) -> View {
                             k::text_label(
                                 "No CI checks reported for this PR.",
                                 11.2,
-                                t::text_muted(),
+                                Paint::Hint.color(),
                             )
                             .into_element()
                         },
@@ -97,9 +96,9 @@ fn mr_ci_checks_card(st: Store) -> View {
                             let chk_click = chk.clone();
                             let is_fail = chk.status == "fail";
                             let (icon, icon_col, pill_lbl, pill_tone) = match chk.status.as_str() {
-                                "pass" => ("✓", t::ok(), "Pass", "ok"),
-                                "fail" => ("✗", t::bad(), "Fail", "bad"),
-                                _ => ("◷", t::warn(), "Pending", "warn"),
+                                "pass" => ("✓", Paint::Success.color(), "Pass", "ok"),
+                                "fail" => ("✗", Paint::Error.color(), "Fail", "bad"),
+                                _ => ("◷", Paint::Warning.color(), "Pending", "warn"),
                             };
                             view()
                                 .w_full()
@@ -107,9 +106,9 @@ fn mr_ci_checks_card(st: Store) -> View {
                                 .py(Metric::InsetDense.points())
                                 .rounded(Metric::CornerCompact.points())
                                 .bg(if is_fail {
-                                    t::tone_bg("bad")
+                                    Paint::StatusSurface("bad").color()
                                 } else {
-                                    t::card_alt()
+                                    Paint::AlternatePanel.color()
                                 })
                                 .flex_row()
                                 .items_center()
@@ -122,7 +121,11 @@ fn mr_ci_checks_card(st: Store) -> View {
                                         .items_center()
                                         .gap(k::Space::Sm.to_points())
                                         .child(k::text_label(icon, 11.5, icon_col))
-                                        .child(k::mono_label(chk.name.clone(), 11.2, t::text())),
+                                        .child(k::mono_label(
+                                            chk.name.clone(),
+                                            11.2,
+                                            Paint::Body.color(),
+                                        )),
                                 )
                                 .child(if is_fail {
                                     k::btn_small(
@@ -161,14 +164,14 @@ fn mr_review_comments_card(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .gap(k::Space::Md.to_points())
-                .child(k::text_label("Review Comments", 12.2, t::text()))
+                .child(k::text_label("Review Comments", 12.2, Paint::Body.color()))
                 .child(k::text_label_dyn(
                     move || {
                         let n = st_cnt.mr_comments().get().len();
                         k::sh(format!("{n} comments"))
                     },
                     10.8,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 )),
         )
         .child(
@@ -182,7 +185,7 @@ fn mr_review_comments_card(st: Store) -> View {
                                 && st_empty.mr_comments().get().is_empty()
                         },
                         || {
-                            k::text_label("No reviewer comments yet.", 11.2, t::text_muted())
+                            k::text_label("No reviewer comments yet.", 11.2, Paint::Hint.color())
                                 .into_element()
                         },
                     ))
@@ -208,7 +211,7 @@ fn mr_review_comments_card(st: Store) -> View {
                                 .w_full()
                                 .p(k::Space::Md.to_points())
                                 .rounded(Metric::CornerButton.points())
-                                .bg(t::card_alt())
+                                .bg(Paint::AlternatePanel.color())
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
@@ -226,20 +229,20 @@ fn mr_review_comments_card(st: Store) -> View {
                                                 .child(k::text_label(
                                                     format!("@{}", c.author),
                                                     11.2,
-                                                    t::text(),
+                                                    Paint::Body.color(),
                                                 ))
                                                 .when_some(loc, |v, l| {
                                                     v.child(k::mono_label(
                                                         l,
                                                         10.4,
-                                                        t::accent_soft(),
+                                                        Paint::ActionSurface.color(),
                                                     ))
                                                 }),
                                         )
                                         .child(
                                             text(c.body.clone())
                                                 .text_size(Metric::TypeAnnotation.points())
-                                                .text_color(t::text_muted())
+                                                .text_color(Paint::Hint.color())
                                                 .number_of_lines(2),
                                         ),
                                 )
@@ -300,13 +303,13 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
                                 }
                             },
                             12.0,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                         .child(
                             text(move || k::sh(st_title.mr_detail().get().title))
                                 .text_size(Metric::TypeBody.points())
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(t::text())
+                                .text_color(Paint::Body.color())
                                 .flex_1()
                                 .number_of_lines(1),
                         ),

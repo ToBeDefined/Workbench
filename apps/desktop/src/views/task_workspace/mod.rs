@@ -19,8 +19,8 @@ use timeline::timeline_scroll;
 use crate::state::{DiffTarget, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub fn task_workspace(st: Store) -> View {
@@ -86,7 +86,7 @@ fn empty_workspace_onboarding(st: Store) -> View {
                 .child(
                     text("在左侧选择已有任务，或立即创建一个新任务、打开快速派发面板，也可以先导入本地工程目录到工作区池。")
                         .text_size(Metric::TypeSubtitle.points())
-                        .text_color(t::text_sec())
+                        .text_color(Paint::Secondary.color())
                         .line_height(Metric::LineHeading.points()),
                 )
                 .child(
@@ -135,7 +135,7 @@ fn sub_tabs_bar(st: Store) -> View {
         .justify_between()
         .px(k::Space::Xxl.to_points())
         .border_b(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .child(
             view()
                 .flex_row()
@@ -158,7 +158,7 @@ fn sub_tabs_bar(st: Store) -> View {
                 }
             })
             .text_size(Metric::TypeCaption.points())
-            .text_color(t::text_muted()),
+            .text_color(Paint::Hint.color()),
         )
 }
 
@@ -266,14 +266,14 @@ fn session_tab(st: Store) -> View {
                             .px(k::Space::Lg.to_points())
                             .py(k::Space::Md.to_points())
                             .rounded(Metric::CornerInput.points())
-                            .bg(t::tone_bg("bad"))
+                            .bg(Paint::StatusSurface("bad").color())
                             .border(Metric::StrokeOutline.points())
-                            .border_color(t::bad().opacity(0.35))
+                            .border_color(Paint::Error.color().opacity(0.35))
                             .test_id("ledger-error-banner")
                             .child(k::text_label(
                                 format!("任务详情加载失败：{msg}"),
                                 11.5,
-                                t::bad(),
+                                Paint::Error.color(),
                             ))
                             .child(k::btn_small(
                                 "重试",
@@ -296,14 +296,14 @@ fn session_tab(st: Store) -> View {
                     .px(k::Space::Lg.to_points())
                     .py(k::Space::Md.to_points())
                     .rounded(Metric::CornerInput.points())
-                    .bg(t::warn().opacity(0.10))
+                    .bg(Paint::Warning.color().opacity(0.10))
                     .border(Metric::StrokeOutline.points())
-                    .border_color(t::warn().opacity(0.32))
+                    .border_color(Paint::Warning.color().opacity(0.32))
                     .test_id("non-git-checkpoint-notice")
                     .child(k::text_label(
                         "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能",
                         11.5,
-                        t::warn(),
+                        Paint::Warning.color(),
                     ))
                     .into_element()
             },

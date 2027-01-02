@@ -1,9 +1,8 @@
 use crate::state::{DesktopIntent, Store, TerminalService};
 pub use crate::state::{TerminalCwdState, resolve_terminal_cwd_from_parts};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_base::{Terminal, TerminalApi, TerminalEvent, terminal};
 use nsh_core::prelude::*;
 
@@ -125,7 +124,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .child(k::text_label(
                             "交互式终端（真 PTY · 原生 ANSI 渲染）",
                             12.0,
-                            t::text(),
+                            Paint::Body.color(),
                         ))
                         .child(
                             text(move || {
@@ -142,7 +141,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                             })
                             .text_size(Metric::TypeTimestamp.points())
                             .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::text_muted())
+                            .text_color(Paint::Hint.color())
                             .number_of_lines(1)
                             .test_id("term-header-cwd"),
                         ),
@@ -162,7 +161,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 .h_full()
                 .flex_col()
                 .overflow_hidden()
-                .bg(t::well())
+                .bg(Paint::Recessed.color())
                 .p(k::Space::Xs.to_points())
                 .child(when(
                     move || {
@@ -201,14 +200,21 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                     .max_w(px(480.0))
                                     .p(k::Space::Xl.to_points())
                                     .rounded(Metric::CornerCard.points())
-                                    .bg(t::bad().opacity(0.08))
+                                    .bg(Paint::Error.color().opacity(0.08))
                                     .border(Metric::StrokeOutline.points())
-                                    .border_color(t::bad().opacity(0.32))
+                                    .border_color(Paint::Error.color().opacity(0.32))
                                     .flex_col()
                                     .items_center()
                                     .gap(k::Space::Md.to_points())
-                                    .child(k::text_label("无法加载任务工作目录", 13.0, t::bad()))
-                                    .child(k::text_label(msg, 11.5, t::text_sec()).text_center())
+                                    .child(k::text_label(
+                                        "无法加载任务工作目录",
+                                        13.0,
+                                        Paint::Error.color(),
+                                    ))
+                                    .child(
+                                        k::text_label(msg, 11.5, Paint::Secondary.color())
+                                            .text_center(),
+                                    )
                                     .child(
                                         view()
                                             .flex_row()
@@ -271,10 +277,14 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                     .py(k::Space::Md.to_points())
                                     .mt(k::Space::Xs.to_points())
                                     .rounded(Metric::CornerControl.points())
-                                    .bg(move || t::tone_bg(term_status.get().tone()))
+                                    .bg(move || {
+                                        Paint::StatusSurface(term_status.get().tone()).color()
+                                    })
                                     .border(Metric::StrokeOutline.points())
                                     .border_color(move || {
-                                        t::tone_color(term_status.get().tone()).opacity(0.28)
+                                        Paint::Status(term_status.get().tone())
+                                            .color()
+                                            .opacity(0.28)
                                     })
                                     .flex_row()
                                     .items_center()
@@ -286,7 +296,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                             .text_size(Metric::TypeSmall.points())
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || {
-                                                t::tone_color(term_status.get().tone())
+                                                Paint::Status(term_status.get().tone()).color()
                                             })
                                             .flex_1()
                                             .number_of_lines(2),

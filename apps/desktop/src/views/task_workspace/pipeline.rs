@@ -1,7 +1,6 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
@@ -45,25 +44,35 @@ fn node_colors(
     use crate::store_logic::StageState::*;
     match s {
         Done => (
-            t::ok().opacity(0.14),
-            t::ok().opacity(0.5),
-            t::tone_color("ok"),
+            Paint::Success.color().opacity(0.14),
+            Paint::Success.color().opacity(0.5),
+            Paint::Status("ok").color(),
             "✓".to_string(),
         ),
-        Active => (t::accent(), t::accent(), t::accent_ink(), String::new()),
+        Active => (
+            Paint::Action.color(),
+            Paint::Action.color(),
+            Paint::OnAction.color(),
+            String::new(),
+        ),
         Failed => (
-            t::bad().opacity(0.14),
-            t::bad().opacity(0.5),
-            t::tone_color("bad"),
+            Paint::Error.color().opacity(0.14),
+            Paint::Error.color().opacity(0.5),
+            Paint::Status("bad").color(),
             "!".to_string(),
         ),
         Blocked => (
-            t::warn().opacity(0.14),
-            t::warn().opacity(0.6),
-            t::warn(),
+            Paint::Warning.color().opacity(0.14),
+            Paint::Warning.color().opacity(0.6),
+            Paint::Warning.color(),
             "◆".to_string(),
         ),
-        Pending => (t::sub_card(), t::border(), t::text_muted(), String::new()),
+        Pending => (
+            Paint::InsetPanel.color(),
+            Paint::Outline.color(),
+            Paint::Hint.color(),
+            String::new(),
+        ),
     }
 }
 
@@ -81,9 +90,9 @@ pub(super) fn pipeline_rail(st: Store) -> View {
                     .mx(k::Space::Md.to_points())
                     .bg(move || {
                         if pipeline_now(&st_conn)[i - 1] == StageState::Done {
-                            t::ok().opacity(0.55)
+                            Paint::Success.color().opacity(0.55)
                         } else {
-                            t::border()
+                            Paint::Outline.color()
                         }
                     }),
             );
@@ -100,7 +109,7 @@ pub(super) fn pipeline_rail(st: Store) -> View {
                 .gap(k::Space::Sm.to_points())
                 .child(
                     view()
-                        .w(px(20.0))
+                        .w(k::Space::Xxl.to_points())
                         .h(k::Space::Xxl.to_points())
                         .rounded_full()
                         .items_center()
@@ -115,7 +124,7 @@ pub(super) fn pipeline_rail(st: Store) -> View {
                                 StageState::Blocked => k::sh("◆"),
                                 _ => k::sh(format!("{}", i + 1)),
                             })
-                            .text_size(px(9.5))
+                            .text_size(Metric::InsetLabel.points())
                             .font_weight(FontWeight::BOLD)
                             .text_color(move || node_colors(pipeline_now(&st_ntc)[i]).2),
                         ),
@@ -125,11 +134,11 @@ pub(super) fn pipeline_rail(st: Store) -> View {
                         .text_size(Metric::TypeSmall.points())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || match pipeline_now(&st_lbl)[i] {
-                            StageState::Active => t::accent_soft(),
-                            StageState::Done => t::text_sec(),
-                            StageState::Blocked => t::warn(),
-                            StageState::Failed => t::tone_color("bad"),
-                            StageState::Pending => t::text_muted(),
+                            StageState::Active => Paint::ActionSurface.color(),
+                            StageState::Done => Paint::Secondary.color(),
+                            StageState::Blocked => Paint::Warning.color(),
+                            StageState::Failed => Paint::Status("bad").color(),
+                            StageState::Pending => Paint::Hint.color(),
                         }),
                 ),
         );

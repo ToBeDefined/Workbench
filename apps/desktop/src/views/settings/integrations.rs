@@ -1,8 +1,8 @@
 use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn gitlab_card(st: Store) -> View {
@@ -17,7 +17,7 @@ pub(super) fn gitlab_card(st: Store) -> View {
         .child(k::text_label(
             crate::ui_copy::GITLAB_DESCRIPTION,
             11.2,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .child(k::labeled_text_field(
             "GitLab 服务地址",
@@ -61,7 +61,7 @@ pub(super) fn gitlab_card(st: Store) -> View {
         .child(k::text_label_dyn(
             move || k::sh(st_glstat.gl_status().get()),
             11.3,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
 }
 
@@ -85,13 +85,13 @@ pub(super) fn appearance_card(st: Store) -> View {
                     })
                     .text_size(Metric::TypeLabel.points())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t::accent_soft()),
+                    .text_color(Paint::ActionSurface.color()),
                 ),
         )
         .child(k::text_label(
             crate::ui_copy::APPEARANCE_DESCRIPTION,
             11.5,
-            t::text_sec(),
+            Paint::Secondary.color(),
         ))
         .child(crate::views::theme_picker::theme_picker_list(
             st.clone(),
@@ -105,11 +105,11 @@ pub(super) fn appearance_card(st: Store) -> View {
                 .gap(Metric::InsetField.points())
                 .pt(k::Space::Xs.to_points())
                 .border_t(Metric::StrokeOutline.points())
-                .border_color(t::hairline())
+                .border_color(Paint::Divider.color())
                 .child(k::text_label(
                     "键盘快捷键：支持命令面板、任务子标签 1–5、侧栏搜索与快捷速查表",
                     11.5,
-                    t::text_sec(),
+                    Paint::Secondary.color(),
                 ))
                 .child(k::btn_small(
                     "查看快捷键速查表 (?)",
@@ -158,7 +158,7 @@ pub(super) fn developer_diagnostics_card(st: Store) -> View {
         .child(k::text_label(
             crate::ui_copy::DEV_DIAGNOSTICS_DESCRIPTION,
             11.3,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .child(when(
             move || st_cond.dev_diagnostics().get(),
@@ -198,7 +198,7 @@ pub(super) fn developer_diagnostics_card(st: Store) -> View {
                     .child(k::mono_label(
                         crate::ui_copy::ENGINE_BUILD_DETAILS,
                         11.0,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     ))
                     .into_element()
             },

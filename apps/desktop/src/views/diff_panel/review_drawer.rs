@@ -1,10 +1,9 @@
 use super::selected_diff_file;
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::types::{DiffFileEntry, DiffReviewComment};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 use std::sync::Arc;
 
@@ -64,7 +63,7 @@ pub(super) fn review_drawer(
                         )),
                 )
                 .child(k::icon_button(
-                    Some(k::icon_glyph("✕", t::text_sec(), 12.5).into_element()),
+                    Some(k::icon_glyph("✕", Paint::Secondary.color(), 12.5).into_element()),
                     "关闭",
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
@@ -92,7 +91,7 @@ pub(super) fn review_drawer(
                     })
                     .text_size(Metric::TypeCaption.points())
                     .font_family("SF Mono, Menlo, monospace")
-                    .text_color(t::accent_soft())
+                    .text_color(Paint::ActionSurface.color())
                     .number_of_lines(1),
                 ),
         )
@@ -249,14 +248,15 @@ pub(super) fn review_drawer(
                                     })
                                     .text_size(Metric::TypeBadge.points())
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::accent_soft())
+                                    .text_color(Paint::ActionSurface.color())
                                     .flex_1()
                                     .number_of_lines(1),
                                 )
                                 .child(
                                     k::icon_button(
                                         Some(
-                                            k::icon_glyph("✕", t::text_sec(), 11.5).into_element(),
+                                            k::icon_glyph("✕", Paint::Secondary.color(), 11.5)
+                                                .into_element(),
                                         ),
                                         "",
                                         "移除该条评审意见",
@@ -271,7 +271,7 @@ pub(super) fn review_drawer(
                         .child(
                             text(move || k::sh(item.get().body))
                                 .text_size(Metric::TypeSmall.points())
-                                .text_color(t::text_sec()),
+                                .text_color(Paint::Secondary.color()),
                         )
                         .into_element()
                 },
