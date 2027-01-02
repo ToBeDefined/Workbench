@@ -64,12 +64,17 @@ impl RpcTransport for MockTransport {
                     "cwd": "/tmp",
                     "effectiveCwd": "/tmp",
                     "isolationMode": "in-place",
+                    "workspaceMode": "git",
                     "verifyCommands": ["./verify.sh"],
+                    "protectedPaths": [],
                     "spentUsd": 0.12,
                     "attempt": 1,
                     "maxAttempts": 4,
+                    "lastSeq": 2,
                     "createdAt": 900,
-                    "updatedAt": 1000
+                    "updatedAt": 1000,
+                    "failureSig": "",
+                    "repeatFailCount": 0
                 },
                 "mode": "autonomy",
                 "phaseText": "等待审批",
@@ -106,6 +111,8 @@ impl RpcTransport for MockTransport {
             "repo.diff" => Ok(json!({
                 "files": [{
                     "path": "src/pay.rs",
+                    "oldPath": null,
+                    "status": "modified",
                     "oldContent": "fn pay() {}\n",
                     "newContent": "fn pay() { /* idempotent */ }\n",
                     "additions": 1,
@@ -1345,12 +1352,17 @@ impl RpcTransport for DynamicGateTransport {
                     "cwd": "/tmp",
                     "effectiveCwd": "/tmp",
                     "isolationMode": "in-place",
+                    "workspaceMode": "git",
                     "verifyCommands": [],
+                    "protectedPaths": [],
                     "spentUsd": 0.12,
                     "attempt": 1,
                     "maxAttempts": 4,
+                    "lastSeq": 0,
                     "createdAt": 900,
-                    "updatedAt": 1000
+                    "updatedAt": 1000,
+                    "failureSig": "",
+                    "repeatFailCount": 0
                 },
                 "mode": "autonomy",
                 "phaseText": "等待审批",
@@ -2301,10 +2313,14 @@ fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
                     Ok(json!({
                         "files": [{
                             "path": format!("src/mr_{iid}.rs"),
+                            "status": "M",
                             "oldContent": "fn old() {}\n",
                             "newContent": "fn new_a() {}\nfn new_b() {}\nfn new_c() {}\n",
                             "additions": 3,
-                            "deletions": 1
+                            "deletions": 1,
+                            "binary": false,
+                            "staged": false,
+                            "unstaged": true
                         }],
                         "count": 1,
                         "patch": format!(
@@ -2718,11 +2734,17 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
                             "cwd": "/tmp",
                             "effectiveCwd": "/tmp",
                             "isolationMode": "in-place",
+                            "workspaceMode": "git",
+                            "verifyCommands": [],
+                            "protectedPaths": [],
                             "spentUsd": 0.1,
                             "attempt": 1,
                             "maxAttempts": 4,
+                            "lastSeq": 0,
                             "createdAt": 900,
-                            "updatedAt": 1000
+                            "updatedAt": 1000,
+                            "failureSig": "",
+                            "repeatFailCount": 0
                         },
                         "mode": "autonomy",
                         "phaseText": "working",

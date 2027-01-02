@@ -19,7 +19,7 @@ pub struct StudioRuntimeRow {
     pub attempt: i64,
     pub summary: String,
     pub child_task_id: String,
-    pub child_status: String,
+    pub child_status: Option<String>,
     pub child_open_gates: i64,
     pub blocked_by_child_gate: bool,
 }
@@ -314,7 +314,7 @@ pub fn instance_graph_display_name(name: &str, graph_version: i64) -> String {
     }
 }
 
-pub fn instance_max_parallel_str(max_parallel: i64) -> String {
+pub fn instance_max_parallel_str(max_parallel: usize) -> String {
     if max_parallel > 0 {
         max_parallel.to_string()
     } else {

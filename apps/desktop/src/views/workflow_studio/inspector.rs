@@ -1276,8 +1276,8 @@ fn runtime_node_card(st: Store, window_id: &str) -> View {
                     crate::state::node_status_zh(&r.status),
                     r.attempt
                 );
-                if !r.child_status.is_empty() {
-                    base.push_str(&format!(" · 子任务 {}", r.child_status));
+                if let Some(cs) = r.child_status.as_deref().filter(|s| !s.is_empty()) {
+                    base.push_str(&format!(" · 子任务 {}", cs));
                 }
                 if r.child_open_gates > 0 {
                     base.push_str(&format!(" · 子门禁 {} 个待裁决", r.child_open_gates));

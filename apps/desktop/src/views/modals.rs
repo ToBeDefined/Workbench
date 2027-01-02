@@ -1118,8 +1118,8 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         .filter(move |n| n.node_id != exclude)
                         .collect::<Vec<_>>()
                 },
-                |n: &crate::types::WorkflowNode| n.node_id.clone(),
-                move |item: nsh_core::prelude::ReadSignal<crate::types::WorkflowNode>,
+                |n: &crate::types::NodeViewDto| n.node_id.clone(),
+                move |item: nsh_core::prelude::ReadSignal<crate::types::NodeViewDto>,
                       _|
                       -> AnyElement {
                     let st_sel = st_dep_render.clone();

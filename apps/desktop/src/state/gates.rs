@@ -112,7 +112,7 @@ impl Store {
                     .attention
                     .items
                     .iter()
-                    .find(|a| a.gate_id == gate_id)
+                    .find(|a| a.gate_id.as_deref() == Some(gate_id))
                     .and_then(|a| a.choices.iter().find(|c| c.id == choice_id))
                     .map(|c| c.label.trim().to_string())
                     .filter(|s| !s.is_empty())
@@ -145,7 +145,7 @@ impl Store {
             .attention
             .items
             .iter()
-            .find(|a| a.gate_id == gate_id)
+            .find(|a| a.gate_id.as_deref() == Some(gate_id))
             .map(|a| GateResolveInputMeta {
                 kind: a.kind.clone(),
                 is_secret: None,
