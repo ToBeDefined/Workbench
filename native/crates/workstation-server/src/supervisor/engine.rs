@@ -391,7 +391,7 @@ mod tests {
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
@@ -460,7 +460,7 @@ mod tests {
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let sup_c = supervisor.clone();
@@ -492,7 +492,7 @@ mod tests {
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
 
@@ -531,7 +531,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         supervisor.authorize_local_task(&task.id);
 
         let initial_spec = json!({
@@ -634,7 +634,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         {
@@ -651,7 +651,7 @@ mod tests {
         assert!(rt.has_pending_restart());
 
         supervisor
-            .cancel_task(&state.store, &state.hub, &task.id)
+            .cancel_task(&ctx.store, &state.hub, &task.id)
             .await
             .unwrap();
         assert!(
@@ -674,11 +674,11 @@ mod tests {
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
 
-        let holder = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        let waiter = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let holder = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        let waiter = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
 
         // Hold the in-place workspace lease with `holder`.
-        let _prepared = workspace::prepare_workspace(&state.store, &holder, dir.path())
+        let _prepared = workspace::prepare_workspace(&ctx.store, &holder, dir.path())
             .await
             .unwrap();
 
@@ -741,7 +741,7 @@ mod tests {
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
 
         state
             .store
@@ -818,7 +818,7 @@ mod tests {
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -899,7 +899,7 @@ mod tests {
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
@@ -955,7 +955,7 @@ mod tests {
         let ctx = LoopCtx::from_state(&state);
 
         // 1. Pause requested before workspace acquisition exits cleanly with paused status.
-        let t_pause = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t_pause = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt_pause = supervisor.get_or_create_rt(&t_pause.id).await;
         rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
         supervisor
@@ -981,7 +981,7 @@ mod tests {
         assert!(!rt_pause.flags.pause_requested.load(Ordering::SeqCst));
 
         // 2. Rewind requested after workspace acquisition exits cleanly before spawning driver.
-        let t_rewind = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t_rewind = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt_rewind = supervisor.get_or_create_rt(&t_rewind.id).await;
         rt_rewind
             .flags
@@ -1037,7 +1037,7 @@ mod tests {
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -1494,7 +1494,7 @@ mod tests {
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         assert!(!task.plan_mode);
         assert_eq!(task.plan_phase, None);
 

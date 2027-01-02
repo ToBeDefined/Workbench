@@ -463,17 +463,14 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor).await;
-        let mut task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let mut task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         task.budget_usd = Some(5.0);
+        // 复用已派生的 LoopCtx，避免同测例反复 from_state。
+        let ctx_arc = Arc::new(ctx.clone());
 
-        let (exceeded, created) = maybe_open_budget_gate(
-            &Arc::new(LoopCtx::from_state(&state)),
-            &task.id,
-            Some(&task),
-            5.5,
-            &[],
-        )
-        .await;
+        let (exceeded, created) =
+            maybe_open_budget_gate(&ctx_arc, &task.id, Some(&task), 5.5, &[]).await;
         assert!(exceeded);
         assert!(created);
 
@@ -485,14 +482,8 @@ mod tests {
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].kind, "budget");
 
-        let (exceeded2, created2) = maybe_open_budget_gate(
-            &Arc::new(LoopCtx::from_state(&state)),
-            &task.id,
-            Some(&task),
-            5.5,
-            &open,
-        )
-        .await;
+        let (exceeded2, created2) =
+            maybe_open_budget_gate(&ctx_arc, &task.id, Some(&task), 5.5, &open).await;
         assert!(exceeded2);
         assert!(!created2);
     }

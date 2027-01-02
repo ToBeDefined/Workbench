@@ -12,7 +12,8 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
 
     let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
     let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-    let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+    let ctx = LoopCtx::from_state(&state);
+    let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
     state
         .store
         .transition_task_status(&task.id, TaskStatus::Running, None)
@@ -37,15 +38,8 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
         graph_version: 1,
     };
 
-    finalize_workflow_failed(
-        &Arc::new(LoopCtx::from_state(&state)),
-        &task.id,
-        &spec,
-        "a",
-        "boom",
-        &rt,
-    )
-    .await;
+    // 复用已派生的 LoopCtx，避免同测例反复 from_state。
+    finalize_workflow_failed(&Arc::new(ctx.clone()), &task.id, &spec, "a", "boom", &rt).await;
 
     let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
     assert_eq!(updated.status, "failed");

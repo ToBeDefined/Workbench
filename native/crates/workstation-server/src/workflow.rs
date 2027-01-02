@@ -171,7 +171,8 @@ mod tests {
         std::fs::create_dir_all(&ws_dir).unwrap();
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
 
         let spec = WorkflowSpec {
             name: Some("unit-test-dag".into()),

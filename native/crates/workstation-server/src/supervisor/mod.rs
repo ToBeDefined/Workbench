@@ -330,8 +330,9 @@ pub(crate) mod test_support {
         })
     }
 
+    /// 经 LoopCtx 建任务：ui_gates/engine 测试入口不再吃 AppState。
     pub(crate) async fn create_test_task(
-        state: &AppState,
+        state: &LoopCtx,
         mode: &str,
         cwd: &Path,
         driver_kind: &str,
@@ -347,7 +348,8 @@ pub(crate) mod test_support {
         .await
     }
 
-    pub(crate) async fn create_test_task_with(state: &AppState, overrides: Value) -> TaskRecord {
+    /// 经 LoopCtx 覆盖字段建任务，避免测试入口继续吃 AppState。
+    pub(crate) async fn create_test_task_with(state: &LoopCtx, overrides: Value) -> TaskRecord {
         let mut base = json!({
             "goal": "unit test goal",
             "mode": "task",
@@ -373,8 +375,9 @@ pub(crate) mod test_support {
         task
     }
 
+    /// 经 LoopCtx 开闸：ui_gates followup 测试不再经 AppState。
     pub(crate) async fn create_open_gate(
-        state: &AppState,
+        state: &LoopCtx,
         task_id: Option<&str>,
         kind: &str,
         risk_class: &str,
@@ -422,7 +425,8 @@ pub(crate) mod test_support {
         ))
     }
 
-    pub(crate) async fn wait_for_open_gate(state: &AppState, task_id: &str) -> GateRecord {
+    /// 经 LoopCtx 等待 open gate，供 ui_gates 交互测试复用。
+    pub(crate) async fn wait_for_open_gate(state: &LoopCtx, task_id: &str) -> GateRecord {
         for _ in 0..400 {
             let gates = state
                 .store

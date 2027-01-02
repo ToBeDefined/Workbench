@@ -55,6 +55,7 @@ mod worktree;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::supervisor::LoopCtx;
     use crate::supervisor::clock::test_support::FakeClock;
     use crate::supervisor::test_support::{create_test_task, make_test_state_with};
 
@@ -68,7 +69,8 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.loop_running.store(true, Ordering::SeqCst);
         rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
@@ -100,7 +102,8 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
 
         let cp = CheckpointRecord {
             id: "cp_test_1".into(),

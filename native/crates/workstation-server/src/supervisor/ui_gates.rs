@@ -257,10 +257,10 @@ mod tests {
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
-        let (gate, _) = state
+        let (gate, _) = ctx
             .store
             .create_gate(
                 Some(task.id.clone()),
@@ -298,7 +298,7 @@ mod tests {
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
@@ -328,7 +328,7 @@ mod tests {
 
         // Wait briefly for the gate to be persisted in Store.
         let gate = loop {
-            let gates = state
+            let gates = ctx
                 .store
                 .list_gates(Some("open".into()), Some(task.id.clone()), 10)
                 .await
@@ -339,7 +339,7 @@ mod tests {
             tokio::task::yield_now().await;
         };
 
-        let resolved = state
+        let resolved = ctx
             .store
             .resolve_gate(&GateResolveRequest {
                 gate_id: gate.id.clone(),
@@ -376,10 +376,10 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
-        let (gate, _) = state
+        let (gate, _) = ctx
             .store
             .create_gate(
                 Some(task.id.clone()),
@@ -415,7 +415,7 @@ mod tests {
             )
             .await;
 
-        let updated = state.store.get_gate(&gate.id).await.unwrap().unwrap();
+        let updated = ctx.store.get_gate(&gate.id).await.unwrap().unwrap();
         assert_eq!(updated.status, "cancelled");
     }
 
@@ -429,9 +429,8 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .patch_task(&task.id, json!({ "protectedPaths": ["verify.sh"] }))
             .await
             .unwrap();
@@ -484,7 +483,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert_eq!(gate.kind, "permission");
         resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_once", None).await;
         h.await.unwrap();
@@ -522,7 +521,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
@@ -561,7 +560,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert!(gate.title.contains("工作区外"));
         resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
@@ -587,7 +586,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let acp_options = json!([
@@ -635,7 +634,7 @@ mod tests {
 
         // Use an A1 task so regular commands require approval gates.
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -676,7 +675,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert!(gate.choices.iter().any(|c| c.id == "allow_workspace"));
         resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_workspace", None).await;
         h.await.unwrap();
@@ -690,7 +689,7 @@ mod tests {
                 std::mem::discriminant(&other)
             ),
         }
-        let rules = state
+        let rules = ctx
             .store
             .list_active_policy_rules_for_workspace(&ws_dir.to_string_lossy())
             .await;
@@ -727,7 +726,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         let session_choice = gate
             .choices
             .iter()
@@ -782,7 +781,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
 
@@ -818,9 +817,9 @@ mod tests {
         }
         assert!(cmd_rx.try_recv().is_err());
 
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = ctx.store.get_task(&task.id).await.unwrap().unwrap();
         assert_eq!(updated.title, "Renamed Unit Task");
-        let events = state.store.recent_events(&task.id, 20).await;
+        let events = ctx.store.recent_events(&task.id, 20).await;
         assert!(events.iter().any(|e| e.kind == "agent_open_url"));
 
         // Auto-cancelled dialogs (form, ask) and unknown method fallback.
@@ -848,7 +847,7 @@ mod tests {
                 other => panic!("expected ReplyUi, got {:?}", std::mem::discriminant(&other)),
             }
         }
-        let events = state.store.recent_events(&task.id, 30).await;
+        let events = ctx.store.recent_events(&task.id, 30).await;
         assert_eq!(
             events
                 .iter()
@@ -867,7 +866,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         // 1. Safe command auto-allows in A2.
@@ -893,7 +892,7 @@ mod tests {
 
         // Use an A1 task so regular commands require approval gates.
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -923,7 +922,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         resolve_and_notify(&ctx, &supervisor, &gate.id, "allow_workspace", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
@@ -933,7 +932,7 @@ mod tests {
             }
             other => panic!("expected ReplyUi, got {:?}", std::mem::discriminant(&other)),
         }
-        let rules = state
+        let rules = ctx
             .store
             .list_active_policy_rules_for_workspace(&ws_dir.to_string_lossy())
             .await;
@@ -958,7 +957,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         resolve_and_notify(&ctx, &supervisor, &gate.id, "reject_once", None).await;
         h.await.unwrap();
         match cmd_rx.try_recv().unwrap() {
@@ -978,7 +977,7 @@ mod tests {
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
         let ctx2 = LoopCtx::from_state(&state2);
         let task2 = create_test_task_with(
-            &state2,
+            &ctx2,
             json!({
                 "mode": "task",
                 "cwd": ws_dir2.to_string_lossy(),
@@ -1007,7 +1006,7 @@ mod tests {
             }
             other => panic!("expected ReplyUi, got {:?}", std::mem::discriminant(&other)),
         }
-        let gates = state2
+        let gates = ctx2
             .store
             .list_gates(None, Some(task2.id.clone()), 10)
             .await
@@ -1024,7 +1023,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         // 1. Non-secret input falls back to prefill when submitted with empty note.
@@ -1046,7 +1045,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert!(gate.summary.contains("feat/default"));
         resolve_and_notify(&ctx, &supervisor, &gate.id, "submit", None).await;
         h.await.unwrap();
@@ -1077,9 +1076,9 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert!(!gate.summary.contains("do-not-echo"));
-        let gctx = state.store.get_gate_context(&gate.id).await;
+        let gctx = ctx.store.get_gate_context(&gate.id).await;
         assert!(gctx.is_secret);
         assert!(!gctx.has_prefill);
         supervisor.store_ephemeral_secret_input(&gate.id, "super-secret-value".into());
@@ -1113,7 +1112,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         supervisor.store_ephemeral_secret_input(&gate.id, "discard-me".into());
         resolve_and_notify(&ctx, &supervisor, &gate.id, "cancel", None).await;
         h.await.unwrap();
@@ -1134,7 +1133,7 @@ mod tests {
         let sup2 = Arc::new(Supervisor::new(dir2.path().to_path_buf(), None).with_clock(clock2));
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
         let ctx2 = LoopCtx::from_state(&state2);
-        let task2 = create_test_task(&state2, "task", &ws_dir2, "omp-rpc").await;
+        let task2 = create_test_task(&ctx2, "task", &ws_dir2, "omp-rpc").await;
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
@@ -1166,7 +1165,7 @@ mod tests {
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         // 1. All options > 200 chars -> auto-cancels without gate.
@@ -1214,7 +1213,7 @@ mod tests {
                 )
                 .await;
         });
-        let gate = wait_for_open_gate(&state, &task.id).await;
+        let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert_eq!(gate.kind, "select_request");
         assert_eq!(gate.recommended.as_deref(), Some("opt-b"));
         resolve_and_notify(&ctx, &supervisor, &gate.id, "opt-b", None).await;
@@ -1235,7 +1234,7 @@ mod tests {
         let sup2 = Arc::new(Supervisor::new(dir2.path().to_path_buf(), None).with_clock(clock2));
         let state2 = make_test_state_with(dir2.path(), sup2.clone()).await;
         let ctx2 = LoopCtx::from_state(&state2);
-        let task2 = create_test_task(&state2, "task", &ws_dir2, "omp-rpc").await;
+        let task2 = create_test_task(&ctx2, "task", &ws_dir2, "omp-rpc").await;
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
@@ -1271,9 +1270,8 @@ mod tests {
         let ctx = LoopCtx::from_state(&state);
 
         // 1. stagnation -> retry_new_direction
-        let t1 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t1 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status_with_patch(
                 &t1.id,
                 TaskStatus::WaitingGate,
@@ -1290,7 +1288,7 @@ mod tests {
             .lock()
             .running = true;
         let g1 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t1.id),
             "stagnation",
             "high",
@@ -1314,15 +1312,15 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
-        let t1_after = state.store.get_task(&t1.id).await.unwrap().unwrap();
+        let t1_after = ctx.store.get_task(&t1.id).await.unwrap().unwrap();
         assert_eq!(t1_after.status, "ready");
         assert_eq!(t1_after.repeat_fail_count, 0);
         assert!(t1_after.max_attempts > 3);
 
         // 2. stagnation -> abort
-        let t2 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t2 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let g2 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t2.id),
             "stagnation",
             "high",
@@ -1339,14 +1337,13 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t2.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t2.id).await.unwrap().unwrap().status,
             "cancelled"
         );
 
         // 3. budget (normal) -> continue_more & abort
-        let t3 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t3 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status_with_patch(
                 &t3.id,
                 TaskStatus::WaitingGate,
@@ -1362,7 +1359,7 @@ mod tests {
             .lock()
             .running = true;
         let g3 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t3.id),
             "budget",
             "high",
@@ -1378,13 +1375,13 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
-        let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
+        let t3_after = ctx.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
         assert!(t3_after.max_attempts > 4);
 
-        let t4 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t4 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let g4 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t4.id),
             "budget",
             "high",
@@ -1401,14 +1398,13 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t4.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t4.id).await.unwrap().unwrap().status,
             "cancelled"
         );
 
         // 4. budget (workflowBudget: true) -> continue_more & abort
-        let t5 = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t5 = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t5.id, TaskStatus::WaitingGate, None)
             .await
             .unwrap();
@@ -1420,7 +1416,7 @@ mod tests {
             .lock()
             .running = true;
         let g5 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t5.id),
             "budget",
             "high",
@@ -1437,13 +1433,13 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t5.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t5.id).await.unwrap().unwrap().status,
             "ready"
         );
 
-        let t6 = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let t6 = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         let g6 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t6.id),
             "budget",
             "high",
@@ -1460,7 +1456,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g6_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t6.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t6.id).await.unwrap().unwrap().status,
             "cancelled"
         );
     }
@@ -1478,14 +1474,13 @@ mod tests {
         let ctx = LoopCtx::from_state(&state);
 
         // 1. verify_required -> accept_unverified
-        let t1 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t1 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t1.id, TaskStatus::WaitingGate, None)
             .await
             .unwrap();
         let g1 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t1.id),
             "verify_required",
             "high",
@@ -1502,24 +1497,23 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t1.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t1.id).await.unwrap().unwrap().status,
             "done"
         );
-        let evs = state.store.recent_events(&t1.id, 10).await;
+        let evs = ctx.store.recent_events(&t1.id, 10).await;
         assert!(
             evs.iter()
                 .any(|e| e.kind == workstation_protocol::event::TASK_DONE_KIND)
         );
 
         // 2. verify_required -> provide_and_retry with empty note re-opens verify_required gate
-        let t2 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t2 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t2.id, TaskStatus::WaitingGate, None)
             .await
             .unwrap();
         let g2 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t2.id),
             "verify_required",
             "high",
@@ -1543,10 +1537,10 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t2.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t2.id).await.unwrap().unwrap().status,
             "waiting_gate"
         );
-        let open_gates = state
+        let open_gates = ctx
             .store
             .list_gates(Some("open".into()), Some(t2.id.clone()), 10)
             .await
@@ -1555,7 +1549,7 @@ mod tests {
         assert_eq!(open_gates[0].kind, "verify_required");
 
         // 3. verify_required -> provide_and_retry with commands updates verify_commands & status=ready
-        let t3 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t3 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         supervisor
             .get_or_create_rt(&t3.id)
             .await
@@ -1563,7 +1557,7 @@ mod tests {
             .lock()
             .running = true;
         let g3 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t3.id),
             "verify_required",
             "high",
@@ -1586,14 +1580,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
-        let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
+        let t3_after = ctx.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
         assert_eq!(t3_after.verify_commands, vec!["cargo test", "./verify.sh"]);
 
         // 4. verify_required -> abort
-        let t4 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t4 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let g4 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t4.id),
             "verify_required",
             "high",
@@ -1610,14 +1604,13 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
-            state.store.get_task(&t4.id).await.unwrap().unwrap().status,
+            ctx.store.get_task(&t4.id).await.unwrap().unwrap().status,
             "cancelled"
         );
 
         // 5. interrupted (autonomy) -> resume_interrupted
-        let t5 = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t5 = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status_with_patch(
                 &t5.id,
                 TaskStatus::Paused,
@@ -1633,7 +1626,7 @@ mod tests {
             .lock()
             .running = true;
         let g5 = create_open_gate(
-            &state,
+            &ctx,
             Some(&t5.id),
             "interrupted",
             "medium",
@@ -1650,14 +1643,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
-        let t5_after = state.store.get_task(&t5.id).await.unwrap().unwrap();
+        let t5_after = ctx.store.get_task(&t5.id).await.unwrap().unwrap();
         assert_eq!(t5_after.status, "ready");
         assert_eq!(t5_after.repeat_fail_count, 0);
 
         // 6. interrupted (workflow parent + paused child) -> cancels child gate & sets both ready
-        let parent = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let parent = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         let child = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -1666,13 +1659,11 @@ mod tests {
             }),
         )
         .await;
-        state
-            .store
+        ctx.store
             .transition_task_status(&parent.id, TaskStatus::Paused, None)
             .await
             .unwrap();
-        state
-            .store
+        ctx.store
             .transition_task_status(&child.id, TaskStatus::Paused, None)
             .await
             .unwrap();
@@ -1689,7 +1680,7 @@ mod tests {
             .lock()
             .running = true;
         let child_gate = create_open_gate(
-            &state,
+            &ctx,
             Some(&child.id),
             "interrupted",
             "medium",
@@ -1702,7 +1693,7 @@ mod tests {
         )
         .await;
         let parent_gate = create_open_gate(
-            &state,
+            &ctx,
             Some(&parent.id),
             "interrupted",
             "medium",
@@ -1726,8 +1717,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &pg_res)
             .await;
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_gate(&child_gate.id)
                 .await
                 .unwrap()
@@ -1736,18 +1726,11 @@ mod tests {
             "cancelled"
         );
         assert_eq!(
-            state
-                .store
-                .get_task(&child.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
+            ctx.store.get_task(&child.id).await.unwrap().unwrap().status,
             "ready"
         );
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_task(&parent.id)
                 .await
                 .unwrap()
@@ -1770,9 +1753,9 @@ mod tests {
         let ctx = LoopCtx::from_state(&state);
 
         // 1. workflow_node_failed -> abort, fail_workflow, retry_node
-        let t_abort = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let t_abort = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         let g_abort = create_open_gate(
-            &state,
+            &ctx,
             Some(&t_abort.id),
             "workflow_node_failed",
             "high",
@@ -1789,8 +1772,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g_abort_res)
             .await;
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_task(&t_abort.id)
                 .await
                 .unwrap()
@@ -1807,9 +1789,8 @@ mod tests {
                 .load(Ordering::SeqCst)
         );
 
-        let t_fail = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t_fail = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t_fail.id, TaskStatus::WaitingGate, None)
             .await
             .unwrap();
@@ -1820,7 +1801,7 @@ mod tests {
             .lock()
             .running = true;
         let g_fail = create_open_gate(
-            &state,
+            &ctx,
             Some(&t_fail.id),
             "workflow_node_failed",
             "high",
@@ -1838,8 +1819,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g_fail_res)
             .await;
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_task(&t_fail.id)
                 .await
                 .unwrap()
@@ -1848,9 +1828,8 @@ mod tests {
             "ready"
         );
 
-        let t_retry = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t_retry = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t_retry.id, TaskStatus::WaitingGate, None)
             .await
             .unwrap();
@@ -1861,7 +1840,7 @@ mod tests {
             .lock()
             .running = true;
         let g_retry = create_open_gate(
-            &state,
+            &ctx,
             Some(&t_retry.id),
             "workflow_node_failed",
             "high",
@@ -1879,8 +1858,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g_retry_res)
             .await;
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_task(&t_retry.id)
                 .await
                 .unwrap()
@@ -1891,9 +1869,8 @@ mod tests {
 
         // 2. workflow_approval -> approve & reject
         for (choice, label) in [("approve", "Approve"), ("reject", "Reject")] {
-            let tw = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
-            state
-                .store
+            let tw = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
+            ctx.store
                 .transition_task_status(&tw.id, TaskStatus::WaitingGate, None)
                 .await
                 .unwrap();
@@ -1904,7 +1881,7 @@ mod tests {
                 .lock()
                 .running = true;
             let gw = create_open_gate(
-                &state,
+                &ctx,
                 Some(&tw.id),
                 "workflow_approval",
                 "medium",
@@ -1921,7 +1898,7 @@ mod tests {
                 .handle_gate_resolved_followup(&ctx, &gw_res)
                 .await;
             assert_eq!(
-                state.store.get_task(&tw.id).await.unwrap().unwrap().status,
+                ctx.store.get_task(&tw.id).await.unwrap().unwrap().status,
                 "ready"
             );
         }
@@ -1932,9 +1909,8 @@ mod tests {
             ("pool_exhausted", "retry_pool"),
             ("device_busy", "retry_launch"),
         ] {
-            let ti = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-            state
-                .store
+            let ti = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+            ctx.store
                 .transition_task_status_with_patch(
                     &ti.id,
                     TaskStatus::WaitingGate,
@@ -1950,7 +1926,7 @@ mod tests {
                 .lock()
                 .running = true;
             let gi = create_open_gate(
-                &state,
+                &ctx,
                 Some(&ti.id),
                 kind,
                 "medium",
@@ -1966,13 +1942,13 @@ mod tests {
             supervisor
                 .handle_gate_resolved_followup(&ctx, &gi_res)
                 .await;
-            let ti_after = state.store.get_task(&ti.id).await.unwrap().unwrap();
+            let ti_after = ctx.store.get_task(&ti.id).await.unwrap().unwrap();
             assert_eq!(ti_after.status, "ready");
             assert_eq!(ti_after.repeat_fail_count, 0);
 
-            let ti_abort = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+            let ti_abort = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
             let gi_abort = create_open_gate(
-                &state,
+                &ctx,
                 Some(&ti_abort.id),
                 kind,
                 "medium",
@@ -1990,8 +1966,7 @@ mod tests {
                 .handle_gate_resolved_followup(&ctx, &gi_abort_res)
                 .await;
             assert_eq!(
-                state
-                    .store
+                ctx.store
                     .get_task(&ti_abort.id)
                     .await
                     .unwrap()
@@ -2002,14 +1977,13 @@ mod tests {
         }
 
         // 4. Cancelled-task guard: non-permission gate on cancelled task is a no-op.
-        let t_cancelled = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        state
-            .store
+        let t_cancelled = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        ctx.store
             .transition_task_status(&t_cancelled.id, TaskStatus::Cancelled, None)
             .await
             .unwrap();
         let g_noop = create_open_gate(
-            &state,
+            &ctx,
             Some(&t_cancelled.id),
             "stagnation",
             "high",
@@ -2027,8 +2001,7 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g_noop_res)
             .await;
         assert_eq!(
-            state
-                .store
+            ctx.store
                 .get_task(&t_cancelled.id)
                 .await
                 .unwrap()

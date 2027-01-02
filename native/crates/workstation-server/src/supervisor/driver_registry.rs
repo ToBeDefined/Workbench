@@ -298,7 +298,9 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        // 测试入口经 LoopCtx 建任务，避免继续吃 AppState。
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let handle = supervisor.ensure_driver(&task, &rt).await.unwrap();
@@ -321,7 +323,7 @@ mod tests {
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.loop_running.store(true, Ordering::SeqCst);
 

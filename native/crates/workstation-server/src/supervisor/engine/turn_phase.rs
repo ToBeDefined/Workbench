@@ -312,7 +312,7 @@ mod tests {
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         // 避免与下方 TurnContext 变量名冲突。
         let loop_ctx = LoopCtx::from_state(&state);
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let task = create_test_task(&loop_ctx, "task", &ws_dir, "omp-rpc").await;
         state
             .store
             .patch_task(&task.id, json!({ "maxAttempts": 2 }))
