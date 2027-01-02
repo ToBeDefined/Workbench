@@ -5,15 +5,11 @@ use crate::ports::{
     BackgroundJobPort, MobileVerifyExecRequest, MobileVerifyPort, MobileVerifyRequest,
 };
 use crate::security_policy::reject_remote_mobile_build_override;
-use serde_json::{Value, json};
 use std::sync::Arc;
-
-macro_rules! encode_response {
-    ($value:expr $(,)?) => {
-        serde_json::to_value(&$value)
-            .map_err(|e| AppError::internal(format!("mobile response serialize failed: {}", e)))
-    };
-}
+use workstation_protocol::{
+    MobileArtifactResponse, MobileDeviceListResponse, MobileRunListResponse, MobileVerifyResponse,
+    MobileVerifyStartedResponse, OkResponse,
+};
 
 pub struct MobileVerifyAppService {
     port: Arc<dyn MobileVerifyPort>,
@@ -29,39 +25,39 @@ impl MobileVerifyAppService {
         &self,
         platform: Option<String>,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
-        let res = self
-            .port
+    ) -> Result<MobileDeviceListResponse, AppError> {
+        self.port
             .list_devices(platform, actor.is_local_full())
-            .await?;
-        encode_response!(res)
+            .await
     }
 
-    pub async fn runs(&self, task_id: Option<String>, limit: i64) -> Result<Value, AppError> {
-        let res = self.port.list_runs(task_id, limit).await?;
-        encode_response!(res)
+    pub async fn runs(
+        &self,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> Result<MobileRunListResponse, AppError> {
+        self.port.list_runs(task_id, limit).await
     }
 
-    pub async fn artifact(&self, path: &str) -> Result<Value, AppError> {
-        let res = self.port.read_artifact(path).await?;
-        encode_response!(res)
+    pub async fn artifact(&self, path: &str) -> Result<MobileArtifactResponse, AppError> {
+        self.port.read_artifact(path).await
     }
 
-    pub async fn boot(&self, device_key: &str) -> Result<Value, AppError> {
+    pub async fn boot(&self, device_key: &str) -> Result<OkResponse, AppError> {
         let ok = self.port.boot_device(device_key).await?;
-        Ok(json!({ "ok": ok }))
+        Ok(OkResponse { ok })
     }
 
-    pub async fn shutdown(&self, device_key: &str) -> Result<Value, AppError> {
+    pub async fn shutdown(&self, device_key: &str) -> Result<OkResponse, AppError> {
         let ok = self.port.shutdown_device(device_key).await?;
-        Ok(json!({ "ok": ok }))
+        Ok(OkResponse { ok })
     }
 
     pub async fn verify(
         &self,
         req: MobileVerifyRequest,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<MobileVerifyResponse, AppError> {
         let mut task_ctx = None;
         if let Some(tid) = &req.task_id {
             let ctx = self.port.get_task_mobile_context(tid).await?;
@@ -133,10 +129,13 @@ impl MobileVerifyAppService {
                     }
                 }),
             );
-            Ok(json!({ "started": true, "taskId": run_task_id }))
+            Ok(MobileVerifyResponse::Started(MobileVerifyStartedResponse {
+                started: true,
+                task_id: run_task_id,
+            }))
         } else {
             let res = self.port.run_mobile_verify(exec_req).await?;
-            encode_response!(res.payload)
+            Ok(MobileVerifyResponse::Completed(Box::new(res.payload)))
         }
     }
 }

@@ -2,7 +2,23 @@ use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+fn encode_dto<T: Serialize>(value: T) -> RpcResult<Value> {
+    serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn parse_params<T: DeserializeOwned>(params: Value, prefix: &str) -> RpcResult<T> {
+    serde_json::from_value(params).map_err(|e| {
+        if prefix.is_empty() {
+            RpcError::invalid(e.to_string())
+        } else {
+            RpcError::invalid(format!("{prefix}{e}"))
+        }
+    })
+}
 
 pub(super) struct GitopsCapability;
 
@@ -71,207 +87,183 @@ impl RpcCapabilityModule for GitopsCapability {
             let state = ctx.state;
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
+            let gitops = &state.app_runtime.gitops;
             match method {
                 "repo.diff" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_diff(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(gitops.repo_diff(p, &actor).await.map_err(RpcError::from)?)
                 }
-
                 "repo.diffFile" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_diff_file(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_diff_file(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.branchInfo" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_branch_info(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_branch_info(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.commit" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_commit(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "invalid repo.commit params: ")?;
+                    encode_dto(
+                        gitops
+                            .repo_commit(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.push" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_push(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "invalid repo.push params: ")?;
+                    encode_dto(gitops.repo_push(p, &actor).await.map_err(RpcError::from)?)
                 }
-
                 "repo.applyToBase" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_apply_to_base(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "invalid repo.applyToBase params: ")?;
+                    encode_dto(
+                        gitops
+                            .repo_apply_to_base(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.createDraftPr" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_create_draft_pr(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "invalid github.createDraftPr params: ")?;
+                    encode_dto(
+                        gitops
+                            .github_create_draft_pr(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.listPrs" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_list_prs(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .github_list_prs(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.getPr" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_get_pr(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .github_get_pr(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.getPrDiff" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_get_pr_diff(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .github_get_pr_diff(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.getPrChecks" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_get_pr_checks(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .github_get_pr_checks(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "github.getPrComments" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .github_get_pr_comments(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .github_get_pr_comments(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.stage" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_stage(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(gitops.repo_stage(p, &actor).await.map_err(RpcError::from)?)
                 }
-
                 "repo.unstage" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_unstage(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_unstage(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.discard" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_discard(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_discard(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.stageHunk" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_stage_hunk(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_stage_hunk(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.unstageHunk" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_unstage_hunk(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_unstage_hunk(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.discardHunk" => {
                     need_scope(auth, "local:control")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_discard_hunk(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(
+                        gitops
+                            .repo_discard_hunk(p, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "repo.tree" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_tree(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(gitops.repo_tree(p, &actor).await.map_err(RpcError::from)?)
                 }
-
                 "repo.file" => {
                     need_scope(auth, "repo:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .repo_file(params, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    let p = parse_params(params, "")?;
+                    encode_dto(gitops.repo_file(p, &actor).await.map_err(RpcError::from)?)
                 }
-
                 "gitlab.listMrs" => {
                     need_scope(auth, "gitlab:read")?;
                     let pid = params
@@ -283,53 +275,44 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("state")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_list_mrs(pid, st)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_list_mrs(pid, st)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.getMrDiff" => {
                     need_scope(auth, "gitlab:read")?;
                     let (pid, iid) = req_project_and_iid(&params)?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_get_mr_diff(pid, iid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_get_mr_diff(pid, iid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.createDraftMr" => {
                     need_scope(auth, "local:control")?;
                     let mr = parse_draft_mr(&params)?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_create_draft_mr(
-                            mr.project_id,
-                            mr.source_branch,
-                            mr.target_branch,
-                            mr.title,
-                            mr.description,
-                            mr.task_id,
-                        )
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_create_draft_mr(
+                                mr.project_id,
+                                mr.source_branch,
+                                mr.target_branch,
+                                mr.title,
+                                mr.description,
+                                mr.task_id,
+                            )
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.getConfig" => {
                     need_scope(auth, "gitlab:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_get_config()
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(gitops.gitlab_get_config().await.map_err(RpcError::from)?)
                 }
-
                 "gitlab.setConfig" => {
                     need_scope(auth, "local:control")?;
                     let base_url = params
@@ -340,49 +323,45 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("token")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_set_config(base_url, token, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_set_config(base_url, token, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.testConnection" => {
                     need_scope(auth, "gitlab:read")?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_test_connection()
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_test_connection()
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.listProjects" => {
                     need_scope(auth, "gitlab:read")?;
                     let search = params
                         .get("search")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_list_projects(search)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_list_projects(search)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "gitlab.getMr" => {
                     need_scope(auth, "gitlab:read")?;
                     let (pid, iid) = req_project_and_iid(&params)?;
-                    state
-                        .app_runtime
-                        .gitops
-                        .gitlab_get_mr(pid, iid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        gitops
+                            .gitlab_get_mr(pid, iid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
-
                 "mr.list" => {
                     need_scope(auth, "gitlab:read")?;
                     let pid = params
@@ -393,12 +372,7 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("state")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .gitops
-                        .mr_list(pid, st)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(gitops.mr_list(pid, st).await.map_err(RpcError::from)?)
                 }
 
                 _ => Err(

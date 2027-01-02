@@ -333,8 +333,8 @@ fn workflow_app_service_get_graph_returns_graph_and_propagates_not_found() {
     );
 
     let graph = block_on(svc.get_graph("wf-1")).unwrap();
-    assert_eq!(graph["supported"], json!(true));
-    assert_eq!(graph["graphVersion"], json!(2));
+    assert!(graph.supported);
+    assert_eq!(graph.graph_version, 2);
 
     let err = block_on(svc.get_graph("missing")).unwrap_err();
     assert_eq!(err.rpc_code(), "NOT_FOUND");
@@ -476,8 +476,15 @@ fn mobile_verify_uses_background_job_port_and_enforces_remote_build_guard() {
         &local,
     ))
     .unwrap();
-    assert_eq!(resp["started"], json!(true));
-    assert_eq!(resp["taskId"], json!("adhoc_test123456"));
+    match resp {
+        workstation_protocol::MobileVerifyResponse::Started(started) => {
+            assert!(started.started);
+            assert_eq!(started.task_id, "adhoc_test123456");
+        }
+        workstation_protocol::MobileVerifyResponse::Completed(_) => {
+            panic!("expected background started response")
+        }
+    }
     assert_eq!(jobs.scheduled_names(), vec!["mobile.verify"]);
     assert!(port.executed.lock().unwrap().is_empty());
 

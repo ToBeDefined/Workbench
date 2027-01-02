@@ -639,7 +639,7 @@ fn template_service_forwards_create_template() {
         name: Some("CI Pipeline".into()),
         ..Default::default()
     };
-    let expected = serde_json::to_value(gw.create_response()).unwrap();
+    let expected = gw.create_response();
     let res = block_on(svc.create_template(input)).unwrap();
     assert_eq!(res, expected);
     let calls = gw.calls();
@@ -739,7 +739,7 @@ fn template_service_rollback_validates_version_and_resolved_id() {
         version: Some(3),
         ..Default::default()
     };
-    let expected = serde_json::to_value(gw.publish_response()).unwrap();
+    let expected = gw.publish_response();
     let res = block_on(svc.rollback_template(valid)).unwrap();
     assert_eq!(res, expected);
     let calls = gw.calls();

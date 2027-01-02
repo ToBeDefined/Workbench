@@ -258,6 +258,6 @@ mod tests {
         drop(state);
         assert!(handle.upgrade().is_none());
         let result = runtime.mobile.runs(None, 10).await.unwrap();
-        assert_eq!(result["runs"], serde_json::json!([]));
+        assert!(result.runs.is_empty());
     }
 }

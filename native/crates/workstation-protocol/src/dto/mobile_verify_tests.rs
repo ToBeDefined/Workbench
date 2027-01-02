@@ -121,4 +121,15 @@ fn artifact_payload_and_event_roundtrip() {
         "runId": "mob_9", "platform": "ios", "deviceId": "IOS-1", "passed": false,
         "status": "failed", "summary": "boom", "screenshots": ["/tmp/s.png"], "stepCount": 3
     }));
+    assert_roundtrip::<MobileVerifyStartedResponse>(&json!({
+        "started": true, "taskId": "adhoc_1"
+    }));
+    assert_roundtrip::<MobileVerifyResponse>(&json!({
+        "started": true, "taskId": "adhoc_1"
+    }));
+    assert_roundtrip::<MobileVerifyResponse>(&json!({
+        "id": "mob_9", "taskId": "adhoc_1", "platform": "ios", "deviceId": "IOS-1",
+        "status": "passed", "passed": true, "summary": "ok", "steps": [],
+        "screenshots": [], "durationMs": 1, "createdAt": 99
+    }));
 }

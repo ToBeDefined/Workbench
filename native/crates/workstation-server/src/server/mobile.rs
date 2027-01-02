@@ -2,7 +2,12 @@ use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
+use serde::Serialize;
 use serde_json::Value;
+
+fn encode_dto<T: Serialize>(value: T) -> RpcResult<Value> {
+    serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()))
+}
 
 pub(super) struct MobileCapability;
 
@@ -48,6 +53,7 @@ impl RpcCapabilityModule for MobileCapability {
             let state = ctx.state;
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
+            let mobile = &state.app_runtime.mobile;
             match method {
                 "mobile.devices" => {
                     need_scope(auth, "evidence:read")?;
@@ -55,12 +61,12 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("platform")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .mobile
-                        .devices(platform, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        mobile
+                            .devices(platform, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "mobile.runs" => {
@@ -70,12 +76,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(20);
-                    state
-                        .app_runtime
-                        .mobile
-                        .runs(tid, lim)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.runs(tid, lim).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.artifact" => {
@@ -84,23 +85,13 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("path")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .artifact(path)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.artifact(path).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.verify" => {
                     need_scope(auth, "task:submit")?;
                     let req = parse_mobile_verify_request(&params)?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .verify(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.verify(req, &actor).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.boot" => {
@@ -109,12 +100,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .boot(dk)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.boot(dk).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.shutdown" => {
@@ -123,12 +109,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .shutdown(dk)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.shutdown(dk).await.map_err(RpcError::from)?)
                 }
 
                 _ => Err(

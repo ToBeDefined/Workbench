@@ -5,20 +5,16 @@ use crate::security_policy::{
     reject_remote_workflow_mutate_overrides, reject_remote_workflow_spec_overrides,
 };
 use crate::services::TemplateAppService;
-use serde_json::Value;
 use std::sync::Arc;
 use workstation_domain::WorkflowSpec;
 use workstation_protocol::{
-    ApplyGraphRequest, TemplateInput, TemplateListQuery, WorkflowMutateRequest,
-    WorkflowValidateRequest,
+    ApplyGraphRequest, GetGraphResp, TemplateDraftSaveResponse, TemplateInput, TemplateListQuery,
+    TemplatePublishResponse, WorkflowArchiveTemplateResponse, WorkflowHistoryResponse,
+    WorkflowMutateRequest, WorkflowMutationResponse, WorkflowNodesSnapshotResponse,
+    WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateVersionListResponse, WorkflowTemplateVersionResponse, WorkflowValidateRequest,
+    WorkflowValidateResponse,
 };
-
-macro_rules! encode_response {
-    ($value:expr $(,)?) => {
-        serde_json::to_value($value)
-            .map_err(|e| AppError::internal(format!("workflow response serialize failed: {}", e)))
-    };
-}
 
 pub struct WorkflowAppService<'a> {
     port: &'a dyn WorkflowPort,
@@ -30,44 +26,45 @@ impl<'a> WorkflowAppService<'a> {
         Self { port, templates }
     }
 
-    pub async fn nodes(&self, task_id: &str) -> Result<Value, AppError> {
-        encode_response!(self.port.get_nodes_snapshot(task_id).await?)
+    pub async fn nodes(&self, task_id: &str) -> Result<WorkflowNodesSnapshotResponse, AppError> {
+        self.port.get_nodes_snapshot(task_id).await
     }
 
-    pub async fn get_graph(&self, task_id: &str) -> Result<Value, AppError> {
-        encode_response!(self.port.get_graph(task_id).await?)
+    pub async fn get_graph(&self, task_id: &str) -> Result<GetGraphResp, AppError> {
+        self.port.get_graph(task_id).await
     }
 
     pub async fn mutate(
         &self,
         mut req: WorkflowMutateRequest,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<WorkflowMutationResponse, AppError> {
         reject_remote_workflow_mutate_overrides(actor, &req)?;
         if actor.is_remote() {
             req.actor = Some(actor.actor_id.clone());
         }
-        encode_response!(self.port.mutate_workflow(req).await?)
+        self.port.mutate_workflow(req).await
     }
 
-    pub async fn list_templates(&self, query: TemplateListQuery) -> Result<Value, AppError> {
-        encode_response!(self.port.list_templates(query).await?)
+    pub async fn list_templates(
+        &self,
+        query: TemplateListQuery,
+    ) -> Result<WorkflowTemplateListResponse, AppError> {
+        self.port.list_templates(query).await
     }
 
-    pub async fn get_template(&self, id: &str) -> Result<Value, AppError> {
-        let detail = self
-            .port
+    pub async fn get_template(&self, id: &str) -> Result<WorkflowTemplateDetailResponse, AppError> {
+        self.port
             .get_template(id)
             .await?
-            .ok_or_else(|| AppError::not_found(format!("模板不存在: {}", id)))?;
-        encode_response!(detail)
+            .ok_or_else(|| AppError::not_found(format!("模板不存在: {}", id)))
     }
 
     pub async fn create_template(
         &self,
         input: TemplateInput,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<WorkflowTemplateDetailResponse, AppError> {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
@@ -79,7 +76,7 @@ impl<'a> WorkflowAppService<'a> {
         input: TemplateInput,
         requested_actor: Option<&str>,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<TemplateDraftSaveResponse, AppError> {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
@@ -92,7 +89,7 @@ impl<'a> WorkflowAppService<'a> {
         input: TemplateInput,
         requested_actor: Option<&str>,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<TemplatePublishResponse, AppError> {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
@@ -105,32 +102,28 @@ impl<'a> WorkflowAppService<'a> {
         template_id: &str,
         limit: i64,
         offset: i64,
-    ) -> Result<Value, AppError> {
-        encode_response!(
-            self.port
-                .list_template_versions(template_id, limit, offset)
-                .await?,
-        )
+    ) -> Result<WorkflowTemplateVersionListResponse, AppError> {
+        self.port
+            .list_template_versions(template_id, limit, offset)
+            .await
     }
 
     pub async fn get_template_version(
         &self,
         template_id: &str,
         version: i64,
-    ) -> Result<Value, AppError> {
-        let detail = self
-            .port
+    ) -> Result<WorkflowTemplateVersionResponse, AppError> {
+        self.port
             .get_template_version(template_id, version)
             .await?
-            .ok_or_else(|| AppError::not_found(format!("模板版本 v{} 不存在", version)))?;
-        encode_response!(detail)
+            .ok_or_else(|| AppError::not_found(format!("模板版本 v{} 不存在", version)))
     }
 
     pub async fn rollback_template(
         &self,
         input: TemplateInput,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<TemplatePublishResponse, AppError> {
         if actor.is_remote()
             && let (Some(tid), Some(ver)) = (input.resolved_id(), input.version)
             && let Some(v) = self.port.get_template_version(&tid, ver).await?
@@ -148,43 +141,51 @@ impl<'a> WorkflowAppService<'a> {
         id: &str,
         name: Option<String>,
         version: Option<i64>,
-    ) -> Result<Value, AppError> {
-        encode_response!(self.port.duplicate_template(id, name, version).await?)
+    ) -> Result<WorkflowTemplateDetailResponse, AppError> {
+        self.port.duplicate_template(id, name, version).await
     }
 
-    pub async fn archive_template(&self, id: &str, archived: bool) -> Result<Value, AppError> {
-        encode_response!(self.port.archive_template(id, archived).await?)
+    pub async fn archive_template(
+        &self,
+        id: &str,
+        archived: bool,
+    ) -> Result<WorkflowArchiveTemplateResponse, AppError> {
+        self.port.archive_template(id, archived).await
     }
 
     pub async fn validate(
         &self,
         req: WorkflowValidateRequest,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
-        encode_response!(self.port.validate_workflow(req, actor).await?)
+    ) -> Result<WorkflowValidateResponse, AppError> {
+        self.port.validate_workflow(req, actor).await
     }
 
-    pub async fn history(&self, task_id: &str, limit: i64) -> Result<Value, AppError> {
-        encode_response!(self.port.list_history(task_id, limit).await?)
+    pub async fn history(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> Result<WorkflowHistoryResponse, AppError> {
+        self.port.list_history(task_id, limit).await
     }
 
     pub async fn apply_spec(
         &self,
         mut req: ApplyGraphRequest,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<WorkflowMutationResponse, AppError> {
         reject_remote_workflow_spec_overrides(actor, &req.spec)?;
         if actor.is_remote() {
             req.actor = Some(actor.actor_id.clone());
         }
-        encode_response!(self.port.apply_workflow_spec(req).await?)
+        self.port.apply_workflow_spec(req).await
     }
 
     pub async fn rollback(
         &self,
         req: WorkflowRollbackRequest,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
-        encode_response!(self.port.rollback_workflow(req, actor).await?)
+    ) -> Result<WorkflowMutationResponse, AppError> {
+        self.port.rollback_workflow(req, actor).await
     }
 }

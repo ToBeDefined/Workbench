@@ -2,17 +2,12 @@ use crate::error::AppError;
 use crate::policy::{ActorContext, GraphMutationPolicy};
 use crate::ports::TemplateGateway;
 use crate::security_policy::reject_remote_workflow_spec_overrides;
-use serde_json::Value;
 use std::sync::Arc;
 use workstation_domain::DomainError;
-use workstation_protocol::TemplateInput;
-
-macro_rules! encode_response {
-    ($value:expr) => {
-        serde_json::to_value($value)
-            .map_err(|e| AppError::internal(format!("template response serialize failed: {}", e)))
-    };
-}
+use workstation_protocol::{
+    TemplateDraftSaveResponse, TemplateInput, TemplatePublishResponse,
+    WorkflowTemplateDetailResponse,
+};
 
 pub struct TemplateAppService {
     pub gateway: Arc<dyn TemplateGateway>,
@@ -23,18 +18,18 @@ impl TemplateAppService {
         Self { gateway }
     }
 
-    pub async fn create_template(&self, input: TemplateInput) -> Result<Value, AppError> {
-        self.gateway
-            .create_template(input)
-            .await
-            .and_then(|r| encode_response!(r))
+    pub async fn create_template(
+        &self,
+        input: TemplateInput,
+    ) -> Result<WorkflowTemplateDetailResponse, AppError> {
+        self.gateway.create_template(input).await
     }
 
     pub async fn save_draft(
         &self,
         input: TemplateInput,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<TemplateDraftSaveResponse, AppError> {
         if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
         {
             return Err(DomainError::PolicyDenied {
@@ -44,17 +39,14 @@ impl TemplateAppService {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
-        self.gateway
-            .save_draft(input)
-            .await
-            .and_then(|r| encode_response!(r))
+        self.gateway.save_draft(input).await
     }
 
     pub async fn publish_template(
         &self,
         input: TemplateInput,
         actor: &ActorContext,
-    ) -> Result<Value, AppError> {
+    ) -> Result<TemplatePublishResponse, AppError> {
         if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
         {
             return Err(DomainError::PolicyDenied {
@@ -66,22 +58,19 @@ impl TemplateAppService {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
-        self.gateway
-            .publish_template(input)
-            .await
-            .and_then(|r| encode_response!(r))
+        self.gateway.publish_template(input).await
     }
 
-    pub async fn rollback_template(&self, input: TemplateInput) -> Result<Value, AppError> {
+    pub async fn rollback_template(
+        &self,
+        input: TemplateInput,
+    ) -> Result<TemplatePublishResponse, AppError> {
         if input.version.is_none() {
             return Err(DomainError::field_invalid("version", "version required").into());
         }
         if input.resolved_id().is_none() {
             return Err(DomainError::field_invalid("templateId", "templateId required").into());
         }
-        self.gateway
-            .rollback_template(input)
-            .await
-            .and_then(|r| encode_response!(r))
+        self.gateway.rollback_template(input).await
     }
 }

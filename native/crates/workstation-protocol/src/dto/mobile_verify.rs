@@ -143,6 +143,21 @@ impl From<&MobileRunResult> for MobileVerifyPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MobileVerifyStartedResponse {
+    pub started: bool,
+    pub task_id: String,
+}
+
+/// `mobile.verify` 同步完成或后台启动的联合响应（wire 保持 untagged）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MobileVerifyResponse {
+    Started(MobileVerifyStartedResponse),
+    Completed(Box<MobileVerifyPayload>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MobileVerifyCompletedEvent {
     pub run_id: String,
     pub platform: String,
