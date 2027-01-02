@@ -1,6 +1,8 @@
 --!nonstrict
 -- Pure launcher helpers for opening TSX TSP native panes from Tern (zero top-level side effects).
 
+local processAdapter = require("./process-adapter")
+
 local M = {}
 
 local VALID_KINDS = { mission = true, cockpit = true, changeset = true }
@@ -81,7 +83,7 @@ function M.buildPaneLaunchArgs(opts: any): { string }
 	return argv
 end
 
-function M.openCockpit(cx: any, opts: any): { string }
+function M.openCockpit(cx: any, opts: any, deps: any?): { string }
 	local argv = M.buildPaneLaunchArgs(opts)
 	local o = type(opts) == "table" and opts or {}
 	local cwd: string? = (type(o.cwd) == "string" and o.cwd ~= "") and o.cwd or nil
@@ -95,11 +97,11 @@ function M.openCockpit(cx: any, opts: any): { string }
 	if cwd ~= nil then
 		runOpts.cwd = cwd
 	end
-	tern.process.run(argv, runOpts, function(r, _wcx)
+	processAdapter.run(argv, runOpts, function(r, _wcx)
 		if type(o.onResult) == "function" then
 			pcall(o.onResult, r ~= nil and r.status == 0, r and r.status or -1)
 		end
-	end)
+	end, deps, o)
 	return argv
 end
 
