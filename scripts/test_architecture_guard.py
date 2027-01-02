@@ -451,6 +451,27 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_budget01_enforces_500_production_lines_and_exempts_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "native/crates/example/src"
+            _write(src / "ok.rs", "fn ok() {}\n" + "\n".join(f"// line {i}" for i in range(498)) + "\n")
+            _write(src / "tests.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(src / "tests/nested.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(
+                src / "with_tests.rs",
+                "\n".join(f"fn ok{i}() {{}}" for i in range(300))
+                + "\n#[cfg(test)]\nmod tests {\n"
+                + "\n".join(f"    fn t{i}() {{}}" for i in range(600))
+                + "\n}\n",
+            )
+            ag.check_file_budgets(root)
+
+            _write(src / "too_big.rs", "\n".join(f"fn f{i}() {{}}" for i in range(501)) + "\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_file_budgets(root)
+            self.assertIn("BUDGET-01", str(ctx.exception))
+
     def test_guard4_rejects_raw_git_spawn_outside_tests(self) -> None:
         baseline = {
             "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},

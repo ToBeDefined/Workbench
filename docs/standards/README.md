@@ -46,7 +46,7 @@
 
 | 编号 | 度量维度 | 强制阈值 | 说明与拆分要求 |
 | --- | --- | --- | --- |
-| **`BUDGET-01`** | 新建生产 `.rs` 源文件行数 | **必须 `<= 500` 行**（推荐 150–350 行） | 不计入文件末尾的 `#[cfg(test)]` 单元测试模块。超过 500 行时，**必须**按职责拆分为子模块目录（`foo/mod.rs` + 内聚子文件）。 |
+| **`BUDGET-01`** | 生产 `.rs` 源文件行数 | **必须 `<= 500` 行**（推荐 150–350 行） | 不计入 `#[cfg(test)]` 单元测试模块（`tests.rs` 与 `tests/` 目录豁免）。当前由 `Guard 4`（`FILE_BUDGET_MAX_LINES = 500`）对 `src/` 下全部非测试生产文件强制拦截。 |
 | **`BUDGET-02`** | 存量超标巨石文件（`> 800` 行） | **只减不增** | 针对存量历史大文件（如 `gitops.rs`、`drivers.rs`、`app_runtime.rs`、`task_workspace.rs`、`modals.rs`、`diff_panel.rs`、`settings.rs`、`rpc.rs`），任何触碰该文件的需求开发**必须**将新逻辑写入独立子模块或目标层，保证原文件净行数持平或下降。 |
 | **`BUDGET-03`** | 服务端 RPC 路由分支行数 | **必须 `<= 18` 非空行** | `workstation-server/src/server/*` 内 `match method { ... }` 的每个分支**必须**仅做 Scope 鉴权、DTO 反序列化与委托调用。当前由 `Guard 4`（`RPC_ARM_MAX_LINES = 18`）强制拦截。 |
 | **`BUDGET-04`** | 函数与 UI 组件粒度 | 业务函数 **应当 `<= 80` 行**；UI 渲染函数 **必须 `<= 120` 行** | 超过上限的渲染函数**必须**拆分为具名子组件或下沉至 `workstation-ui-kit` / Domain Widgets。 |
@@ -64,7 +64,7 @@
 | **`Guard 1`** | `scripts/architecture_guard.py --guard 1` | 全部 12 个 workspace crate 的 `Cargo.toml` 直接依赖与 `cargo tree --offline --locked` 传递依赖白黑名单校验（包含 `std-only`、零 `tokio`/`rusqlite`/`nsh-*`/`quickjs` 等约束）。 |
 | **`Guard 2`** | `scripts/architecture_guard.py --guard 2` | 纯核心、协议、独立工具 crate 与 `workstation-ui-kit` 的源码级禁用 Token 扫描（`std::fs`、`std::env`、`SystemTime::now`、`rusqlite`、`tokio::`、`Store`、`rpc::` 等）。 |
 | **`Guard 3`** | `scripts/architecture_guard.py --guard 3` | 桌面端表现层纯度与非 Studio 视图 Signal 写入棘轮；强制检查 `workflow_studio/` 与 `studio_modals.rs` 零 `.set(`/`.update(`，所有视图禁用裸 `nsh_base::input`、禁用无 `.accessibility_label(...)` 的纯符号按钮、禁用直接改业务 Signal。 |
-| **`Guard 4`** | `scripts/architecture_guard.py --guard 4` | 服务端 RPC arm `<= 18` 行薄路由、非 `server/` 目录 `append_event()` 棘轮、零硬编码 `"task_done"` 字面量、`workstation_infrastructure` 仅限入口文件接线、`DomainError` 优先 downcast、`RpcError::internal` 默认 `retryable = false`、Desktop Studio Reducer 接线校验。 |
+| **`Guard 4`** | `scripts/architecture_guard.py --guard 4` | 服务端 RPC arm `<= 18` 行薄路由、非 `server/` 目录 `append_event()` 棘轮、零硬编码 `"task_done"` 字面量、`workstation_infrastructure` 仅限入口文件接线、`DomainError` 优先 downcast、`RpcError::internal` 默认 `retryable = false`、Desktop Studio Reducer 接线校验、`BUDGET-01` 生产 `.rs` 文件非测试行数 `<= 500` 行硬预算。 |
 | **`Guard 5`** | `design-system/sync_tokens.py --check` + `unittest` | 校验 `design-system/tokens.json` 与生成产物（`tokens/generated.rs`、`clients/tern-plugin/tokens.css`）严格同步无漂移，并运行令牌生成单元测试。 |
 | **`Guard 6`** | `scripts/architecture-guard.sh` 内置 + `check-version-parity.py` | 校验 3 份 `rust-toolchain.toml` 工具链固定一致（`channel`、`profile = "minimal"`、`["rustfmt", "clippy"]`）、全部 crate MSRV `rust-version` 统一且发布清单版本一致。 |
 | **桌面纯度附加守卫** | `scripts/desktop-purity-check.sh` | 校验 `apps/desktop` 依赖树与源码零 `WebView` / `web_view(` / `nsh-js` / `quickjs`。 |

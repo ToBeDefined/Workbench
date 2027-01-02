@@ -750,6 +750,32 @@ def _without_test_modules(source: str) -> str:
     return re.sub(r"(?ms)^#\[cfg\(test\)\]\s*mod \w+ \{\n.*?^\}$", "", source)
 
 
+FILE_BUDGET_MAX_LINES = 500
+
+
+def check_file_budgets(repo: pathlib.Path) -> None:
+    """BUDGET-01: production .rs files under src/ stay <= 500 non-test-module lines."""
+    src_roots = (
+        sorted(repo.glob("native/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/src"))
+    )
+    for src_root in src_roots:
+        if not src_root.is_dir():
+            continue
+        for f in sorted(src_root.rglob("*.rs")):
+            if f.name == "tests.rs" or "tests" in f.relative_to(src_root).parts[:-1]:
+                continue
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
+            n = len(prod_txt.splitlines())
+            if n > FILE_BUDGET_MAX_LINES:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {f.relative_to(repo)} has {n} production lines "
+                    f"(> {FILE_BUDGET_MAX_LINES} BUDGET-01 limit); split into cohesive submodules "
+                    "(unit tests belong in tests.rs or #[cfg(test)] mod blocks)"
+                )
+
+
 def check_guard4_server(
     repo: pathlib.Path,
     baseline: dict[str, dict[str, int]],
@@ -980,6 +1006,8 @@ def check_guard4_server(
         "workstation_infrastructure isolated, zero literal task_done, DomainError downcast, "
         "retryable=false default, Reducer save/apply/merge wiring"
     )
+    check_file_budgets(repo)
+    print("  OK: BUDGET-01 all src/ production .rs files <= 500 non-test lines")
 
 
 def main(argv: list[str] | None = None) -> int:
