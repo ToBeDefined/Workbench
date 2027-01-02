@@ -611,13 +611,30 @@ fn server_rpc_adapters_are_thin_and_delegate_to_app_runtime() {
         );
     }
 
-    let bridge_path = server_dir.join("bridge_subscriptions.rs");
-    let bridge_src = std::fs::read_to_string(&bridge_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {}", bridge_path.display(), e));
-    let bridge_prod = bridge_src
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or(&bridge_src);
+    fn collect_rs_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect_rs_sources(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && path.file_name().and_then(|n| n.to_str()) != Some("tests.rs")
+                {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    let mut bridge_files = vec![server_dir.join("bridge_subscriptions.rs")];
+    collect_rs_sources(&server_dir.join("bridge_subscriptions"), &mut bridge_files);
+    bridge_files.sort();
+    let mut bridge_prod = String::new();
+    for path in &bridge_files {
+        let src = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
+        bridge_prod.push_str(src.split("#[cfg(test)]").next().unwrap_or(&src));
+        bridge_prod.push('\n');
+    }
     assert!(
         !bridge_prod.contains("state.store"),
         "bridge_subscriptions.rs non-test code must not access state.store directly"
