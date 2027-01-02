@@ -32,7 +32,8 @@ impl Store {
         events: Vec<OutboxEvent>,
         broadcast: bool,
     ) -> RpcResult<Vec<EventEnvelope>> {
-        self.events
+        self.repos
+            .events
             .append_events_batch(events, broadcast)
             .await
             .map_err(RpcError::from)
@@ -209,7 +210,8 @@ impl Store {
         after_seq: i64,
         limit: i64,
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
-        self.events
+        self.repos
+            .events
             .events_after_page(task_id, after_seq, limit)
             .await
             .map_err(RpcError::from)
@@ -227,14 +229,20 @@ impl Store {
         before_seq: Option<i64>,
         limit: i64,
     ) -> (Vec<EventEnvelope>, bool) {
-        self.events
+        self.repos
+            .events
             .recent_events_page(task_id, before_seq, limit)
             .await
             .unwrap_or_else(|_| (Vec::new(), false))
     }
 
     pub(crate) async fn last_agent_message(&self, task_id: &str) -> Option<String> {
-        self.events.last_agent_message(task_id).await.ok().flatten()
+        self.repos
+            .events
+            .last_agent_message(task_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn search_tasks_and_events(
@@ -244,7 +252,8 @@ impl Store {
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<TaskSearchResponse> {
-        self.events
+        self.repos
+            .events
             .search_tasks_and_events(query, limit, include_gates, include_evidence)
             .await
             .map_err(RpcError::from)

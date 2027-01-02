@@ -35,7 +35,6 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
             &gitlab,
             workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
         config: cfg,
         store,

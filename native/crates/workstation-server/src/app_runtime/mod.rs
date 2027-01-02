@@ -15,7 +15,7 @@ use workstation_application::{
 };
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
-use workstation_infrastructure::{SqliteTemplateRepo, SqliteUnitOfWork, SystemClock};
+use workstation_infrastructure::{SqliteUnitOfWork, SystemClock};
 use workstation_protocol::{DeviceLease, EventEnvelope, MobileRunResult};
 
 mod gitops_port;
@@ -57,13 +57,9 @@ impl AppRuntime {
         gitlab: &crate::gitlab::GitlabClient,
         roots: Arc<crate::workspace::WorkspaceRootsCache>,
         store: Store,
-        hub: Arc<Hub>,
     ) -> Self {
-        let uow = SqliteUnitOfWork::new(store.db.clone(), Arc::new(HubEventBroadcaster(hub)));
-        let graph = InstanceGraphAppService::new(uow, Arc::new(SystemClock));
-        let templates = Arc::new(TemplateAppService::new(SqliteTemplateRepo::new(
-            store.db.clone(),
-        )));
+        let graph = InstanceGraphAppService::new(store.repos.uow.clone(), Arc::new(SystemClock));
+        let templates = Arc::new(TemplateAppService::new(store.repos.templates.clone()));
         let jobs: Arc<dyn BackgroundJobPort> = Arc::new(TokioBackgroundJobPort);
 
         let mobile = MobileVerifyAppService::new(
@@ -374,4 +370,22 @@ pub async fn mobile_run_verify_with_policy(
 
 pub fn mobile_to_value(r: &MobileRunResult) -> Value {
     infra_mobile::to_value(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runtime_shares_repositories_without_retaining_server_state() {
+        let (_dir, state) = AppState::for_test().await;
+        let store = state.store.clone();
+        assert!(Arc::ptr_eq(&store.repos, &state.store.repos));
+        let runtime = state.app_runtime.clone();
+        let handle = Arc::downgrade(&state);
+        drop(state);
+        assert!(handle.upgrade().is_none());
+        let result = runtime.mobile.runs(None, 10).await.unwrap();
+        assert_eq!(result["runs"], serde_json::json!([]));
+    }
 }

@@ -682,7 +682,6 @@ async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
             &gitlab,
             workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
         config: cfg,
         store: store.clone(),

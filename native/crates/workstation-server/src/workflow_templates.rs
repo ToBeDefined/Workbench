@@ -250,7 +250,8 @@ impl Store {
                 note: s.note.to_string(),
             })
             .collect();
-        self.templates
+        self.repos
+            .templates
             .seed_builtin_templates(seeds)
             .await
             .map_err(Into::into)
@@ -264,18 +265,24 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> RpcResult<Value> {
-        self.templates
+        self.repos
+            .templates
             .list_templates(category, query, include_archived, limit, offset)
             .await
             .map_err(Into::into)
     }
 
     pub(crate) async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
-        self.templates.get_template(id).await.map_err(Into::into)
+        self.repos
+            .templates
+            .get_template(id)
+            .await
+            .map_err(Into::into)
     }
 
     pub(crate) async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
-        self.templates
+        self.repos
+            .templates
             .create_template(input)
             .await
             .map_err(Into::into)
@@ -287,7 +294,8 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> RpcResult<Value> {
-        self.templates
+        self.repos
+            .templates
             .list_template_versions(template_id, limit, offset)
             .await
             .map_err(Into::into)
@@ -298,14 +306,16 @@ impl Store {
         template_id: &str,
         version: i64,
     ) -> RpcResult<Option<Value>> {
-        self.templates
+        self.repos
+            .templates
             .get_template_version(template_id, version)
             .await
             .map_err(Into::into)
     }
 
     pub(crate) async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
-        self.templates
+        self.repos
+            .templates
             .archive_template(id, archived)
             .await
             .map_err(Into::into)
@@ -381,7 +391,8 @@ impl Store {
         template_id: &str,
         version: Option<i64>,
     ) -> RpcResult<(WorkflowSpec, i64)> {
-        self.templates
+        self.repos
+            .templates
             .resolve_workflow_template_spec(template_id, version)
             .await
             .map_err(Into::into)
@@ -394,14 +405,16 @@ impl Store {
         actor: &str,
         reason: &str,
     ) -> RpcResult<()> {
-        self.templates
+        self.repos
+            .templates
             .record_initial_workflow_graph_version(task_id, spec.clone(), actor, reason)
             .await
             .map_err(Into::into)
     }
 
     pub async fn list_workflow_graph_history(&self, task_id: &str, limit: i64) -> RpcResult<Value> {
-        self.templates
+        self.repos
+            .templates
             .list_workflow_graph_history(task_id, limit)
             .await
             .map_err(Into::into)
@@ -412,7 +425,8 @@ impl Store {
         task_id: &str,
         graph_version: i64,
     ) -> RpcResult<Option<Value>> {
-        self.templates
+        self.repos
+            .templates
             .get_workflow_graph_version_entry(task_id, graph_version)
             .await
             .map_err(Into::into)

@@ -380,7 +380,6 @@ pub(crate) mod test_support {
                 &gitlab,
                 workspace_roots_cache.clone(),
                 store.clone(),
-                hub.clone(),
             )),
             config: cfg,
             store,

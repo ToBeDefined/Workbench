@@ -114,7 +114,6 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
             &gitlab,
             workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         ));
         AppState {
             config: config.clone(),

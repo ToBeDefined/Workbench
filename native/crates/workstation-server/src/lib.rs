@@ -184,7 +184,6 @@ impl AppState {
                 &gitlab,
                 workspace_roots_cache.clone(),
                 store.clone(),
-                hub.clone(),
             ));
             Self {
                 config,
