@@ -151,7 +151,12 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 TaskStatus::Ready,
-                json!({ "effectiveCwd": prepared.effective_cwd }),
+                json!({
+                    "effectiveCwd": prepared.effective_cwd,
+                    "workspaceMode": prepared.workspace_mode,
+                    "worktreeRepoRoot": prepared.worktree_repo_root,
+                    "worktreePath": prepared.worktree_path
+                }),
                 None,
             )
             .await
@@ -165,7 +170,9 @@ impl Supervisor {
                 json!({
                     "mode": prepared.workspace_mode,
                     "effectiveCwd": prepared.effective_cwd,
-                    "poolSlotId": prepared.pool_slot_id
+                    "poolSlotId": prepared.pool_slot_id,
+                    "worktreeRepoRoot": prepared.worktree_repo_root,
+                    "worktreePath": prepared.worktree_path
                 }),
             )
             .await

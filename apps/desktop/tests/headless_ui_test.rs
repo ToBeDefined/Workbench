@@ -101,9 +101,18 @@ impl RpcTransport for MockTransport {
                 {"type": "agent_message", "seq": 1, "ts": 1000, "payload": {"text": "无头时间线 Markdown 回复"}},
                 {"type": "tool_call", "seq": 2, "ts": 1010, "payload": {"tool": "bash", "callId": "call_1", "status": "done", "summary": "cargo test --workspace", "output": "ok: 12 passed"}}
             ]})),
+            "repo.tree" => Ok(json!({
+                "entries": [
+                    {"path": "src/pay.rs", "kind": "file", "isDir": false},
+                    {"path": "src/main.rs", "kind": "file", "isDir": false},
+                    {"path": "README.md", "kind": "file", "isDir": false}
+                ]
+            })),
             "repo.diff" => Ok(json!({
                 "files": [{
                     "path": "src/pay.rs",
+                    "oldPath": null,
+                    "status": "modified",
                     "oldContent": "fn pay() {}\n",
                     "newContent": "fn pay() { /* idempotent */ }\n",
                     "additions": 1,
@@ -679,7 +688,7 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
 
     // --- 3. modal-draft-mr: initial focus on input-mr-source, Tab trap, restore on header close ---
     assert!(
-        tab_until_focused_has_ring(&mut app, "id:test-open-draft-mr", 40),
+        tab_until_focused_has_ring(&mut app, "id:test-open-draft-mr", 80),
         "tab to test-open-draft-mr"
     );
     app.press_key("return").expect("open draft-mr via Return");
@@ -3162,6 +3171,132 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
         app.shows("运行中"),
         "terminal panel should remain Running after restart; texts={:?}",
         app.screen().texts()
+    );
+}
+
+#[test]
+fn headless_multimodal_composer_attachments_and_mentions() {
+    let mut config = EngineConfig::new(Root::of::<MockRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let (mut app, calls, _paths) = start_mock_root::<MockRoot>(config, "multimodal-composer");
+
+    assert!(
+        pump_until(&mut app, Duration::from_secs(3), |a| {
+            a.shows("无头驱动任务：支付幂等重构")
+        }),
+        "mock mission loaded"
+    );
+
+    // 1. Steer composer: @ mention picker, attach diff, remove chip, submit prompt.submit with attachments
+    app.press("id:btn-mention-steer")
+        .expect("open steer mention picker");
+    assert!(
+        pump_until(&mut app, Duration::from_secs(3), |a| {
+            a.shows("当前全部 Diff") && a.shows("src/pay.rs")
+        }),
+        "steer mention picker should list repo files / diffs; texts={:?}",
+        app.screen().texts()
+    );
+    app.press("id:mention-item-steer-file-src-pay-rs")
+        .expect("select src/pay.rs mention candidate");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("已附加 1/8"),
+        "steer composer should show 1 attachment chip; texts={:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:btn-remove-att-steer")
+        .expect("remove first steer attachment chip");
+    advance(&mut app, 200);
+    assert!(
+        !app.shows("已附加 1/8"),
+        "removing chip should clear attachment count"
+    );
+
+    app.press("id:btn-attach-diff-steer")
+        .expect("attach diff in steer composer");
+    advance(&mut app, 200);
+    app.type_text("id:input-steer", "请结合当前 diff 修复重试问题")
+        .expect("type steer text");
+    app.press("id:btn-send-steer")
+        .expect("submit steer with attachment");
+
+    assert!(
+        pump_until(&mut app, Duration::from_secs(3), |_| {
+            calls.lock().unwrap().iter().any(|(m, p)| {
+                m == "prompt.submit"
+                    && p.get("attachments")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+            })
+        }),
+        "prompt.submit RPC must carry attachments array; calls={:?}",
+        calls.lock().unwrap()
+    );
+
+    // 2. New task composer: attach diff + mention picker + launch with attachments
+    calls.lock().unwrap().clear();
+    app.press("id:btn-new-task").expect("open new task modal");
+    advance(&mut app, 300);
+    assert!(app.shows("新建 Super-agent 任务"), "new task modal visible");
+    app.press("id:btn-attach-diff-launch")
+        .expect("attach diff in new task composer");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("已附加 1/8"),
+        "new task composer should show attached diff chip"
+    );
+    app.type_text("id:input-goal", "结合 diff 完善支付幂等测试")
+        .expect("type launch goal");
+    app.press("id:btn-launch-submit")
+        .expect("submit new task with attachments");
+
+    assert!(
+        pump_until(&mut app, Duration::from_secs(3), |_| {
+            calls.lock().unwrap().iter().any(|(m, p)| {
+                m == "workstation.launch"
+                    && p.get("attachments")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+            })
+        }),
+        "workstation.launch from new_task_composer must carry attachments; calls={:?}",
+        calls.lock().unwrap()
+    );
+
+    // 3. Omni modal: attach diff + launch with attachments
+    calls.lock().unwrap().clear();
+    app.press("id:btn-omni").expect("open omni modal");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("一句话交给 Super-agent，自动进入自主验收闭环"),
+        "omni modal visible"
+    );
+    app.press("id:btn-attach-diff-omni")
+        .expect("attach diff in omni modal");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("已附加 1/8"),
+        "omni modal should show attached diff chip"
+    );
+    app.type_text("id:input-omni-goal", "快速修复 diff 中的边界问题")
+        .expect("type omni goal");
+    app.press("id:btn-launch-omni")
+        .expect("submit omni launch with attachments");
+
+    assert!(
+        pump_until(&mut app, Duration::from_secs(3), |_| {
+            calls.lock().unwrap().iter().any(|(m, p)| {
+                m == "workstation.launch"
+                    && p.get("attachments")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+            })
+        }),
+        "workstation.launch from omni_modal must carry attachments; calls={:?}",
+        calls.lock().unwrap()
     );
 }
 

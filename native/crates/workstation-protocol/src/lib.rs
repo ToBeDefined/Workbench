@@ -8,10 +8,11 @@ pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor}
 pub use dto::{
     ApplyGraphRequest, CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry, GateChoice,
     GateRecord, GetGraphResp, HypothesisRecord, MobileRunResult, MobileStepResult, NodeViewDto,
-    NodeViewRuntime, PolicyRuleRecord, PoolSlot, RepoBranchInfo, SaveLayoutRequest,
-    SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery, ValidationIssue,
-    VerificationRecord, WorkUnitRecord, WorkflowDiffRequest, WorkflowMutateRequest, WorkflowStats,
-    WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
+    NodeViewRuntime, PolicyRuleRecord, PoolSlot, PromptAttachment, RepoBranchInfo,
+    SaveLayoutRequest, SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery,
+    ValidationIssue, VerificationRecord, WorkUnitRecord, WorkflowDiffRequest,
+    WorkflowMutateRequest, WorkflowStats, WorkflowValidateRequest, WorkflowValidation,
+    build_node_view_dto,
 };
 pub use error::WireErrorPayload;
 pub use event::{EventEnvelope, TaskDonePayload};
