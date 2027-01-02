@@ -648,6 +648,8 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
+    ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
     ensure_column(conn, "tasks", "pr_url", "TEXT")?;
     ensure_column(conn, "tasks", "pr_number", "INTEGER")?;
@@ -880,6 +882,8 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("worktree_repo_root"));
+        assert!(task_cols.contains("worktree_path"));
         assert!(task_cols.contains("pr_provider"));
         assert!(task_cols.contains("pr_url"));
         assert!(task_cols.contains("pr_number"));
