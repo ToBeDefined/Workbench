@@ -43,6 +43,8 @@ async fn setup_workflow_store() -> (
         parent_task_id: None,
         pool_slot_id: None,
         driver_command: None,
+        model: None,
+        reasoning_effort: None,
         mobile: None,
         workflow_spec: None,
         template_id: None,

@@ -29,6 +29,10 @@ pub fn is_readable_setting_key(k: &str) -> bool {
             | "workflow.maxParallel"
             | "git.allowHooks"
             | "git.allowCustomSshCommand"
+            | "model.default"
+            | "model.defaultReasoningEffort"
+            | "model.ompDefault"
+            | "model.acpDefault"
     )
 }
 
@@ -40,6 +44,10 @@ pub fn is_writable_setting_key(k: &str) -> bool {
             | "workflow.maxParallel"
             | "git.allowHooks"
             | "git.allowCustomSshCommand"
+            | "model.default"
+            | "model.defaultReasoningEffort"
+            | "model.ompDefault"
+            | "model.acpDefault"
     )
 }
 
@@ -117,6 +125,14 @@ mod tests {
     #[test]
     fn setting_allowlists_and_git_trust_local_only_work() {
         assert!(is_readable_setting_key("gitlab.baseUrl"));
+        assert!(is_readable_setting_key("model.default"));
+        assert!(is_readable_setting_key("model.defaultReasoningEffort"));
+        assert!(is_readable_setting_key("model.ompDefault"));
+        assert!(is_readable_setting_key("model.acpDefault"));
+        assert!(is_writable_setting_key("model.default"));
+        assert!(is_writable_setting_key("model.defaultReasoningEffort"));
+        assert!(is_writable_setting_key("model.ompDefault"));
+        assert!(is_writable_setting_key("model.acpDefault"));
         assert!(!is_readable_setting_key("auth.secret"));
         assert!(is_writable_setting_key("ui.defaultTab"));
         assert!(!is_writable_setting_key("gitlab.baseUrl"));
