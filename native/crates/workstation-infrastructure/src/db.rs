@@ -328,6 +328,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     archived_at INTEGER,
     model TEXT,
     reasoning_effort TEXT,
+    plan_mode INTEGER NOT NULL DEFAULT 0,
+    plan_phase TEXT,
     pr_provider TEXT,
     pr_url TEXT,
     pr_number INTEGER,
@@ -375,6 +377,16 @@ CREATE INDEX IF NOT EXISTS idx_events_task_global_seq ON events(task_id, seq) WH
 CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_null_task_ts ON events(ts) WHERE task_id IS NULL;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+    task_id UNINDEXED,
+    kind UNINDEXED,
+    body,
+    tokenize='unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events BEGIN
+    DELETE FROM events_fts WHERE rowid = old.seq;
+END;
 
 CREATE TABLE IF NOT EXISTS hypotheses (
     id TEXT PRIMARY KEY,
@@ -655,6 +667,8 @@ COMMIT;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
     ensure_column(conn, "tasks", "model", "TEXT")?;
     ensure_column(conn, "tasks", "reasoning_effort", "TEXT")?;
+    ensure_column(conn, "tasks", "plan_mode", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "tasks", "plan_phase", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
@@ -689,6 +703,7 @@ CREATE INDEX IF NOT EXISTS idx_gates_unconsumed ON gates(task_id, status, kind) 
 DELETE FROM meta WHERE key LIKE 'wf_mut:%' OR key LIKE 'wf_budget_done:%' OR key LIKE 'wf_budget_last:%';
 ",
     )?;
+    crate::events::backfill_events_fts_conn(conn)?;
     Ok(())
 }
 
@@ -964,5 +979,74 @@ mod tests {
 
         // Re-running init_schema on an already-migrated DB must be idempotent.
         init_schema(&conn).expect("idempotent second init_schema");
+    }
+
+    #[test]
+    fn init_schema_backfills_legacy_events_into_events_fts_idempotently() {
+        let conn = Connection::open_in_memory().expect("open conn");
+        conn.execute_batch(
+            "
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                objective TEXT NOT NULL,
+                status TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                driver_kind TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                effective_cwd TEXT NOT NULL,
+                workspace_mode TEXT NOT NULL,
+                isolation_mode TEXT NOT NULL,
+                autonomy_profile TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                idempotency_key TEXT,
+                thread_id TEXT,
+                parent_task_id TEXT
+            );
+            INSERT INTO tasks(
+                id, title, objective, status, mode, driver_kind, cwd, effective_cwd,
+                workspace_mode, isolation_mode, autonomy_profile, created_at, updated_at
+            ) VALUES ('t-legacy', 'Legacy task', 'fix auth', 'done', 'autonomy', 'omp-rpc', '/tmp', '/tmp', 'shared', 'none', 'A2', 1, 2);
+            CREATE TABLE events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT,
+                task_seq INTEGER NOT NULL DEFAULT 0,
+                run_id TEXT,
+                kind TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            INSERT INTO events(task_id, task_seq, run_id, kind, ts, payload_json)
+            VALUES ('t-legacy', 1, NULL, 'agent_message', 100, '{\"text\":\"LegacyBackfillNeedle777\"}');
+            ",
+        )
+        .expect("seed legacy events");
+
+        init_schema(&conn).expect("upgrade and backfill");
+        let res = crate::events::search_tasks_and_events_conn(
+            &conn,
+            "LegacyBackfillNeedle777",
+            Some(10),
+            true,
+            true,
+        )
+        .expect("search backfilled events");
+        assert_eq!(res.events.len(), 1);
+        assert_eq!(res.events[0].task_id, "t-legacy");
+        assert!(res.events[0].snippet.contains("LegacyBackfillNeedle777"));
+
+        // Second init_schema is idempotent and does not duplicate FTS rows.
+        init_schema(&conn).expect("second init_schema");
+        let res2 = crate::events::search_tasks_and_events_conn(
+            &conn,
+            "LegacyBackfillNeedle777",
+            Some(10),
+            true,
+            true,
+        )
+        .expect("search after second init");
+        assert_eq!(res2.events.len(), 1);
     }
 }

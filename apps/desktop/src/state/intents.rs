@@ -43,9 +43,11 @@ pub enum DesktopIntent {
     SetMobilePlatformFilter(String),
     RunMobileVerifyForPlatform(String),
     SetSteerMode(String),
+    SetPlanReviseOpen(bool),
 
     // Launch / composer modal controls
     SetLaunchMode(String),
+    ToggleLaunchPlanMode,
     ToggleComposerAdvanced,
     SetLaunchIso(String),
     SetLaunchAuto(String),
@@ -83,6 +85,7 @@ impl Store {
     pub fn shell_modal_state(&self) -> ShellModalState {
         ShellModalState {
             cancel_modal_open: self.gates.cancel_modal_open.get(),
+            shortcuts_modal_open: self.conn.shortcuts_modal_open.get(),
             theme_modal_open: self.conn.theme_modal_open.get(),
             omni_open: self.omni.omni_open.get(),
             composer_open: self.launch.composer_open.get(),
@@ -130,10 +133,12 @@ impl Store {
             | DesktopIntent::SetPoolSubtab(_)
             | DesktopIntent::SetMobilePlatformFilter(_)
             | DesktopIntent::RunMobileVerifyForPlatform(_)
-            | DesktopIntent::SetSteerMode(_) => self.apply_filter_intent(intent),
+            | DesktopIntent::SetSteerMode(_)
+            | DesktopIntent::SetPlanReviseOpen(_) => self.apply_filter_intent(intent),
 
             // Modals (composer, omni, mr draft, workflow node, shot zoom)
             DesktopIntent::SetLaunchMode(_)
+            | DesktopIntent::ToggleLaunchPlanMode
             | DesktopIntent::ToggleComposerAdvanced
             | DesktopIntent::SetLaunchIso(_)
             | DesktopIntent::SetLaunchAuto(_)
@@ -163,18 +168,18 @@ impl Store {
     fn apply_shell_intent(&self, intent: DesktopIntent) {
         match intent {
             DesktopIntent::ToggleOmni => {
-                let open = !self.omni.omni_open.get();
-                self.omni.omni_open.set(open);
-                if open {
-                    self.close_composer();
+                if self.omni.omni_open.get() {
+                    self.close_omni_palette();
+                } else {
+                    self.open_omni_palette();
                 }
             }
             DesktopIntent::OpenOmni => {
                 self.omni.omni_goal.set(String::new());
-                self.omni.omni_open.set(true);
+                self.open_omni_palette();
             }
             DesktopIntent::CloseOmni => {
-                self.omni.omni_open.set(false);
+                self.close_omni_palette();
             }
             DesktopIntent::ToggleSidebar => {
                 let open = !self.nav.sidebar_open.get();
@@ -183,8 +188,15 @@ impl Store {
             DesktopIntent::HandleShellEscape => {
                 match resolve_escape_action(self.shell_modal_state()) {
                     EscapeAction::DismissCancelModal => self.dismiss_cancel_modal(),
+                    EscapeAction::CloseShortcutsModal => self.close_shortcuts_modal(),
                     EscapeAction::CloseThemeModal => self.conn.theme_modal_open.set(false),
-                    EscapeAction::CloseOmni => self.omni.omni_open.set(false),
+                    EscapeAction::CloseOmni => {
+                        if self.omni.omni_dispatch_mode.get() {
+                            self.exit_omni_dispatch_mode();
+                        } else {
+                            self.close_omni_palette();
+                        }
+                    }
                     EscapeAction::CloseComposer => self.close_composer(),
                     EscapeAction::CloseStepUp => self.settings.step_up_open.set(false),
                     EscapeAction::CloseMrDraft => self.close_draft_pr_modal(),
@@ -202,7 +214,7 @@ impl Store {
             }
             DesktopIntent::HandleShellModEnter => {
                 let action = resolve_mod_enter_action(
-                    self.omni.omni_open.get(),
+                    self.omni.omni_open.get() && self.omni.omni_dispatch_mode.get(),
                     self.launch.composer_open.get(),
                     &self.nav.active_tab.get(),
                     !self.nav.selected_id.get().is_empty(),
@@ -310,6 +322,9 @@ impl Store {
             DesktopIntent::SetSteerMode(mode) => {
                 self.mission.steer_mode.set(mode);
             }
+            DesktopIntent::SetPlanReviseOpen(open) => {
+                self.set_plan_revise_open(open);
+            }
             _ => {}
         }
     }
@@ -318,6 +333,9 @@ impl Store {
         match intent {
             DesktopIntent::SetLaunchMode(mode) => {
                 self.launch.launch_mode.set(mode);
+            }
+            DesktopIntent::ToggleLaunchPlanMode => {
+                self.toggle_launch_plan_mode();
             }
             DesktopIntent::ToggleComposerAdvanced => {
                 let cur = self.launch.composer_advanced_open.get();

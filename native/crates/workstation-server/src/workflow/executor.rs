@@ -279,6 +279,7 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
                 mcp_servers: Vec::new(),
                 template_version: None,
                 workflow_layout: None,
+                plan_mode: false,
                 attachments: Vec::new(),
             };
             let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);

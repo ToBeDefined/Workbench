@@ -21,7 +21,7 @@ use workstation_protocol::{
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status,forked_from_task_id,forked_from_checkpoint_id";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,plan_mode,plan_phase,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status,forked_from_task_id,forked_from_checkpoint_id";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -56,15 +56,17 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         archived_at: r.get(26)?,
         model: r.get(27)?,
         reasoning_effort: r.get(28)?,
-        worktree_repo_root: r.get(29)?,
-        worktree_path: r.get(30)?,
-        pr_provider: r.get(31)?,
-        pr_url: r.get(32)?,
-        pr_number: r.get(33)?,
-        pr_head_sha: r.get(34)?,
-        ci_status: r.get(35)?,
-        forked_from_task_id: r.get(36)?,
-        forked_from_checkpoint_id: r.get(37)?,
+        plan_mode: r.get::<_, i64>(29).unwrap_or(0) != 0,
+        plan_phase: r.get(30)?,
+        worktree_repo_root: r.get(31)?,
+        worktree_path: r.get(32)?,
+        pr_provider: r.get(33)?,
+        pr_url: r.get(34)?,
+        pr_number: r.get(35)?,
+        pr_head_sha: r.get(36)?,
+        ci_status: r.get(37)?,
+        forked_from_task_id: r.get(38)?,
+        forked_from_checkpoint_id: r.get(39)?,
     })
 }
 
@@ -364,8 +366,11 @@ impl TaskRepository for SqliteTaskRepo {
                         let model = normalize_optional_launch_setting(req.model.as_deref());
                         let reasoning_effort =
                             normalize_optional_launch_setting(req.reasoning_effort.as_deref());
+                        let plan_mode_int: i64 = if req.plan_mode { 1 } else { 0 };
+                        let initial_plan_phase: Option<&str> =
+                            if req.plan_mode { Some("planning") } else { None };
                         tx.execute(
-                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,model,reasoning_effort,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             params![
                                 id,
                                 title,
@@ -389,7 +394,9 @@ impl TaskRepository for SqliteTaskRepo {
                                 now,
                                 req.idempotency_key,
                                 model,
-                                reasoning_effort
+                                reasoning_effort,
+                                plan_mode_int,
+                                initial_plan_phase
                             ],
                         )?;
                         let t: TaskRecord = tx.query_row(
@@ -482,9 +489,15 @@ impl TaskRepository for SqliteTaskRepo {
                         let reasoning_effort = normalize_optional_launch_setting(
                             bundle.req.reasoning_effort.as_deref(),
                         );
+                        let plan_mode_int: i64 = if bundle.req.plan_mode { 1 } else { 0 };
+                        let initial_plan_phase: Option<&str> = if bundle.req.plan_mode {
+                            Some("planning")
+                        } else {
+                            None
+                        };
 
                         tx.execute(
-                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version,model,reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key,workflow_graph_version,model,reasoning_effort,plan_mode,plan_phase) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             params![
                                 id,
                                 title,
@@ -510,6 +523,8 @@ impl TaskRepository for SqliteTaskRepo {
                                 1i64,
                                 model,
                                 reasoning_effort,
+                                plan_mode_int,
+                                initial_plan_phase,
                             ],
                         )?;
                         let t: TaskRecord = tx.query_row(
@@ -937,8 +952,22 @@ impl TaskRepository for SqliteTaskRepo {
                         Some(v) => v.as_i64().or(cur.archived_at),
                         None => cur.archived_at,
                     };
+                    let plan_mode_int: i64 = if patch
+                        .get("planMode")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(cur.plan_mode)
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    let plan_phase: Option<String> = match patch.get("planPhase") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ => cur.plan_phase.clone(),
+                    };
                     tx.execute(
-                        "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                        "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=?, plan_mode=?, plan_phase=? WHERE id=?",
                         params![
                             to.as_str(),
                             eff,
@@ -959,6 +988,8 @@ impl TaskRepository for SqliteTaskRepo {
                             prot_json,
                             budget_usd,
                             archived_at,
+                            plan_mode_int,
+                            plan_phase,
                             id
                         ],
                     )?;
@@ -1114,8 +1145,22 @@ impl TaskRepository for SqliteTaskRepo {
                     Some(v) => v.as_i64().or(cur.archived_at),
                     None => cur.archived_at,
                 };
+                let plan_mode_int: i64 = if patch
+                    .get("planMode")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(cur.plan_mode)
+                {
+                    1
+                } else {
+                    0
+                };
+                let plan_phase: Option<String> = match patch.get("planPhase") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.plan_phase.clone(),
+                };
                 tx.execute(
-                    "UPDATE tasks SET effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                    "UPDATE tasks SET effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=?, plan_mode=?, plan_phase=? WHERE id=?",
                     params![
                         eff,
                         workspace_mode,
@@ -1135,6 +1180,8 @@ impl TaskRepository for SqliteTaskRepo {
                         prot_json,
                         budget_usd,
                         archived_at,
+                        plan_mode_int,
+                        plan_phase,
                         id
                     ],
                 )?;

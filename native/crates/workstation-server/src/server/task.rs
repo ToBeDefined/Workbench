@@ -11,6 +11,7 @@ pub(super) static TASK_CAPABILITY: TaskCapability = TaskCapability;
 
 const METHODS: &[&str] = &[
     "task.list",
+    "task.search",
     "thread.list",
     "task.get",
     "turn.interrupt",
@@ -72,6 +73,23 @@ impl RpcCapabilityModule for TaskCapability {
                         .app_runtime
                         .task_gate
                         .task_list(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "task.search" => {
+                    need_scope(auth, "task:read")?;
+                    let query = params
+                        .get("query")
+                        .or_else(|| params.get("q"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let limit = params.get("limit").and_then(Value::as_i64);
+                    state
+                        .app_runtime
+                        .task_gate
+                        .task_search(query, limit, &actor)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -469,6 +487,24 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
+
+        // task.search returns matching tasks and enforces task:read scope.
+        let searched = TASK_CAPABILITY
+            .dispatch(
+                &ctx,
+                "task.search",
+                json!({ "query": &task.title, "limit": 10 }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(searched["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(searched["tasks"][0]["taskId"], task.id);
+
+        let search_denied = TASK_CAPABILITY
+            .dispatch(&denied_ctx, "task.search", json!({ "query": &task.title }))
+            .await
+            .unwrap_err();
+        assert_eq!(search_denied.code, "POLICY_DENIED");
     }
 
     #[tokio::test]

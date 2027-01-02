@@ -14,6 +14,20 @@ use tokio::sync::broadcast;
 use workstation_application::supervisor_policy;
 
 impl Supervisor {
+    pub(super) async fn emit_task_event(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+        kind: &str,
+        payload: Value,
+    ) {
+        state
+            .store
+            .append_event(Some(task_id.to_string()), None, kind, payload)
+            .await
+            .ok();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_ui_request(
         &self,
@@ -50,20 +64,17 @@ impl Supervisor {
 
         // HTML form (would require WebView which is forbidden) and opt-in `ask` dialog: reply with schema-valid cancel immediately.
         if method == "form" || method == "ask" {
-            state
-                .store
-                .append_event(
-                    Some(task_id.to_string()),
-                    None,
-                    "ui_dialog_auto_cancelled",
-                    json!({
-                        "method": method,
-                        "title": params.get("title").and_then(Value::as_str).unwrap_or(""),
-                        "reason": "dialog kind not renderable without WebView or requires opt-in"
-                    }),
-                )
-                .await
-                .ok();
+            self.emit_task_event(
+                state,
+                task_id,
+                "ui_dialog_auto_cancelled",
+                json!({
+                    "method": method,
+                    "title": params.get("title").and_then(Value::as_str).unwrap_or(""),
+                    "reason": "dialog kind not renderable without WebView or requires opt-in"
+                }),
+            )
+            .await;
             responder.reply_ui(&id, json!({ "cancelled": true }));
             return;
         }

@@ -88,6 +88,14 @@ pub(crate) fn phase_text_cn(status: &str) -> &'static str {
     }
 }
 
+pub fn phase_text_for_task(status: &str, plan_phase: Option<&str>) -> &'static str {
+    match plan_phase {
+        Some("awaiting_plan_approval") if status == "waiting_gate" => "等待计划审批",
+        Some("planning") if matches!(status, "ready" | "running" | "repairing") => "只读规划中",
+        _ => phase_text_cn(status),
+    }
+}
+
 pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -> Value {
     build_overview_with_filter(
         state,
@@ -189,7 +197,8 @@ pub(crate) fn build_overview_from_snapshot(
             "prHeadSha": t.pr_head_sha,
             "ciStatus": t.ci_status,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
-            "threadId": t.thread_id, "phaseText": phase_text_cn(&t.status)
+            "threadId": t.thread_id, "planMode": t.plan_mode, "planPhase": t.plan_phase,
+            "phaseText": phase_text_for_task(&t.status, t.plan_phase.as_deref())
         })
     }).collect();
 
@@ -296,7 +305,7 @@ pub(crate) fn build_mission_from_snapshot(
     json!({
         "task": task,
         "mode": task.mode,
-        "phaseText": phase_text_cn(&task.status),
+        "phaseText": phase_text_for_task(&task.status, task.plan_phase.as_deref()),
         "isGitRepo": is_git_repo,
         "checkpoints": checkpoints,
         "openGates": open_gates_arr,
@@ -602,6 +611,8 @@ mod tests {
             archived_at,
             model: None,
             reasoning_effort: None,
+            plan_mode: false,
+            plan_phase: None,
             worktree_repo_root: None,
             worktree_path: None,
             pr_provider: None,

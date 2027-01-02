@@ -167,6 +167,9 @@ pub struct StoreInfra {
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
     pub studio_history_seq: AtomicU64,
+    pub omni_search_due_ms: AtomicU64,
+    pub omni_search_req_seq: AtomicU64,
+    pub omni_last_sent_query: Mutex<String>,
     pub mr_last_poll_ms: AtomicU64,
 }
 
@@ -217,6 +220,7 @@ readonly_signal_getters! {
     conn.toast_visible: bool,
     conn.theme_epoch: u64,
     conn.theme_modal_open: bool,
+    conn.shortcuts_modal_open: bool,
     conn.theme_id: String,
 
     nav.active_tab: String,
@@ -224,6 +228,7 @@ readonly_signal_getters! {
     nav.selected_id: String,
     nav.overview: Arc<Overview>,
     nav.overview_state: LoadState<()>,
+    nav.sidebar_search_focus_seq: u64,
     nav.task_filter: String,
     nav.board_filter: String,
 
@@ -235,6 +240,7 @@ readonly_signal_getters! {
     mission.timeline_has_more: bool,
     mission.timeline_oldest_seq: i64,
     mission.timeline_loading_older: bool,
+    mission.highlighted_event_seq: i64,
     mission.stream_text: String,
     mission.stream_thought: String,
     mission.steer_mode: String,
@@ -249,6 +255,7 @@ readonly_signal_getters! {
     gates.focused_gate_id: String,
     gates.gate_input_error_id: String,
     gates.gate_input_error: String,
+    gates.plan_revise_open: bool,
     gates.cancel_modal_open: bool,
     gates.cancel_target_id: String,
     gates.cancel_target_title: String,
@@ -335,6 +342,7 @@ readonly_signal_getters! {
     launch.launch_mention_open: bool,
     launch.recent_repos: Vec<String>,
     launch.launch_mode: String,
+    launch.launch_plan_mode: bool,
     launch.launch_tpl_choice: String,
     launch.launch_iso: String,
     launch.launch_auto: String,
@@ -347,6 +355,11 @@ readonly_signal_getters! {
     omni.omni_open: bool,
     omni.omni_mode: String,
     omni.omni_warroom: bool,
+    omni.omni_dispatch_mode: bool,
+    omni.omni_selected_idx: usize,
+    omni.omni_remote_tasks: Vec<TaskSearchTaskHit>,
+    omni.omni_remote_events: Vec<TaskSearchEventHit>,
+    omni.omni_searching: bool,
     omni.omni_attachments: Vec<workstation_desktop_core::ComposerAttachment>,
     omni.omni_mention_open: bool,
 
@@ -497,6 +510,10 @@ impl Store {
 
     pub fn windows(&self) -> &WindowControlsStore {
         &self.windows
+    }
+
+    pub fn set_plan_revise_open(&self, open: bool) {
+        self.gates.plan_revise_open.set(open);
     }
 
     pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {

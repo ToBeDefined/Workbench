@@ -153,6 +153,35 @@ pub fn build_turn_prompt(
     }
 }
 
+pub fn is_plan_write_blocked(plan_mode: bool, plan_phase: Option<&str>) -> bool {
+    plan_mode && matches!(plan_phase, Some("planning" | "awaiting_plan_approval"))
+}
+
+pub fn is_in_planning_phase(plan_mode: bool, plan_phase: Option<&str>) -> bool {
+    plan_mode && plan_phase == Some("planning")
+}
+
+pub fn build_plan_mode_prompt(base_prompt: &str, revision_feedback: Option<&str>) -> String {
+    let header = "[只读规划模式 / READ-ONLY PLAN MODE]\n\
+当前任务处于只读方案规划阶段。在用户明确批准计划之前，Supervisor 会拒绝所有文件写入与变更类 Shell 命令。\n\
+请只使用只读工具/命令调研代码库，产出清晰的分步实施计划（涉及模块、改动点、风险与验证方案），不要尝试修改工作区文件。";
+    if let Some(fb) = revision_feedback.map(str::trim).filter(|s| !s.is_empty()) {
+        format!(
+            "{header}\n\n用户对上一版计划提出了以下修改意见，请据此重新审视并更新分步计划（仍保持只读，不修改文件）：\n{fb}\n\n原始任务目标：\n{}",
+            truncate_chars(base_prompt, 4000)
+        )
+    } else {
+        format!("{header}\n\n任务目标：\n{base_prompt}")
+    }
+}
+
+pub fn build_plan_approved_prompt(objective: &str) -> String {
+    format!(
+        "用户已批准上述执行计划，只读写入限制现已解除。请按照已确认的计划开始实施代码改动并完成验证。\n\n原始任务目标：\n{}",
+        truncate_chars(objective, 3000)
+    )
+}
+
 pub fn is_stagnated(repeat_fail: i64, tree_same: bool) -> bool {
     repeat_fail >= 3 || (tree_same && repeat_fail >= 2)
 }
@@ -604,5 +633,35 @@ mod tests {
             first_command_token("\"/usr/local/bin/omp\" --rpc"),
             "/usr/local/bin/omp"
         );
+    }
+
+    #[test]
+    fn plan_mode_phase_guards_and_prompt_wrappers() {
+        assert!(is_plan_write_blocked(true, Some("planning")));
+        assert!(is_plan_write_blocked(true, Some("awaiting_plan_approval")));
+        assert!(!is_plan_write_blocked(true, Some("implementing")));
+        assert!(!is_plan_write_blocked(true, None));
+        assert!(!is_plan_write_blocked(false, Some("planning")));
+
+        assert!(is_in_planning_phase(true, Some("planning")));
+        assert!(!is_in_planning_phase(true, Some("awaiting_plan_approval")));
+        assert!(!is_in_planning_phase(true, Some("implementing")));
+        assert!(!is_in_planning_phase(false, Some("planning")));
+
+        let initial = build_plan_mode_prompt("Refactor auth middleware", None);
+        assert!(initial.contains("READ-ONLY PLAN MODE"));
+        assert!(initial.contains("Refactor auth middleware"));
+
+        let revised = build_plan_mode_prompt(
+            "Refactor auth middleware",
+            Some("Keep backward compatibility with legacy JWTs"),
+        );
+        assert!(revised.contains("READ-ONLY PLAN MODE"));
+        assert!(revised.contains("Keep backward compatibility with legacy JWTs"));
+        assert!(revised.contains("Refactor auth middleware"));
+
+        let approved = build_plan_approved_prompt("Refactor auth middleware");
+        assert!(approved.contains("只读写入限制现已解除"));
+        assert!(approved.contains("Refactor auth middleware"));
     }
 }
