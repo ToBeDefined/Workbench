@@ -365,10 +365,10 @@ pub fn reduce_push_batch(
                 out.dirty_timeline = true;
             }
             "workstation_domain_events" => {
-                if let Some(seq) = data.get("seq").and_then(Value::as_i64) {
-                    if seq > *last_seen_seq {
-                        *last_seen_seq = seq;
-                    }
+                if let Some(seq) = data.get("seq").and_then(Value::as_i64)
+                    && seq > *last_seen_seq
+                {
+                    *last_seen_seq = seq;
                 }
                 let kind = data
                     .get("type")
@@ -413,55 +413,51 @@ pub fn reduce_push_batch(
                 }
             }
             "workstation_hub_push" => {
-                if let Some(topic) = data.get("_topic").and_then(Value::as_str) {
-                    if let Some(tid) = topic.strip_prefix("task_stream:") {
-                        if tid == selected_id && !selected_id.is_empty() {
-                            match data.get("kind").and_then(Value::as_str) {
-                                Some("text_delta") => {
-                                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                                        out.text_delta.push_str(txt);
-                                    }
+                if let Some(topic) = data.get("_topic").and_then(Value::as_str)
+                    && let Some(tid) = topic.strip_prefix("task_stream:")
+                {
+                    if tid == selected_id && !selected_id.is_empty() {
+                        match data.get("kind").and_then(Value::as_str) {
+                            Some("text_delta") => {
+                                if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                    out.text_delta.push_str(txt);
                                 }
-                                Some("thought_delta") => {
-                                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                                        out.thought_delta.push_str(txt);
-                                    }
-                                }
-                                Some(
-                                    "stream_end" | "turn_end" | "turn_settled" | "turn_completed"
-                                    | "turn_error",
-                                ) => {
-                                    out.text_delta.clear();
-                                    out.thought_delta.clear();
-                                    out.clear_stream = true;
-                                }
-                                Some("usage_update") => {
-                                    out.live_usage = Some(LiveUsageUpdate {
-                                        total_tokens: data
-                                            .get("totalTokens")
-                                            .or_else(|| data.get("tokens"))
-                                            .and_then(Value::as_i64),
-                                        spent_usd: data
-                                            .get("spentUsd")
-                                            .or_else(|| data.get("costUsd"))
-                                            .and_then(Value::as_f64),
-                                        cost_known: data
-                                            .get("costKnown")
-                                            .and_then(Value::as_bool)
-                                            .unwrap_or(false),
-                                        context_used: data
-                                            .get("contextUsed")
-                                            .and_then(Value::as_i64),
-                                        context_size: data
-                                            .get("contextSize")
-                                            .and_then(Value::as_i64),
-                                    });
-                                }
-                                _ => {}
                             }
+                            Some("thought_delta") => {
+                                if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                    out.thought_delta.push_str(txt);
+                                }
+                            }
+                            Some(
+                                "stream_end" | "turn_end" | "turn_settled" | "turn_completed"
+                                | "turn_error",
+                            ) => {
+                                out.text_delta.clear();
+                                out.thought_delta.clear();
+                                out.clear_stream = true;
+                            }
+                            Some("usage_update") => {
+                                out.live_usage = Some(LiveUsageUpdate {
+                                    total_tokens: data
+                                        .get("totalTokens")
+                                        .or_else(|| data.get("tokens"))
+                                        .and_then(Value::as_i64),
+                                    spent_usd: data
+                                        .get("spentUsd")
+                                        .or_else(|| data.get("costUsd"))
+                                        .and_then(Value::as_f64),
+                                    cost_known: data
+                                        .get("costKnown")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false),
+                                    context_used: data.get("contextUsed").and_then(Value::as_i64),
+                                    context_size: data.get("contextSize").and_then(Value::as_i64),
+                                });
+                            }
+                            _ => {}
                         }
-                        continue;
                     }
+                    continue;
                 }
                 let reason = data.get("reason").and_then(Value::as_str).unwrap_or("");
                 if let Some(ev) = extract_notification(reason, &data) {
@@ -997,8 +993,8 @@ mod tests {
     }
 
     #[test]
-    fn push_reducer_accumulates_thought_delta_on_both_channels_and_clears_on_turn_settled_and_agent_message(
-    ) {
+    fn push_reducer_accumulates_thought_delta_on_both_channels_and_clears_on_turn_settled_and_agent_message()
+     {
         let mut seq = 0;
         let accumulated = reduce_push_batch(
             vec![

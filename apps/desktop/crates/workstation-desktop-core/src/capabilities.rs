@@ -550,9 +550,10 @@ mod tests {
         assert!(opts.iter().any(|o| o.value == "omp-rpc" && o.available));
         assert!(opts.iter().any(|o| o.value == "acp:claude" && o.available));
         assert!(opts.iter().any(|o| o.value == "acp:codex" && o.available));
-        assert!(opts
-            .iter()
-            .any(|o| o.value == "custom-agent" && o.label == "Custom Agent" && o.available));
+        assert!(
+            opts.iter()
+                .any(|o| o.value == "custom-agent" && o.label == "Custom Agent" && o.available)
+        );
     }
 
     #[test]
@@ -629,15 +630,21 @@ mod tests {
             CapabilityEvent::FetchSucceeded { epoch: 1, manifest },
         );
         let unready = st.studio_driver_options(false);
-        assert!(unready
-            .iter()
-            .all(|o| !o.available && o.unavailable_reason.is_some()));
-        assert!(unready
-            .iter()
-            .any(|o| o.value == "acp:claude" && o.label.contains("未就绪")));
-        assert!(unready
-            .iter()
-            .any(|o| o.value == "omp-rpc" && o.label.contains("未就绪")));
+        assert!(
+            unready
+                .iter()
+                .all(|o| !o.available && o.unavailable_reason.is_some())
+        );
+        assert!(
+            unready
+                .iter()
+                .any(|o| o.value == "acp:claude" && o.label.contains("未就绪"))
+        );
+        assert!(
+            unready
+                .iter()
+                .any(|o| o.value == "omp-rpc" && o.label.contains("未就绪"))
+        );
 
         // When all options are unavailable, resolve_selected_driver preserves current.
         assert_eq!(st.resolve_selected_driver("omp-rpc", &unready), "omp-rpc");

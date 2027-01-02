@@ -3162,7 +3162,7 @@ fn headless_multimodal_composer_attachments_and_mentions() {
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
     let (mut app, calls_log, _paths) =
-        start_mock_root::<MockRoot>(config, "mock-multimodal-attachments");
+        start_mock_root::<MockRoot>(config, "multimodal-attachments");
 
     assert!(
         pump_until(&mut app, Duration::from_secs(3), |a| {

@@ -246,9 +246,131 @@ pub fn select_pills_dynamic_labeled(
     select_pills_dynamic(options_fn, selected, on_change, test_prefix).label(group_label.into())
 }
 
+pub struct SegmentedOption {
+    pub value: String,
+    pub label: String,
+    pub badge: Option<AnyElement>,
+}
+
+impl SegmentedOption {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            badge: None,
+        }
+    }
+
+    pub fn with_badge(mut self, badge: AnyElement) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+}
+
+pub fn select_pills_full(
+    options: Vec<SegmentedOption>,
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    let on_change = Arc::new(on_change);
+    let mut row = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .p(px(3.0))
+        .rounded(px(t::radii::CARD_SM))
+        .bg(t::track_bg())
+        .border(px(1.0))
+        .border_color(t::hairline());
+
+    let mut kids: Vec<AnyElement> = Vec::with_capacity(options.len());
+    for opt in options {
+        let v = opt.value;
+        let v2 = v.clone();
+        let v_bg = v.clone();
+        let v_sel = v.clone();
+        let cb = on_change.clone();
+        let tid = pill_test_id(test_prefix, &v);
+        let mut item = nsh_base::button()
+            .flex_1()
+            .flex_row()
+            .justify_center()
+            .items_center()
+            .gap(px(t::spacing::XS))
+            .py(px(5.0))
+            .rounded(px(7.5))
+            .cursor_pointer()
+            .selected(move || selected.get() == v_sel)
+            .bg(move || pill_colors(selected.get() == v_bg).bg)
+            .transition_all()
+            .duration(150.0)
+            .ease_bezier(0.23, 1.0, 0.32, 1.0)
+            .focus_visible(|s| {
+                s.ring(px(t::FOCUS_RING_WIDTH_PX))
+                    .ring_color(t::focus_ring())
+                    .border_color(t::focus_ring())
+            })
+            .active(|s| s.scale(0.97))
+            .on_press(move || cb(v.clone()))
+            .child(
+                text(opt.label)
+                    .text_size(px(t::typography::SIZE_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || pill_colors(selected.get() == v2).text),
+            );
+        if let Some(badge) = opt.badge {
+            item = item.child(badge);
+        }
+        let item = match tid {
+            Some(ref tid) => item.test_id(tid),
+            None => item,
+        };
+        kids.push(item.into_element());
+    }
+    row = row.children(kids);
+    row
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segmented_option_builder_defaults_to_no_badge() {
+        let opt = SegmentedOption::new("all", "All");
+        assert_eq!(opt.value, "all");
+        assert_eq!(opt.label, "All");
+        assert!(opt.badge.is_none());
+
+        let with_badge = SegmentedOption::new("gates", "Gates").with_badge(view().into_element());
+        assert_eq!(with_badge.value, "gates");
+        assert_eq!(with_badge.label, "Gates");
+        assert!(with_badge.badge.is_some());
+    }
+
+    #[test]
+    fn select_pills_full_builds_with_and_without_badges_and_prefixes() {
+        let rt = nsh_core::element::reactive::Runtime::default();
+        let _entered = rt.enter();
+        let selected = signal("all".to_string());
+        let _with_prefix = select_pills_full(
+            vec![
+                SegmentedOption::new("all", "All"),
+                SegmentedOption::new("gates", "Gates").with_badge(text("2").into_element()),
+            ],
+            selected,
+            |_| {},
+            "filter-task-",
+        );
+        let _without_prefix = select_pills_full(
+            vec![SegmentedOption::new("done", "Done")],
+            selected,
+            |_| {},
+            "",
+        );
+    }
 
     #[test]
     fn select_pill_option_preserves_availability_metadata() {
