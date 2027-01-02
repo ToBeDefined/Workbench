@@ -50,6 +50,7 @@ async fn setup_workflow_store() -> (
         template_version: None,
         workflow_layout: None,
         plan_mode: false,
+        attachments: vec![],
     };
     let (task, _) = store.create_task(&req, "workflow").await.unwrap();
     let spec = base_spec();

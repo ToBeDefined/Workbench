@@ -171,6 +171,9 @@ fn workspace_header(st: Store) -> View {
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
     let st_lifecycle = st.clone();
+    let st_wt_cond = st.clone();
+    let st_wt_open = st.clone();
+    let st_wt_rm = st.clone();
     let st_path_toggle = st.clone();
     let st_path_target = st.clone();
     let st_ctx_cond = st.clone();
@@ -303,6 +306,45 @@ fn workspace_header(st: Store) -> View {
                                         })
                                         .number_of_lines(1)
                                         .into_element()
+                                    },
+                                ))
+                                .child(when(
+                                    {
+                                        let sc = st_wt_cond.clone();
+                                        move || {
+                                            let l = sc.ledger.get();
+                                            l.task
+                                                .worktree_path
+                                                .as_deref()
+                                                .is_some_and(|p| !p.is_empty())
+                                        }
+                                    },
+                                    move || {
+                                        let st_o = st_wt_open.clone();
+                                        let st_r = st_wt_rm.clone();
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(k::pill("Worktree", "accent"))
+                                            .child(k::btn_small(
+                                                "Finder 打开",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-open",
+                                                move || {
+                                                    st_o.open_task_worktree_in_finder();
+                                                },
+                                            ))
+                                            .child(k::btn_small(
+                                                "清理 Worktree",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-remove",
+                                                move || {
+                                                    let tid = st_r.selected_id.get();
+                                                    st_r.remove_task_worktree(&tid, false);
+                                                },
+                                            ))
+                                            .into_element()
                                     },
                                 )),
                         ),
@@ -2500,10 +2542,14 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
 }
 
 fn steer_composer(st: Store) -> View {
+    use workstation_desktop_core::ComposerTarget;
     let st_send = st.clone();
     let st_m = st.clone();
     let st_s = st.clone();
     let st_i = st.clone();
+    let st_chips = st.clone();
+    let st_picker = st.clone();
+    let st_bar = st.clone();
 
     card()
         .w_full()
@@ -2546,6 +2592,14 @@ fn steer_composer(st: Store) -> View {
                     .text_color(t::text_muted()),
                 ),
         )
+        .child(super::attachments::composer_attachment_chips(
+            st_chips,
+            ComposerTarget::Steer,
+        ))
+        .child(super::attachments::composer_mention_picker(
+            st_picker,
+            ComposerTarget::Steer,
+        ))
         .child({
             let st_slash_cond = st.clone();
             let st_slash_list = st.clone();
@@ -2681,6 +2735,10 @@ fn steer_composer(st: Store) -> View {
                     },
                 )),
         )
+        .child(super::attachments::composer_attachment_toolbar(
+            st_bar,
+            ComposerTarget::Steer,
+        ))
 }
 
 pub(crate) fn format_workspace_header_meta(l: &crate::types::Mission) -> String {

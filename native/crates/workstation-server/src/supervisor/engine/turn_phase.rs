@@ -14,6 +14,7 @@ use workstation_domain::TaskStatus;
 
 pub(super) struct TurnContext {
     pub next_prompt: String,
+    pub pending_attachments: Vec<PromptAttachment>,
     pub repair_evidence: Option<String>,
     pub prev_failed_tree: String,
     pub last_failed_sig: String,
@@ -23,9 +24,14 @@ pub(super) struct TurnContext {
 }
 
 impl TurnContext {
-    pub(super) fn from_task(task: &TaskRecord, first_prompt: Option<String>) -> Self {
+    pub(super) fn from_task(
+        task: &TaskRecord,
+        first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
+    ) -> Self {
         Self {
             next_prompt: first_prompt.unwrap_or_else(|| task.objective.clone()),
+            pending_attachments: first_attachments,
             repair_evidence: None,
             prev_failed_tree: String::new(),
             last_failed_sig: task.failure_sig.clone(),
@@ -82,12 +88,32 @@ impl Supervisor {
             return Ok(TurnStepOutcome::ExitLoop);
         }
 
-        let steers = state
+        let steer_items = state
             .store
-            .drain_queued_steer(task_id, 30)
+            .drain_queued_steer_items(task_id, 30)
             .await
             .unwrap_or_default();
-        let (interrupt_texts, normal_texts) = supervisor_policy::partition_steers(steers);
+        let mut interrupt_attachments: Vec<PromptAttachment> = Vec::new();
+        let mut normal_attachments: Vec<PromptAttachment> = Vec::new();
+        let mut steers_pairs: Vec<(String, String)> = Vec::with_capacity(steer_items.len());
+        for item in steer_items {
+            if item.text.starts_with("__INTERRUPT__") {
+                interrupt_attachments.extend(item.attachments);
+                steers_pairs.push((item.id, item.text));
+            } else {
+                normal_attachments.extend(item.attachments);
+                if !item.text.trim().is_empty() {
+                    steers_pairs.push((item.id, item.text));
+                }
+            }
+        }
+        let (interrupt_texts, normal_texts) = supervisor_policy::partition_steers(steers_pairs);
+        let mut turn_attachments = std::mem::take(&mut ctx.pending_attachments);
+        if !interrupt_texts.is_empty() || !interrupt_attachments.is_empty() {
+            turn_attachments = interrupt_attachments;
+        } else if !normal_attachments.is_empty() {
+            turn_attachments.extend(normal_attachments);
+        }
 
         let cur_task_snap = state.store.get_task(task_id).await.ok().flatten();
         let in_planning = cur_task_snap.as_ref().is_some_and(|t| {
@@ -315,7 +341,37 @@ impl Supervisor {
         }
 
         let native_pid = new_id("omp_p");
-        if let Err(e) = handle.prompt(&native_pid, &prompt_text).await {
+        let resolved_attachments = if turn_attachments.is_empty() {
+            Vec::new()
+        } else {
+            crate::attachments::rebase_attachments_for_worktree(
+                std::path::Path::new(&task.cwd),
+                std::path::Path::new(&eff_cwd),
+                &mut turn_attachments,
+            );
+            match crate::attachments::resolve_attachments(
+                std::path::Path::new(&eff_cwd),
+                &state.config.home,
+                &turn_attachments,
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    state
+                        .store
+                        .record_attachment_error(task_id, &run_id, &e.message)
+                        .await;
+                    Vec::new()
+                }
+            }
+        };
+        *rt.active_driver_tx.lock() = Some(handle.cmd_sender());
+        if let Err(e) = handle
+            .prompt_with_attachments(&native_pid, &prompt_text, resolved_attachments)
+            .await
+        {
+            *rt.active_driver_tx.lock() = None;
             rt.driver.lock().await.take();
             state
                 .store
@@ -381,6 +437,7 @@ impl Supervisor {
             .pump_turn(state, task_id, &run_id, &mut handle, rt)
             .await;
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+        *rt.active_driver_tx.lock() = None;
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             && !matches!(pump_res.outcome, PumpOutcome::Cancelled)
         {
@@ -751,7 +808,7 @@ mod tests {
             lease_holder: task.id.clone(),
             family_shared: false,
         };
-        let mut ctx = TurnContext::from_task(&task, None);
+        let mut ctx = TurnContext::from_task(&task, None, Vec::new());
         ctx.attempt = 2;
 
         let outcome = supervisor

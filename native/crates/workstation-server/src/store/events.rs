@@ -1,9 +1,9 @@
-use super::{Store, emit_event_tx, infra_events};
+use super::{Store, emit_event_tx, infra_events, truncate_chars};
 use crate::types::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl Store {
-    pub async fn append_event(
+    async fn emit_event(
         &self,
         task_id: Option<String>,
         run_id: Option<String>,
@@ -20,6 +20,87 @@ impl Store {
         })
         .await
         .map_err(RpcError::internal)
+    }
+
+    pub async fn append_event(
+        &self,
+        task_id: Option<String>,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) -> RpcResult<EventEnvelope> {
+        self.emit_event(task_id, run_id, kind, payload).await
+    }
+
+    pub async fn record_prompt_submitted(
+        &self,
+        task_id: &str,
+        text: &str,
+        attachments: &[PromptAttachment],
+    ) {
+        let att_summary = crate::attachments::summarize_attachments_for_event(attachments);
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "prompt_submitted",
+            json!({
+                "text": truncate_chars(text, 500),
+                "attachments": att_summary,
+            }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_prompt_queued(
+        &self,
+        task_id: &str,
+        steer_id: &str,
+        mode: &str,
+        text: &str,
+        attachments: Vec<Value>,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "prompt_queued",
+            json!({
+                "steerId": steer_id,
+                "mode": mode,
+                "preview": truncate_chars(text, 120),
+                "attachments": attachments,
+            }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_attachment_error(&self, task_id: &str, run_id: &str, error: &str) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            Some(run_id.to_string()),
+            "attachment_error",
+            json!({ "error": error }),
+        )
+        .await
+        .ok();
+    }
+
+    pub async fn record_system_notice(
+        &self,
+        task_id: &str,
+        kind: &str,
+        message: &str,
+        metadata: Value,
+    ) {
+        self.emit_event(
+            Some(task_id.to_string()),
+            None,
+            "system_notice",
+            json!({ "kind": kind, "message": message, "metadata": metadata }),
+        )
+        .await
+        .ok();
     }
 
     pub async fn events_after(

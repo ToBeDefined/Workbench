@@ -11,35 +11,12 @@ pub use helpers::{
     parse_spec_nodes_from_spec_json, parse_tags_text, spec_max_parallel_str, spec_name_from_value,
     spec_nodes_from_value,
 };
+pub use workstation_desktop_core::{StudioRuntimeRow, StudioSnapshot, StudioUndoHistory};
 
 use super::*;
 use crate::studio_model as m;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct StudioRuntimeRow {
-    pub status: String,
-    pub attempt: i64,
-    pub summary: String,
-    pub child_task_id: String,
-    pub child_status: String,
-    pub child_open_gates: i64,
-    pub blocked_by_child_gate: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StudioSnapshot {
-    pub nodes: Vec<m::StudioNodeSpec>,
-    pub positions: HashMap<String, (f64, f64)>,
-    pub name: String,
-    pub max_parallel: String,
-}
-
-#[derive(Debug, Default)]
-pub struct StudioUndoHistory {
-    pub undo: Vec<StudioSnapshot>,
-    pub redo: Vec<StudioSnapshot>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StudioViewport {

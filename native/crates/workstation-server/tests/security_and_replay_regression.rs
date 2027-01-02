@@ -285,6 +285,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         template_version: None,
         workflow_layout: None,
         plan_mode: false,
+        attachments: vec![],
     };
     let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
     let tid = t.id.clone();

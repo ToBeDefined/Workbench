@@ -23,6 +23,17 @@ impl Supervisor {
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
+        self.spawn_loop_with_attachments(state, task_id, first_prompt, Vec::new())
+            .await
+    }
+
+    pub async fn spawn_loop_with_attachments(
+        self: &Arc<Self>,
+        state: Arc<AppState>,
+        task_id: &str,
+        first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
+    ) -> RpcResult<bool> {
         let rt = self.get_or_create_rt(task_id).await;
         {
             let mut lc = rt.loop_lifecycle.lock();
@@ -33,7 +44,7 @@ impl Supervisor {
             lc.pending_restart = None;
             rt.flags.loop_running.store(true, Ordering::SeqCst);
         }
-        self.spawn_loop_task(state, task_id, rt, first_prompt);
+        self.spawn_loop_task(state, task_id, rt, first_prompt, first_attachments);
         Ok(true)
     }
 
@@ -51,19 +62,21 @@ impl Supervisor {
         let spawn_prompt = {
             let mut lc = rt.loop_lifecycle.lock();
             if lc.running || rt.flags.loop_running.load(Ordering::SeqCst) {
-                let merged_prompt = first_prompt.or_else(|| lc.pending_restart.take().flatten());
-                lc.pending_restart = Some(merged_prompt);
+                let (prev_prompt, prev_atts) =
+                    lc.pending_restart.take().unwrap_or((None, Vec::new()));
+                let merged_prompt = first_prompt.or(prev_prompt);
+                lc.pending_restart = Some((merged_prompt, prev_atts));
                 None
             } else {
                 lc.running = true;
                 lc.pending_restart = None;
                 rt.flags.loop_running.store(true, Ordering::SeqCst);
-                Some(first_prompt)
+                Some((first_prompt, Vec::new()))
             }
         };
         rt.wf_notify.notify_waiters();
-        if let Some(prompt) = spawn_prompt {
-            self.spawn_loop_task(state, task_id, rt, prompt);
+        if let Some((prompt, atts)) = spawn_prompt {
+            self.spawn_loop_task(state, task_id, rt, prompt, atts);
             Ok(true)
         } else {
             Ok(false)
@@ -76,6 +89,7 @@ impl Supervisor {
         task_id: &str,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
     ) {
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
         rt.set_cancel(false);
@@ -91,9 +105,16 @@ impl Supervisor {
                 disarmed: false,
             };
             let mut next_prompt = first_prompt;
+            let mut next_attachments = first_attachments;
             loop {
                 if let Err(e) = s
-                    .run_loop(state.clone(), tid.clone(), rt_c.clone(), next_prompt)
+                    .run_loop(
+                        state.clone(),
+                        tid.clone(),
+                        rt_c.clone(),
+                        next_prompt,
+                        next_attachments,
+                    )
                     .await
                 {
                     let msg = e.to_string();
@@ -147,7 +168,7 @@ impl Supervisor {
                     }
                 };
                 match pending {
-                    Some(prompt_opt) => {
+                    Some((prompt_opt, atts)) => {
                         rt_c.flags.cancel_requested.store(false, Ordering::SeqCst);
                         rt_c.set_cancel(false);
                         rt_c.flags
@@ -156,6 +177,7 @@ impl Supervisor {
                         rt_c.flags.pause_requested.store(false, Ordering::SeqCst);
                         rt_c.flags.rewind_requested.store(false, Ordering::SeqCst);
                         next_prompt = prompt_opt;
+                        next_attachments = atts;
                     }
                     None => {
                         rt_c.status_tx.send_modify(|_| {});
@@ -172,6 +194,7 @@ impl Supervisor {
         task_id: String,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
+        first_attachments: Vec<PromptAttachment>,
     ) -> anyhow::Result<()> {
         let mut task = self.store_task(&state.store, &task_id).await?;
         let Some(ws_ref) = self
@@ -215,7 +238,7 @@ impl Supervisor {
         }
 
         self.seed_initial_work_units(&state, &task_id).await;
-        let mut ctx = TurnContext::from_task(&task, first_prompt);
+        let mut ctx = TurnContext::from_task(&task, first_prompt, first_attachments);
 
         'outer: loop {
             if rt.flags.cancel_requested.load(Ordering::SeqCst) {
@@ -517,6 +540,12 @@ impl Supervisor {
                             out.outcome = PumpOutcome::Settled { status, error };
                             break;
                         }
+                        AgentEvent::SystemNotice { kind, message, metadata } => {
+                            state
+                                .store
+                                .record_system_notice(task_id, &kind, &message, metadata)
+                                .await;
+                        }
                         AgentEvent::Exited { code, stderr_tail } => {
                             drop(dialog_fut.take());
                             emit_stream_end("driver_exited");
@@ -633,7 +662,13 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, Some("hello".into()))
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt,
+                Some("hello".into()),
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -700,7 +735,7 @@ mod tests {
         let rt_c = rt.clone();
         let loop_handle = tokio::spawn(async move {
             sup_c
-                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()))
+                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
                 .await
         });
 
@@ -907,7 +942,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&waiter.id).await;
         let err = supervisor
-            .run_loop(state.clone(), waiter.id.clone(), rt, None)
+            .run_loop(state.clone(), waiter.id.clone(), rt, None, Vec::new())
             .await
             .unwrap_err();
         assert!(
@@ -983,6 +1018,7 @@ mod tests {
                 task.id.clone(),
                 rt.clone(),
                 Some("initial".into()),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -994,7 +1030,13 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, Some("second".into()))
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt,
+                Some("second".into()),
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -1049,7 +1091,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None)
+            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
@@ -1116,7 +1158,13 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, Some("recover".into()))
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt,
+                Some("recover".into()),
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -1165,7 +1213,13 @@ mod tests {
         let rt_pause = supervisor.get_or_create_rt(&t_pause.id).await;
         rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
         supervisor
-            .run_loop(state.clone(), t_pause.id.clone(), rt_pause.clone(), None)
+            .run_loop(
+                state.clone(),
+                t_pause.id.clone(),
+                rt_pause.clone(),
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1188,7 +1242,13 @@ mod tests {
             .rewind_requested
             .store(true, Ordering::SeqCst);
         supervisor
-            .run_loop(state.clone(), t_rewind.id.clone(), rt_rewind.clone(), None)
+            .run_loop(
+                state.clone(),
+                t_rewind.id.clone(),
+                rt_rewind.clone(),
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap();
         assert!(rt_rewind.workspace.lock().is_some());
@@ -1244,7 +1304,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None)
+            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
@@ -1470,6 +1530,7 @@ mod tests {
                     template_version: None,
                     workflow_layout: None,
                     plan_mode: true,
+                    attachments: vec![],
                 },
                 &ws_dir.to_string_lossy(),
             )
@@ -1480,7 +1541,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt.clone(), None)
+            .run_loop(state.clone(), task.id.clone(), rt.clone(), None, Vec::new())
             .await
             .unwrap();
 
@@ -1686,7 +1747,13 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, Some("hi".into()))
+            .run_loop(
+                state.clone(),
+                task.id.clone(),
+                rt,
+                Some("hi".into()),
+                Vec::new(),
+            )
             .await
             .unwrap();
 
