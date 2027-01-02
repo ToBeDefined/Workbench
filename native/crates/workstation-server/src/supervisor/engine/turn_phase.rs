@@ -720,6 +720,7 @@ impl Supervisor {
                     truncate_chars(&pump_res.last_text, 1200)
                 )
             };
+            *rt.driver.lock().await = Some(handle);
             let _ = state
                 .store
                 .create_gate(
@@ -743,7 +744,6 @@ impl Supervisor {
                 "overview",
                 json!({ "reason": "plan_approval", "taskId": task_id }),
             );
-            *rt.driver.lock().await = Some(handle);
             return Ok(TurnStepOutcome::ExitLoop);
         }
 

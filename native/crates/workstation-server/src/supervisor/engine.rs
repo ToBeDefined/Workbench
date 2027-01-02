@@ -1626,13 +1626,23 @@ mod tests {
             .handle_gate_resolved_followup(&state, &resolved_rev)
             .await;
 
-        // Wait for revision turn to settle and re-open plan_approval gate
-        for _ in 0..80 {
+        // Wait for revision turn to settle, re-open plan_approval gate, and exit loop
+        let mut plan_gate2 = None;
+        for _ in 0..200 {
             let t = state.store.get_task(&task.id).await.unwrap().unwrap();
+            let gates2 = state
+                .store
+                .list_gates(Some("open".into()), Some(task.id.clone()), 20)
+                .await
+                .unwrap();
+            let open_plan_gate = gates2.into_iter().find(|g| g.kind == "plan_approval");
             if t.status == "waiting_gate"
                 && t.plan_phase.as_deref() == Some("awaiting_plan_approval")
                 && prompts_seen.lock().len() >= 2
+                && !rt.loop_lifecycle.lock().running
+                && let Some(g) = open_plan_gate
             {
+                plan_gate2 = Some(g);
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -1653,15 +1663,7 @@ mod tests {
             "revision feedback must be injected into second planning prompt"
         );
 
-        let gates2 = state
-            .store
-            .list_gates(Some("open".into()), Some(task.id.clone()), 20)
-            .await
-            .unwrap();
-        let plan_gate2 = gates2
-            .iter()
-            .find(|g| g.kind == "plan_approval")
-            .expect("revised plan_approval gate must be open");
+        let plan_gate2 = plan_gate2.expect("revised plan_approval gate must be open");
 
         // Resolve with approve_implement -> lifts write barrier and runs implementation turn
         let resolved_app = state
@@ -1681,7 +1683,7 @@ mod tests {
             .await;
 
         // Wait for implementation turn to write hello.txt
-        for _ in 0..80 {
+        for _ in 0..200 {
             if target_file.exists() {
                 break;
             }

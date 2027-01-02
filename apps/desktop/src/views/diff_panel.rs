@@ -1020,12 +1020,12 @@ fn row_action_btn(
 }
 
 fn resolve_hunk_file(
-    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
     cref: ComponentRef<DiffView>,
     file_index: u32,
-) -> Option<Arc<DiffFile>> {
+) -> Option<Arc<DiffFileEntry>> {
     if !all_sig.get() {
         return selected_diff_file(files_sig, sel_sig);
     }
@@ -1036,7 +1036,7 @@ fn resolve_hunk_file(
 }
 
 fn hunk_action_bar(
-    file: &DiffFile,
+    file: &DiffFileEntry,
     hunk_index: u32,
     header: String,
     patch: String,
