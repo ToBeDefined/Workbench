@@ -132,6 +132,20 @@ def _make_minimal_server(
         "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
     )
     # store/events.rs / store/workflows.rs / store/pool_reset.rs 已删除：fixture 不得再写出这些文件（否则触发 Phase 3 ratchet）。
+    # create_gate / transition|patch 编排在 crate 根 gates_ops.rs / task_status.rs（store/mod.rs 装配-only）。
+    _write(
+        srv / "gates_ops.rs",
+        "impl Store {\n"
+        "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+        "}\n",
+    )
+    _write(
+        srv / "task_status.rs",
+        "impl Store {\n"
+        "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+        "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+        "}\n",
+    )
     _write(
         srv / "types.rs",
         "impl RpcError {\n"
@@ -523,23 +537,42 @@ fn dispatch(method: &str) {
             root = pathlib.Path(tmp)
             _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
             srv = root / "native/crates/workstation-server/src"
-            # typed Store 门面：应通过
-            _write(
-                srv / "store/mod.rs",
+            assembly = (
                 "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+            )
+            # typed 编排在 crate::task_status / gates_ops：应通过
+            _write(srv / "store/mod.rs", assembly)
+            _write(
+                srv / "gates_ops.rs",
                 "impl Store {\n"
-                "    async fn patch_task(&self, id: &str, patch: TaskPatch) {}\n"
-                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) {}\n"
+                "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
                 "}\n",
             )
             ag.check_guard4_server(root, baseline)
 
-            # 裸 Value patch：应失败
+            # create_gate / transition 回流 store/mod.rs：应失败
             _write(
                 srv / "store/mod.rs",
-                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+                assembly + "impl Store { async fn create_gate(&self) {} }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("gates_ops", str(ctx.exception))
+            _write(srv / "store/mod.rs", assembly)
+
+            # 裸 Value patch：应失败
+            _write(
+                srv / "task_status.rs",
                 "impl Store {\n"
-                "    async fn patch_task(&self, id: &str, patch: Value) {}\n"
+                "    async fn patch_task(&self, id: &str, patch: Value) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
                 "}\n",
             )
             with self.assertRaises(SystemExit) as ctx:
@@ -548,9 +581,12 @@ fn dispatch(method: &str) {
 
             # Value→TaskPatch 解码回流：应失败
             _write(
-                srv / "store/mod.rs",
-                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
-                "fn decode_task_patch(value: Value) {}\n",
+                srv / "task_status.rs",
+                "fn decode_task_patch(value: Value) {}\n"
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
             )
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard4_server(root, baseline)
