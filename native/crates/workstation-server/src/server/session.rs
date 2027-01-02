@@ -28,6 +28,9 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
         return;
     }
 
+    // 会话期细粒度句柄：订阅 catchup / generic subscribe 优先使用，避免反复借用 AppState。
+    let handles = crate::app_runtime::AppHandles::from_state(&state);
+
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<Value>(SESSION_RPC_QUEUE_CAP);
     let (push_tx, mut push_rx) = mpsc::channel::<Value>(SESSION_PUSH_QUEUE_CAP);
     let mut writer_task = tokio::spawn(async move {
@@ -71,7 +74,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
         }
     });
 
-    let client_id = state.hub.register(
+    let client_id = handles.hub.register(
         rpc_tx.clone(),
         scopes.clone(),
         principal.clone(),
@@ -84,11 +87,12 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
     // Subscription forwarder: filter-first before JSON allocation, non-blocking push_tx,
     // and coalesced SQLite catch-up when ev_rx lags or push_tx overflows.
     {
-        let state_c = state.clone();
+        // catchup 仅需 AppHandles（store/hub 等），不再把整棵 AppState 克隆进 forwarder。
+        let handles_c = handles.clone();
         let subs_c = subs.clone();
         let push_out = push_tx.clone();
-        let mut ev_rx = state.hub.event_tx.subscribe();
-        let mut hub_push_rx = state.hub.push_tx.subscribe();
+        let mut ev_rx = handles.hub.event_tx.subscribe();
+        let mut hub_push_rx = handles.hub.push_tx.subscribe();
         let mut stop_c = stop_rx.clone();
         tokio::spawn(async move {
             'fwd: loop {
@@ -183,7 +187,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                                     }
                                     if trigger_catchup {
                                         spawn_events_catchup(
-                                            state_c.clone(),
+                                            handles_c.clone(),
                                             subs_c.clone(),
                                             target,
                                             push_out.clone(),
@@ -223,7 +227,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                                     };
                                     if trigger_catchup {
                                         spawn_events_catchup(
-                                            state_c.clone(),
+                                            handles_c.clone(),
                                             subs_c.clone(),
                                             target,
                                             push_out.clone(),
@@ -281,7 +285,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
 
     loop {
         tokio::select! {
-            _ = stop_rx_changed_or_shutdown(&state) => {
+            _ = wait_for_shutdown(&state.shutdown_tx) => {
                 break;
             }
             incoming = r.recv_value() => {
@@ -292,7 +296,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
 
                 if method == "auth.login" || method == "auth.dpopLogin" {
                     // Header-less first-message token login over WS: server-derived expected_htu and JWK-bound DPoP proof required
-                    match handle_ws_auth_login(&state, &peer, &params, expected_htu.as_deref()).await
+                    match handle_ws_auth_login(&handles.auth, &peer, &params, expected_htu.as_deref()).await
                     {
                         Ok((sc, pid)) => {
                             scopes = sc;
@@ -369,7 +373,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                 if method.ends_with(".subscribe") && method != "events.subscribe" {
                     // Generic topic or RPC subscription handled natively in a background task
                     // so initial snapshot / SQLite replay never stalls the receive loop.
-                    let st_c = state.clone();
+                    let handles_c = handles.clone();
                     let subs_c = subs.clone();
                     let rpc_c = rpc_tx.clone();
                     let push_c = push_tx.clone();
@@ -382,7 +386,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                     };
                     tokio::spawn(async move {
                         let res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-                            &st_c,
+                            &handles_c,
                             &subs_c,
                             &id,
                             method.as_str(),
@@ -418,15 +422,16 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
     }
 
     let _ = stop_tx.send(true);
-    state.hub.unregister(client_id);
+    handles.hub.unregister(client_id);
     drop(rpc_tx);
     drop(push_tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), &mut writer_task).await;
     writer_task.abort();
 }
 
-async fn stop_rx_changed_or_shutdown(state: &Arc<AppState>) {
-    let mut rx = state.shutdown_tx.subscribe();
+/// 仅订阅 shutdown watch，不再为会话退出轮询整棵 AppState。
+async fn wait_for_shutdown(shutdown_tx: &watch::Sender<bool>) {
+    let mut rx = shutdown_tx.subscribe();
     let _ = rx.wait_for(|&v| v).await;
 }
 
@@ -440,7 +445,7 @@ struct EventSubTarget {
 }
 
 fn spawn_events_catchup(
-    state: Arc<AppState>,
+    handles: crate::app_runtime::AppHandles,
     subs: Arc<StdMutex<HashMap<String, SubSpec>>>,
     target: EventSubTarget,
     push_tx: mpsc::Sender<Value>,
@@ -448,7 +453,7 @@ fn spawn_events_catchup(
 ) {
     tokio::spawn(async move {
         let res = BridgeSubscriptionCoordinator::run_events_catchup_loop(
-            &state,
+            &handles,
             Some((&subs, &target.sub_key)),
             &target.task_filter,
             &target.ev_state,

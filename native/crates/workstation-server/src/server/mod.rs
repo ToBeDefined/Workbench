@@ -519,15 +519,16 @@ mod tests {
         // Missing expected_htu records failures; 8 failures lock the IP (with ws: prefix stripped)
         let lock_peer = "ws:198.51.100.10";
         for _ in 0..8 {
-            let err = handle_ws_auth_login(&state, lock_peer, &json!({ "token": token }), None)
-                .await
-                .unwrap_err();
+            let err =
+                handle_ws_auth_login(&state.auth, lock_peer, &json!({ "token": token }), None)
+                    .await
+                    .unwrap_err();
             assert_eq!(err.0, "UNAUTHENTICATED");
             assert_eq!(err.2, "bad_credentials");
         }
         assert!(state.auth.is_ip_locked("198.51.100.10"));
         let locked_err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             lock_peer,
             &json!({
                 "token": token,
@@ -542,14 +543,18 @@ mod tests {
 
         // Fresh IP: missing/invalid DPoP proof rejected
         let peer = "ws:198.51.100.20";
-        let err =
-            handle_ws_auth_login(&state, peer, &json!({ "token": token }), Some(expected_htu))
-                .await
-                .unwrap_err();
+        let err = handle_ws_auth_login(
+            &state.auth,
+            peer,
+            &json!({ "token": token }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.0, "UNAUTHENTICATED");
 
         let err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": "not.a.valid.jwt" }),
             Some(expected_htu),
@@ -561,7 +566,7 @@ mod tests {
         // Mismatched JWK thumbprint (valid DPoP signed by key B for token bound to key A) rejected
         let wrong_proof = sign_dpop_proof(&sk_b, &jwk_b, "WS", expected_htu, "jti-mismatch-0001");
         let err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": wrong_proof }),
             Some(expected_htu),
@@ -572,14 +577,14 @@ mod tests {
 
         // Accumulate 4 more failures (7 total, just under 8-failure lock threshold)
         for _ in 0..4 {
-            let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+            let _ = handle_ws_auth_login(&state.auth, peer, &json!({}), Some(expected_htu)).await;
         }
         assert!(!state.auth.is_ip_locked("198.51.100.20"));
 
         // Valid token + matching DPoP succeeds and clears failure counter
         let valid_proof = sign_dpop_proof(&sk_a, &jwk_a, "WS", expected_htu, "jti-valid-0001");
         let (scopes, pid) = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": valid_proof }),
             Some(expected_htu),
@@ -593,7 +598,7 @@ mod tests {
         );
 
         // Confirm failure state was cleared: one subsequent failure does not trigger lockout
-        let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+        let _ = handle_ws_auth_login(&state.auth, peer, &json!({}), Some(expected_htu)).await;
         assert!(!state.auth.is_ip_locked("198.51.100.20"));
     }
 
@@ -785,8 +790,9 @@ mod tests {
         let (_stop_tx, mut stop_rx) = watch::channel(false);
         // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
         let ev_state = EventSubState::new_buffering(2);
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         BridgeSubscriptionCoordinator::replay_events_catchup(
-            &state,
+            &handles,
             None,
             &Some(task.id.clone()),
             &ev_state,
@@ -817,7 +823,7 @@ mod tests {
         drop(closed_rx);
         let ev_state_closed = EventSubState::new_buffering(0);
         let err = BridgeSubscriptionCoordinator::replay_events_catchup(
-            &state,
+            &handles,
             None,
             &Some(task.id),
             &ev_state_closed,
@@ -1177,6 +1183,7 @@ mod tests {
     #[tokio::test]
     async fn handle_generic_subscribe_handles_scopes_overview_snapshot_and_rollback() {
         let (_dir, state) = AppState::for_test().await;
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
@@ -1184,7 +1191,7 @@ mod tests {
         // Missing task:read rejected
         let no_scope_auth = auth_with(&[], false);
         let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(1),
             "overview.subscribe",
@@ -1201,7 +1208,7 @@ mod tests {
         // overview.subscribe registers topic sub and pushes initial overview snapshot
         let read_auth = auth_with(&["task:read"], false);
         let ov_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(2),
             "overview.subscribe",
@@ -1226,7 +1233,7 @@ mod tests {
 
         // Generic events subscribe activates live mode (pending == None)
         let ev_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(3),
             "tasks.subscribe",
@@ -1255,7 +1262,7 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
         let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(4),
             "tasks.subscribe",

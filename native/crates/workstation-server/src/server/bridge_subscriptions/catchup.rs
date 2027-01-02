@@ -1,7 +1,7 @@
 use super::{
     BridgeSubscriptionCoordinator, SubMembership, event_envelope_to_json, send_cancellable,
 };
-use crate::AppState;
+use crate::app_runtime::AppHandles;
 use crate::server::security::event_visible_to_auth;
 use crate::server::transport::EventSubState;
 use crate::types::{RpcError, RpcResult};
@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 impl BridgeSubscriptionCoordinator {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::server) async fn run_events_catchup_loop(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         membership: Option<SubMembership<'_>>,
         task_filter: &Option<String>,
         ev_state: &Arc<StdMutex<EventSubState>>,
@@ -37,7 +37,7 @@ impl BridgeSubscriptionCoordinator {
                 guard.needs_catchup = false;
             }
             Self::replay_events_catchup(
-                state,
+                handles,
                 membership,
                 task_filter,
                 ev_state,
@@ -60,7 +60,7 @@ impl BridgeSubscriptionCoordinator {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::server) async fn replay_events_catchup(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         membership: Option<SubMembership<'_>>,
         task_filter: &Option<String>,
         ev_state: &Arc<StdMutex<EventSubState>>,
@@ -70,8 +70,7 @@ impl BridgeSubscriptionCoordinator {
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<()> {
-        // 订阅 catchup 边界：一次性 from_state，循环内仅克隆 handles。
-        let handles = crate::app_runtime::AppHandles::from_state(state);
+        // 订阅 catchup：调用方已注入 AppHandles，循环内仅克隆 handles。
         loop {
             if *stop_rx.borrow() {
                 return Err(RpcError::internal("session stopped during replay"));

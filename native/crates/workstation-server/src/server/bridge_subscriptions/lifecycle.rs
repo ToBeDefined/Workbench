@@ -1,5 +1,6 @@
 use super::{BridgeSubscriptionCoordinator, SubMap, send_cancellable};
 use crate::AppState;
+use crate::app_runtime::AppHandles;
 use crate::server::security::event_visibility_flags;
 use crate::server::transport::{EventSubState, SubSpec};
 use crate::server::{ConnAuth, actor_from_auth, invoke_method, need_scope};
@@ -124,8 +125,10 @@ impl BridgeSubscriptionCoordinator {
                 .get("taskId")
                 .and_then(Value::as_str)
                 .map(|s| s.to_string());
+            // 事件订阅：边界一次 from_state，catchup 热路径只吃 AppHandles。
+            let handles = AppHandles::from_state(state);
             Self::activate_event_subscription(
-                state,
+                &handles,
                 subs,
                 EventSubActivation {
                     sub_key: &sub_key,
@@ -186,7 +189,7 @@ impl BridgeSubscriptionCoordinator {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::server) async fn handle_generic_subscribe(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         subs: &SubMap,
         _req_id: &Value,
         method: &str,
@@ -227,14 +230,12 @@ impl BridgeSubscriptionCoordinator {
             );
             if topic == "overview" {
                 let actor = actor_from_auth(auth);
-                // 订阅快照：经 AppHandles 组装 System Port（边界一次性 from_state）。
-                let snap = crate::app_runtime::ServerSystemOpsPort::from_handles(
-                    crate::app_runtime::AppHandles::from_state(state),
-                )
-                .service()
-                .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
-                .await
-                .map_err(RpcError::from)?;
+                // 订阅快照：直接复用已注入的 AppHandles，避免再 from_state。
+                let snap = crate::app_runtime::ServerSystemOpsPort::from_handles(handles.clone())
+                    .service()
+                    .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
+                    .await
+                    .map_err(RpcError::from)?;
                 let snap =
                     serde_json::to_value(snap).map_err(|e| RpcError::internal(e.to_string()))?;
                 let _ =
@@ -265,7 +266,7 @@ impl BridgeSubscriptionCoordinator {
         let after = params.get("afterSeq").and_then(Value::as_i64).unwrap_or(0);
         let ev_state = EventSubState::new_buffering(after);
         Self::activate_event_subscription(
-            state,
+            handles,
             subs,
             EventSubActivation {
                 sub_key: &sub_id,
@@ -283,14 +284,14 @@ impl BridgeSubscriptionCoordinator {
     }
 
     async fn activate_event_subscription(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         subs: &SubMap,
         act: EventSubActivation<'_>,
         stop_rx: &mut watch::Receiver<bool>,
     ) -> RpcResult<()> {
-        // 1) Catch up bulk historical backlog before registering in `subs`.
+        // 1) Catch up bulk historical backlog before registering in `subs`。
         Self::replay_events_catchup(
-            state,
+            handles,
             None,
             act.task_filter,
             act.ev_state,
@@ -317,7 +318,7 @@ impl BridgeSubscriptionCoordinator {
         );
         // 3) Replay any events committed between steps 1 and 2, then drain buffered live events and switch to live mode.
         let handoff_res = Self::run_events_catchup_loop(
-            state,
+            handles,
             Some((subs, act.sub_key)),
             act.task_filter,
             act.ev_state,

@@ -43,8 +43,9 @@ pub(super) fn derive_expected_htu(
     crate::auth::normalize_htu(&format!("{scheme}://{host}{clean_path}"))
 }
 
+/// WS 首包鉴权：仅依赖 AuthManager，避免把整棵 AppState 拖进登录热路径。
 pub(super) async fn handle_ws_auth_login(
-    state: &Arc<AppState>,
+    auth: &crate::auth::AuthManager,
     peer: &str,
     params: &Value,
     expected_htu: Option<&str>,
@@ -52,29 +53,29 @@ pub(super) async fn handle_ws_auth_login(
     let token = params.get("token").and_then(Value::as_str).unwrap_or("");
     let proof = params.get("dpop").and_then(Value::as_str).unwrap_or("");
     let rate_key = peer.strip_prefix("ws:").unwrap_or(peer);
-    if state.auth.is_ip_locked(rate_key) {
+    if auth.is_ip_locked(rate_key) {
         return Err(("RATE_LIMITED", "too many failed auth attempts", "locked"));
     }
     let Some(expected_htu) = expected_htu else {
-        state.auth.record_auth_failure(rate_key);
+        auth.record_auth_failure(rate_key);
         return Err((
             "UNAUTHENTICATED",
             "invalid token or DPoP proof",
             "bad_credentials",
         ));
     };
-    if let Some((sc, pid, Some(expected_jkt))) = state.auth.verify_token(token).await
+    if let Some((sc, pid, Some(expected_jkt))) = auth.verify_token(token).await
         && !proof.is_empty()
-        && let Ok(jwk) = state.auth.dpop_verify(proof, "WS", expected_htu).await
+        && let Ok(jwk) = auth.dpop_verify(proof, "WS", expected_htu).await
         && crate::auth::constant_time_eq(
             crate::auth::jwk_thumbprint(&jwk).as_bytes(),
             expected_jkt.as_bytes(),
         )
     {
-        state.auth.record_auth_success(rate_key);
+        auth.record_auth_success(rate_key);
         return Ok((sc, pid));
     }
-    state.auth.record_auth_failure(rate_key);
+    auth.record_auth_failure(rate_key);
     Err((
         "UNAUTHENTICATED",
         "invalid token or DPoP proof",
