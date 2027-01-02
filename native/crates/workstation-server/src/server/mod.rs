@@ -82,7 +82,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         .with_status_publisher(Arc::new(crate::supervisor::SupervisorStatusPublisher(
             Arc::downgrade(&supervisor),
         )))
-        .with_pool_reset_runner(crate::store::verify_pool_reset_runner());
+        .with_pool_reset_runner(crate::pool_reset::verify_pool_reset_runner());
     store.repos.leases.reconcile_leases().await.ok();
     let recovery = match store.recover_after_restart().await {
         Ok(summary) => Some(summary),

@@ -1075,11 +1075,19 @@ def check_guard4_server(
             "(decode helpers live next to Store::patch_task / transition_* in store/mod.rs)"
         )
 
-    # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排留在 pool_reset。
+    # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排在 crate::pool_reset。
     if (srv / "store/leases.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/leases.rs must remain deleted "
-            "(route callers via store.repos.leases / store.release_pool_slot)"
+            "(route callers via store.repos.leases / crate::pool_reset)"
+        )
+
+    # Phase 3：store/pool_reset.rs 已删除；runner + import/release 编排在 crate::pool_reset，
+    # Store 仅保留 runner 注入与 pool_roots_generation bump。
+    if (srv / "store/pool_reset.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/pool_reset.rs must remain deleted "
+            "(runner + import/release live in crate::pool_reset; Store keeps injection/generation)"
         )
 
     # Phase 3：events 薄门面已删除，调用方经 store.repos.events / repos.emit_event|record_*。

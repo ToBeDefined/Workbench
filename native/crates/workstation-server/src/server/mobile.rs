@@ -162,11 +162,14 @@ mod tests {
     async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
         let (dir, state) = AppState::for_test().await;
         let ws = tempfile::tempdir().unwrap();
-        state
-            .store
-            .import_pool_slots(vec![ws.path().to_string_lossy().into_owned()], vec![], None)
-            .await
-            .unwrap();
+        crate::pool_reset::import_pool_slots(
+            &state.store,
+            vec![ws.path().to_string_lossy().into_owned()],
+            vec![],
+            None,
+        )
+        .await
+        .unwrap();
         let (task, _) = state
             .store
             .repos

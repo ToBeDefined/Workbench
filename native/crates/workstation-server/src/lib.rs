@@ -15,6 +15,7 @@ pub mod hub;
 pub mod mcp;
 pub mod ndjson;
 pub mod policy;
+pub mod pool_reset;
 pub mod read_model;
 pub mod rpc_pipe;
 pub mod server;
@@ -172,7 +173,7 @@ impl AppState {
         let hub = Arc::new(hub::Hub::new());
         let store =
             store::Store::with_broadcaster(db, Arc::new(hub::HubEventBroadcaster(hub.clone())))
-                .with_pool_reset_runner(store::verify_pool_reset_runner());
+                .with_pool_reset_runner(pool_reset::verify_pool_reset_runner());
         let auth = auth::AuthManager::load_or_init(store.clone(), dir.path());
         let supervisor = Arc::new(supervisor::Supervisor::new(dir.path().to_path_buf(), None));
         let config = ServerConfig {

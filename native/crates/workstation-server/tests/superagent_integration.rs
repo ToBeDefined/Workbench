@@ -699,12 +699,15 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
     assert_eq!(busy.unwrap_err().code, "WORKSPACE_BUSY");
 
     // Task B cannot release Task A's slot
-    let wrong_rel = store.release_pool_slot(&s_a.id, &tb, false).await;
+    let wrong_rel =
+        workstation_server::pool_reset::release_pool_slot(store, &s_a.id, &tb, false).await;
     assert!(wrong_rel.is_err());
     assert_eq!(s_a.holder_task_id.as_deref(), Some(ta.as_str()));
 
     // Correct holders release -> third now succeeds
-    store.release_pool_slot(&s_a.id, &ta, false).await.unwrap();
+    workstation_server::pool_reset::release_pool_slot(store, &s_a.id, &ta, false)
+        .await
+        .unwrap();
     let s_c = store
         .repos
         .leases

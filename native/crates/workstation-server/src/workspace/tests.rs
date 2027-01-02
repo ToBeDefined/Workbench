@@ -412,15 +412,14 @@ async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
     assert_eq!(state.store.db.read_count(), 0);
 
     // Import slot1 -> generation bumps -> next remote check refreshes immediately
-    state
-        .store
-        .import_pool_slots(
-            vec![slot1.to_string_lossy().into_owned()],
-            vec!["s1".into()],
-            None,
-        )
-        .await
-        .unwrap();
+    crate::pool_reset::import_pool_slots(
+        &state.store,
+        vec![slot1.to_string_lossy().into_owned()],
+        vec!["s1".into()],
+        None,
+    )
+    .await
+    .unwrap();
     let ok1 = resolve_allowed_workspace_root(
         &state.workspace_roots_cache,
         &state.store,
@@ -447,15 +446,14 @@ async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
     assert_eq!(state.store.db.read_count(), 0);
 
     // Import slot2 -> immediately accepted
-    state
-        .store
-        .import_pool_slots(
-            vec![slot2.to_string_lossy().into_owned()],
-            vec!["s2".into()],
-            None,
-        )
-        .await
-        .unwrap();
+    crate::pool_reset::import_pool_slots(
+        &state.store,
+        vec![slot2.to_string_lossy().into_owned()],
+        vec!["s2".into()],
+        None,
+    )
+    .await
+    .unwrap();
     let ok2 = resolve_allowed_workspace_root(
         &state.workspace_roots_cache,
         &state.store,
@@ -486,15 +484,14 @@ async fn deleted_root_rejected_after_ttl_and_symlink_escape_rejected_immediately
     .await;
     let r_auth = remote_auth();
 
-    state
-        .store
-        .import_pool_slots(
-            vec![slot.to_string_lossy().into_owned()],
-            vec!["s".into()],
-            None,
-        )
-        .await
-        .unwrap();
+    crate::pool_reset::import_pool_slots(
+        &state.store,
+        vec![slot.to_string_lossy().into_owned()],
+        vec!["s".into()],
+        None,
+    )
+    .await
+    .unwrap();
     assert!(
         resolve_allowed_workspace_root(
             &state.workspace_roots_cache,
@@ -567,9 +564,7 @@ async fn cached_confinement_executes_zero_sqlite_queries_and_scales_o1_across_10
             paths.push(p.to_string_lossy().into_owned());
             labels.push(format!("slot-{i}"));
         }
-        state
-            .store
-            .import_pool_slots(paths.clone(), labels, None)
+        crate::pool_reset::import_pool_slots(&state.store, paths.clone(), labels, None)
             .await
             .unwrap();
         let target = paths.last().unwrap().clone();
