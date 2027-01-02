@@ -776,7 +776,7 @@ def check_guard4_server(
                 "(RPC transport must delegate to Store/AppService)"
             )
 
-    allowed_infra_files = {"app_runtime.rs", "db.rs", "store/mod.rs"}
+    allowed_infra_files = {"app_runtime/mod.rs", "db.rs", "store/mod.rs"}
     non_server_append_event: dict[str, int] = {}
     server_dir = srv / "server"
     for f in sorted(srv.rglob("*.rs")):
