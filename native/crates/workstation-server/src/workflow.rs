@@ -13,7 +13,7 @@ mod spec_cache;
 #[cfg(test)]
 use crate::AppState;
 #[cfg(test)]
-use crate::supervisor::Supervisor;
+use crate::supervisor::{LoopCtx, Supervisor};
 #[cfg(test)]
 use crate::workspace::PreparedWorkspace;
 pub use loop_runner::run_workflow_loop;
@@ -222,9 +222,17 @@ mod tests {
             })
         });
 
-        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
-            .await
-            .unwrap();
+        run_workflow_loop(
+            &state.supervisor,
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task_id,
+            &rt,
+            &ws,
+            None,
+            exec,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(*order.lock(), vec!["a".to_string(), "b".to_string()]);
         let task = state.store.get_task(&task_id).await.unwrap().unwrap();
@@ -257,9 +265,17 @@ mod tests {
             })
         });
 
-        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
-            .await
-            .unwrap();
+        run_workflow_loop(
+            &state.supervisor,
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task_id,
+            &rt,
+            &ws,
+            None,
+            exec,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
             *attempts.lock(),
@@ -291,9 +307,17 @@ mod tests {
             })
         });
 
-        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
-            .await
-            .unwrap();
+        run_workflow_loop(
+            &state.supervisor,
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task_id,
+            &rt,
+            &ws,
+            None,
+            exec,
+        )
+        .await
+        .unwrap();
 
         let rows = state.store.list_workflow_nodes(&task_id).await;
         let status_of = |id: &str| {
@@ -336,9 +360,17 @@ mod tests {
             })
         });
 
-        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
-            .await
-            .unwrap();
+        run_workflow_loop(
+            &state.supervisor,
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task_id,
+            &rt,
+            &ws,
+            None,
+            exec,
+        )
+        .await
+        .unwrap();
 
         assert!(!ran_b.load(Ordering::SeqCst));
         let task = state.store.get_task(&task_id).await.unwrap().unwrap();
@@ -398,7 +430,16 @@ mod tests {
         let rt_c = rt.clone();
         let ws_c = ws.clone();
         let loop_handle = tokio::spawn(async move {
-            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+            run_workflow_loop(
+                &st_c.supervisor,
+                &Arc::new(LoopCtx::from_state(&st_c)),
+                &tid_c,
+                &rt_c,
+                &ws_c,
+                None,
+                exec,
+            )
+            .await
         });
 
         // Wait for the event-driven overview push emitted once the gate is opened.
@@ -456,7 +497,16 @@ mod tests {
         let rt_c = rt.clone();
         let ws_c = ws.clone();
         let loop_handle = tokio::spawn(async move {
-            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+            run_workflow_loop(
+                &st_c.supervisor,
+                &Arc::new(LoopCtx::from_state(&st_c)),
+                &tid_c,
+                &rt_c,
+                &ws_c,
+                None,
+                exec,
+            )
+            .await
         });
 
         wait_for_overview_reason(&mut push_rx, &task_id, "workflow_approval_gate").await;
@@ -531,7 +581,16 @@ mod tests {
         let rt_c = rt.clone();
         let ws_c = ws.clone();
         let loop_handle = tokio::spawn(async move {
-            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+            run_workflow_loop(
+                &st_c.supervisor,
+                &Arc::new(LoopCtx::from_state(&st_c)),
+                &tid_c,
+                &rt_c,
+                &ws_c,
+                None,
+                exec,
+            )
+            .await
         });
 
         tokio::time::timeout(std::time::Duration::from_secs(10), started_rx)
