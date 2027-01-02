@@ -227,9 +227,10 @@ impl BridgeSubscriptionCoordinator {
             );
             if topic == "overview" {
                 let actor = actor_from_auth(auth);
+                // 订阅快照：经 AppHandles 组装 System Port，避免整体借用 AppState。
                 let snap = state
                     .app_runtime
-                    .system_port(state)
+                    .system_port(crate::app_runtime::AppHandles::from_state(state))
                     .service()
                     .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
                     .await

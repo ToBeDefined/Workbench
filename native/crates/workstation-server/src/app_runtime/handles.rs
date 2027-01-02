@@ -61,10 +61,9 @@ pub(crate) struct ServerSystemOpsPort {
 }
 
 impl ServerSystemOpsPort {
-    pub(crate) fn from_state(state: &Arc<AppState>) -> Self {
-        Self {
-            handles: AppHandles::from_state(state),
-        }
+    /// 仅接收细粒度句柄；AppState→handles 转换留在 RPC/装配边界。
+    pub(crate) fn from_handles(handles: AppHandles) -> Self {
+        Self { handles }
     }
 
     pub(crate) fn service(&self) -> SystemOpsAppService<'_> {

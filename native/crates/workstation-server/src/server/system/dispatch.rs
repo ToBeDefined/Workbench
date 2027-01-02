@@ -12,7 +12,10 @@ pub(super) async fn dispatch_method(
     method: &str,
     params: Value,
 ) -> RpcResult<Value> {
-    let system_ports = state.app_runtime.system_port(state);
+    // RPC 边界：AppState → AppHandles，Port 层不再整体借用 AppState。
+    let system_ports = state
+        .app_runtime
+        .system_port(crate::app_runtime::AppHandles::from_state(state));
     match method {
         "system.health" | "server.info" => {
             need_scope(auth, "local:read")?;

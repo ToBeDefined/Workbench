@@ -1,7 +1,5 @@
 use super::handles::AppHandles;
-use crate::AppState;
 use serde_json::Value;
-use std::sync::Arc;
 use workstation_application::{
     AppError, ArchiveTaskResponse, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
     ContextPreviewResponse, DeleteTaskResponse, ForkTaskInput, ForkTaskResponse, GateInfo,
@@ -28,10 +26,9 @@ pub(crate) struct ServerTaskGatePort {
 }
 
 impl ServerTaskGatePort {
-    pub(crate) fn from_state(state: &Arc<AppState>) -> Self {
-        Self {
-            handles: AppHandles::from_state(state),
-        }
+    /// 仅接收细粒度句柄；不再经 AppState 整体借用构造。
+    pub(crate) fn from_handles(handles: AppHandles) -> Self {
+        Self { handles }
     }
 
     pub(crate) fn service(&self) -> TaskGateAppService<'_> {

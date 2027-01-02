@@ -80,9 +80,10 @@ impl BridgeSubscriptionCoordinator {
                 return Err(RpcError::internal("subscription removed during replay"));
             }
             let from_seq = ev_state.lock().last_seq;
+            // 订阅 catchup：经 AppHandles 组装 TaskGate Port，避免整体借用 AppState。
             let batch = state
                 .app_runtime
-                .task_gate_port(state)
+                .task_gate_port(crate::app_runtime::AppHandles::from_state(state))
                 .service()
                 .events_after(task_filter.clone(), from_seq, 500)
                 .await
