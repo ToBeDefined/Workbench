@@ -620,6 +620,8 @@ mod tests {
             pr_number: None,
             pr_head_sha: None,
             ci_status: None,
+            forked_from_task_id: None,
+            forked_from_checkpoint_id: None,
         }
     }
 
