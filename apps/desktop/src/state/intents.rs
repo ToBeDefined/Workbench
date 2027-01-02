@@ -92,6 +92,7 @@ impl Store {
             wf_node_modal_open: self.wf_node_modal_open.get(),
             wf_remove_open: self.wf_remove_open.get(),
             rewind_modal_open: self.rewind_modal_open.get(),
+            fork_modal_open: self.fork_modal_open.get(),
             diff_discard_open: !self.diff_discard_target.get().is_empty(),
             workflow_studio_active: self.active_tab.get() == "workflow_studio",
             studio_blocking_modal: self.studio_has_blocking_modal_in_window("main"),
@@ -191,6 +192,7 @@ impl Store {
                     EscapeAction::CloseWfNodeModal => self.wf_node_modal_open.set(false),
                     EscapeAction::CancelWfRemove => self.cancel_wf_remove(),
                     EscapeAction::CancelRewind => self.cancel_rewind(),
+                    EscapeAction::CancelFork => self.cancel_fork(),
                     EscapeAction::CancelDiscardDiffFile => self.cancel_discard_diff_file(),
                     EscapeAction::WorkflowStudio => {
                         self.studio_escape_action_in_window("main");

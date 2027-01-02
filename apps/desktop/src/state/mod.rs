@@ -221,6 +221,13 @@ pub struct Store {
     rewind_modal_open: Signal<bool>,
     rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     rewind_busy: Signal<bool>,
+    fork_modal_open: Signal<bool>,
+    fork_target_checkpoint: Signal<Option<Checkpoint>>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub fork_title: Signal<String>,
+    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
+    pub fork_prompt: Signal<String>,
+    fork_busy: Signal<bool>,
     lifecycle_busy: Signal<BTreeMap<String, &'static str>>,
 
     wf_graph_nodes: Signal<Vec<WorkflowNode>>,
@@ -259,13 +266,13 @@ pub struct Store {
     diff_discard_target: Signal<String>,
     diff_discard_untracked: Signal<bool>,
     diff_review_open: Signal<bool>,
-    diff_review_confirm_clear: Signal<bool>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub diff_review_line_range: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub diff_review_input: Signal<String>,
     diff_review_queue: Signal<Vec<DiffReviewComment>>,
     diff_review_sending: Signal<bool>,
+    diff_review_confirm_clear: Signal<bool>,
     diff_apply_busy: Signal<bool>,
     diff_apply_feedback: Signal<Option<ApplyToBaseFeedback>>,
     workspace_path_menu_open: Signal<bool>,
@@ -547,6 +554,9 @@ readonly_signal_getters! {
     rewind_modal_open: bool,
     rewind_target_checkpoint: Option<Checkpoint>,
     rewind_busy: bool,
+    fork_modal_open: bool,
+    fork_target_checkpoint: Option<Checkpoint>,
+    fork_busy: bool,
     lifecycle_busy: BTreeMap<String, &'static str>,
 
     wf_graph_nodes: Vec<WorkflowNode>,

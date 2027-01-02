@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use workstation_protocol::TaskRecord;
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status,forked_from_task_id,forked_from_checkpoint_id";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -43,6 +43,8 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         pr_number: r.get(33)?,
         pr_head_sha: r.get(34)?,
         ci_status: r.get(35)?,
+        forked_from_task_id: r.get(36)?,
+        forked_from_checkpoint_id: r.get(37)?,
     })
 }
 
