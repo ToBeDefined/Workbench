@@ -1,4 +1,4 @@
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::types::*;
 use serde_json::json;
@@ -9,7 +9,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(super) async fn followup_interrupted(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         choice: &str,
     ) {
@@ -67,7 +67,7 @@ impl Supervisor {
 
     pub(super) async fn followup_workflow_node_failed(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         gate: &GateRecord,
         choice: &str,
@@ -119,7 +119,7 @@ impl Supervisor {
 
     pub(super) async fn followup_workflow_approval(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         choice: &str,
         cur_status: &str,
@@ -153,7 +153,7 @@ impl Supervisor {
 
     pub(super) async fn followup_infra_retry(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         choice: &str,
     ) {

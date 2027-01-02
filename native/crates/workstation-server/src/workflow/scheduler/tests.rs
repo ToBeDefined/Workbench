@@ -1,6 +1,8 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+use std::sync::Arc;
 
 #[tokio::test]
 async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() {
@@ -35,7 +37,15 @@ async fn finalize_workflow_failed_marks_parent_failed_and_skips_pending_nodes() 
         graph_version: 1,
     };
 
-    finalize_workflow_failed(&state, &task.id, &spec, "a", "boom", &rt).await;
+    finalize_workflow_failed(
+        &Arc::new(LoopCtx::from_state(&state)),
+        &task.id,
+        &spec,
+        "a",
+        "boom",
+        &rt,
+    )
+    .await;
 
     let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
     assert_eq!(updated.status, "failed");

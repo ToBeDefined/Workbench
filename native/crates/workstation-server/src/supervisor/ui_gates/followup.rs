@@ -1,4 +1,4 @@
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::types::*;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ mod plan;
 impl Supervisor {
     pub(crate) async fn handle_gate_resolved_followup(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         gate: &GateRecord,
     ) {
         self.notify_gate_resolved(gate.clone());

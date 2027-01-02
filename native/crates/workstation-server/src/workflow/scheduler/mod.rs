@@ -2,7 +2,7 @@ use super::executor::{
     CANCEL_MIRROR_WAKEUPS, NodeExecutionRequest, NodeOutcome, ParentContext, WorkflowNodeExecutor,
     resolve_node_cwd,
 };
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::truncate_chars;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ pub(super) async fn sync_plan(
 }
 
 pub(super) async fn handle_workflow_cancellation(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     rt: &Arc<crate::supervisor::TaskRuntime>,
 ) {

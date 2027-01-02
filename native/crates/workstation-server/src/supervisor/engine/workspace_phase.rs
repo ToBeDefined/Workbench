@@ -1,6 +1,6 @@
 use super::super::helpers::short6;
 use super::super::{Supervisor, TaskRuntime};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace::{self, PreparedWorkspace};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ impl Supervisor {
     /// the loop should exit cleanly (cancelled, paused, pool exhausted, or workspace setup failed).
     pub(super) async fn acquire_workspace(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         rt: &Arc<TaskRuntime>,
         task: &mut TaskRecord,
@@ -181,7 +181,7 @@ impl Supervisor {
     /// Spawns a background lease-renewal heartbeat for `ws` until the returned flag is set.
     pub(super) fn spawn_lease_heartbeat(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         ws: &PreparedWorkspace,
     ) -> Arc<AtomicBool> {
@@ -206,7 +206,7 @@ impl Supervisor {
     }
 
     /// Seeds initial plan work units from acceptance criteria (or default 3-step plan) if none exist.
-    pub(super) async fn seed_initial_work_units(&self, state: &Arc<AppState>, task_id: &str) {
+    pub(super) async fn seed_initial_work_units(&self, state: &LoopCtx, task_id: &str) {
         let existing_wus = state
             .store
             .list_work_units(task_id)
@@ -268,7 +268,7 @@ mod tests {
 
         let task_id = task.id.clone();
         let res = supervisor
-            .acquire_workspace(&state, &task_id, &rt, &mut task)
+            .acquire_workspace(&LoopCtx::from_state(&state), &task_id, &rt, &mut task)
             .await
             .unwrap();
         assert!(res.is_none());
@@ -286,7 +286,9 @@ mod tests {
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
 
-        supervisor.seed_initial_work_units(&state, &task.id).await;
+        supervisor
+            .seed_initial_work_units(&LoopCtx::from_state(&state), &task.id)
+            .await;
         let wus = state.store.list_work_units(&task.id).await.unwrap();
         assert_eq!(wus.len(), 3);
         let by_title = |title: &str| {

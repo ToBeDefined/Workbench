@@ -152,7 +152,7 @@ impl NodeHandler for AgentNodeHandler {
 
             if state
                 .supervisor
-                .spawn_loop_with_attachments(state.clone(), &child_id, None, attachments)
+                .spawn_loop_with_attachments(state.as_ref().clone(), &child_id, None, attachments)
                 .await
                 .is_err()
             {

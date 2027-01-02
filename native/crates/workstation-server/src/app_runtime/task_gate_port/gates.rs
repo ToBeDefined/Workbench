@@ -1,7 +1,6 @@
 use super::super::app_err_from_rpc;
-use crate::AppState;
 use crate::store::Store;
-use std::sync::Arc;
+use crate::supervisor::LoopCtx;
 use workstation_application::{BoxFuture, GateInfo, GateResolveInput};
 use workstation_protocol::{GateRecord, GateResolveRequest};
 
@@ -47,11 +46,11 @@ pub(super) fn resolve_gate_with_transition(
 }
 
 pub(super) fn handle_gate_resolved_followup(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
     gate: GateRecord,
     transitioned: bool,
 ) -> BoxFuture<'static, ()> {
-    // followup 仍深入 supervisor 工作流/循环路径，暂保留 AppState。
+    // followup 经 LoopCtx 进入 supervisor，不再经 AppState 过渡桥。
     let state = state.clone();
     Box::pin(async move {
         if transitioned {

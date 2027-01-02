@@ -1,8 +1,9 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::workflow) async fn schedule_ready_nodes(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
     rt: &Arc<crate::supervisor::TaskRuntime>,

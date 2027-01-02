@@ -1,7 +1,7 @@
 use super::super::{PumpOutcome, PumpResult};
 use super::{TurnContext, TurnStepOutcome};
-use crate::AppState;
 use crate::drivers::DriverHandle;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::helpers::build_repair_prompt;
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
@@ -13,7 +13,7 @@ use workstation_application::supervisor_policy;
 use workstation_domain::TaskStatus;
 
 pub(super) struct HandlePumpedTurn<'a> {
-    pub(super) state: &'a Arc<AppState>,
+    pub(super) state: &'a LoopCtx,
     pub(super) task: &'a TaskRecord,
     pub(super) rt: &'a Arc<TaskRuntime>,
     pub(super) ws_ref: &'a PreparedWorkspace,

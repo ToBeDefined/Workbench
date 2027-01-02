@@ -2,7 +2,7 @@ mod mobile;
 use super::super::helpers::short6;
 use super::super::{Supervisor, TaskRuntime};
 use super::turn_phase::{CompletedTurn, TurnContext};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::verify;
 use crate::workspace::{self, PreparedWorkspace};
@@ -24,7 +24,7 @@ pub(super) enum VerifyStepOutcome {
 impl Supervisor {
     pub(super) async fn execute_verify_step(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task: &TaskRecord,
         rt: &Arc<TaskRuntime>,
         ws_ref: &PreparedWorkspace,
@@ -540,7 +540,14 @@ mod tests {
         };
 
         let outcome = supervisor
-            .execute_verify_step(&state, &task, &rt, &ws, &mut ctx, turn)
+            .execute_verify_step(
+                &LoopCtx::from_state(&state),
+                &task,
+                &rt,
+                &ws,
+                &mut ctx,
+                turn,
+            )
             .await
             .unwrap();
         assert!(matches!(outcome, VerifyStepOutcome::ExitLoop));

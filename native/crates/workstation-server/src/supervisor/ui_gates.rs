@@ -3,8 +3,8 @@ mod followup;
 mod omp_handlers;
 
 use super::{Clock, Supervisor, TaskRuntime};
-use crate::AppState;
 use crate::drivers::UiResponder;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use omp_handlers::OmpDialogContext;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use workstation_application::supervisor_policy;
 impl Supervisor {
     pub(super) async fn emit_task_event(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         kind: &str,
         payload: Value,
@@ -30,7 +30,7 @@ impl Supervisor {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_ui_request(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,
@@ -168,7 +168,7 @@ impl Supervisor {
 }
 
 pub(super) async fn wait_gate_choice(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
     gate_id: &str,
     rx: &mut broadcast::Receiver<GateRecord>,
     rt: &Arc<TaskRuntime>,
@@ -209,6 +209,7 @@ pub(super) async fn wait_gate_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AppState;
     use crate::drivers::DriverCmd;
     use crate::supervisor::clock::test_support::FakeClock;
     use crate::supervisor::test_support::{
@@ -281,7 +282,15 @@ mod tests {
             .unwrap();
 
         let mut rx = supervisor.gate_tx.subscribe();
-        let res = wait_gate_choice(&state, &gate.id, &mut rx, &rt, 5_000, clock.as_ref()).await;
+        let res = wait_gate_choice(
+            &LoopCtx::from_state(&state),
+            &gate.id,
+            &mut rx,
+            &rt,
+            5_000,
+            clock.as_ref(),
+        )
+        .await;
         assert!(res.is_none());
         assert_eq!(clock.recorded_sleeps().len(), 10);
     }
@@ -309,7 +318,7 @@ mod tests {
         let ui_task = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -402,7 +411,7 @@ mod tests {
 
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -437,7 +446,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -470,7 +479,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -508,7 +517,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -547,7 +556,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -595,7 +604,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -651,7 +660,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -702,7 +711,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -737,7 +746,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -800,7 +809,7 @@ mod tests {
         ] {
             supervisor
                 .handle_ui_request(
-                    &state,
+                    &LoopCtx::from_state(&state),
                     &task.id,
                     &responder,
                     &rt,
@@ -825,7 +834,7 @@ mod tests {
         ] {
             supervisor
                 .handle_ui_request(
-                    &state,
+                    &LoopCtx::from_state(&state),
                     &task.id,
                     &responder,
                     &rt,
@@ -867,7 +876,7 @@ mod tests {
         let (responder, mut cmd_rx) = make_ui_responder();
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -906,7 +915,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -941,7 +950,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -982,7 +991,7 @@ mod tests {
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &state2,
+            &LoopCtx::from_state(&state2),
             &task2.id,
             &responder,
             &rt2,
@@ -1027,7 +1036,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1058,7 +1067,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1094,7 +1103,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1128,7 +1137,7 @@ mod tests {
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &state2,
+            &LoopCtx::from_state(&state2),
             &task2.id,
             &responder,
             &rt2,
@@ -1163,7 +1172,7 @@ mod tests {
         let long_opt = "x".repeat(205);
         supervisor
             .handle_ui_request(
-                &state,
+                &LoopCtx::from_state(&state),
                 &task.id,
                 &responder,
                 &rt,
@@ -1189,7 +1198,7 @@ mod tests {
         let h = tokio::spawn(async move {
             sup_c
                 .handle_ui_request(
-                    &st_c,
+                    &LoopCtx::from_state(&st_c),
                     &tid_c,
                     &responder,
                     &rt_c,
@@ -1227,7 +1236,7 @@ mod tests {
         let rt2 = sup2.get_or_create_rt(&task2.id).await;
         let (responder, mut cmd_rx) = make_ui_responder();
         sup2.handle_ui_request(
-            &state2,
+            &LoopCtx::from_state(&state2),
             &task2.id,
             &responder,
             &rt2,
@@ -1299,7 +1308,7 @@ mod tests {
         let g1_res =
             resolve_and_notify(&state, &supervisor, &g1.id, "retry_new_direction", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g1_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g1_res)
             .await;
         let t1_after = state.store.get_task(&t1.id).await.unwrap().unwrap();
         assert_eq!(t1_after.status, "ready");
@@ -1323,7 +1332,7 @@ mod tests {
         .await;
         let g2_res = resolve_and_notify(&state, &supervisor, &g2.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g2_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g2_res)
             .await;
         assert_eq!(
             state.store.get_task(&t2.id).await.unwrap().unwrap().status,
@@ -1363,7 +1372,7 @@ mod tests {
         .await;
         let g3_res = resolve_and_notify(&state, &supervisor, &g3.id, "continue_more", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g3_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g3_res)
             .await;
         let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
@@ -1385,7 +1394,7 @@ mod tests {
         .await;
         let g4_res = resolve_and_notify(&state, &supervisor, &g4.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g4_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g4_res)
             .await;
         assert_eq!(
             state.store.get_task(&t4.id).await.unwrap().unwrap().status,
@@ -1421,7 +1430,7 @@ mod tests {
         .await;
         let g5_res = resolve_and_notify(&state, &supervisor, &g5.id, "continue_more", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g5_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g5_res)
             .await;
         assert_eq!(
             state.store.get_task(&t5.id).await.unwrap().unwrap().status,
@@ -1444,7 +1453,7 @@ mod tests {
         .await;
         let g6_res = resolve_and_notify(&state, &supervisor, &g6.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g6_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g6_res)
             .await;
         assert_eq!(
             state.store.get_task(&t6.id).await.unwrap().unwrap().status,
@@ -1486,7 +1495,7 @@ mod tests {
         let g1_res =
             resolve_and_notify(&state, &supervisor, &g1.id, "accept_unverified", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g1_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g1_res)
             .await;
         assert_eq!(
             state.store.get_task(&t1.id).await.unwrap().unwrap().status,
@@ -1527,7 +1536,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g2_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g2_res)
             .await;
         assert_eq!(
             state.store.get_task(&t2.id).await.unwrap().unwrap().status,
@@ -1571,7 +1580,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g3_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g3_res)
             .await;
         let t3_after = state.store.get_task(&t3.id).await.unwrap().unwrap();
         assert_eq!(t3_after.status, "ready");
@@ -1594,7 +1603,7 @@ mod tests {
         .await;
         let g4_res = resolve_and_notify(&state, &supervisor, &g4.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g4_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g4_res)
             .await;
         assert_eq!(
             state.store.get_task(&t4.id).await.unwrap().unwrap().status,
@@ -1635,7 +1644,7 @@ mod tests {
         let g5_res =
             resolve_and_notify(&state, &supervisor, &g5.id, "resume_interrupted", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g5_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g5_res)
             .await;
         let t5_after = state.store.get_task(&t5.id).await.unwrap().unwrap();
         assert_eq!(t5_after.status, "ready");
@@ -1710,7 +1719,7 @@ mod tests {
         )
         .await;
         supervisor
-            .handle_gate_resolved_followup(&state, &pg_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &pg_res)
             .await;
         assert_eq!(
             state
@@ -1772,7 +1781,7 @@ mod tests {
         .await;
         let g_abort_res = resolve_and_notify(&state, &supervisor, &g_abort.id, "abort", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g_abort_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_abort_res)
             .await;
         assert_eq!(
             state
@@ -1821,7 +1830,7 @@ mod tests {
         let g_fail_res =
             resolve_and_notify(&state, &supervisor, &g_fail.id, "fail_workflow", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g_fail_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_fail_res)
             .await;
         assert_eq!(
             state
@@ -1862,7 +1871,7 @@ mod tests {
         let g_retry_res =
             resolve_and_notify(&state, &supervisor, &g_retry.id, "retry_node", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g_retry_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_retry_res)
             .await;
         assert_eq!(
             state
@@ -1904,7 +1913,7 @@ mod tests {
             .await;
             let gw_res = resolve_and_notify(&state, &supervisor, &gw.id, choice, None).await;
             supervisor
-                .handle_gate_resolved_followup(&state, &gw_res)
+                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gw_res)
                 .await;
             assert_eq!(
                 state.store.get_task(&tw.id).await.unwrap().unwrap().status,
@@ -1950,7 +1959,7 @@ mod tests {
             .await;
             let gi_res = resolve_and_notify(&state, &supervisor, &gi.id, retry_choice, None).await;
             supervisor
-                .handle_gate_resolved_followup(&state, &gi_res)
+                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gi_res)
                 .await;
             let ti_after = state.store.get_task(&ti.id).await.unwrap().unwrap();
             assert_eq!(ti_after.status, "ready");
@@ -1973,7 +1982,7 @@ mod tests {
             let gi_abort_res =
                 resolve_and_notify(&state, &supervisor, &gi_abort.id, "abort", None).await;
             supervisor
-                .handle_gate_resolved_followup(&state, &gi_abort_res)
+                .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &gi_abort_res)
                 .await;
             assert_eq!(
                 state
@@ -2010,7 +2019,7 @@ mod tests {
         let g_noop_res =
             resolve_and_notify(&state, &supervisor, &g_noop.id, "retry_new_direction", None).await;
         supervisor
-            .handle_gate_resolved_followup(&state, &g_noop_res)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &g_noop_res)
             .await;
         assert_eq!(
             state

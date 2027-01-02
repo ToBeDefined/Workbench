@@ -1,6 +1,6 @@
 use super::{PumpOutcome, PumpResult};
-use crate::AppState;
 use crate::drivers::{AgentEvent, DriverHandle};
+use crate::supervisor::LoopCtx;
 use crate::supervisor::helpers::{char_prefix_bytes, short6, truncate_json};
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::tail_buffer::TailBuffer;
@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 impl Supervisor {
     pub(super) async fn pump_turn(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         _run_id: &str,
         handle: &mut DriverHandle,

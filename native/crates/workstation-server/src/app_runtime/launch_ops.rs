@@ -1,10 +1,10 @@
 use super::{app_err_from_rpc, auth_from_actor};
-use crate::AppState;
 use crate::server::ConnAuth;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
+use crate::workspace::WorkspaceRootsCache;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use workstation_application::{ActorContext, AppError};
 
 pub(crate) fn build_capability_manifest(
@@ -123,7 +123,8 @@ pub(super) async fn resolve_pool_import_paths(
 }
 
 pub(super) async fn execute_workstation_launch(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
+    roots: &WorkspaceRootsCache,
     mut req: LaunchRequest,
     actor: &ActorContext,
 ) -> Result<Value, AppError> {
@@ -165,9 +166,10 @@ pub(super) async fn execute_workstation_launch(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(".");
-    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, &auth, raw_cwd)
-        .await
-        .map_err(app_err_from_rpc)?;
+    let canon_cwd =
+        crate::workspace::resolve_allowed_workspace_root(roots, &state.store, &auth, raw_cwd)
+            .await
+            .map_err(app_err_from_rpc)?;
     if !req.attachments.is_empty() {
         crate::attachments::validate_attachments(&canon_cwd, &state.config.home, &req.attachments)
             .map_err(app_err_from_rpc)?;

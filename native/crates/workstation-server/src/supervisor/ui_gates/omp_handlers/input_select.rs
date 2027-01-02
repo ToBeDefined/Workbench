@@ -1,7 +1,7 @@
 use super::super::wait_gate_choice;
 use super::OmpDialogContext;
-use crate::AppState;
 use crate::drivers::UiResponder;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(in crate::supervisor::ui_gates) async fn handle_omp_input_editor(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,
@@ -152,7 +152,7 @@ impl Supervisor {
 
     pub(in crate::supervisor::ui_gates) async fn handle_omp_select(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,

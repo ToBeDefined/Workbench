@@ -1,6 +1,6 @@
 use super::wait_gate_choice;
-use crate::AppState;
 use crate::drivers::UiResponder;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::helpers::{build_choices_from_acp, command_sig, pick_acp_option};
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
@@ -15,7 +15,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(super) async fn handle_acp_fs_write(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,
@@ -212,7 +212,7 @@ impl Supervisor {
 
     pub(super) async fn handle_acp_permission(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,

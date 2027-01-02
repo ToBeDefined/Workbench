@@ -1,4 +1,4 @@
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::supervisor::helpers::short6;
 use crate::types::*;
@@ -12,7 +12,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(super) async fn followup_budget(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         gate: &GateRecord,
         choice: &str,
@@ -73,7 +73,7 @@ impl Supervisor {
 
     pub(super) async fn followup_verify_required(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         tid: &str,
         gate: &GateRecord,
         choice: &str,

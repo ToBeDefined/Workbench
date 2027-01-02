@@ -1,6 +1,6 @@
+use crate::supervisor::LoopCtx;
 mod input_select;
 use super::wait_gate_choice;
-use crate::AppState;
 use crate::drivers::UiResponder;
 use crate::supervisor::helpers::{
     command_sig, is_allow_choice, pick_omp_option, worst_policy_decision_with_rules,
@@ -32,7 +32,7 @@ impl Supervisor {
     /// Handles fire-and-forget omp UI notifications. Returns `true` if `method` was handled.
     pub(super) async fn try_handle_omp_notification(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         method: &str,
         params: &Value,
@@ -146,7 +146,7 @@ impl Supervisor {
 
     pub(super) async fn handle_omp_permission(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,

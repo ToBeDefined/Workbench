@@ -48,8 +48,11 @@ impl BackgroundJobPort for TokioBackgroundJobPort {
     }
 }
 
+/// 装配层图服务别名：供 handles 等子模块引用，避免直接 import infrastructure。
+pub(crate) type GraphService = InstanceGraphAppService<SqliteUnitOfWork>;
+
 pub struct AppRuntime {
-    pub graph: InstanceGraphAppService<SqliteUnitOfWork>,
+    pub graph: GraphService,
     pub templates: Arc<TemplateAppService>,
     pub mobile: MobileVerifyAppService,
     pub gitops: GitOpsAppService,

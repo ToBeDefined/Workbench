@@ -4,8 +4,8 @@ mod prepare;
 use super::super::helpers::short6;
 use super::super::{Supervisor, TaskRuntime};
 use super::PumpResult;
-use crate::AppState;
 use crate::drivers::DriverHandle;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::verify::ProtectedSnapshot;
 use crate::workspace::PreparedWorkspace;
@@ -69,7 +69,7 @@ pub(super) enum TurnStepOutcome {
 impl Supervisor {
     pub(super) async fn execute_turn_step(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task: &TaskRecord,
         rt: &Arc<TaskRuntime>,
         ws_ref: &PreparedWorkspace,
@@ -331,7 +331,7 @@ mod tests {
         ctx.attempt = 2;
 
         let outcome = supervisor
-            .execute_turn_step(&state, &task, &rt, &ws, &mut ctx)
+            .execute_turn_step(&LoopCtx::from_state(&state), &task, &rt, &ws, &mut ctx)
             .await
             .unwrap();
         assert!(matches!(outcome, TurnStepOutcome::ExitLoop));

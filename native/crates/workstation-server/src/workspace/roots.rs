@@ -36,17 +36,13 @@ pub(super) fn is_disallowed_workspace_root(
 }
 
 pub(crate) async fn resolve_allowed_workspace_root(
-    state: &crate::AppState,
+    roots: &WorkspaceRootsCache,
+    store: &crate::store::Store,
     auth: &crate::server::ConnAuth,
     requested_cwd: &str,
 ) -> RpcResult<PathBuf> {
-    resolve_workspace_root(
-        &state.workspace_roots_cache,
-        &state.store,
-        auth,
-        requested_cwd,
-    )
-    .await
+    // AppState 解耦后的薄封装：launch / 测试共用 roots+store 入口。
+    resolve_workspace_root(roots, store, auth, requested_cwd).await
 }
 
 pub(crate) async fn resolve_workspace_root(

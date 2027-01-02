@@ -2,7 +2,7 @@ use super::executor::{
     ActiveTimeoutClock, CHILD_STATUS_FALLBACK_INTERVAL, CHILD_STATUS_WAKEUPS, NodeExecutionFuture,
     NodeOutcome, ParentContext,
 };
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::{LaunchRequest, truncate_chars};
 use crate::verify;
 use serde_json::json;
@@ -16,7 +16,7 @@ use workstation_domain::WorkflowNodeSpec;
 
 /// Normalized execution context passed to every registered [`NodeHandler`].
 pub struct NodeExecContext {
-    pub state: Arc<AppState>,
+    pub state: Arc<LoopCtx>,
     pub parent_task_id: String,
     pub node: WorkflowNodeSpec,
     pub attempt: i64,

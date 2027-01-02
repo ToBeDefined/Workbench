@@ -6,7 +6,7 @@ use super::scheduler::{
 };
 use super::spec_cache::{build_parent_context, initialize_workflow_run, refresh_cached_spec};
 use super::{NodeOutcome, WorkflowNodeExecutor, WorkflowNodeSpec, WorkflowSpec};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::workspace::PreparedWorkspace;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ const WORKFLOW_LOOP_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 
 pub async fn run_workflow_loop(
     sup: &Supervisor,
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     rt: &Arc<crate::supervisor::TaskRuntime>,
     ws_ref: &PreparedWorkspace,
@@ -281,7 +281,7 @@ pub async fn run_workflow_loop(
 }
 
 pub(super) async fn ensure_spec_node_rows(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
 ) -> (Vec<Value>, bool) {

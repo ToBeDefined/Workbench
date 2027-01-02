@@ -1,6 +1,6 @@
 use super::TurnContext;
-use crate::AppState;
 use crate::drivers::DriverHandle;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
 use crate::verify::{self, ProtectedSnapshot};
@@ -14,7 +14,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(super) async fn prepare_turn(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task: &TaskRecord,
         rt: &Arc<TaskRuntime>,
         ctx: &mut TurnContext,
@@ -153,7 +153,7 @@ impl Supervisor {
 
     pub(super) async fn start_turn_run(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task: &TaskRecord,
         rt: &Arc<TaskRuntime>,
         ws_ref: &PreparedWorkspace,

@@ -75,10 +75,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         req: LaunchRequest,
         actor: &ActorContext,
     ) -> BoxFuture<'_, SystemLaunchResponse> {
-        let state = &self.handles.app;
+        let ctx = self.handles.loop_ctx();
+        let roots = Arc::clone(&self.handles.roots);
         let actor = actor.clone();
         Box::pin(async move {
-            let value = execute_workstation_launch(state, req, &actor).await?;
+            let value = execute_workstation_launch(&ctx, &roots, req, &actor).await?;
             decode_dto(value)
         })
     }

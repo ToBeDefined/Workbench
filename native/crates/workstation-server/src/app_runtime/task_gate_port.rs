@@ -109,11 +109,11 @@ impl TaskGatePort for ServerTaskGatePort {
     }
 
     fn resume_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
-        lifecycle::resume_task(&self.handles.app, task_id)
+        lifecycle::resume_task(&self.handles.loop_ctx(), task_id)
     }
 
     fn retry_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
-        lifecycle::retry_task(&self.handles.app, task_id)
+        lifecycle::retry_task(&self.handles.loop_ctx(), task_id)
     }
 
     fn list_checkpoints(
@@ -140,7 +140,7 @@ impl TaskGatePort for ServerTaskGatePort {
         checkpoint_id: &str,
         input: ForkTaskInput,
     ) -> BoxFuture<'_, ForkTaskResponse> {
-        lifecycle::fork_task(&self.handles.app, task_id, checkpoint_id, input)
+        lifecycle::fork_task(&self.handles.loop_ctx(), task_id, checkpoint_id, input)
     }
 
     fn archive_task(
@@ -174,7 +174,7 @@ impl TaskGatePort for ServerTaskGatePort {
     }
 
     fn submit_prompt(&self, params: PromptSubmitParams) -> BoxFuture<'_, PromptSubmitResponse> {
-        lifecycle::submit_prompt(&self.handles.app, params)
+        lifecycle::submit_prompt(&self.handles.loop_ctx(), params)
     }
 
     fn list_gates(
@@ -212,7 +212,7 @@ impl TaskGatePort for ServerTaskGatePort {
         gate: GateRecord,
         transitioned: bool,
     ) -> BoxFuture<'_, ()> {
-        gates::handle_gate_resolved_followup(&self.handles.app, gate, transitioned)
+        gates::handle_gate_resolved_followup(&self.handles.loop_ctx(), gate, transitioned)
     }
 
     fn publish_overview_push(&self, payload: OverviewPushPayload) {
@@ -301,7 +301,7 @@ impl TaskGatePort for ServerTaskGatePort {
         allow_full: bool,
     ) -> BoxFuture<'_, SwitchDriverResponse> {
         context::switch_driver(
-            &self.handles.app,
+            self.handles.loop_ctx(),
             task_id,
             thread_id,
             target_driver,

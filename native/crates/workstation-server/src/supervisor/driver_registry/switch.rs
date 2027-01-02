@@ -1,8 +1,7 @@
-use crate::AppState;
 use crate::capsule;
 use crate::drivers;
-use crate::supervisor::Supervisor;
 use crate::supervisor::helpers::{executable_available, first_command_token};
+use crate::supervisor::{LoopCtx, Supervisor};
 use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -11,7 +10,7 @@ use std::sync::atomic::Ordering;
 impl Supervisor {
     pub async fn switch_driver(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         target_driver_kind: &str,
         driver_command: Option<String>,

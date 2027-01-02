@@ -77,11 +77,12 @@ impl WorkflowPort for ServerWorkflowPort {
         &self,
         req: WorkflowMutateRequest,
     ) -> BoxFuture<'_, WorkflowMutationResponse> {
-        let state = &self.handles.app;
+        let ctx = self.handles.loop_ctx();
+        let graph = self.handles.graph.clone();
         Box::pin(async move {
-            let value = state
+            let value = ctx
                 .supervisor
-                .mutate_workflow_request(state, req)
+                .mutate_workflow_request(&ctx, &graph, req)
                 .await
                 .map_err(app_err_from_rpc)?;
             decode_port_dto(value)
@@ -92,11 +93,12 @@ impl WorkflowPort for ServerWorkflowPort {
         &self,
         req: ApplyGraphRequest,
     ) -> BoxFuture<'_, WorkflowMutationResponse> {
-        let state = &self.handles.app;
+        let ctx = self.handles.loop_ctx();
+        let graph = self.handles.graph.clone();
         Box::pin(async move {
-            let value = state
+            let value = ctx
                 .supervisor
-                .apply_workflow_request(state, req)
+                .apply_workflow_request(&ctx, &graph, req)
                 .await
                 .map_err(app_err_from_rpc)?;
             decode_port_dto(value)
@@ -108,12 +110,13 @@ impl WorkflowPort for ServerWorkflowPort {
         req: WorkflowRollbackRequest,
         actor: &ActorContext,
     ) -> BoxFuture<'_, WorkflowMutationResponse> {
-        let state = &self.handles.app;
+        let ctx = self.handles.loop_ctx();
+        let graph = self.handles.graph.clone();
         let actor = actor.clone();
         Box::pin(async move {
-            let value = state
+            let value = ctx
                 .supervisor
-                .rollback_workflow_request(state, req, &actor)
+                .rollback_workflow_request(&ctx, &graph, req, &actor)
                 .await
                 .map_err(app_err_from_rpc)?;
             decode_port_dto(value)

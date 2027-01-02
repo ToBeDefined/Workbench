@@ -283,52 +283,83 @@ async fn resolve_allowed_workspace_root_preserves_confinement_error_codes_and_re
     let l_auth = local_auth();
 
     // Empty path
-    let err = resolve_allowed_workspace_root(&state, &r_auth, "   ")
-        .await
-        .unwrap_err();
+    let err =
+        resolve_allowed_workspace_root(&state.workspace_roots_cache, &state.store, &r_auth, "   ")
+            .await
+            .unwrap_err();
     assert_eq!(err.code, "INVALID_INPUT");
 
     // Missing path: remote gets FORBIDDEN + workspace_root_forbidden, local gets NOT_FOUND
     let missing = allowed.join("missing");
-    let err_r = resolve_allowed_workspace_root(&state, &r_auth, missing.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err_r = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        missing.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err_r.code, "POLICY_DENIED");
     assert_eq!(
         err_r.reason_code.as_deref(),
         Some("workspace_root_forbidden")
     );
-    let err_l = resolve_allowed_workspace_root(&state, &l_auth, missing.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err_l = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &l_auth,
+        missing.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err_l.code, "NOT_FOUND");
 
     // Server home forbidden
-    let err = resolve_allowed_workspace_root(&state, &r_auth, server_home.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        server_home.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "POLICY_DENIED");
     assert_eq!(err.reason_code.as_deref(), Some("server_home_forbidden"));
 
     // Sensitive directory (.git) forbidden
-    let err = resolve_allowed_workspace_root(&state, &r_auth, sensitive.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        sensitive.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "POLICY_DENIED");
     assert_eq!(err.reason_code.as_deref(), Some("sensitive_path_forbidden"));
 
     // $HOME ancestor in allowed_workspace_roots is filtered out, so `outside` under $HOME is rejected
-    let err = resolve_allowed_workspace_root(&state, &r_auth, outside.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        outside.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "POLICY_DENIED");
     assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
 
     // Static allowed root succeeds with 0 SQLite reads
     state.store.db.reset_read_count();
-    let resolved = resolve_allowed_workspace_root(&state, &r_auth, allowed.to_str().unwrap())
-        .await
-        .unwrap();
+    let resolved = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        allowed.to_str().unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(resolved, std::fs::canonicalize(&allowed).unwrap());
     assert_eq!(state.store.db.read_count(), 0);
 }
@@ -354,18 +385,28 @@ async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
 
     // Warm cache with empty pool_slots
     assert!(
-        resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
-            .await
-            .is_err()
+        resolve_allowed_workspace_root(
+            &state.workspace_roots_cache,
+            &state.store,
+            &r_auth,
+            slot1.to_str().unwrap()
+        )
+        .await
+        .is_err()
     );
     state.store.db.reset_read_count();
 
     // Repeated unauthorized probes must NOT trigger SQLite queries
     for _ in 0..5 {
         assert!(
-            resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
-                .await
-                .is_err()
+            resolve_allowed_workspace_root(
+                &state.workspace_roots_cache,
+                &state.store,
+                &r_auth,
+                slot1.to_str().unwrap()
+            )
+            .await
+            .is_err()
         );
     }
     assert_eq!(state.store.db.read_count(), 0);
@@ -380,18 +421,28 @@ async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
         )
         .await
         .unwrap();
-    let ok1 = resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
-        .await
-        .unwrap();
+    let ok1 = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        slot1.to_str().unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(ok1, std::fs::canonicalize(&slot1).unwrap());
     assert_eq!(state.store.db.read_count(), 1);
 
     // Steady-state calls execute 0 SQLite queries
     state.store.db.reset_read_count();
     for _ in 0..10 {
-        resolve_allowed_workspace_root(&state, &r_auth, slot1.to_str().unwrap())
-            .await
-            .unwrap();
+        resolve_allowed_workspace_root(
+            &state.workspace_roots_cache,
+            &state.store,
+            &r_auth,
+            slot1.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
     }
     assert_eq!(state.store.db.read_count(), 0);
 
@@ -405,9 +456,14 @@ async fn import_pool_slots_immediately_invalidates_workspace_roots_cache() {
         )
         .await
         .unwrap();
-    let ok2 = resolve_allowed_workspace_root(&state, &r_auth, slot2.to_str().unwrap())
-        .await
-        .unwrap();
+    let ok2 = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        slot2.to_str().unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(ok2, std::fs::canonicalize(&slot2).unwrap());
 }
 
@@ -440,9 +496,14 @@ async fn deleted_root_rejected_after_ttl_and_symlink_escape_rejected_immediately
         .await
         .unwrap();
     assert!(
-        resolve_allowed_workspace_root(&state, &r_auth, slot.to_str().unwrap())
-            .await
-            .is_ok()
+        resolve_allowed_workspace_root(
+            &state.workspace_roots_cache,
+            &state.store,
+            &r_auth,
+            slot.to_str().unwrap()
+        )
+        .await
+        .is_ok()
     );
 
     // Symlink inside allowed root pointing outside is rejected immediately (live canonicalize on requested_cwd)
@@ -450,9 +511,14 @@ async fn deleted_root_rejected_after_ttl_and_symlink_escape_rejected_immediately
     {
         let escape_link = slot.join("escape");
         std::os::unix::fs::symlink(&outside, &escape_link).unwrap();
-        let err = resolve_allowed_workspace_root(&state, &r_auth, escape_link.to_str().unwrap())
-            .await
-            .unwrap_err();
+        let err = resolve_allowed_workspace_root(
+            &state.workspace_roots_cache,
+            &state.store,
+            &r_auth,
+            escape_link.to_str().unwrap(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
         assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
     }
@@ -460,9 +526,14 @@ async fn deleted_root_rejected_after_ttl_and_symlink_escape_rejected_immediately
     // Delete the registered root directory and wait past TTL
     std::fs::remove_dir_all(&slot).unwrap();
     tokio::time::sleep(Duration::from_millis(80)).await;
-    let err = resolve_allowed_workspace_root(&state, &r_auth, slot.to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err = resolve_allowed_workspace_root(
+        &state.workspace_roots_cache,
+        &state.store,
+        &r_auth,
+        slot.to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "POLICY_DENIED");
     assert_eq!(err.reason_code.as_deref(), Some("workspace_root_forbidden"));
 }
@@ -504,17 +575,27 @@ async fn cached_confinement_executes_zero_sqlite_queries_and_scales_o1_across_10
         let target = paths.last().unwrap().clone();
 
         // Warm cache once
-        resolve_allowed_workspace_root(&state, &r_auth, &target)
-            .await
-            .unwrap();
+        resolve_allowed_workspace_root(
+            &state.workspace_roots_cache,
+            &state.store,
+            &r_auth,
+            &target,
+        )
+        .await
+        .unwrap();
         state.store.db.reset_read_count();
 
         let t0 = Instant::now();
         const ITERS: usize = 50;
         for _ in 0..ITERS {
-            resolve_allowed_workspace_root(&state, &r_auth, &target)
-                .await
-                .unwrap();
+            resolve_allowed_workspace_root(
+                &state.workspace_roots_cache,
+                &state.store,
+                &r_auth,
+                &target,
+            )
+            .await
+            .unwrap();
         }
         let elapsed_us = t0.elapsed().as_micros() / (ITERS as u128);
         assert_eq!(

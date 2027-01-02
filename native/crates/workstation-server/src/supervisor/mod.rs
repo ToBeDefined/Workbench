@@ -3,6 +3,7 @@ mod driver_registry;
 mod engine;
 pub(crate) mod helpers;
 mod lifecycle;
+mod loop_ctx;
 mod runtime;
 mod ui_gates;
 mod workflow_ops;
@@ -10,6 +11,7 @@ mod workflow_ops;
 pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
 pub use lifecycle::{ForkTaskOptions, WorktreeCleanupOptions};
+pub use loop_ctx::LoopCtx;
 pub(in crate::supervisor) use runtime::LoopGuard;
 pub use runtime::{LoopLifecycle, RuntimeFlags, TaskRuntime};
 

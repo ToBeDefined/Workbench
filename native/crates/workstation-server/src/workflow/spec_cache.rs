@@ -1,14 +1,14 @@
 use super::loop_runner::ensure_spec_node_rows;
 use super::scheduler::sync_plan;
 use super::{ParentContext, builtin_workflow_with_verify, validate_dag};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use workstation_domain::{TaskStatus, WorkflowNodeSpec, WorkflowSpec};
 
 pub(super) async fn initialize_workflow_run(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     base_cwd: &str,
     first_prompt: Option<&str>,
@@ -89,7 +89,7 @@ pub(super) async fn initialize_workflow_run(
 }
 
 pub(super) async fn refresh_cached_spec(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     cached_graph_version: &mut i64,
     cached_spec: &mut WorkflowSpec,
@@ -171,7 +171,7 @@ pub(super) fn build_parent_context(
     }
 }
 
-async fn load_spec(state: &Arc<AppState>, task_id: &str) -> Option<WorkflowSpec> {
+async fn load_spec(state: &Arc<LoopCtx>, task_id: &str) -> Option<WorkflowSpec> {
     state
         .store
         .get_workflow_spec(task_id)

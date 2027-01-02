@@ -1,9 +1,10 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 
 impl Supervisor {
     pub(crate) async fn retry_task(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
         let task = self.store_task(&state.store, task_id).await?;

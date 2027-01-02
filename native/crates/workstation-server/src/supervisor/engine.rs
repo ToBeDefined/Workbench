@@ -5,7 +5,9 @@ mod workspace_phase;
 
 use super::helpers::tracing_eprintln;
 use super::{LoopGuard, Supervisor, TaskRuntime};
+#[cfg(test)]
 use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace;
 use serde_json::{Value, json};
@@ -18,7 +20,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(crate) async fn spawn_loop(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -28,7 +30,7 @@ impl Supervisor {
 
     pub async fn spawn_loop_with_attachments(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
         first_attachments: Vec<PromptAttachment>,
@@ -53,7 +55,7 @@ impl Supervisor {
     /// released `loop_running`.
     pub(crate) async fn ensure_loop_running(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -84,7 +86,7 @@ impl Supervisor {
 
     fn spawn_loop_task(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: &str,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
@@ -183,7 +185,7 @@ impl Supervisor {
 
     async fn run_loop(
         &self,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: String,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
@@ -201,14 +203,16 @@ impl Supervisor {
         let hb_stop = self.spawn_lease_heartbeat(&state, &task_id, &ws_ref);
 
         if task.mode == "workflow" {
+            // LoopCtx 同时作为 store/hub 依赖与 WorkflowNodeExecutor。
+            let state_arc = Arc::new(state.clone());
             let wf_res = crate::workflow::run_workflow_loop(
                 self,
-                &state,
+                &state_arc,
                 &task_id,
                 &rt,
                 &ws_ref,
                 first_prompt,
-                state.clone(),
+                state_arc.clone(),
             )
             .await;
             hb_stop.store(true, Ordering::SeqCst);
@@ -389,7 +393,7 @@ mod tests {
 
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 task.id.clone(),
                 rt,
                 Some("hello".into()),
@@ -461,7 +465,13 @@ mod tests {
         let rt_c = rt.clone();
         let loop_handle = tokio::spawn(async move {
             sup_c
-                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
+                .run_loop(
+                    LoopCtx::from_state(&st_c),
+                    tid_c,
+                    rt_c,
+                    Some("long turn".into()),
+                    Vec::new(),
+                )
                 .await
         });
 
@@ -507,7 +517,13 @@ mod tests {
         };
 
         let res = supervisor
-            .pump_turn(&state, &task.id, "run_1", &mut handle, &rt)
+            .pump_turn(
+                &LoopCtx::from_state(&state),
+                &task.id,
+                "run_1",
+                &mut handle,
+                &rt,
+            )
             .await;
         assert!(matches!(res.outcome, PumpOutcome::Interrupted));
         assert!(!clock.recorded_sleeps().is_empty());
@@ -536,7 +552,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .ensure_loop_running(state.clone(), &task.id, None)
+            .ensure_loop_running(LoopCtx::from_state(&state), &task.id, None)
             .await
             .unwrap();
 
@@ -590,7 +606,8 @@ mod tests {
             .unwrap();
             let res = supervisor
                 .mutate_workflow_request(
-                    &state,
+                    &LoopCtx::from_state(&state),
+                    &state.app_runtime.graph,
                     workstation_protocol::WorkflowMutateRequest {
                         task_id: task.id.clone(),
                         ops: vec![op],
@@ -632,7 +649,7 @@ mod tests {
         }
 
         let spawned = supervisor
-            .ensure_loop_running(state.clone(), &task.id, None)
+            .ensure_loop_running(LoopCtx::from_state(&state), &task.id, None)
             .await
             .unwrap();
         assert!(!spawned, "must queue pending restart while loop is active");
@@ -671,7 +688,13 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&waiter.id).await;
         let err = supervisor
-            .run_loop(state.clone(), waiter.id.clone(), rt, None, Vec::new())
+            .run_loop(
+                LoopCtx::from_state(&state),
+                waiter.id.clone(),
+                rt,
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -743,7 +766,7 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 task.id.clone(),
                 rt.clone(),
                 Some("initial".into()),
@@ -760,7 +783,7 @@ mod tests {
             .unwrap();
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 task.id.clone(),
                 rt,
                 Some("second".into()),
@@ -820,7 +843,13 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
+            .run_loop(
+                LoopCtx::from_state(&state),
+                task.id.clone(),
+                rt,
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -888,7 +917,7 @@ mod tests {
 
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 task.id.clone(),
                 rt,
                 Some("recover".into()),
@@ -943,7 +972,7 @@ mod tests {
         rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 t_pause.id.clone(),
                 rt_pause.clone(),
                 None,
@@ -972,7 +1001,7 @@ mod tests {
             .store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 t_rewind.id.clone(),
                 rt_rewind.clone(),
                 None,
@@ -1033,7 +1062,13 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
+            .run_loop(
+                LoopCtx::from_state(&state),
+                task.id.clone(),
+                rt,
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -1272,7 +1307,13 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt.clone(), None, Vec::new())
+            .run_loop(
+                LoopCtx::from_state(&state),
+                task.id.clone(),
+                rt.clone(),
+                None,
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -1352,7 +1393,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&state, &resolved_rev)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &resolved_rev)
             .await;
 
         // Wait for revision turn to settle, re-open plan_approval gate, and exit loop
@@ -1408,7 +1449,7 @@ mod tests {
             .await
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&state, &resolved_app)
+            .handle_gate_resolved_followup(&LoopCtx::from_state(&state), &resolved_app)
             .await;
 
         // Wait for implementation turn to write hello.txt
@@ -1481,7 +1522,7 @@ mod tests {
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                state.clone(),
+                LoopCtx::from_state(&state),
                 task.id.clone(),
                 rt,
                 Some("hi".into()),

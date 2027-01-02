@@ -1,8 +1,9 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::workflow) async fn drain_and_apply_outcomes(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
     spec_by_id: &HashMap<String, WorkflowNodeSpec>,

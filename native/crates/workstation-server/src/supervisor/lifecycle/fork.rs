@@ -1,9 +1,10 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 
 impl Supervisor {
     pub async fn fork_task(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         checkpoint_id: &str,
         opts: ForkTaskOptions,

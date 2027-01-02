@@ -5,29 +5,28 @@ use crate::ServerConfig;
 use crate::auth::AuthManager;
 use crate::hub::Hub;
 use crate::store::Store;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{LoopCtx, Supervisor};
 use crate::workspace::WorkspaceRootsCache;
 use std::sync::Arc;
 use workstation_application::{SystemOpsAppService, TemplateAppService};
 
 /// 请求期显式注入的服务依赖（clone 成本仅为 Arc 递增）。
 ///
-/// Port 适配器应优先使用这些细粒度字段；`app` 仅为尚未迁出的
-/// supervisor / read_model / launch 签名提供过渡桥，后续批次删除。
+/// Port 适配器应优先使用这些细粒度字段，避免整体借用 `AppState`。
 #[derive(Clone)]
 pub(crate) struct AppHandles {
     pub store: Store,
     pub hub: Arc<Hub>,
     pub supervisor: Arc<Supervisor>,
     pub config: ServerConfig,
-    /// 鉴权句柄：token/step-up 等路径直接使用，避免经 `app` 桥。
+    /// 鉴权句柄：token/step-up 等路径直接使用。
     pub auth: Arc<AuthManager>,
-    /// 工作区根缓存：池导入/校验等路径直接使用，避免经 `app` 桥。
+    /// 工作区根缓存：池导入/校验/launch 等路径直接使用。
     pub roots: Arc<WorkspaceRootsCache>,
     pub started_at: i64,
     pub templates: Arc<TemplateAppService>,
-    /// 过渡桥：仅转发到仍接收 `Arc<AppState>` 的存量 API。
-    pub(crate) app: Arc<AppState>,
+    /// 工作流图服务：mutate/apply/rollback 直接注入。
+    pub graph: super::GraphService,
 }
 
 impl AppHandles {
@@ -41,7 +40,17 @@ impl AppHandles {
             roots: state.workspace_roots_cache.clone(),
             started_at: state.started_at,
             templates: state.app_runtime.templates.clone(),
-            app: Arc::clone(state),
+            graph: state.app_runtime.graph.clone(),
+        }
+    }
+
+    /// 构造循环/生命周期热路径依赖（不含 AppState）。
+    pub(crate) fn loop_ctx(&self) -> LoopCtx {
+        LoopCtx {
+            store: self.store.clone(),
+            hub: self.hub.clone(),
+            supervisor: self.supervisor.clone(),
+            config: self.config.clone(),
         }
     }
 }

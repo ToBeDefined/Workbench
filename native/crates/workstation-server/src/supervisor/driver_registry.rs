@@ -230,6 +230,7 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::supervisor::LoopCtx;
 
     #[test]
     fn default_registry_resolves_omp_and_acp_variants() {
@@ -324,7 +325,13 @@ mod tests {
         rt.flags.loop_running.store(true, Ordering::SeqCst);
 
         let err = supervisor
-            .switch_driver(&state, &task.id, "omp-rpc", Some("/bin/sh".into()), true)
+            .switch_driver(
+                &LoopCtx::from_state(&state),
+                &task.id,
+                "omp-rpc",
+                Some("/bin/sh".into()),
+                true,
+            )
             .await
             .unwrap_err();
         assert_eq!(err.code, "SWITCH_BUSY");

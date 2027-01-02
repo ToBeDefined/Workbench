@@ -1,5 +1,4 @@
 use super::Supervisor;
-use crate::AppState;
 use crate::types::*;
 use crate::verify;
 use crate::workspace;

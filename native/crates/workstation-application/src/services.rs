@@ -33,6 +33,16 @@ pub struct InstanceGraphAppService<U: UnitOfWork> {
     pub clock: Arc<dyn Clock>,
 }
 
+impl<U: UnitOfWork> Clone for InstanceGraphAppService<U> {
+    fn clone(&self) -> Self {
+        // 仅递增 Arc；不要求 U: Clone。
+        Self {
+            uow: Arc::clone(&self.uow),
+            clock: Arc::clone(&self.clock),
+        }
+    }
+}
+
 fn truncate_str(s: &str, max: usize) -> String {
     workstation_domain::model::truncate_chars(s, max).to_string()
 }

@@ -1,6 +1,6 @@
 use super::VerifyStepOutcome;
-use crate::AppState;
 use crate::drivers::DriverHandle;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::verify::VerificationRunResult;
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use workstation_domain::TaskStatus;
 
 pub(super) async fn run_if_needed(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
     task: &TaskRecord,
     rt: &Arc<crate::supervisor::TaskRuntime>,
     eff_cwd: &str,

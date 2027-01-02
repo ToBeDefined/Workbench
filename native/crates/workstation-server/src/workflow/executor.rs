@@ -1,4 +1,4 @@
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -121,12 +121,12 @@ pub type NodeExecutionFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = NodeOutcome> + Send>>;
 
 /// Injectable workflow node execution seam.
-/// Production uses `AppState`; unit tests can supply an in-memory fake.
+/// Production uses [`LoopCtx`]；单元测试可注入内存 fake。
 pub trait WorkflowNodeExecutor: Send + Sync {
     fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture;
 }
 
-impl WorkflowNodeExecutor for AppState {
+impl WorkflowNodeExecutor for LoopCtx {
     fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture {
         Box::pin(async move { execute_node_inner(self, req).await })
     }
@@ -180,7 +180,7 @@ pub(crate) fn resolve_node_cwd(node_cwd: Option<&str>, base_cwd: &str) -> Result
     Ok(canon)
 }
 
-async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> NodeOutcome {
+async fn execute_node_inner(state: Arc<LoopCtx>, req: NodeExecutionRequest) -> NodeOutcome {
     let NodeExecutionRequest {
         parent_task_id,
         node,

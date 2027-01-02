@@ -1,9 +1,7 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
-use crate::AppState;
 use crate::store::Store;
-use crate::supervisor::Supervisor;
-use std::sync::Arc;
+use crate::supervisor::{LoopCtx, Supervisor};
 use workstation_application::{
     AppError, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
     ContextPreviewResponse, SwitchDriverResponse,
@@ -165,15 +163,15 @@ pub(super) fn context_commands<'a>(
     })
 }
 
-pub(super) fn switch_driver<'a>(
-    state: &'a Arc<AppState>,
+pub(super) fn switch_driver(
+    state: LoopCtx,
     task_id: Option<String>,
     thread_id: Option<String>,
     target_driver: &str,
     driver_command: Option<String>,
     allow_full: bool,
-) -> BoxFuture<'a, SwitchDriverResponse> {
-    // switch_driver 仍需 spawn/会话路径上的 AppState，暂保留过渡桥。
+) -> BoxFuture<'static, SwitchDriverResponse> {
+    // switch_driver 经 LoopCtx 进入 spawn_loop，不再经 AppState 过渡桥。
     let target = target_driver.to_string();
     Box::pin(async move {
         let task =
@@ -181,7 +179,7 @@ pub(super) fn switch_driver<'a>(
                 .await?;
         let value = state
             .supervisor
-            .switch_driver(state, &task.id, &target, driver_command, allow_full)
+            .switch_driver(&state, &task.id, &target, driver_command, allow_full)
             .await
             .map_err(app_err_from_rpc)?;
         decode_dto(value)

@@ -1,8 +1,8 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
-use crate::AppState;
 use crate::hub::Hub;
 use crate::store::Store;
+use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use std::sync::Arc;
 use workstation_application::{
@@ -60,7 +60,7 @@ pub(super) fn pause_task(
 macro_rules! status_action {
     ($name:ident, $method:ident) => {
         pub(super) fn $name(
-            state: &Arc<AppState>,
+            state: &LoopCtx,
             task_id: &str,
         ) -> BoxFuture<'static, TaskStatusResponse> {
             let state = state.clone();
@@ -127,7 +127,7 @@ pub(super) fn rewind_task(
 }
 
 pub(super) fn fork_task(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
     task_id: &str,
     checkpoint_id: &str,
     input: ForkTaskInput,
@@ -204,7 +204,7 @@ pub(super) fn delete_task(
 }
 
 pub(super) fn submit_prompt(
-    state: &Arc<AppState>,
+    state: &LoopCtx,
     params: PromptSubmitParams,
 ) -> BoxFuture<'static, PromptSubmitResponse> {
     let state = state.clone();

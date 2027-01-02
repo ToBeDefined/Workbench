@@ -1,8 +1,9 @@
 use super::*;
+use crate::supervisor::LoopCtx;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::workflow) async fn try_complete_workflow(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
     rows_now: &[Value],
@@ -71,7 +72,7 @@ pub(in crate::workflow) async fn try_complete_workflow(
 }
 
 pub(in crate::workflow) async fn apply_node_failure_policy(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     node: &WorkflowNodeSpec,
     attempt: i64,
@@ -192,7 +193,7 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
 }
 
 pub(in crate::workflow) async fn finalize_workflow_failed(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
     failed_node_id: &str,

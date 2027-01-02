@@ -1,5 +1,5 @@
 use super::scheduler::finalize_workflow_failed;
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::{GateChoice, GateRecord, TaskRecord};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ pub(super) enum GateProcessOutcome {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn process_resolved_gates(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     spec: &WorkflowSpec,
     spec_by_id: &HashMap<String, WorkflowNodeSpec>,
@@ -387,7 +387,7 @@ pub(super) async fn process_resolved_gates(
 }
 
 pub(super) async fn maybe_open_budget_gate(
-    state: &Arc<AppState>,
+    state: &Arc<LoopCtx>,
     task_id: &str,
     parent_task_now: Option<&TaskRecord>,
     child_spent: f64,
@@ -466,8 +466,14 @@ mod tests {
         let mut task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
         task.budget_usd = Some(5.0);
 
-        let (exceeded, created) =
-            maybe_open_budget_gate(&state, &task.id, Some(&task), 5.5, &[]).await;
+        let (exceeded, created) = maybe_open_budget_gate(
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task.id,
+            Some(&task),
+            5.5,
+            &[],
+        )
+        .await;
         assert!(exceeded);
         assert!(created);
 
@@ -479,8 +485,14 @@ mod tests {
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].kind, "budget");
 
-        let (exceeded2, created2) =
-            maybe_open_budget_gate(&state, &task.id, Some(&task), 5.5, &open).await;
+        let (exceeded2, created2) = maybe_open_budget_gate(
+            &Arc::new(LoopCtx::from_state(&state)),
+            &task.id,
+            Some(&task),
+            5.5,
+            &open,
+        )
+        .await;
         assert!(exceeded2);
         assert!(!created2);
     }

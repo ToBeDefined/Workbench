@@ -1,5 +1,5 @@
+use super::LoopCtx;
 use super::Supervisor;
-use crate::AppState;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -23,19 +23,15 @@ impl Supervisor {
 
     pub(crate) async fn mutate_workflow_request(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
+        graph: &crate::app_runtime::GraphService,
         req: workstation_protocol::WorkflowMutateRequest,
     ) -> RpcResult<Value> {
         let task_id = req.task_id.clone();
         let actor = workstation_application::ActorContext::from_actor_id(
             req.actor.as_deref().unwrap_or("local-user"),
         );
-        let out = state
-            .app_runtime
-            .graph
-            .mutate(req, &actor)
-            .await
-            .map_err(RpcError::from)?;
+        let out = graph.mutate(req, &actor).await.map_err(RpcError::from)?;
         let mut res = out.result;
         let cancel_child_task_ids = out.cancel_child_task_ids;
         let should_spawn = out.should_spawn;
@@ -95,7 +91,8 @@ impl Supervisor {
 
     pub(crate) async fn apply_workflow_request(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
+        graph: &crate::app_runtime::GraphService,
         cmd: workstation_protocol::ApplyGraphRequest,
     ) -> RpcResult<Value> {
         let task_id = cmd.task_id.clone();
@@ -104,9 +101,7 @@ impl Supervisor {
         let actor = workstation_application::ActorContext::from_actor_id(
             cmd.actor.as_deref().unwrap_or("local-user"),
         );
-        let out = state
-            .app_runtime
-            .graph
+        let out = graph
             .apply_spec(cmd, &actor)
             .await
             .map_err(RpcError::from)?;
@@ -116,25 +111,21 @@ impl Supervisor {
 
     pub async fn rollback_workflow_request(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
+        graph: &crate::app_runtime::GraphService,
         req: workstation_application::WorkflowRollbackRequest,
         actor: &workstation_application::ActorContext,
     ) -> RpcResult<Value> {
         let task_id = req.task_id.clone();
         let start = req.start;
-        let out = state
-            .app_runtime
-            .graph
-            .rollback(req, actor)
-            .await
-            .map_err(RpcError::from)?;
+        let out = graph.rollback(req, actor).await.map_err(RpcError::from)?;
         self.finish_apply_workflow_effects(state, &task_id, start, None, out)
             .await
     }
 
     async fn finish_apply_workflow_effects(
         self: &Arc<Self>,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         start: bool,
         fallback_spec: Option<crate::workflow::WorkflowSpec>,
