@@ -175,7 +175,7 @@ fn MockGateRoot() -> impl IntoElement {
     theme::apply_active_theme();
     let (calls, paths): (CallsLog, DesktopPaths) = common::take_fixture();
     let st = Store::with_transport_and_paths(Arc::new(MockGateTransport { calls }), paths);
-    st.settings.dev_diagnostics.set(false);
+    st.set_dev_diagnostics_for_test(false);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)

@@ -210,7 +210,7 @@ fn PrimitivesShowcaseRoot() -> impl IntoElement {
                     k::select_pills_labeled(
                         "Static Group",
                         &[("a", "A"), ("b", "B")],
-                        pill_val,
+                        pill_val.read_only(),
                         move |v| pill_val.set(v),
                         "prim-pill-",
                     )
@@ -225,7 +225,7 @@ fn PrimitivesShowcaseRoot() -> impl IntoElement {
                                 ("y".to_string(), "Y".to_string()),
                             ]
                         },
-                        dyn_pill_val,
+                        dyn_pill_val.read_only(),
                         move |v| dyn_pill_val.set(v),
                         "prim-dyn-pill-",
                     )
@@ -480,16 +480,17 @@ fn DiffA11yRoot() -> impl IntoElement {
     let layout = signal("unified".to_string());
     let loading = signal(false);
     let error = signal(String::new());
-    st.diff.diff_mutating.set(true);
+    st.set_diff_mutating_for_test(true);
     diff_panel(
-        files,
-        patch,
-        summary,
-        sel,
-        all,
-        layout,
-        loading,
-        error,
+        files.read_only(),
+        patch.read_only(),
+        summary.read_only(),
+        sel.read_only(),
+        all.read_only(),
+        layout.read_only(),
+        loading.read_only(),
+        error.read_only(),
+        workstation_desktop::state::DiffTarget::Task,
         "工作区干净 · 暂无文件差异",
         "任务修改文件后会在这里实时展示",
         || {},
@@ -543,14 +544,10 @@ fn ShellA11yRoot() -> impl IntoElement {
     let st = Store::with_transport(Arc::new(A11yMockTransport));
     st.set_connection_state(workstation_desktop_core::ConnectionState::Disconnected);
     st.set_notice("Saved policy rule", "ok");
-    st.mission
-        .ledger_state
-        .set(LoadState::Error("boom".to_string()));
-    st.settings.step_up_open.set(true);
-    st.settings.step_up_error.set("验证码无效".to_string());
-    st.settings
-        .policy_rule_status
-        .set("已添加 1 条规则".to_string());
+    st.set_ledger_state_for_test(LoadState::Error("boom".to_string()));
+    st.set_modal_open_for_test("step_up", true);
+    st.set_step_up_error_for_test("验证码无效");
+    st.set_policy_rule_status_for_test("已添加 1 条规则");
     app_shell(st)
 }
 

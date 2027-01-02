@@ -7,6 +7,7 @@ use workstation_domain::{MergeConflictKind, diff_workflow_specs};
 #[derive(Debug, Clone, PartialEq)]
 pub struct StudioMergeRowVm {
     pub key: String,
+    pub kind: MergeConflictKind,
     pub kind_label: String,
     pub title: String,
     pub detail_text: String,
@@ -61,6 +62,7 @@ pub fn build_merge_rows(c: &StudioSessionState) -> Vec<StudioMergeRowVm> {
             let detail_text = format!("{local_label} / {remote_label}");
             StudioMergeRowVm {
                 key: cf.key.clone(),
+                kind: cf.kind,
                 kind_label,
                 title,
                 detail_text,
@@ -434,16 +436,19 @@ mod tests {
 
         let rows = build_merge_rows(&s);
         assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].kind, MergeConflictKind::Field);
         assert!(rows[0].is_field);
         assert_eq!(rows[0].title, "节点 n1 · command");
         assert_eq!(rows[0].local_label, "本地：\"echo local\"");
         assert_eq!(rows[0].remote_label, "线上：null");
 
+        assert_eq!(rows[1].kind, MergeConflictKind::DeleteEdit);
         assert!(!rows[1].is_field);
         assert_eq!(rows[1].kind_label, "删除 vs 修改冲突");
         assert_eq!(rows[1].local_label, "本地删除了该节点，但线上修改了它");
         assert_eq!(rows[1].remote_label, "节点 n2");
 
+        assert_eq!(rows[2].kind, MergeConflictKind::GraphValidation);
         assert!(!rows[2].is_field);
         assert_eq!(rows[2].kind_label, "合并后连线拓扑冲突");
         assert_eq!(rows[2].title, "节点 n3");

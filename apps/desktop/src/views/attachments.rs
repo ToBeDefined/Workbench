@@ -192,7 +192,7 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                         ),
                 )
                 .child(when(
-                    move || st_load.mission.mention_loading.get(),
+                    move || st_load.mention_loading().get(),
                     || {
                         k::text_label("正在加载仓库文件与 Diff 列表…", 10.8, t::text_muted())
                             .into_element()
@@ -200,14 +200,14 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                 ))
                 .child(when(
                     move || {
-                        if st_empty.mission.mention_loading.get() {
+                        if st_empty.mention_loading().get() {
                             return false;
                         }
                         let q = detect_at_mention(&st_empty.composer_text_signal(target).get())
                             .unwrap_or_default();
                         filter_mention_candidates(
-                            &st_empty.mission.mention_files.get(),
-                            &st_empty.mission.mention_diffs.get(),
+                            &st_empty.mention_files().get(),
+                            &st_empty.mention_diffs().get(),
                             &q,
                         )
                         .is_empty()
@@ -226,8 +226,8 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                         let q = detect_at_mention(&st_list.composer_text_signal(target).get())
                             .unwrap_or_default();
                         filter_mention_candidates(
-                            &st_list.mission.mention_files.get(),
-                            &st_list.mission.mention_diffs.get(),
+                            &st_list.mention_files().get(),
+                            &st_list.mention_diffs().get(),
                             &q,
                         )
                     },
