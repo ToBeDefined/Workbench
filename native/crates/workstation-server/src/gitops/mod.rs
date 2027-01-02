@@ -1,3 +1,7 @@
+mod hunk_validation;
+pub use hunk_validation::*;
+mod github_comments;
+pub use github_comments::*;
 mod apply_base;
 mod branch_metadata;
 mod branch_push;

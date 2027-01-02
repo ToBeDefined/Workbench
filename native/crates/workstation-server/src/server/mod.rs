@@ -106,27 +106,24 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
 
-    let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&config);
-    let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new({
-        let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
-            &config,
-            &gitlab,
-            workspace_roots_cache.clone(),
-            store.clone(),
-        ));
-        AppState {
-            config: config.clone(),
-            store,
-            hub,
-            supervisor,
-            gitlab,
-            auth,
-            app_runtime,
-            workspace_roots_cache,
-            started_at: now_ms(),
-            shutdown_tx,
-        }
+    let workspace_roots_cache = Arc::new(crate::workspace::WorkspaceRootsCache::new(&config));
+    let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
+        &config,
+        &gitlab,
+        workspace_roots_cache.clone(),
+        store.clone(),
+    ));
+    let state = Arc::new(AppState {
+        config: config.clone(),
+        store,
+        hub,
+        supervisor,
+        gitlab,
+        auth,
+        app_runtime,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
     });
     state.spawn_maintenance();
 
