@@ -5,6 +5,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{broadcast, mpsc};
+use workstation_application::EventBroadcaster;
+
+/// Hub → Outbox/EventBroadcaster 适配器；装配层注入，Store 不再持有 Hub。
+pub struct HubEventBroadcaster(pub Arc<Hub>);
+
+impl EventBroadcaster for HubEventBroadcaster {
+    fn broadcast(&self, ev: &EventEnvelope) {
+        self.0.publish_event(ev.clone());
+    }
+}
 
 pub struct ClientHandle {
     pub id: u64,

@@ -418,7 +418,7 @@ mod tests {
 
     #[tokio::test]
     async fn complete_workflow_node_ok_updates_node_prunes_hypotheses_and_emits_two_events() {
-        let (dir, store) = test_store().await;
+        let (dir, store, hub) = crate::store::test_store_with_hub().await;
         let (parent, _) = store
             .create_task(&test_launch_req("wf complete", dir.path()), "workflow")
             .await
@@ -439,7 +439,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut ev_rx = store.hub.event_tx.subscribe();
+        let mut ev_rx = hub.event_tx.subscribe();
         let rows = store
             .complete_workflow_node_ok(
                 &parent.id,
@@ -483,7 +483,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_workflow_child_task_handles_validation_trust_tagging_and_idempotency() {
-        let (dir, store) = test_store().await;
+        let (dir, store, hub) = crate::store::test_store_with_hub().await;
         let (parent, _) = store
             .create_task(&test_launch_req("wf parent", dir.path()), "workflow")
             .await
@@ -500,7 +500,7 @@ mod tests {
         assert!(store.list_workflow_nodes(&parent.id).await.is_empty());
 
         // Create child task with local trust tagging and idempotency key.
-        let mut ev_rx = store.hub.event_tx.subscribe();
+        let mut ev_rx = hub.event_tx.subscribe();
         let mut req = test_launch_req("run unit tests", dir.path());
         req.parent_task_id = Some(parent.id.clone());
         req.idempotency_key = Some("wf-child-idem-1".into());

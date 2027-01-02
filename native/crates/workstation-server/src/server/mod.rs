@@ -75,7 +75,8 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     let hub = Arc::new(Hub::new());
     let db = crate::db::Db::open(&config.home.join("workstation-server.db")).await?;
-    let store = Store::new(db, hub.clone())
+    // 装配层注入 EventBroadcaster；Store 不再持有 Hub。
+    let store = Store::with_broadcaster(db, Arc::new(crate::hub::HubEventBroadcaster(hub.clone())))
         .with_pool_reset_runner(crate::store::verify_pool_reset_runner());
     store.reconcile_leases().await.ok();
     let recovery = match store.recover_after_restart().await {

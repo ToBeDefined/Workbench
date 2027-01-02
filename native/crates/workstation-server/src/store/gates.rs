@@ -509,7 +509,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_gate_from_driver_updates_db_emits_event_and_is_idempotent() {
-        let (dir, store) = test_store().await;
+        let (dir, store, hub) = crate::store::test_store_with_hub().await;
         let (task, _) = store
             .create_task(
                 &test_launch_req("driver cancel gate", dir.path()),
@@ -533,7 +533,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut ev_rx = store.hub.event_tx.subscribe();
+        let mut ev_rx = hub.event_tx.subscribe();
         let cancelled = store
             .cancel_gate_from_driver(&gate.id)
             .await

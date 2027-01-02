@@ -21,20 +21,18 @@ pub use workstation_protocol::{
     OverviewSnapshot, RestartRecoverySummary, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-use crate::app_runtime::HubEventBroadcaster;
 use crate::db::Db;
-use crate::hub::Hub;
+use crate::hub::{Hub, HubEventBroadcaster};
 use crate::types::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use workstation_application::EventBroadcaster;
 use workstation_infrastructure::SqliteRepositories;
 
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
-    /// 仍由 Store 持有以便构造 EventBroadcaster；推送旁路应尽量在装配层 / Outbox 完成。
-    pub hub: Arc<Hub>,
     pub(crate) repos: Arc<SqliteRepositories>,
     status_hook: StatusHookSlot,
     pool_roots_generation: Arc<AtomicU64>,
@@ -43,16 +41,20 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(db: Db, hub: Arc<Hub>) -> Self {
-        let broadcaster = Arc::new(HubEventBroadcaster(hub.clone()));
+    /// 由装配层注入 EventBroadcaster（通常为 HubEventBroadcaster）；Store 不再持有 Hub。
+    pub fn with_broadcaster(db: Db, broadcaster: Arc<dyn EventBroadcaster>) -> Self {
         Self {
             repos: Arc::new(SqliteRepositories::new(db.clone(), broadcaster)),
             db,
-            hub,
             status_hook: StatusHookSlot::default(),
             pool_roots_generation: Arc::new(AtomicU64::new(0)),
             pool_reset: noop_pool_reset_runner(),
         }
+    }
+
+    /// 测试与装配便捷入口：瞬时包装 Hub 为 broadcaster，不把 Hub 留在 Store 上。
+    pub fn new(db: Db, hub: Arc<Hub>) -> Self {
+        Self::with_broadcaster(db, Arc::new(HubEventBroadcaster(hub)))
     }
 
     /// 覆盖池槽位 reset 执行器（服务端启动时接入 verify 实现）。
@@ -115,12 +117,20 @@ pub(crate) fn map_anyhow_err(e: anyhow::Error) -> RpcError {
 
 #[cfg(test)]
 pub(crate) async fn test_store() -> (tempfile::TempDir, Store) {
+    let (dir, store, _hub) = test_store_with_hub().await;
+    (dir, store)
+}
+
+/// 需要订阅 Outbox/Hub 事件广播时使用（Store 本身不再暴露 hub）。
+#[cfg(test)]
+pub(crate) async fn test_store_with_hub() -> (tempfile::TempDir, Store, Arc<Hub>) {
     let dir = tempfile::tempdir().expect("create tempdir");
     let db = Db::open(&dir.path().join("test.db"))
         .await
         .expect("open test db");
     let hub = Arc::new(Hub::new());
-    (dir, Store::new(db, hub))
+    let store = Store::new(db, hub.clone());
+    (dir, store, hub)
 }
 
 #[cfg(test)]

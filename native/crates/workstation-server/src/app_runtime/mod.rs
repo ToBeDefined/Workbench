@@ -1,6 +1,5 @@
 use crate::AppState;
 use crate::ServerConfig;
-use crate::hub::Hub;
 use crate::server::ConnAuth;
 use crate::store::Store;
 use crate::types::*;
@@ -9,13 +8,14 @@ use std::path::Path;
 use std::sync::Arc;
 use workstation_application::MobileToolBins;
 use workstation_application::{
-    ActorContext, AppError, BackgroundJob, BackgroundJobPort, EventBroadcaster, GitOpsAppService,
+    ActorContext, AppError, BackgroundJob, BackgroundJobPort, GitOpsAppService,
     InstanceGraphAppService, MobileVerifyAppService, TemplateAppService,
 };
+
+pub use crate::hub::HubEventBroadcaster;
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
 use workstation_infrastructure::{SqliteUnitOfWork, SystemClock};
-use workstation_protocol::EventEnvelope;
 use workstation_protocol::MobileRunResult;
 
 mod gitops_port;
@@ -39,14 +39,6 @@ pub(crate) use workflow_port::ServerWorkflowPort;
 
 #[cfg(test)]
 pub(crate) use launch_ops::doctor_payload;
-
-pub struct HubEventBroadcaster(pub Arc<Hub>);
-
-impl EventBroadcaster for HubEventBroadcaster {
-    fn broadcast(&self, ev: &EventEnvelope) {
-        self.0.publish_event(ev.clone());
-    }
-}
 
 pub struct TokioBackgroundJobPort;
 
