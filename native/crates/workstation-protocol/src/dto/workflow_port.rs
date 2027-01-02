@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use super::repository::WorkflowNodeRowData;
 use super::{ValidationIssue, WorkflowStats, WorkflowValidation};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +26,32 @@ pub struct WorkflowNodeSnapshotItem {
     pub optional: bool,
     pub locked: bool,
     pub protected_paths: Vec<String>,
+}
+
+impl From<WorkflowNodeRowData> for WorkflowNodeSnapshotItem {
+    fn from(row: WorkflowNodeRowData) -> Self {
+        // 丢弃 flatten extra：RPC snapshot 契约只暴露稳定字段。
+        Self {
+            node_id: row.node_id,
+            id: row.id,
+            title: row.title,
+            kind: row.kind,
+            kind_label: row.kind_label,
+            status: row.status,
+            child_task_id: row.child_task_id,
+            child_status: row.child_status,
+            child_open_gates: row.child_open_gates,
+            blocked_by_child_gate: row.blocked_by_child_gate,
+            attempt: row.attempt,
+            summary: row.summary,
+            updated_at: row.updated_at,
+            depends_on: row.depends_on,
+            verify_commands: row.verify_commands,
+            optional: row.optional,
+            locked: row.locked,
+            protected_paths: row.protected_paths,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

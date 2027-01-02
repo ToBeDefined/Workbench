@@ -537,7 +537,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let token = issued["token"].as_str().unwrap().to_string();
+        let token = issued.token.clone();
 
         // Missing expected_htu records failures; 8 failures lock the IP (with ws: prefix stripped)
         let lock_peer = "ws:198.51.100.10";
@@ -641,7 +641,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let token = issued["token"].as_str().unwrap().to_string();
+        let token = issued.token.clone();
 
         let (in_tx, in_rx) = mpsc::channel::<Value>(64);
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);

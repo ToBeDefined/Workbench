@@ -1188,6 +1188,102 @@ def check_guard4_server(
                 "(not bare Value); keep Value→DTO decode out of the mutation path"
             )
 
+    # Phase 3 Batch49：高流量 Port/Supervisor 路径禁止回流 Value→DTO decode。
+    task_gate_port_rs = srv / "app_runtime/task_gate_port.rs"
+    if task_gate_port_rs.is_file():
+        tgp_txt = task_gate_port_rs.read_text(encoding="utf-8")
+        if re.search(r"\bfn\s+decode_dto\s*<", tgp_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: app_runtime/task_gate_port.rs decode_dto helper must stay deleted "
+                "(supervisor lifecycle/switch already return typed DTOs; mission decode stays local to queries.rs)"
+            )
+
+    lifecycle_checks = (
+        ("supervisor/lifecycle/control.rs", "rewind_task", "RewindTaskResponse"),
+        ("supervisor/lifecycle/fork.rs", "fork_task", "ForkTaskResponse"),
+        ("supervisor/lifecycle/worktree.rs", "archive_task", "ArchiveTaskResponse"),
+        ("supervisor/lifecycle/worktree.rs", "delete_task", "DeleteTaskResponse"),
+        ("supervisor/lifecycle/turn.rs", "submit_prompt", "PromptSubmitResponse"),
+        ("supervisor/driver_registry/switch.rs", "switch_driver", "SwitchDriverResponse"),
+    )
+    for rel, fn_name, dto_name in lifecycle_checks:
+        path = srv / rel
+        if not path.is_file():
+            continue
+        txt = path.read_text(encoding="utf-8")
+        if re.search(
+            rf"fn\s+{fn_name}\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*Value\s*>",
+            txt,
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: Supervisor::{fn_name} must return RpcResult<{dto_name}> "
+                "(not bare Value); keep Value→DTO decode out of task_gate_port"
+            )
+        if not re.search(
+            rf"fn\s+{fn_name}\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*{dto_name}\s*>",
+            txt,
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: Supervisor::{fn_name} must stay typed as RpcResult<{dto_name}>"
+            )
+
+    auth_rs = srv / "auth.rs"
+    if auth_rs.is_file():
+        auth_txt = auth_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+create_token\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*(?:serde_json::)?Value\s*>",
+            auth_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: AuthManager::create_token must return RpcResult<CreateTokenResponse> "
+                "(not bare Value)"
+            )
+        if "CreateTokenResponse" not in auth_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: AuthManager::create_token must stay typed as CreateTokenResponse"
+            )
+
+    doctor_rs = srv / "app_runtime/system_port/meta.rs"
+    if doctor_rs.is_file():
+        doctor_txt = doctor_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+doctor_payload\s*\([\s\S]*?\)\s*->\s*(?:serde_json::)?Value\b",
+            doctor_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must return DoctorResponse (not bare Value)"
+            )
+        if not re.search(r"fn\s+doctor_payload\s*\([\s\S]*?\)\s*->\s*.*DoctorResponse\b", doctor_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must stay typed as DoctorResponse"
+            )
+    # 禁止 doctor_payload 回流到 launch_ops 并以 Value 返回。
+    launch_ops = srv / "app_runtime/launch_ops.rs"
+    if launch_ops.is_file():
+        launch_txt = launch_ops.read_text(encoding="utf-8")
+        if re.search(r"\bfn\s+doctor_payload\s*\(", launch_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must stay in app_runtime/system_port/meta.rs "
+                "(keep launch_ops under BUDGET-01)"
+            )
+
+    nodes_snap = repo / "native/crates/workstation-protocol/src/dto/launch.rs"
+    if nodes_snap.is_file():
+        snap_txt = nodes_snap.read_text(encoding="utf-8")
+        if re.search(
+            r"struct\s+WorkflowNodesSnapshot\s*\{[^}]*nodes:\s*Vec<\s*(?:serde_json::)?Value\s*>",
+            snap_txt,
+            re.S,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: WorkflowNodesSnapshot.nodes must not be Vec<Value> "
+                "(use Vec<WorkflowNodeRowData>; map to WorkflowNodeSnapshotItem in workflow_port)"
+            )
+        if "nodes: Vec<WorkflowNodeRowData>" not in snap_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: WorkflowNodesSnapshot.nodes must stay typed as Vec<WorkflowNodeRowData>"
+            )
+
     # Phase 3：store/mod.rs 保持装配-only；create_gate / transition / patch 不得回流。
     if re.search(r"\bfn\s+create_gate\s*\(", store_txt):
         raise SystemExit(

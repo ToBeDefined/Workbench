@@ -1,5 +1,4 @@
 use super::super::app_err_from_rpc;
-use super::decode_dto;
 use crate::hub::Hub;
 use crate::store::Store;
 use crate::supervisor::LoopCtx;
@@ -118,11 +117,11 @@ pub(super) fn rewind_task(
     let tid = task_id.to_string();
     let cid = checkpoint_id.to_string();
     Box::pin(async move {
-        let value = supervisor
+        // supervisor 已返回 typed RewindTaskResponse。
+        supervisor
             .rewind_task(&store, &hub, &tid, &cid)
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }
 
@@ -136,7 +135,7 @@ pub(super) fn fork_task(
     let tid = task_id.to_string();
     let cid = checkpoint_id.to_string();
     Box::pin(async move {
-        let value = state
+        state
             .supervisor
             .fork_task(
                 &state,
@@ -150,8 +149,7 @@ pub(super) fn fork_task(
                 },
             )
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }
 
@@ -175,11 +173,10 @@ pub(super) fn archive_task(
     let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let value = supervisor
+        supervisor
             .archive_task(&store, &hub, &tid, archived, cleanup_opts(cleanup))
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }
 
@@ -195,11 +192,10 @@ pub(super) fn delete_task(
     let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let value = supervisor
+        supervisor
             .delete_task(&store, &hub, &tid, cleanup_opts(cleanup))
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }
 
@@ -217,11 +213,10 @@ pub(super) fn submit_prompt(
         attachments: params.attachments,
     };
     Box::pin(async move {
-        let value = state
+        state
             .supervisor
             .submit_prompt(&state, &req)
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }

@@ -1,6 +1,6 @@
 use super::super::app_err_from_rpc;
-use super::decode_dto;
 use crate::store::Store;
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{
@@ -10,6 +10,11 @@ use workstation_application::{
 use workstation_protocol::{
     ArchiveFilter, GateRecord, TaskListCursor, TaskRecord, TaskSearchResponse, ThreadListItem,
 };
+
+/// read_model::build_mission 仍返回 Value；本批保留唯一 decode 入口（后续 batch 再类型化）。
+fn decode_mission(value: Value) -> Result<MissionResponse, AppError> {
+    serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))
+}
 
 pub(super) fn list_tasks(
     store: &Store,
@@ -124,7 +129,7 @@ pub(super) fn get_mission(
         let value = crate::read_model::build_mission(&store, &supervisor, &tid, include_gates)
             .await
             .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+        decode_mission(value)
     })
 }
 

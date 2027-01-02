@@ -8,7 +8,7 @@ impl Supervisor {
         task_id: &str,
         checkpoint_id: &str,
         opts: ForkTaskOptions,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<ForkTaskResponse> {
         let task = state
             .store
             .repos
@@ -233,14 +233,14 @@ impl Supervisor {
             }),
         );
 
-        Ok(json!({
-            "ok": true,
-            "task": forked_task,
-            "forkedFromTaskId": task.id,
-            "forkedFromCheckpointId": cp.id,
-            "worktreePath": wt_path,
-            "started": started,
-            "estimatedTokens": cap.estimated_tokens,
-        }))
+        Ok(ForkTaskResponse {
+            ok: true,
+            task: forked_task,
+            forked_from_task_id: task.id,
+            forked_from_checkpoint_id: cp.id,
+            worktree_path: wt_path,
+            started,
+            estimated_tokens: cap.estimated_tokens,
+        })
     }
 }

@@ -5,6 +5,7 @@ use workstation_domain::{MobileVerifySpec, WorkflowSpec};
 
 use super::default_true;
 use super::gate::GateRecord;
+use super::repository::WorkflowNodeRowData;
 use super::task::{
     CheckpointRecord, DecisionRecord, HypothesisRecord, PromptAttachment, RunRecord, TaskRecord,
     VerificationRecord, WorkUnitRecord,
@@ -109,7 +110,8 @@ pub struct WorkflowGraphSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct WorkflowNodesSnapshot {
-    pub nodes: Vec<Value>,
+    /// 已是 typed 行数据；Port 层再映射为 WorkflowNodeSnapshotItem，禁止 Value 中转。
+    pub nodes: Vec<WorkflowNodeRowData>,
     pub spec: Option<Value>,
     pub graph_version: i64,
 }

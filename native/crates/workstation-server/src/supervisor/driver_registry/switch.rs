@@ -3,10 +3,11 @@ use crate::drivers;
 use crate::supervisor::helpers::{executable_available, first_command_token};
 use crate::supervisor::{LoopCtx, Supervisor};
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use workstation_application::ports::TaskPatch;
+use workstation_protocol::SwitchDriverResponse;
 
 impl Supervisor {
     pub async fn switch_driver(
@@ -16,7 +17,7 @@ impl Supervisor {
         target_driver_kind: &str,
         driver_command: Option<String>,
         allow_custom_override: bool,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<SwitchDriverResponse> {
         if !allow_custom_override {
             if driver_command
                 .as_deref()
@@ -181,8 +182,13 @@ impl Supervisor {
             "overview",
             json!({ "reason": "driver_switched", "taskId": task_id }),
         );
-        Ok(
-            json!({ "ok": true, "taskId": task_id, "targetDriverKind": target_driver_kind, "driverKind": new_driver_kind, "mode": task.mode, "estimatedTokens": cap.estimated_tokens }),
-        )
+        Ok(SwitchDriverResponse {
+            ok: true,
+            task_id: task_id.to_string(),
+            target_driver_kind: target_driver_kind.to_string(),
+            driver_kind: new_driver_kind,
+            mode: task.mode,
+            estimated_tokens: cap.estimated_tokens,
+        })
     }
 }

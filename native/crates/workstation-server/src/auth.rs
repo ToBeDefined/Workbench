@@ -61,7 +61,7 @@ impl AuthManager {
         ttl_ms: Option<i64>,
         jwk: Option<Value>,
         kind: &str,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<workstation_protocol::CreateTokenResponse> {
         let mut secret = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut secret);
         let token = format!("workstation_{}", B64_URL.encode(secret));
@@ -75,9 +75,18 @@ impl AuthManager {
             .insert_token(&token_hash, principal_id, scopes.clone(), kind, exp, jkt)
             .await
             .map_err(RpcError::from)?;
-        Ok(
-            json!({ "token": token_c, "tokenType": if jwk.is_some() { "DPoP" } else { "Bearer" }, "principalId": principal_id, "scopes": scopes, "expiresAt": exp }),
-        )
+        // 直接返回 typed DTO，避免 system_port 再走 Value→CreateTokenResponse decode。
+        Ok(workstation_protocol::CreateTokenResponse {
+            token: token_c,
+            token_type: if jwk.is_some() {
+                "DPoP".into()
+            } else {
+                "Bearer".into()
+            },
+            principal_id: principal_id.to_string(),
+            scopes,
+            expires_at: exp,
+        })
     }
 
     pub async fn verify_token(&self, token: &str) -> Option<VerifiedToken> {

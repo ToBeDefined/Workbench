@@ -101,7 +101,7 @@ impl Supervisor {
         hub: &crate::hub::Hub,
         task_id: &str,
         checkpoint_id: &str,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<RewindTaskResponse> {
         // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let task = store
             .repos
@@ -181,13 +181,13 @@ impl Supervisor {
             "overview",
             json!({ "reason": "workspace_rewound", "taskId": task_id, "checkpointId": cp.id }),
         );
-        Ok(json!({
-            "ok": true,
-            "taskId": task_id,
-            "checkpoint": cp,
-            "treeHash": restored_tree_hash,
-            "removedFiles": removed,
-            "task": updated_task,
-        }))
+        Ok(RewindTaskResponse {
+            ok: true,
+            task_id: task_id.to_string(),
+            checkpoint: cp,
+            tree_hash: restored_tree_hash,
+            removed_files: removed,
+            task: updated_task,
+        })
     }
 }

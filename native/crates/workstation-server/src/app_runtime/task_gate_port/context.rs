@@ -1,5 +1,4 @@
 use super::super::app_err_from_rpc;
-use super::decode_dto;
 use crate::store::Store;
 use crate::supervisor::{LoopCtx, Supervisor};
 use workstation_application::{
@@ -174,11 +173,11 @@ pub(super) fn switch_driver(
         let task =
             resolve_task_for_context_ids(&state.store, task_id.as_deref(), thread_id.as_deref())
                 .await?;
-        let value = state
+        // supervisor 已返回 typed SwitchDriverResponse。
+        state
             .supervisor
             .switch_driver(&state, &task.id, &target, driver_command, allow_full)
             .await
-            .map_err(app_err_from_rpc)?;
-        decode_dto(value)
+            .map_err(app_err_from_rpc)
     })
 }
