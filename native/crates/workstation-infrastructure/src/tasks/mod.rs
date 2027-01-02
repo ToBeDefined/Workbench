@@ -1,6 +1,7 @@
 use crate::db::Db;
 use serde_json::Value;
 use std::sync::Arc;
+use workstation_application::ports::TaskPatch;
 use workstation_application::{BoxFuture, EventBroadcaster, TaskRepository};
 use workstation_domain::TaskStatus;
 use workstation_protocol::{
@@ -93,13 +94,13 @@ impl TaskRepository for SqliteTaskRepo {
         &self,
         id: &str,
         to: TaskStatus,
-        patch: Value,
+        patch: TaskPatch,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord> {
         self.transition_task_status_with_patch_impl(id, to, patch, emit_kind)
     }
 
-    fn patch_task(&self, id: &str, patch: Value) -> BoxFuture<'_, TaskRecord> {
+    fn patch_task(&self, id: &str, patch: TaskPatch) -> BoxFuture<'_, TaskRecord> {
         self.patch_task_impl(id, patch)
     }
 

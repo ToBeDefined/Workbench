@@ -1,3 +1,4 @@
+use super::TaskPatch;
 use super::{BoxFuture, OutboxEvent, TemplateGateway};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -49,10 +50,10 @@ pub trait TaskRepository: Send + Sync {
         &self,
         id: &str,
         to: TaskStatus,
-        patch: Value,
+        patch: TaskPatch,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord>;
-    fn patch_task(&self, id: &str, patch: Value) -> BoxFuture<'_, TaskRecord>;
+    fn patch_task(&self, id: &str, patch: TaskPatch) -> BoxFuture<'_, TaskRecord>;
     fn insert_run(
         &self,
         id: &str,

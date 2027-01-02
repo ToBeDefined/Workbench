@@ -121,7 +121,12 @@ impl Store {
     ) -> RpcResult<TaskRecord> {
         let res = self
             .tasks
-            .transition_task_status_with_patch(id, to, patch, emit_kind.map(str::to_string))
+            .transition_task_status_with_patch(
+                id,
+                to,
+                super::task_patch::decode_transition(patch)?,
+                emit_kind.map(str::to_string),
+            )
             .await
             .map_err(RpcError::from)?;
         self.notify_status_change(&res.id, &res.status);
@@ -160,7 +165,7 @@ impl Store {
     pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
         let res = self
             .tasks
-            .patch_task(id, patch)
+            .patch_task(id, super::task_patch::decode(patch)?)
             .await
             .map_err(RpcError::from)?;
         Ok(res)

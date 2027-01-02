@@ -3,6 +3,7 @@ mod events;
 mod gates;
 mod leases;
 mod policy_rules;
+mod task_patch;
 mod tasks;
 mod workflows;
 
