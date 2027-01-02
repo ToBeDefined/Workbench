@@ -1038,6 +1038,7 @@ fn review_drawer(
     let st_list = st.clone();
     let st_rem = st.clone();
     let st_clear = st.clone();
+    let st_clear_cancel = st.clone();
     let st_clear_cond = st.clone();
     let st_clear_cond2 = st.clone();
     let st_clear_dis = st.clone();
@@ -1177,7 +1178,7 @@ fn review_drawer(
                             },
                             move || {
                                 let st_c = st_clear.clone();
-                                let st_cancel = st_clear.clone();
+                                let st_cancel = st_clear_cancel.clone();
                                 view()
                                     .flex_row()
                                     .items_center()
@@ -1186,9 +1187,7 @@ fn review_drawer(
                                         "确认清空?",
                                         k::BtnKind::Danger,
                                         &format!("{p_clr_confirm}btn-clear-review-confirm"),
-                                        move || {
-                                            st_c.clear_diff_review_comments();
-                                        },
+                                        move || st_c.clear_diff_review_comments(),
                                     ))
                                     .child(k::btn_small(
                                         "取消",

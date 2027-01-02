@@ -327,13 +327,23 @@ pub async fn run_workflow_loop(
         )
         .await;
 
-        let queued_steer = state.store.peek_queued_steer(task_id, 20).await;
+        // Peek queued directives WITHOUT consuming them in DB. Only mark consumed once an agent node
+        // is actually spawned with the directive text/attachments embedded in its prompt.
+        let queued_steer = state.store.peek_queued_steer_items(task_id, 20).await;
         let mut directives_lines: Vec<String> = Vec::new();
+        let mut queued_attachments: Vec<crate::types::PromptAttachment> = Vec::new();
         let mut queued_steer_ids: Vec<String> = Vec::new();
-        for (sid, txt) in &queued_steer {
-            if !txt.trim().is_empty() {
-                directives_lines.push(txt.trim().to_string());
-                queued_steer_ids.push(sid.clone());
+        for item in &queued_steer {
+            let has_text = !item.text.trim().is_empty();
+            let has_atts = !item.attachments.is_empty();
+            if has_text || has_atts {
+                if has_text {
+                    directives_lines.push(item.text.trim().to_string());
+                }
+                if has_atts {
+                    queued_attachments.extend(item.attachments.clone());
+                }
+                queued_steer_ids.push(item.id.clone());
             }
         }
         let directives_md = directives_lines.join("\n\n");
@@ -362,6 +372,7 @@ pub async fn run_workflow_loop(
                 &mut status_map,
                 &mut running,
                 &directives_md,
+                &queued_attachments,
                 &queued_steer_ids,
                 &mut delivered_steer_ids,
             )

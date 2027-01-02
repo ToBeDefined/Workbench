@@ -11,9 +11,9 @@ use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput, DecisionRecord, DeviceLease,
     EventEnvelope, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest,
     LaunchTaskBundle, MissionSnapshot, MobileRunResult, OverviewSnapshot, PolicyRuleRecord,
-    PoolSlot, PoolSlotReleaseCheck, RunRecord, TaskRecord, TemplateInput, TemplateSeedOwned,
-    VerificationRecord, VerifiedAuthToken, WorkUnitRecord, WorkflowGraphSnapshot,
-    WorkflowNodesSnapshot,
+    PoolSlot, PoolSlotReleaseCheck, PromptAttachment, QueuedSteerItem, RunRecord, TaskRecord,
+    TemplateInput, TemplateSeedOwned, VerificationRecord, VerifiedAuthToken, WorkUnitRecord,
+    WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 pub trait Clock: Send + Sync {
@@ -300,10 +300,23 @@ pub trait GateRepository: Send + Sync {
         task_id: Option<String>,
         limit: i64,
     ) -> BoxFuture<'_, Vec<GateRecord>>;
-    fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> BoxFuture<'_, String>;
-    fn drain_queued_steer(&self, task_id: &str, limit: i64)
-    -> BoxFuture<'_, Vec<(String, String)>>;
-    fn peek_queued_steer(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Vec<(String, String)>>;
+    fn enqueue_steer_with_attachments(
+        &self,
+        task_id: &str,
+        text: &str,
+        mode: &str,
+        attachments: Vec<PromptAttachment>,
+    ) -> BoxFuture<'_, String>;
+    fn drain_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, Vec<QueuedSteerItem>>;
+    fn peek_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, Vec<QueuedSteerItem>>;
     fn consume_steer_ids(&self, ids: Vec<String>) -> BoxFuture<'_, usize>;
     fn mark_gates_consumed(&self, ids: Vec<String>) -> BoxFuture<'_, ()>;
     fn list_unconsumed_resolved_gates(

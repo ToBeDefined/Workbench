@@ -1232,7 +1232,7 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
 
     // Wait 1s across multiple workflow ticks while only command node is running; directive must remain queued in DB.
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    let still_queued = env.store().peek_queued_steer(&tid, 100).await.len();
+    let still_queued = env.store().peek_queued_steer_items(&tid, 100).await.len();
     assert_eq!(
         still_queued, 1,
         "queued directive must NOT be drained/consumed while no agent node starts"
@@ -1258,7 +1258,7 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
         prompts.iter().map(|p| &p["msg"]).collect::<Vec<_>>()
     );
 
-    let queued_after = env.store().peek_queued_steer(&tid, 100).await.len();
+    let queued_after = env.store().peek_queued_steer_items(&tid, 100).await.len();
     assert_eq!(
         queued_after, 0,
         "directive marked consumed only after actual agent delivery"

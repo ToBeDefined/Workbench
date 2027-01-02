@@ -10,11 +10,11 @@ pub use dto::{
     DecisionRecord, DeviceLease, GateChoice, GateRecord, GateResolveRequest, GetGraphResp,
     HypothesisRecord, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
     MobileRunResult, MobileStepResult, NodeViewDto, NodeViewRuntime, OverviewSnapshot,
-    PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, RunRecord, SaveLayoutRequest,
-    SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery, TemplateSeedOwned,
-    ValidationIssue, VerificationRecord, VerifiedAuthToken, WorkUnitRecord, WorkflowDiffRequest,
-    WorkflowGraphSnapshot, WorkflowMutateRequest, WorkflowNodesSnapshot, WorkflowStats,
-    WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
+    PolicyRuleRecord, PoolSlot, PoolSlotReleaseCheck, PromptAttachment, QueuedSteerItem, RunRecord,
+    SaveLayoutRequest, SaveLayoutResponse, TaskRecord, TemplateInput, TemplateListQuery,
+    TemplateSeedOwned, ValidationIssue, VerificationRecord, VerifiedAuthToken, WorkUnitRecord,
+    WorkflowDiffRequest, WorkflowGraphSnapshot, WorkflowMutateRequest, WorkflowNodesSnapshot,
+    WorkflowStats, WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
 };
 pub use error::WireErrorPayload;
 pub use event::{EventEnvelope, TaskDonePayload};

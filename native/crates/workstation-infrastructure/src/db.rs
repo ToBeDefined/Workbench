@@ -452,7 +452,8 @@ CREATE TABLE IF NOT EXISTS steer_items (
     mode TEXT NOT NULL,
     status TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    consumed_at INTEGER
+    consumed_at INTEGER,
+    attachments_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_steer_queued ON steer_items(task_id, created_at ASC) WHERE status = 'queued';
 
@@ -648,6 +649,8 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
+    ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
     ensure_column(conn, "tasks", "pr_url", "TEXT")?;
     ensure_column(conn, "tasks", "pr_number", "INTEGER")?;
@@ -665,6 +668,12 @@ COMMIT;
         "TEXT NOT NULL DEFAULT '{}'",
     )?;
     ensure_column(conn, "gates", "consumed_at", "INTEGER")?;
+    ensure_column(
+        conn,
+        "steer_items",
+        "attachments_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
     conn.execute("UPDATE gates SET consumed_at=COALESCE(resolved_at, 0) WHERE consumed_at IS NULL AND status != 'open'", [])?;
     conn.execute_batch(
         "
@@ -880,6 +889,8 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("worktree_repo_root"));
+        assert!(task_cols.contains("worktree_path"));
         assert!(task_cols.contains("pr_provider"));
         assert!(task_cols.contains("pr_url"));
         assert!(task_cols.contains("pr_number"));

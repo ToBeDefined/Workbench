@@ -21,7 +21,7 @@ use workstation_protocol::{
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -54,11 +54,13 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
         archived_at: r.get(26)?,
-        pr_provider: r.get(27)?,
-        pr_url: r.get(28)?,
-        pr_number: r.get(29)?,
-        pr_head_sha: r.get(30)?,
-        ci_status: r.get(31)?,
+        worktree_repo_root: r.get(27)?,
+        worktree_path: r.get(28)?,
+        pr_provider: r.get(29)?,
+        pr_url: r.get(30)?,
+        pr_number: r.get(31)?,
+        pr_head_sha: r.get(32)?,
+        ci_status: r.get(33)?,
     })
 }
 
@@ -94,7 +96,9 @@ pub fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(32)?.unwrap_or(1);
+            let graph_version = r
+                .get::<_, Option<i64>>("workflow_graph_version")?
+                .unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -755,6 +759,21 @@ impl TaskRepository for SqliteTaskRepo {
                         .and_then(Value::as_str)
                         .unwrap_or(&cur.effective_cwd)
                         .to_string();
+                    let workspace_mode = patch
+                        .get("workspaceMode")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&cur.workspace_mode)
+                        .to_string();
+                    let worktree_repo_root = match patch.get("worktreeRepoRoot") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ => cur.worktree_repo_root.clone(),
+                    };
+                    let worktree_path = match patch.get("worktreePath") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ => cur.worktree_path.clone(),
+                    };
                     let attempt = patch
                         .get("attempt")
                         .and_then(Value::as_i64)
@@ -841,10 +860,13 @@ impl TaskRepository for SqliteTaskRepo {
                         None => cur.archived_at,
                     };
                     tx.execute(
-                        "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                        "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
                         params![
                             to.as_str(),
                             eff,
+                            workspace_mode,
+                            worktree_repo_root,
+                            worktree_path,
                             attempt,
                             spent,
                             thread_id,
@@ -912,6 +934,21 @@ impl TaskRepository for SqliteTaskRepo {
                     .and_then(Value::as_str)
                     .unwrap_or(&cur.effective_cwd)
                     .to_string();
+                let workspace_mode = patch
+                    .get("workspaceMode")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cur.workspace_mode)
+                    .to_string();
+                let worktree_repo_root = match patch.get("worktreeRepoRoot") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_repo_root.clone(),
+                };
+                let worktree_path = match patch.get("worktreePath") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_path.clone(),
+                };
                 let attempt = patch
                     .get("attempt")
                     .and_then(Value::as_i64)
@@ -1000,9 +1037,12 @@ impl TaskRepository for SqliteTaskRepo {
                     None => cur.archived_at,
                 };
                 tx.execute(
-                    "UPDATE tasks SET effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                    "UPDATE tasks SET effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
                     params![
                         eff,
+                        workspace_mode,
+                        worktree_repo_root,
+                        worktree_path,
                         attempt,
                         spent,
                         thread_id,

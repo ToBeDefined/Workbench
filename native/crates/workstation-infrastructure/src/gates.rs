@@ -7,7 +7,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use workstation_application::{BoxFuture, EventBroadcaster, GateRepository};
 use workstation_domain::model::truncate_chars;
-use workstation_protocol::{CreateGateInput, EventEnvelope, GateRecord, GateResolveRequest};
+use workstation_protocol::{
+    CreateGateInput, EventEnvelope, GateRecord, GateResolveRequest, PromptAttachment,
+    QueuedSteerItem,
+};
 
 pub const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
 
@@ -494,17 +497,24 @@ impl GateRepository for SqliteGateRepo {
         })
     }
 
-    fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> BoxFuture<'_, String> {
+    fn enqueue_steer_with_attachments(
+        &self,
+        task_id: &str,
+        text: &str,
+        mode: &str,
+        attachments: Vec<PromptAttachment>,
+    ) -> BoxFuture<'_, String> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         let tx_text = truncate_chars(text, 32768);
         let m = mode.to_string();
+        let att_json = serde_json::to_string(&attachments).unwrap_or_else(|_| "[]".to_string());
         Box::pin(async move {
             db.run(move |conn| -> anyhow::Result<String> {
                 let id = new_id("st");
                 conn.execute(
-                    "INSERT INTO steer_items(id,task_id,text,mode,status,created_at) VALUES (?,?,?,?, 'queued', ?)",
-                    params![id, tid, tx_text, m, now_ms()],
+                    "INSERT INTO steer_items(id,task_id,text,mode,status,created_at,attachments_json) VALUES (?,?,?,?, 'queued', ?, ?)",
+                    params![id, tid, tx_text, m, now_ms(), att_json],
                 )?;
                 Ok(id)
             })
@@ -513,32 +523,42 @@ impl GateRepository for SqliteGateRepo {
         })
     }
 
-    fn drain_queued_steer(
+    fn drain_queued_steer_items(
         &self,
         task_id: &str,
         limit: i64,
-    ) -> BoxFuture<'_, Vec<(String, String)>> {
+    ) -> BoxFuture<'_, Vec<QueuedSteerItem>> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            db.run(move |conn| -> anyhow::Result<Vec<(String, String)>> {
+            db.run(move |conn| -> anyhow::Result<Vec<QueuedSteerItem>> {
                 let tx = conn.transaction()?;
                 let mut items = Vec::new();
                 {
                     let mut stmt = tx.prepare(
-                        "SELECT id,text FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                        "SELECT id,text,attachments_json FROM steer_items WHERE task_id=? AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?",
                     )?;
                     let rows = stmt.query_map(params![tid, limit], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        let id: String = r.get(0)?;
+                        let text: String = r.get(1)?;
+                        let att_json: String =
+                            r.get::<_, Option<String>>(2)?.unwrap_or_else(|| "[]".into());
+                        let attachments: Vec<PromptAttachment> =
+                            serde_json::from_str(&att_json).unwrap_or_default();
+                        Ok(QueuedSteerItem {
+                            id,
+                            text,
+                            attachments,
+                        })
                     })?;
                     for r in rows {
                         items.push(r?);
                     }
                 }
-                for (id, _) in &items {
+                for item in &items {
                     tx.execute(
                         "UPDATE steer_items SET status='consumed', consumed_at=? WHERE id=?",
-                        params![now_ms(), id],
+                        params![now_ms(), item.id],
                     )?;
                 }
                 tx.commit()?;
@@ -549,16 +569,30 @@ impl GateRepository for SqliteGateRepo {
         })
     }
 
-    fn peek_queued_steer(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Vec<(String, String)>> {
+    fn peek_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, Vec<QueuedSteerItem>> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Vec<(String, String)>> {
+            db.read(move |conn| -> anyhow::Result<Vec<QueuedSteerItem>> {
                 let mut stmt = conn.prepare(
-                    "SELECT id,text FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2",
+                    "SELECT id,text,attachments_json FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2",
                 )?;
                 let rows = stmt.query_map(params![tid, limit.clamp(1, 200)], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    let id: String = r.get(0)?;
+                    let text: String = r.get(1)?;
+                    let att_json: String =
+                        r.get::<_, Option<String>>(2)?.unwrap_or_else(|| "[]".into());
+                    let attachments: Vec<PromptAttachment> =
+                        serde_json::from_str(&att_json).unwrap_or_default();
+                    Ok(QueuedSteerItem {
+                        id,
+                        text,
+                        attachments,
+                    })
                 })?;
                 let mut out = Vec::new();
                 for r in rows {

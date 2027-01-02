@@ -93,28 +93,62 @@ impl Store {
     }
 
     pub async fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> RpcResult<String> {
+        self.enqueue_steer_with_attachments(task_id, text, mode, &[])
+            .await
+    }
+
+    pub async fn enqueue_steer_with_attachments(
+        &self,
+        task_id: &str,
+        text: &str,
+        mode: &str,
+        attachments: &[PromptAttachment],
+    ) -> RpcResult<String> {
         self.gates
-            .enqueue_steer(task_id, text, mode)
+            .enqueue_steer_with_attachments(task_id, text, mode, attachments.to_vec())
             .await
             .map_err(RpcError::from)
     }
 
+    #[cfg(test)]
     pub(crate) async fn drain_queued_steer(
         &self,
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<(String, String)>> {
+        let items = self.drain_queued_steer_items(task_id, limit).await?;
+        Ok(items.into_iter().map(|i| (i.id, i.text)).collect())
+    }
+
+    pub async fn drain_queued_steer_items(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<QueuedSteerItem>> {
         self.gates
-            .drain_queued_steer(task_id, limit)
+            .drain_queued_steer_items(task_id, limit)
             .await
             .map_err(RpcError::from)
     }
 
     /// Read-only view of queued steer items. Items stay 'queued' until explicitly acknowledged via
     /// consume_steer_ids, so a workflow tick that does not start any agent node never drops user directives.
-    pub async fn peek_queued_steer(&self, task_id: &str, limit: i64) -> Vec<(String, String)> {
+    #[cfg(test)]
+    pub(crate) async fn peek_queued_steer(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> Vec<(String, String)> {
+        self.peek_queued_steer_items(task_id, limit)
+            .await
+            .into_iter()
+            .map(|i| (i.id, i.text))
+            .collect()
+    }
+
+    pub async fn peek_queued_steer_items(&self, task_id: &str, limit: i64) -> Vec<QueuedSteerItem> {
         self.gates
-            .peek_queued_steer(task_id, limit)
+            .peek_queued_steer_items(task_id, limit)
             .await
             .unwrap_or_default()
     }
