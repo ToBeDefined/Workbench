@@ -476,7 +476,8 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     };
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     let workspace_roots_cache = Arc::new(workspace_roots_cache);
-    let state = Arc::new(AppState {
+    // AppState 仍用于初始化 runtime 依赖图；本基准仅直接使用 store/supervisor。
+    let _state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
             &cfg,
             &gitlab,
@@ -621,7 +622,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
             let _ = std::fs::remove_file(&count_log);
             let t0 = Instant::now();
             supervisor
-                .cleanup_task_checkpoints(&state, &task_id, Some(&repo_str))
+                .cleanup_task_checkpoints(&store, &task_id, Some(&repo_str))
                 .await;
             batched_durations.push(t0.elapsed());
             if iter == 0 {

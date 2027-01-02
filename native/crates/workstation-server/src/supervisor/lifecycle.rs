@@ -119,7 +119,7 @@ mod tests {
         rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
 
         let err = supervisor
-            .rewind_task(&state, &task.id, &cp.id)
+            .rewind_task(&state.store, &state.hub, &task.id, &cp.id)
             .await
             .unwrap_err();
         assert_eq!(err.code, "REWIND_BUSY");

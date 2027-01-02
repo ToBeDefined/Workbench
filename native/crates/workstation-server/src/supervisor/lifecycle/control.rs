@@ -92,17 +92,17 @@ impl Supervisor {
 
     pub(crate) async fn rewind_task(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
         checkpoint_id: &str,
     ) -> RpcResult<Value> {
-        let task = state
-            .store
+        // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
+        let task = store
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
-        let cp = state
-            .store
+        let cp = store
             .get_checkpoint(checkpoint_id)
             .await?
             .ok_or_else(|| RpcError::not_found("checkpoint not found"))?;
@@ -161,11 +161,10 @@ impl Supervisor {
             crate::gitops::restore_checkpoint_snapshot(&eff_cwd, &self.home, task_id, &cp.tree_oid)
                 .await?;
         let (restored_tree_hash, _) = verify::tree_hash_of(&eff_cwd).await;
-        let updated_task = state
-            .store
+        let updated_task = store
             .record_workspace_rewound(task_id, &cp, &restored_tree_hash, &removed)
             .await?;
-        state.hub.publish_push(
+        hub.publish_push(
             "overview",
             json!({ "reason": "workspace_rewound", "taskId": task_id, "checkpointId": cp.id }),
         );

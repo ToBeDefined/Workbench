@@ -3,12 +3,12 @@ use super::*;
 impl Supervisor {
     pub async fn cleanup_task_checkpoints(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
         task_id: &str,
         cwd_hint: Option<&str>,
     ) {
-        let deleted = state
-            .store
+        // 仅依赖 Store：Port / worktree 清理路径可直接注入细粒度句柄。
+        let deleted = store
             .delete_task_checkpoints(task_id)
             .await
             .unwrap_or_default();
@@ -105,11 +105,12 @@ impl Supervisor {
 
     pub(crate) async fn cleanup_task_worktree(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
         task: &TaskRecord,
         opts: WorktreeCleanupOptions,
         clear_task_record: bool,
     ) -> RpcResult<Value> {
+        // 仅依赖 Store：system/worktree Port 可绕过 AppState 过渡桥。
         if opts.keep_worktree {
             return Ok(json!({ "skipped": true, "reason": "keep_worktree" }));
         }
@@ -118,8 +119,7 @@ impl Supervisor {
         };
         let res = crate::gitops::remove_worktree_safe(&repo_root, &wt_path, opts.force).await?;
         if clear_task_record && task.worktree_path.is_some() {
-            state
-                .store
+            store
                 .patch_task(&task.id, json!({ "worktreePath": Value::Null }))
                 .await
                 .ok();
@@ -136,29 +136,31 @@ impl Supervisor {
 
     pub(crate) async fn archive_task(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
         archived: bool,
         opts: WorktreeCleanupOptions,
     ) -> RpcResult<Value> {
-        let task = self.store_task(&state.store, task_id).await?;
+        // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
+        let task = self.store_task(store, task_id).await?;
         let mut worktree_cleanup = json!({ "skipped": true });
         if archived {
             let in_flight = self.is_turn_in_flight(task_id).await;
             supervisor_policy::validate_archive_transition(&task.id, &task.status, in_flight)
                 .map_err(map_lifecycle_err)?;
             let _ = self.preflight_worktree_cleanup(&task, opts).await?;
-            self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
+            self.cleanup_task_checkpoints(store, task_id, Some(&task.effective_cwd))
                 .await;
-            worktree_cleanup = self.cleanup_task_worktree(state, &task, opts, true).await?;
+            worktree_cleanup = self.cleanup_task_worktree(store, &task, opts, true).await?;
         }
-        let updated = state.store.set_task_archived(task_id, archived).await?;
+        let updated = store.set_task_archived(task_id, archived).await?;
         let reason = if archived {
             "task_archived"
         } else {
             "task_restored"
         };
-        state.hub.publish_push(
+        hub.publish_push(
             "overview",
             json!({ "reason": reason, "taskId": task_id, "archived": archived }),
         );
@@ -175,28 +177,27 @@ impl Supervisor {
 
     pub(crate) async fn delete_task(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
         opts: WorktreeCleanupOptions,
     ) -> RpcResult<Value> {
-        let task = state
-            .store
+        // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
+        let task = store
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
         let _ = self.preflight_worktree_cleanup(&task, opts).await?;
         if self.is_turn_in_flight(task_id).await {
-            self.cancel_task(&state.store, &state.hub, task_id)
-                .await
-                .ok();
+            self.cancel_task(store, hub, task_id).await.ok();
         }
-        self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
+        self.cleanup_task_checkpoints(store, task_id, Some(&task.effective_cwd))
             .await;
         let worktree_cleanup = self
-            .cleanup_task_worktree(state, &task, opts, false)
+            .cleanup_task_worktree(store, &task, opts, false)
             .await?;
-        state.store.archive_or_delete_task(task_id, true).await?;
-        state.hub.publish_push(
+        store.archive_or_delete_task(task_id, true).await?;
+        hub.publish_push(
             "overview",
             json!({ "reason": "task_deleted", "taskId": task_id }),
         );

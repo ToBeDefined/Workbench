@@ -1,6 +1,8 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
 use crate::AppState;
+use crate::store::Store;
+use crate::supervisor::Supervisor;
 use std::sync::Arc;
 use workstation_application::{
     AppError, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
@@ -11,28 +13,27 @@ use workstation_protocol::{
 };
 
 async fn resolve_task_for_context_ids(
-    state: &Arc<AppState>,
+    store: &Store,
     task_id: Option<&str>,
     thread_id: Option<&str>,
 ) -> Result<TaskRecord, AppError> {
+    // 仅查 Store：context 读路径不经 AppState。
     if let Some(tid) = task_id {
-        return state
-            .store
+        return store
             .get_task(tid)
             .await
             .map_err(app_err_from_rpc)?
             .ok_or_else(|| AppError::not_found("task not found"));
     }
     if let Some(th) = thread_id {
-        if let Some(t) = state
-            .store
+        if let Some(t) = store
             .get_task_by_thread(th)
             .await
             .map_err(app_err_from_rpc)?
         {
             return Ok(t);
         }
-        if let Some(t) = state.store.get_task(th).await.map_err(app_err_from_rpc)? {
+        if let Some(t) = store.get_task(th).await.map_err(app_err_from_rpc)? {
             return Ok(t);
         }
     }
@@ -42,7 +43,7 @@ async fn resolve_task_for_context_ids(
 }
 
 pub(super) fn preview_context<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     task_id: Option<String>,
     thread_id: Option<String>,
     target_driver: &str,
@@ -50,8 +51,8 @@ pub(super) fn preview_context<'a>(
     let target = target_driver.to_string();
     Box::pin(async move {
         let task =
-            resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
-        let cap = crate::capsule::build_capsule(&state.store, &task, &target).await;
+            resolve_task_for_context_ids(store, task_id.as_deref(), thread_id.as_deref()).await?;
+        let cap = crate::capsule::build_capsule(store, &task, &target).await;
         Ok(ContextPreviewResponse {
             thread_id: task.thread_id.unwrap_or_else(|| task.id.clone()),
             task_id: task.id,
@@ -68,20 +69,21 @@ pub(super) fn preview_context<'a>(
 }
 
 pub(super) fn context_instructions<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
+    supervisor: &'a Supervisor,
     task_id: Option<String>,
     thread_id: Option<String>,
 ) -> BoxFuture<'a, ContextInstructionsResponse> {
     Box::pin(async move {
         let task =
-            resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
+            resolve_task_for_context_ids(store, task_id.as_deref(), thread_id.as_deref()).await?;
         let cwd = task.effective_cwd.clone();
         let files = tokio::task::spawn_blocking(move || crate::mcp::discover_instructions(&cwd))
             .await
             .map_err(|e| AppError::internal(e.to_string()))?;
-        let registry = state.store.list_mcp_servers_raw().await;
-        let overrides = state.store.get_task_mcp_servers(&task.id).await;
-        let allow_custom = state.supervisor.is_local_trusted(&task.id);
+        let registry = store.list_mcp_servers_raw().await;
+        let overrides = store.get_task_mcp_servers(&task.id).await;
+        let allow_custom = supervisor.is_local_trusted(&task.id);
 
         let mut mcp_servers: Vec<crate::mcp::McpServerSummary> = registry
             .iter()
@@ -131,13 +133,13 @@ pub(super) fn context_instructions<'a>(
 }
 
 pub(super) fn context_commands<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     task_id: Option<String>,
     thread_id: Option<String>,
 ) -> BoxFuture<'a, ContextCommandsResponse> {
     Box::pin(async move {
         let task =
-            resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
+            resolve_task_for_context_ids(store, task_id.as_deref(), thread_id.as_deref()).await?;
         let cwd = task.effective_cwd.clone();
         let driver_kind = task.driver_kind.clone();
         let commands =
@@ -171,10 +173,12 @@ pub(super) fn switch_driver<'a>(
     driver_command: Option<String>,
     allow_full: bool,
 ) -> BoxFuture<'a, SwitchDriverResponse> {
+    // switch_driver 仍需 spawn/会话路径上的 AppState，暂保留过渡桥。
     let target = target_driver.to_string();
     Box::pin(async move {
         let task =
-            resolve_task_for_context_ids(state, task_id.as_deref(), thread_id.as_deref()).await?;
+            resolve_task_for_context_ids(&state.store, task_id.as_deref(), thread_id.as_deref())
+                .await?;
         let value = state
             .supervisor
             .switch_driver(state, &task.id, &target, driver_command, allow_full)

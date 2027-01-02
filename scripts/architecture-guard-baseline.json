@@ -5,8 +5,8 @@
   "guard3_view_raw_px": {},
   "guard3_view_direct_palette": {},
   "guard4_app_handles_app_bridge": {
-    "app_runtime/task_gate_port.rs": 13,
-    "app_runtime/system_port.rs": 3,
+    "app_runtime/task_gate_port.rs": 6,
+    "app_runtime/system_port.rs": 1,
     "app_runtime/workflow_port.rs": 3
   }
 }

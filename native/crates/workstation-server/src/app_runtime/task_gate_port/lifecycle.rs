@@ -106,17 +106,20 @@ status_action!(resume_task, resume_task);
 status_action!(retry_task, retry_task);
 
 pub(super) fn rewind_task(
-    state: &Arc<AppState>,
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
     task_id: &str,
     checkpoint_id: &str,
 ) -> BoxFuture<'static, RewindTaskResponse> {
-    let state = state.clone();
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     let cid = checkpoint_id.to_string();
     Box::pin(async move {
-        let value = state
-            .supervisor
-            .rewind_task(&state, &tid, &cid)
+        let value = supervisor
+            .rewind_task(&store, &hub, &tid, &cid)
             .await
             .map_err(app_err_from_rpc)?;
         decode_dto(value)
@@ -160,17 +163,20 @@ fn cleanup_opts(cleanup: WorktreeCleanupInput) -> crate::supervisor::WorktreeCle
 }
 
 pub(super) fn archive_task(
-    state: &Arc<AppState>,
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
     task_id: &str,
     archived: bool,
     cleanup: WorktreeCleanupInput,
 ) -> BoxFuture<'static, ArchiveTaskResponse> {
-    let state = state.clone();
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let value = state
-            .supervisor
-            .archive_task(&state, &tid, archived, cleanup_opts(cleanup))
+        let value = supervisor
+            .archive_task(&store, &hub, &tid, archived, cleanup_opts(cleanup))
             .await
             .map_err(app_err_from_rpc)?;
         decode_dto(value)
@@ -178,16 +184,19 @@ pub(super) fn archive_task(
 }
 
 pub(super) fn delete_task(
-    state: &Arc<AppState>,
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
     task_id: &str,
     cleanup: WorktreeCleanupInput,
 ) -> BoxFuture<'static, DeleteTaskResponse> {
-    let state = state.clone();
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let value = state
-            .supervisor
-            .delete_task(&state, &tid, cleanup_opts(cleanup))
+        let value = supervisor
+            .delete_task(&store, &hub, &tid, cleanup_opts(cleanup))
             .await
             .map_err(app_err_from_rpc)?;
         decode_dto(value)

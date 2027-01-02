@@ -184,18 +184,23 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn worktree_remove(&self, input: WorktreeRemoveInput) -> BoxFuture<'_, WorktreeRemoveResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
+        let hub = Arc::clone(&self.handles.hub);
+        let supervisor = Arc::clone(&self.handles.supervisor);
+        let home = self.handles.config.home.clone();
         Box::pin(async move {
-            execute_worktree_remove(state, &input)
+            execute_worktree_remove(&store, &hub, &supervisor, &home, &input)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
     fn worktree_prune(&self, input: WorktreePruneInput) -> BoxFuture<'_, WorktreePruneResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
+        let hub = Arc::clone(&self.handles.hub);
+        let home = self.handles.config.home.clone();
         Box::pin(async move {
-            execute_worktree_prune(state, &input)
+            execute_worktree_prune(&store, &hub, &home, &input)
                 .await
                 .map_err(app_err_from_rpc)
         })

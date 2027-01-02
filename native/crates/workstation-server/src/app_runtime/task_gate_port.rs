@@ -125,7 +125,13 @@ impl TaskGatePort for ServerTaskGatePort {
     }
 
     fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, RewindTaskResponse> {
-        lifecycle::rewind_task(&self.handles.app, task_id, checkpoint_id)
+        lifecycle::rewind_task(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+            checkpoint_id,
+        )
     }
 
     fn fork_task(
@@ -143,7 +149,14 @@ impl TaskGatePort for ServerTaskGatePort {
         archived: bool,
         cleanup: WorktreeCleanupInput,
     ) -> BoxFuture<'_, ArchiveTaskResponse> {
-        lifecycle::archive_task(&self.handles.app, task_id, archived, cleanup)
+        lifecycle::archive_task(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+            archived,
+            cleanup,
+        )
     }
 
     fn delete_task(
@@ -151,7 +164,13 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: &str,
         cleanup: WorktreeCleanupInput,
     ) -> BoxFuture<'_, DeleteTaskResponse> {
-        lifecycle::delete_task(&self.handles.app, task_id, cleanup)
+        lifecycle::delete_task(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+            cleanup,
+        )
     }
 
     fn submit_prompt(&self, params: PromptSubmitParams) -> BoxFuture<'_, PromptSubmitResponse> {
@@ -185,7 +204,7 @@ impl TaskGatePort for ServerTaskGatePort {
         &self,
         req: &GateResolveInput,
     ) -> BoxFuture<'_, (GateRecord, bool)> {
-        gates::resolve_gate_with_transition(&self.handles.app, req)
+        gates::resolve_gate_with_transition(&self.handles.store, req)
     }
 
     fn handle_gate_resolved_followup(
@@ -208,7 +227,7 @@ impl TaskGatePort for ServerTaskGatePort {
         thread_id: Option<String>,
         target_driver: &str,
     ) -> BoxFuture<'_, ContextPreviewResponse> {
-        context::preview_context(&self.handles.app, task_id, thread_id, target_driver)
+        context::preview_context(&self.handles.store, task_id, thread_id, target_driver)
     }
 
     fn context_instructions(
@@ -216,7 +235,12 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> BoxFuture<'_, ContextInstructionsResponse> {
-        context::context_instructions(&self.handles.app, task_id, thread_id)
+        context::context_instructions(
+            &self.handles.store,
+            &self.handles.supervisor,
+            task_id,
+            thread_id,
+        )
     }
 
     fn context_commands(
@@ -224,7 +248,7 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: Option<String>,
         thread_id: Option<String>,
     ) -> BoxFuture<'_, ContextCommandsResponse> {
-        context::context_commands(&self.handles.app, task_id, thread_id)
+        context::context_commands(&self.handles.store, task_id, thread_id)
     }
 
     fn resolve_task_id_by_thread(&self, thread_id: &str) -> BoxFuture<'_, Option<String>> {
