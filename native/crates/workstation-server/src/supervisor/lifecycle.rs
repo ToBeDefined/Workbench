@@ -11,6 +11,27 @@ use workstation_application::supervisor_policy::{
 };
 use workstation_domain::TaskStatus;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorktreeCleanupOptions {
+    pub force: bool,
+    pub keep_worktree: bool,
+}
+
+impl WorktreeCleanupOptions {
+    pub fn from_rpc_params(params: &Value) -> Self {
+        Self {
+            force: params
+                .get("force")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            keep_worktree: params
+                .get("keepWorktree")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }
+    }
+}
+
 fn map_lifecycle_err(err: SupervisorLifecycleError) -> RpcError {
     match err {
         SupervisorLifecycleError::InvalidState { reason, message } => {
@@ -33,8 +54,10 @@ impl Supervisor {
         state: &Arc<AppState>,
         req: &PromptSubmitRequest,
     ) -> RpcResult<Value> {
-        if req.text.trim().is_empty() {
-            return Err(RpcError::invalid("prompt text must not be empty"));
+        if req.text.trim().is_empty() && req.attachments.is_empty() {
+            return Err(RpcError::invalid(
+                "prompt text or attachments must not be empty",
+            ));
         }
         let task_opt = if let Some(tid) = &req.task_id {
             state.store.get_task(tid).await?
@@ -46,6 +69,14 @@ impl Supervisor {
         let Some(task) = task_opt else {
             return Err(RpcError::not_found("task not found for prompt.submit"));
         };
+        if !req.attachments.is_empty() {
+            crate::attachments::validate_attachments(
+                std::path::Path::new(&task.effective_cwd),
+                &state.config.home,
+                &req.attachments,
+            )?;
+        }
+        let att_summary = crate::attachments::summarize_attachments_for_event(&req.attachments);
         let task_id = task.id.clone();
         if task.mode == "workflow" {
             let rows = state.store.list_workflow_nodes(&task_id).await;
@@ -61,6 +92,7 @@ impl Supervisor {
                         thread_id: None,
                         text: req.text.clone(),
                         mode: req.mode.clone(),
+                        attachments: req.attachments.clone(),
                     };
                     if Box::pin(self.submit_prompt(state, &sub)).await.is_ok() {
                         forwarded += 1;
@@ -69,9 +101,21 @@ impl Supervisor {
             }
             let rt = self.get_or_create_rt(&task_id).await;
             let loop_running_now = rt.flags.loop_running.load(Ordering::SeqCst);
-            state.store.append_event(Some(task_id.clone()), None, "workflow_user_prompt", json!({
-                "text": truncate_chars(&req.text, 2000), "forwardedCount": forwarded, "loopRunning": loop_running_now,
-            })).await.ok();
+            state
+                .store
+                .append_event(
+                    Some(task_id.clone()),
+                    None,
+                    "workflow_user_prompt",
+                    json!({
+                        "text": truncate_chars(&req.text, 2000),
+                        "forwardedCount": forwarded,
+                        "loopRunning": loop_running_now,
+                        "attachments": att_summary,
+                    }),
+                )
+                .await
+                .ok();
             if forwarded > 0 {
                 return Ok(
                     json!({ "localPromptId": new_id("lp"), "status": "forwarded", "taskId": task_id, "forwardedCount": forwarded }),
@@ -80,7 +124,12 @@ impl Supervisor {
             if loop_running_now {
                 state
                     .store
-                    .enqueue_steer(&task_id, &req.text, "workflow")
+                    .enqueue_steer_with_attachments(
+                        &task_id,
+                        &req.text,
+                        "workflow",
+                        &req.attachments,
+                    )
                     .await
                     .ok();
                 rt.wf_notify.notify_waiters();
@@ -103,7 +152,12 @@ impl Supervisor {
                     let marker_text = format!("__INTERRUPT__{}", req.text);
                     let sid = state
                         .store
-                        .enqueue_steer(&task_id, &marker_text, "interrupt")
+                        .enqueue_steer_with_attachments(
+                            &task_id,
+                            &marker_text,
+                            "interrupt",
+                            &req.attachments,
+                        )
                         .await?;
                     rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
                     {
@@ -112,18 +166,41 @@ impl Supervisor {
                             let _ = h.interrupt().await;
                         }
                     }
-                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "interrupt", "preview": truncate_chars(&req.text, 120) })).await.ok();
+                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "interrupt", "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
                     return Ok(
                         json!({ "localPromptId": sid, "status": "interrupting", "taskId": task_id }),
                     );
                 }
                 "steer" => {
                     if in_flight {
-                        let hguard = rt.driver.lock().await;
-                        if let Some(h) = hguard.as_ref()
-                            && let Ok(true) = h.steer(&req.text).await
-                        {
-                            state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120) })).await.ok();
+                        let resolved = crate::attachments::resolve_attachments(
+                            std::path::Path::new(&task.effective_cwd),
+                            &state.config.home,
+                            &req.attachments,
+                        )
+                        .await?;
+                        let active_tx = rt.active_driver_tx.lock().clone();
+                        let steered = if let Some(cmd_tx) = active_tx {
+                            matches!(
+                                crate::drivers::DriverHandle::send_steer_via_tx(
+                                    &cmd_tx, &req.text, resolved
+                                )
+                                .await,
+                                Ok(true)
+                            )
+                        } else {
+                            let hguard = rt.driver.lock().await;
+                            if let Some(h) = hguard.as_ref() {
+                                matches!(
+                                    h.steer_with_attachments(&req.text, resolved).await,
+                                    Ok(true)
+                                )
+                            } else {
+                                false
+                            }
+                        };
+                        if steered {
+                            state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120), "attachments": att_summary })).await.ok();
                             return Ok(
                                 json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
                             );
@@ -131,8 +208,17 @@ impl Supervisor {
                     }
                     let sid = state
                         .store
-                        .enqueue_steer(&task_id, &req.text, "steer")
+                        .enqueue_steer_with_attachments(
+                            &task_id,
+                            &req.text,
+                            "steer",
+                            &req.attachments,
+                        )
                         .await?;
+                    state
+                        .store
+                        .record_prompt_queued(&task_id, &sid, "steer", &req.text, att_summary)
+                        .await;
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );
@@ -140,8 +226,17 @@ impl Supervisor {
                 _ => {
                     let sid = state
                         .store
-                        .enqueue_steer(&task_id, &req.text, "auto")
+                        .enqueue_steer_with_attachments(
+                            &task_id,
+                            &req.text,
+                            "auto",
+                            &req.attachments,
+                        )
                         .await?;
+                    state
+                        .store
+                        .record_prompt_queued(&task_id, &sid, "auto", &req.text, att_summary)
+                        .await;
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );
@@ -167,12 +262,17 @@ impl Supervisor {
                 Some(task_id.clone()),
                 None,
                 "prompt_submitted",
-                json!({ "text": truncate_chars(&req.text, 500) }),
+                json!({ "text": truncate_chars(&req.text, 500), "attachments": att_summary }),
             )
             .await
             .ok();
-        self.spawn_loop(state.clone(), &task_id, Some(req.text.clone()))
-            .await?;
+        self.spawn_loop_with_attachments(
+            state.clone(),
+            &task_id,
+            Some(req.text.clone()),
+            req.attachments.clone(),
+        )
+        .await?;
         Ok(json!({ "localPromptId": new_id("lp"), "status": "accepted", "taskId": task_id }))
     }
 
@@ -532,6 +632,7 @@ impl Supervisor {
             template_version: None,
             workflow_layout: None,
             mcp_servers: state.store.get_task_mcp_servers(&task.id).await,
+            attachments: vec![],
         };
 
         let (created_task, _) = state.store.create_task(&launch_req, &fork_mode).await?;
@@ -555,11 +656,13 @@ impl Supervisor {
             }
         };
 
+        let repo_root_str = repo_root.to_string_lossy().into_owned();
         let forked_task = match state
             .store
             .record_task_forked(
                 &created_task.id,
                 &wt_path,
+                &repo_root_str,
                 &task.id,
                 &cp.id,
                 cp.attempt,
@@ -670,19 +773,137 @@ impl Supervisor {
         crate::gitops::cleanup_checkpoint_dir(&self.home, task_id);
     }
 
+    pub(crate) async fn resolve_task_worktree(
+        &self,
+        task: &TaskRecord,
+    ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        if let Some(wt) = task.worktree_path.as_deref().filter(|s| !s.is_empty()) {
+            let wt_path = std::path::PathBuf::from(wt);
+            let repo_root = if let Some(rr) =
+                task.worktree_repo_root.as_deref().filter(|s| !s.is_empty())
+            {
+                std::path::PathBuf::from(rr)
+            } else if let Some(resolved) = crate::gitops::resolve_worktree_repo_root(&wt_path).await
+            {
+                resolved
+            } else {
+                std::path::PathBuf::from(&task.cwd)
+            };
+            return Some((repo_root, wt_path));
+        }
+
+        // Legacy fallback for tasks created before worktree_path persistence:
+        // match effective_cwd under <home>/worktrees/<task_id>.
+        let expected_wt = self.home.join("worktrees").join(&task.id);
+        let eff_path = std::path::PathBuf::from(&task.effective_cwd);
+        let matches_legacy = eff_path == expected_wt
+            || (tokio::fs::canonicalize(&eff_path).await.ok()
+                == tokio::fs::canonicalize(&expected_wt).await.ok()
+                && tokio::fs::try_exists(&expected_wt).await.unwrap_or(false))
+            || (task.workspace_mode == "worktree"
+                && tokio::fs::try_exists(&expected_wt).await.unwrap_or(false));
+
+        if matches_legacy {
+            let repo_root =
+                if let Some(rr) = task.worktree_repo_root.as_deref().filter(|s| !s.is_empty()) {
+                    std::path::PathBuf::from(rr)
+                } else if let Some(resolved) =
+                    crate::gitops::resolve_worktree_repo_root(&expected_wt).await
+                {
+                    resolved
+                } else {
+                    std::path::PathBuf::from(&task.cwd)
+                };
+            return Some((repo_root, expected_wt));
+        }
+        None
+    }
+
+    async fn preflight_worktree_cleanup(
+        &self,
+        task: &TaskRecord,
+        opts: WorktreeCleanupOptions,
+    ) -> RpcResult<Option<(std::path::PathBuf, std::path::PathBuf)>> {
+        if opts.keep_worktree {
+            return Ok(None);
+        }
+        let Some((repo_root, wt_path)) = self.resolve_task_worktree(task).await else {
+            return Ok(None);
+        };
+        if !opts.force && tokio::fs::try_exists(&wt_path).await.unwrap_or(false) {
+            let insp = crate::gitops::inspect_worktree(Some(&repo_root), &wt_path).await;
+            if !insp.clean {
+                return Err(RpcError::conflict(
+                    "WORKTREE_DIRTY",
+                    format!(
+                        "worktree has uncommitted or unmerged changes (dirty={}, untracked={}, ahead={})",
+                        insp.dirty_count, insp.untracked_count, insp.ahead_of_repo_head
+                    ),
+                )
+                .with_reason("worktree_dirty")
+                .with_details(json!({
+                    "taskId": task.id,
+                    "worktreePath": wt_path.to_string_lossy(),
+                    "repoRoot": repo_root.to_string_lossy(),
+                    "dirtyCount": insp.dirty_count,
+                    "untrackedCount": insp.untracked_count,
+                    "stagedCount": insp.staged_count,
+                    "unstagedCount": insp.unstaged_count,
+                    "aheadOfRepoHead": insp.ahead_of_repo_head,
+                })));
+            }
+        }
+        Ok(Some((repo_root, wt_path)))
+    }
+
+    pub(crate) async fn cleanup_task_worktree(
+        &self,
+        state: &Arc<AppState>,
+        task: &TaskRecord,
+        opts: WorktreeCleanupOptions,
+        clear_task_record: bool,
+    ) -> RpcResult<Value> {
+        if opts.keep_worktree {
+            return Ok(json!({ "skipped": true, "reason": "keep_worktree" }));
+        }
+        let Some((repo_root, wt_path)) = self.resolve_task_worktree(task).await else {
+            return Ok(json!({ "skipped": true, "reason": "no_worktree" }));
+        };
+        let res = crate::gitops::remove_worktree_safe(&repo_root, &wt_path, opts.force).await?;
+        if clear_task_record && task.worktree_path.is_some() {
+            state
+                .store
+                .patch_task(&task.id, json!({ "worktreePath": Value::Null }))
+                .await
+                .ok();
+        }
+        Ok(json!({
+            "skipped": false,
+            "path": wt_path.to_string_lossy(),
+            "repoRoot": repo_root.to_string_lossy(),
+            "removed": res.removed,
+            "pruned": res.pruned,
+            "alreadyMissing": res.already_missing,
+        }))
+    }
+
     pub(crate) async fn archive_task(
         &self,
         state: &Arc<AppState>,
         task_id: &str,
         archived: bool,
+        opts: WorktreeCleanupOptions,
     ) -> RpcResult<Value> {
         let task = self.store_task(&state.store, task_id).await?;
+        let mut worktree_cleanup = json!({ "skipped": true });
         if archived {
             let in_flight = self.is_turn_in_flight(task_id).await;
             supervisor_policy::validate_archive_transition(&task.id, &task.status, in_flight)
                 .map_err(map_lifecycle_err)?;
+            let _ = self.preflight_worktree_cleanup(&task, opts).await?;
             self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
                 .await;
+            worktree_cleanup = self.cleanup_task_worktree(state, &task, opts, true).await?;
         }
         let updated = state.store.set_task_archived(task_id, archived).await?;
         let reason = if archived {
@@ -701,6 +922,7 @@ impl Supervisor {
             "archivedAt": updated.archived_at,
             "status": if archived { "archived" } else { updated.status.as_str() },
             "task": updated,
+            "worktreeCleanup": worktree_cleanup,
         }))
     }
 
@@ -708,23 +930,33 @@ impl Supervisor {
         &self,
         state: &Arc<AppState>,
         task_id: &str,
+        opts: WorktreeCleanupOptions,
     ) -> RpcResult<Value> {
         let task = state
             .store
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
+        let _ = self.preflight_worktree_cleanup(&task, opts).await?;
         if self.is_turn_in_flight(task_id).await {
             self.cancel_task(state, task_id).await.ok();
         }
         self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
             .await;
+        let worktree_cleanup = self
+            .cleanup_task_worktree(state, &task, opts, false)
+            .await?;
         state.store.archive_or_delete_task(task_id, true).await?;
         state.hub.publish_push(
             "overview",
             json!({ "reason": "task_deleted", "taskId": task_id }),
         );
-        Ok(json!({ "ok": true, "taskId": task_id, "deleted": true }))
+        Ok(json!({
+            "ok": true,
+            "taskId": task_id,
+            "deleted": true,
+            "worktreeCleanup": worktree_cleanup,
+        }))
     }
 }
 

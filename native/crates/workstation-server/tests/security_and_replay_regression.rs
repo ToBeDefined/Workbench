@@ -284,6 +284,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         mcp_servers: vec![],
         template_version: None,
         workflow_layout: None,
+        attachments: vec![],
     };
     let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
     let tid = t.id.clone();
@@ -2218,14 +2219,17 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
                 GateChoice {
                     id: "provide_and_retry".into(),
                     label: "补充命令后重验".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "accept_unverified".into(),
                     label: "接受未验证交付".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "abort".into(),
                     label: "终止任务".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             Some("provide_and_retry".into()),

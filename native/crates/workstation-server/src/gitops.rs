@@ -608,6 +608,239 @@ pub async fn create_worktree_from_tree(
     Ok(wt_path)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInspection {
+    pub exists: bool,
+    pub dirty_count: i64,
+    pub untracked_count: i64,
+    pub staged_count: i64,
+    pub unstaged_count: i64,
+    pub ahead_of_repo_head: i64,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub clean: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeRemovalResult {
+    pub removed: bool,
+    pub pruned: bool,
+    pub already_missing: bool,
+}
+
+/// Resolve the parent repository root for a git worktree by inspecting its `.git`
+/// gitdir file or falling back to `git rev-parse --git-common-dir`.
+pub async fn resolve_worktree_repo_root(worktree_path: &Path) -> Option<PathBuf> {
+    let dot_git = worktree_path.join(".git");
+    if dot_git.is_file()
+        && let Some(gitdir) = parse_gitdir_file(&dot_git, worktree_path)
+    {
+        // Typical worktree gitdir: <repo>/.git/worktrees/<name>
+        if let Some(worktrees_dir) = gitdir.parent()
+            && worktrees_dir.file_name().and_then(|n| n.to_str()) == Some("worktrees")
+            && let Some(dot_git_dir) = worktrees_dir.parent()
+            && dot_git_dir.file_name().and_then(|n| n.to_str()) == Some(".git")
+            && let Some(repo_root) = dot_git_dir.parent()
+        {
+            return Some(repo_root.to_path_buf());
+        }
+    }
+    if tokio::fs::try_exists(worktree_path).await.unwrap_or(false) {
+        let (code, out, _) =
+            run_git(worktree_path, &["rev-parse", "--git-common-dir"], 10_000).await;
+        if code == 0 {
+            let trimmed = out.trim();
+            if !trimmed.is_empty() {
+                let common = PathBuf::from(trimmed);
+                let resolved = if common.is_absolute() {
+                    common
+                } else {
+                    worktree_path.join(common)
+                };
+                let canon = tokio::fs::canonicalize(&resolved).await.unwrap_or(resolved);
+                if canon.file_name().and_then(|n| n.to_str()) == Some(".git")
+                    && let Some(parent) = canon.parent()
+                {
+                    return Some(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Inspect a worktree for existence, dirty/untracked files, branch state, and commits ahead
+/// of the main repository `HEAD`.
+pub async fn inspect_worktree(
+    repo_root: Option<&Path>,
+    worktree_path: &Path,
+) -> WorktreeInspection {
+    if !tokio::fs::try_exists(worktree_path).await.unwrap_or(false) {
+        return WorktreeInspection {
+            exists: false,
+            dirty_count: 0,
+            untracked_count: 0,
+            staged_count: 0,
+            unstaged_count: 0,
+            ahead_of_repo_head: 0,
+            branch: None,
+            detached: false,
+            clean: true,
+        };
+    }
+
+    let (status_code, status_out, _) = run_git(
+        worktree_path,
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+        ],
+        15_000,
+    )
+    .await;
+
+    let parsed = if status_code == 0 {
+        parse_porcelain_v2_status(&status_out)
+    } else {
+        PorcelainV2Status::default()
+    };
+
+    let resolved_root = match repo_root {
+        Some(r) => Some(r.to_path_buf()),
+        None => resolve_worktree_repo_root(worktree_path).await,
+    };
+
+    let mut ahead_of_repo_head = 0i64;
+    if let Some(root) = resolved_root.as_deref() {
+        let (head_code, head_out, _) =
+            run_git(root, &["rev-parse", "--verify", "HEAD"], 10_000).await;
+        let main_head = head_out.trim();
+        if head_code == 0 && !main_head.is_empty() {
+            let range = format!("{main_head}..HEAD");
+            let (rev_code, rev_out, _) =
+                run_git(worktree_path, &["rev-list", "--count", &range], 10_000).await;
+            if rev_code == 0
+                && let Ok(n) = rev_out.trim().parse::<i64>()
+            {
+                ahead_of_repo_head = n;
+            }
+        }
+    }
+
+    let clean = parsed.dirty_count == 0 && ahead_of_repo_head == 0;
+    WorktreeInspection {
+        exists: true,
+        dirty_count: parsed.dirty_count,
+        untracked_count: parsed.untracked_count,
+        staged_count: parsed.staged_count,
+        unstaged_count: parsed.unstaged_count,
+        ahead_of_repo_head,
+        branch: parsed.branch,
+        detached: parsed.detached,
+        clean,
+    }
+}
+
+/// Prune stale worktree administrative files in `repo_root`.
+pub async fn prune_worktrees(repo_root: &Path) -> RpcResult<()> {
+    if !tokio::fs::try_exists(repo_root).await.unwrap_or(false) || !is_git_repo(repo_root).await {
+        return Ok(());
+    }
+    let (code, _out, err) = run_git(repo_root, &["worktree", "prune"], 30_000).await;
+    if code != 0 {
+        return Err(RpcError::new(
+            "WORKSPACE_ERROR",
+            format!("git worktree prune failed: {}", err.trim()),
+        )
+        .with_reason("worktree_prune_failed"));
+    }
+    Ok(())
+}
+
+/// Safely remove a git worktree after checking for uncommitted/untracked files and
+/// commits ahead of the main repo `HEAD` (unless `force` is true), then run `git worktree prune`.
+pub async fn remove_worktree_safe(
+    repo_root: &Path,
+    worktree_path: &Path,
+    force: bool,
+) -> RpcResult<WorktreeRemovalResult> {
+    if !tokio::fs::try_exists(worktree_path).await.unwrap_or(false) {
+        let _ = prune_worktrees(repo_root).await;
+        return Ok(WorktreeRemovalResult {
+            removed: false,
+            pruned: true,
+            already_missing: true,
+        });
+    }
+
+    if !force {
+        let insp = inspect_worktree(Some(repo_root), worktree_path).await;
+        if !insp.clean {
+            return Err(RpcError::conflict(
+                "WORKTREE_DIRTY",
+                format!(
+                    "worktree has uncommitted or unmerged changes (dirty={}, untracked={}, ahead={})",
+                    insp.dirty_count, insp.untracked_count, insp.ahead_of_repo_head
+                ),
+            )
+            .with_reason("worktree_dirty")
+            .with_details(json!({
+                "worktreePath": worktree_path.to_string_lossy(),
+                "repoRoot": repo_root.to_string_lossy(),
+                "dirtyCount": insp.dirty_count,
+                "untrackedCount": insp.untracked_count,
+                "stagedCount": insp.staged_count,
+                "unstagedCount": insp.unstaged_count,
+                "aheadOfRepoHead": insp.ahead_of_repo_head,
+            })));
+        }
+    }
+
+    let t = worktree_path.to_string_lossy().to_string();
+    let args: Vec<&str> = if force {
+        vec!["worktree", "remove", "--force", &t]
+    } else {
+        vec!["worktree", "remove", &t]
+    };
+    let (code, _out, err) = run_git(repo_root, &args, 60_000).await;
+    if code != 0 {
+        // If git no longer tracks this directory as a registered worktree, remove it directly
+        // now that cleanliness (or force) has already been verified.
+        if tokio::fs::try_exists(worktree_path).await.unwrap_or(false) {
+            let lower = err.to_ascii_lowercase();
+            if lower.contains("not a working tree") || !is_git_repo(repo_root).await {
+                tokio::fs::remove_dir_all(worktree_path)
+                    .await
+                    .map_err(|e| {
+                        RpcError::new(
+                            "WORKSPACE_ERROR",
+                            format!("failed to remove orphan worktree dir: {e}"),
+                        )
+                        .with_reason("worktree_remove_failed")
+                    })?;
+            } else {
+                return Err(RpcError::new(
+                    "WORKSPACE_ERROR",
+                    format!("git worktree remove failed: {}", err.trim()),
+                )
+                .with_reason("worktree_remove_failed"));
+            }
+        }
+    }
+
+    let _ = prune_worktrees(repo_root).await;
+    Ok(WorktreeRemovalResult {
+        removed: true,
+        pruned: true,
+        already_missing: false,
+    })
+}
+
 const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
 const MAX_DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
 
@@ -1769,6 +2002,7 @@ struct PorcelainV2Status {
     detached: bool,
     ahead_behind: Option<(i64, i64)>,
     dirty_count: i64,
+    untracked_count: i64,
     staged_count: i64,
     unstaged_count: i64,
 }
@@ -1780,6 +2014,7 @@ fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
     let mut raw_head: Option<String> = None;
     let mut ahead_behind: Option<(i64, i64)> = None;
     let mut dirty = 0i64;
+    let mut untracked = 0i64;
     let mut staged = 0i64;
     let mut unstaged = 0i64;
 
@@ -1816,6 +2051,7 @@ fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
 
         if entry.starts_with("? ") {
             dirty += 1;
+            untracked += 1;
             unstaged += 1;
             continue;
         }
@@ -1858,6 +2094,7 @@ fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
         detached,
         ahead_behind,
         dirty_count: dirty,
+        untracked_count: untracked,
         staged_count: staged,
         unstaged_count: unstaged,
     }
@@ -5474,6 +5711,111 @@ mod tests {
                 "Body text",
             ]]
         );
+    }
+
+    async fn init_temp_git_repo_with_commit(dir: &Path) {
+        let (c, _, e) = run_git(dir, &["init", "-q"], 10_000).await;
+        assert_eq!(c, 0, "git init failed: {e}");
+        let _ = run_git(dir, &["config", "user.email", "test@example.com"], 10_000).await;
+        let _ = run_git(dir, &["config", "user.name", "Test User"], 10_000).await;
+        std::fs::write(dir.join("README.md"), "hello\n").unwrap();
+        let (c, _, e) = run_git(dir, &["add", "."], 10_000).await;
+        assert_eq!(c, 0, "git add failed: {e}");
+        let (c, _, e) = run_git(dir, &["commit", "-m", "initial"], 10_000).await;
+        assert_eq!(c, 0, "git commit failed: {e}");
+    }
+
+    #[tokio::test]
+    async fn worktree_inspect_safe_remove_dirty_refusal_force_and_prune() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_temp_git_repo_with_commit(&repo).await;
+
+        let wt1 = tmp.path().join("wt-clean");
+        create_worktree(&repo, &wt1).await.unwrap();
+
+        // Clean worktree inspection & repo root resolution
+        let resolved_root = resolve_worktree_repo_root(&wt1)
+            .await
+            .expect("resolve_worktree_repo_root should find parent repo");
+        assert_eq!(
+            std::fs::canonicalize(&resolved_root).unwrap(),
+            std::fs::canonicalize(&repo).unwrap()
+        );
+        let insp = inspect_worktree(Some(&repo), &wt1).await;
+        assert!(insp.exists);
+        assert!(insp.clean);
+        assert_eq!(insp.dirty_count, 0);
+        assert_eq!(insp.untracked_count, 0);
+        assert_eq!(insp.ahead_of_repo_head, 0);
+
+        // Untracked file makes worktree dirty -> non-forced remove refused with WORKTREE_DIRTY
+        std::fs::write(wt1.join("untracked.txt"), "wip\n").unwrap();
+        let insp_dirty = inspect_worktree(Some(&repo), &wt1).await;
+        assert!(!insp_dirty.clean);
+        assert_eq!(insp_dirty.dirty_count, 1);
+        assert_eq!(insp_dirty.untracked_count, 1);
+
+        let err = remove_worktree_safe(&repo, &wt1, false)
+            .await
+            .expect_err("dirty worktree must refuse non-forced removal");
+        assert_eq!(err.code, "WORKTREE_DIRTY");
+        assert_eq!(err.reason_code.as_deref(), Some("worktree_dirty"));
+        assert!(wt1.exists());
+
+        // Forced removal succeeds and prunes metadata
+        let res = remove_worktree_safe(&repo, &wt1, true)
+            .await
+            .expect("forced removal must succeed");
+        assert!(res.removed);
+        assert!(res.pruned);
+        assert!(!res.already_missing);
+        assert!(!wt1.exists());
+
+        // Commits ahead of main repo HEAD also trigger WORKTREE_DIRTY
+        let wt2 = tmp.path().join("wt-ahead");
+        create_worktree(&repo, &wt2).await.unwrap();
+        std::fs::write(wt2.join("committed.txt"), "ahead\n").unwrap();
+        let (c, _, _) = run_git(&wt2, &["add", "committed.txt"], 10_000).await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(&wt2, &["commit", "-m", "worktree commit"], 10_000).await;
+        assert_eq!(c, 0);
+        let insp_ahead = inspect_worktree(Some(&repo), &wt2).await;
+        assert!(!insp_ahead.clean);
+        assert_eq!(insp_ahead.dirty_count, 0);
+        assert_eq!(insp_ahead.ahead_of_repo_head, 1);
+
+        let err_ahead = remove_worktree_safe(&repo, &wt2, false)
+            .await
+            .expect_err("worktree ahead of main HEAD must refuse non-forced removal");
+        assert_eq!(err_ahead.code, "WORKTREE_DIRTY");
+        assert!(wt2.exists());
+
+        // Manually deleting worktree dir + calling remove_worktree_safe succeeds idempotently and prunes
+        std::fs::remove_dir_all(&wt2).unwrap();
+        let res_missing = remove_worktree_safe(&repo, &wt2, false)
+            .await
+            .expect("missing worktree removal must succeed idempotently");
+        assert!(!res_missing.removed);
+        assert!(res_missing.pruned);
+        assert!(res_missing.already_missing);
+
+        // Clean worktree removes cleanly without force and prunes git metadata
+        let wt3 = tmp.path().join("wt-clean-remove");
+        create_worktree(&repo, &wt3).await.unwrap();
+        let res_clean = remove_worktree_safe(&repo, &wt3, false)
+            .await
+            .expect("clean worktree removal must succeed");
+        assert!(res_clean.removed);
+        assert!(res_clean.pruned);
+        assert!(!wt3.exists());
+
+        prune_worktrees(&repo).await.unwrap();
+        let (_, list_out, _) = run_git(&repo, &["worktree", "list", "--porcelain"], 10_000).await;
+        assert!(!list_out.contains("wt-clean"));
+        assert!(!list_out.contains("wt-ahead"));
+        assert!(!list_out.contains("wt-clean-remove"));
     }
 
     #[tokio::test]

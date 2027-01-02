@@ -78,7 +78,9 @@ pub(super) fn get_task_with_graph_version_conn(
         params![id],
         |r| {
             let task = task_from_row(r)?;
-            let graph_version = r.get::<_, Option<i64>>(34)?.unwrap_or(1);
+            let graph_version = r
+                .get::<_, Option<i64>>("workflow_graph_version")?
+                .unwrap_or(1);
             Ok((task, graph_version))
         },
     )
@@ -307,10 +309,12 @@ impl Store {
         }).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_task_forked(
         &self,
         task_id: &str,
         effective_cwd: &str,
+        worktree_repo_root: &str,
         forked_from_task_id: &str,
         forked_from_checkpoint_id: &str,
         checkpoint_attempt: i64,
@@ -318,6 +322,7 @@ impl Store {
     ) -> RpcResult<TaskRecord> {
         let tid = task_id.to_string();
         let eff = effective_cwd.to_string();
+        let repo_root = worktree_repo_root.to_string();
         let src_tid = forked_from_task_id.to_string();
         let src_cp = forked_from_checkpoint_id.to_string();
         let oid = tree_oid.to_string();
@@ -325,8 +330,8 @@ impl Store {
             let tx = conn.transaction()?;
             let now = now_ms();
             let changed = tx.execute(
-                "UPDATE tasks SET effective_cwd = ?1, workspace_mode = 'worktree', isolation_mode = 'worktree', forked_from_task_id = ?2, forked_from_checkpoint_id = ?3, updated_at = ?4 WHERE id = ?5",
-                params![eff, src_tid, src_cp, now, tid],
+                "UPDATE tasks SET effective_cwd = ?1, workspace_mode = 'worktree', isolation_mode = 'worktree', worktree_repo_root = ?2, worktree_path = ?1, forked_from_task_id = ?3, forked_from_checkpoint_id = ?4, updated_at = ?5 WHERE id = ?6",
+                params![eff, repo_root, src_tid, src_cp, now, tid],
             )?;
             if changed == 0 {
                 return Err(anyhow::anyhow!("NOT_FOUND:task not found"));
@@ -688,6 +693,21 @@ impl Store {
                     .and_then(Value::as_str)
                     .unwrap_or(&cur.effective_cwd)
                     .to_string();
+                let workspace_mode = patch
+                    .get("workspaceMode")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cur.workspace_mode)
+                    .to_string();
+                let worktree_repo_root = match patch.get("worktreeRepoRoot") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_repo_root.clone(),
+                };
+                let worktree_path = match patch.get("worktreePath") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_path.clone(),
+                };
                 let attempt = patch
                     .get("attempt")
                     .and_then(Value::as_i64)
@@ -772,10 +792,13 @@ impl Store {
                     None => cur.archived_at,
                 };
                 tx.execute(
-                    "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                    "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
                     params![
                         to.as_str(),
                         eff,
+                        workspace_mode,
+                        worktree_repo_root,
+                        worktree_path,
                         attempt,
                         spent,
                         thread_id,
@@ -860,6 +883,21 @@ impl Store {
             let tx = conn.transaction()?;
             let cur: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let eff = patch.get("effectiveCwd").and_then(Value::as_str).unwrap_or(&cur.effective_cwd).to_string();
+            let workspace_mode = patch
+                .get("workspaceMode")
+                .and_then(Value::as_str)
+                .unwrap_or(&cur.workspace_mode)
+                .to_string();
+            let worktree_repo_root = match patch.get("worktreeRepoRoot") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => cur.worktree_repo_root.clone(),
+            };
+            let worktree_path = match patch.get("worktreePath") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => cur.worktree_path.clone(),
+            };
             let attempt = patch.get("attempt").and_then(Value::as_i64).unwrap_or(cur.attempt);
             let spent = patch.get("spentUsd").and_then(Value::as_f64).unwrap_or(cur.spent_usd);
             let thread_id = match patch.get("threadId") { Some(Value::Null) => None, Some(Value::String(s)) => Some(s.clone()), _ => cur.thread_id.clone() };
@@ -895,8 +933,8 @@ impl Store {
                 None => cur.archived_at,
             };
             tx.execute(
-                "UPDATE tasks SET effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
-                params![eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
+                "UPDATE tasks SET effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                params![eff, workspace_mode, worktree_repo_root, worktree_path, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;

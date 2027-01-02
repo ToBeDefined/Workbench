@@ -924,6 +924,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             vec![workstation_server::types::GateChoice {
                 id: "allow_once".into(),
                 label: "允许".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("allow_once".into()),
             json!({}),
@@ -1032,6 +1033,7 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             mcp_servers: vec![],
             template_version: None,
             workflow_layout: None,
+            attachments: vec![],
         };
         let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
         if i < 5 {

@@ -8,22 +8,100 @@ use nsh_core::prelude::*;
 use std::sync::Arc;
 
 pub fn task_workspace(st: Store) -> View {
+    let st_has_sel = st.clone();
+    let st_no_sel = st.clone();
+    let st_body = st.clone();
+    let st_empty = st;
     view()
         .flex_1()
         .h_full()
         .flex_col()
         .bg(t::bg())
-        .child(workspace_header(st.clone()))
-        .child(sub_tabs_bar(st.clone()))
-        .child(gate_strip(st.clone()))
+        .child(when(
+            move || !st_has_sel.selected_id.get().trim().is_empty(),
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .w_full()
+                    .flex_col()
+                    .child(workspace_header(st_body.clone()))
+                    .child(sub_tabs_bar(st_body.clone()))
+                    .child(gate_strip(st_body.clone()))
+                    .child(
+                        view()
+                            .flex_1()
+                            .h_full()
+                            .w_full()
+                            .px(px(20.0))
+                            .pb(px(14.0))
+                            .child(detail_router(st_body.clone())),
+                    )
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_no_sel.selected_id.get().trim().is_empty(),
+            move || empty_workspace_onboarding(st_empty.clone()).into_element(),
+        ))
+}
+
+fn empty_workspace_onboarding(st: Store) -> View {
+    let st_new = st.clone();
+    let st_omni = st.clone();
+    let st_pool = st.clone();
+    view()
+        .test_id("empty-workspace-onboarding")
+        .flex_1()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .p(px(28.0))
         .child(
-            view()
-                .flex_1()
-                .h_full()
+            card()
+                .max_w(px(560.0))
                 .w_full()
-                .px(px(20.0))
-                .pb(px(14.0))
-                .child(detail_router(st)),
+                .p(px(28.0))
+                .flex_col()
+                .gap(px(14.0))
+                .child(k::pill("准备就绪", "accent"))
+                .child(k::heading("开始你的第一个自主任务", 18.0))
+                .child(
+                    text("在左侧选择已有任务，或立即创建一个新任务、打开快速派发面板，也可以先导入本地工程目录到工作区池。")
+                        .text_size(px(12.8))
+                        .text_color(t::text_sec())
+                        .line_height(px(20.0)),
+                )
+                .child(
+                    view()
+                        .pt(px(6.0))
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(10.0))
+                        .child(k::btn(
+                            "新建任务 (⌘N)",
+                            k::BtnKind::Primary,
+                            "btn-onboarding-new-task",
+                            move || st_new.open_composer(),
+                        ))
+                        .child(k::btn(
+                            "快速派发 (⌘K)",
+                            k::BtnKind::Secondary,
+                            "btn-onboarding-omni",
+                            move || {
+                                st_omni.open_omni();
+                            },
+                        ))
+                        .child(k::btn(
+                            "导入本地工程",
+                            k::BtnKind::Ghost,
+                            "btn-onboarding-import-project",
+                            move || {
+                                st_pool.open_pool_import();
+                            },
+                        )),
+                ),
         )
 }
 
@@ -93,6 +171,9 @@ fn workspace_header(st: Store) -> View {
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
     let st_lifecycle = st.clone();
+    let st_wt_cond = st.clone();
+    let st_wt_open = st.clone();
+    let st_wt_rm = st.clone();
     let st_path_toggle = st.clone();
     let st_path_target = st.clone();
     let st_ctx_cond = st.clone();
@@ -226,6 +307,45 @@ fn workspace_header(st: Store) -> View {
                                         .number_of_lines(1)
                                         .into_element()
                                     },
+                                ))
+                                .child(when(
+                                    {
+                                        let sc = st_wt_cond.clone();
+                                        move || {
+                                            let l = sc.ledger.get();
+                                            l.task
+                                                .worktree_path
+                                                .as_deref()
+                                                .is_some_and(|p| !p.is_empty())
+                                        }
+                                    },
+                                    move || {
+                                        let st_o = st_wt_open.clone();
+                                        let st_r = st_wt_rm.clone();
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(k::pill("Worktree", "accent"))
+                                            .child(k::btn_small(
+                                                "Finder 打开",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-open",
+                                                move || {
+                                                    st_o.open_task_worktree_in_finder();
+                                                },
+                                            ))
+                                            .child(k::btn_small(
+                                                "清理 Worktree",
+                                                k::BtnKind::Ghost,
+                                                "btn-task-worktree-remove",
+                                                move || {
+                                                    let tid = st_r.selected_id.get();
+                                                    st_r.remove_task_worktree(&tid, false);
+                                                },
+                                            ))
+                                            .into_element()
+                                    },
                                 )),
                         ),
                 )
@@ -243,15 +363,29 @@ fn workspace_header(st: Store) -> View {
                                 st_diff_win.open_diff_window();
                             },
                         ))
-                        .child(k::btn_small_loading(
-                            "移动验证",
-                            "验证中…",
-                            st.mobile_busy,
-                            k::BtnKind::Secondary,
-                            "btn-task-run-mobile",
+                        .child(when(
+                            {
+                                let st_mob_c = st.clone();
+                                move || {
+                                    st_mob_c.supports_feature(
+                                        workstation_desktop_core::DesktopFeature::MobileVerify,
+                                    )
+                                }
+                            },
                             move || {
-                                st_mob.set_detail_tab("verify");
-                                st_mob.run_mobile_for_task();
+                                let st_m = st_mob.clone();
+                                k::btn_small_loading(
+                                    "移动验证",
+                                    "验证中…",
+                                    st_m.mobile_busy,
+                                    k::BtnKind::Secondary,
+                                    "btn-task-run-mobile",
+                                    move || {
+                                        st_m.set_detail_tab("verify");
+                                        st_m.run_mobile_for_task();
+                                    },
+                                )
+                                .into_element()
                             },
                         ))
                         .child(lifecycle_action_controls(st_lifecycle)),
@@ -2345,6 +2479,42 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                             let st_m = st_m_outer.clone();
                             let tid = format!("gate-{}-{}", g0.id, a0.id);
                             let hint = a0.scope_hint.unwrap_or("扩大当前门禁的自动授权范围");
+                            let prefixes = a0.rule_prefixes.clone();
+                            let prefix_tid = format!("gate-{}-{}-prefixes", g0.id, a0.id);
+                            let mut info_col = view()
+                                .flex_1()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(k::text_label(a0.label.clone(), 12.0, t::text())),
+                                )
+                                .child(k::text_label(hint, 10.8, t::text_muted()));
+                            if !prefixes.is_empty() {
+                                let preview_text = format!("将放行前缀：{}", prefixes.join(" · "));
+                                info_col = info_col.child(
+                                    view()
+                                        .test_id(&prefix_tid)
+                                        .self_start()
+                                        .px(px(8.0))
+                                        .py(px(2.5))
+                                        .rounded(px(6.0))
+                                        .bg(t::warn().opacity(0.14))
+                                        .border(px(1.0))
+                                        .border_color(t::warn().opacity(0.35))
+                                        .child(
+                                            text(preview_text)
+                                                .text_size(px(11.0))
+                                                .font_family("SF Mono, Menlo, monospace")
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(t::warn()),
+                                        ),
+                                );
+                            }
                             view()
                                 .w_full()
                                 .flex_row()
@@ -2357,14 +2527,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 .bg(t::card())
                                 .border(px(1.0))
                                 .border_color(t::hairline())
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .child(k::text_label(a0.label.clone(), 12.0, t::text()))
-                                        .child(k::text_label(hint, 10.8, t::text_muted())),
-                                )
+                                .child(info_col)
                                 .child(k::btn_small(a0.label, a0.kind, &tid, move || {
                                     let g = gate.get();
                                     let choice_id = act.get().id;
@@ -2390,10 +2553,14 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
 }
 
 fn steer_composer(st: Store) -> View {
+    use workstation_desktop_core::ComposerTarget;
     let st_send = st.clone();
     let st_m = st.clone();
     let st_s = st.clone();
     let st_i = st.clone();
+    let st_chips = st.clone();
+    let st_picker = st.clone();
+    let st_bar = st.clone();
 
     card()
         .w_full()
@@ -2436,6 +2603,14 @@ fn steer_composer(st: Store) -> View {
                     .text_color(t::text_muted()),
                 ),
         )
+        .child(super::attachments::composer_attachment_chips(
+            st_chips,
+            ComposerTarget::Steer,
+        ))
+        .child(super::attachments::composer_mention_picker(
+            st_picker,
+            ComposerTarget::Steer,
+        ))
         .child({
             let st_slash_cond = st.clone();
             let st_slash_list = st.clone();
@@ -2571,6 +2746,10 @@ fn steer_composer(st: Store) -> View {
                     },
                 )),
         )
+        .child(super::attachments::composer_attachment_toolbar(
+            st_bar,
+            ComposerTarget::Steer,
+        ))
 }
 
 pub(crate) fn format_workspace_header_meta(l: &crate::types::Mission) -> String {

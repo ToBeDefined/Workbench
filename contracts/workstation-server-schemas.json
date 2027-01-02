@@ -1263,6 +1263,12 @@
           },
           "label": {
             "type": "string"
+          },
+          "rulePrefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -2470,11 +2476,132 @@
           "platform"
         ],
         "type": "object"
+      },
+      "PromptAttachment": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mimeType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "file"
+                ],
+                "type": "string"
+              },
+              "uri": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "patch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "diff"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "byteSize": {
+                "format": "uint",
+                "minimum": 0.0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "data": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "image"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "mimeType",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "properties": {
       "acceptanceContract": {
         "default": null
+      },
+      "attachments": {
+        "default": [],
+        "items": {
+          "$ref": "#/definitions/PromptAttachment"
+        },
+        "type": "array"
       },
       "autoStart": {
         "default": true,
@@ -3695,7 +3822,130 @@
   },
   "promptSubmitRequest": {
     "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "PromptAttachment": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mimeType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "file"
+                ],
+                "type": "string"
+              },
+              "uri": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "patch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "diff"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "byteSize": {
+                "format": "uint",
+                "minimum": 0.0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "data": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "image"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "mimeType",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
     "properties": {
+      "attachments": {
+        "default": [],
+        "items": {
+          "$ref": "#/definitions/PromptAttachment"
+        },
+        "type": "array"
+      },
       "mode": {
         "default": "auto",
         "type": "string"
@@ -4415,6 +4665,20 @@
       },
       "workspaceMode": {
         "type": "string"
+      },
+      "worktreePath": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "worktreeRepoRoot": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -8112,6 +8376,80 @@
       "warnings"
     ],
     "title": "WorkflowValidation",
+    "type": "object"
+  },
+  "worktreeEntry": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "aheadOfRepoHead": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "clean": {
+        "type": "boolean"
+      },
+      "detached": {
+        "type": "boolean"
+      },
+      "dirtyCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "exists": {
+        "type": "boolean"
+      },
+      "orphan": {
+        "type": "boolean"
+      },
+      "path": {
+        "type": "string"
+      },
+      "repoRoot": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskStatus": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskTitle": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "untrackedCount": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "aheadOfRepoHead",
+      "clean",
+      "detached",
+      "dirtyCount",
+      "exists",
+      "orphan",
+      "path",
+      "untrackedCount"
+    ],
+    "title": "WorktreeEntry",
     "type": "object"
   }
 }

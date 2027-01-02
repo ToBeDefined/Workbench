@@ -116,6 +116,7 @@ pub struct NodeExecutionRequest {
     pub upstream_md: String,
     pub prev_summary: String,
     pub directives_md: String,
+    pub attachments: Vec<crate::types::PromptAttachment>,
     pub parent_context: ParentContext,
     pub cancel: Arc<AtomicBool>,
     pub cancel_rx: tokio::sync::watch::Receiver<bool>,
@@ -193,6 +194,7 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
         upstream_md,
         prev_summary,
         directives_md,
+        attachments,
         parent_context: pctx,
         cancel,
         mut cancel_rx,
@@ -275,6 +277,7 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
                 mcp_servers: Vec::new(),
                 template_version: None,
                 workflow_layout: None,
+                attachments: Vec::new(),
             };
             let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
             let (child, _) = match state
@@ -340,7 +343,7 @@ async fn execute_node_inner(state: Arc<AppState>, req: NodeExecutionRequest) -> 
 
             if state
                 .supervisor
-                .spawn_loop(state.clone(), &child_id, None)
+                .spawn_loop_with_attachments(state.clone(), &child_id, None, attachments)
                 .await
                 .is_err()
             {

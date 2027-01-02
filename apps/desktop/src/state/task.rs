@@ -16,11 +16,21 @@ impl Store {
         match self.active_tab.get().as_str() {
             "pool" => {
                 self.refresh_resources();
-                self.load_mobile_devices();
-                self.load_recent_mobile_runs();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                    self.load_recent_mobile_runs();
+                }
             }
-            "mr" => self.load_gitlab_config_and_mrs(),
-            "code" => self.ensure_code_loaded(),
+            "mr" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Mr) {
+                    self.load_gitlab_config_and_mrs();
+                }
+            }
+            "code" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Code) {
+                    self.ensure_code_loaded();
+                }
+            }
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
@@ -49,7 +59,9 @@ impl Store {
             match res {
                 Ok(ov) => {
                     if !st.connected.get_untracked() {
-                        st.connected.set(true);
+                        st.set_connection_state(
+                            workstation_desktop_core::ConnectionState::Connected,
+                        );
                     }
                     if !st.last_conn_error.get_untracked().is_empty() {
                         st.last_conn_error.set(String::new());
@@ -88,7 +100,9 @@ impl Store {
                     }
                 }
                 Err(e) => {
-                    st.connected.set(false);
+                    st.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
                     st.set_dock_badge(0);
                     let existing_err = st.last_conn_error.get_untracked();
                     let transport_err = st
@@ -580,7 +594,11 @@ impl Store {
             self.dismiss_toast();
         }
         if tab == "workflow_studio" {
-            self.studio_open_template_mode();
+            if self.supports_feature(workstation_desktop_core::DesktopFeature::WorkflowStudio) {
+                self.studio_open_template_mode();
+            } else {
+                self.active_tab.set(tab.to_string());
+            }
             return;
         }
         self.active_tab.set(tab.to_string());
@@ -598,11 +616,21 @@ impl Store {
             "board" => self.refresh_overview(),
             "pool" => {
                 self.refresh_resources();
-                self.load_mobile_devices();
-                self.load_recent_mobile_runs();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                    self.load_recent_mobile_runs();
+                }
             }
-            "mr" => self.load_gitlab_config_and_mrs(),
-            "code" => self.ensure_code_loaded(),
+            "mr" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Mr) {
+                    self.load_gitlab_config_and_mrs();
+                }
+            }
+            "code" => {
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::Code) {
+                    self.ensure_code_loaded();
+                }
+            }
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
@@ -621,8 +649,10 @@ impl Store {
         match tab {
             "changes" => self.load_diff(),
             "verify" => {
-                self.load_mobile_runs_task();
-                self.load_mobile_devices();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_runs_task();
+                    self.load_mobile_devices();
+                }
             }
             "session" => {
                 self.refresh_ledger();
@@ -848,14 +878,40 @@ impl Store {
                         st.refresh_ledger();
                     }
                     Err(e) => {
-                        st.set_notice(
-                            format!("{}失败: {e}", if archived { "归档" } else { "恢复" }),
-                            "bad",
-                        );
+                        let msg = e.to_string();
+                        if archived && msg.contains("WORKTREE_DIRTY") {
+                            st.set_notice(
+                                "归档被阻止：Worktree 存在未提交或未合并改动，请先清理或在资源页强制移除",
+                                "warn",
+                            );
+                        } else {
+                            st.set_notice(
+                                format!("{}失败: {msg}", if archived { "归档" } else { "恢复" }),
+                                "bad",
+                            );
+                        }
                     }
                 }
             },
         );
+    }
+
+    pub fn open_task_worktree_in_finder(&self) {
+        let ledger = self.ledger.get();
+        let task = &ledger.task;
+        let target = task
+            .worktree_path
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&task.effective_cwd);
+        self.open_path_in_finder(target);
+    }
+
+    pub fn remove_task_worktree(&self, task_id: &str, force: bool) {
+        if task_id.is_empty() {
+            return;
+        }
+        self.remove_worktree("", Some(task_id), force);
     }
 
     pub fn checkpoint_by_id(&self, checkpoint_id: &str) -> Option<Checkpoint> {

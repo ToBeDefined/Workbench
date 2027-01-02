@@ -218,6 +218,8 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at: None,
+            worktree_repo_root: None,
+            worktree_path: None,
             pr_provider: None,
             pr_url: None,
             pr_number: None,
@@ -410,6 +412,7 @@ mod tests {
             template_version: None,
             workflow_layout: None,
             mcp_servers: vec![],
+            attachments: vec![],
         };
         let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
 

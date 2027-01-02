@@ -35,11 +35,44 @@ pub struct DeviceLease {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct WorktreeEntry {
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+    #[serde(default)]
+    pub repo_root: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub task_title: Option<String>,
+    #[serde(default)]
+    pub task_status: Option<String>,
+    #[serde(default)]
+    pub orphan: bool,
+    #[serde(default)]
+    pub exists: bool,
+    #[serde(default)]
+    pub dirty_count: i64,
+    #[serde(default)]
+    pub untracked_count: i64,
+    #[serde(default)]
+    pub ahead_of_repo_head: i64,
+    #[serde(default)]
+    pub clean: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Resources {
     #[serde(default)]
     pub pool_slots: Vec<PoolSlot>,
     #[serde(default)]
     pub devices: Vec<DeviceLease>,
+    #[serde(default)]
+    pub worktrees: Vec<WorktreeEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

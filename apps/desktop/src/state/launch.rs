@@ -8,8 +8,9 @@ impl Store {
     pub fn submit_steer(&self) {
         let tid = self.selected_id.get();
         let text = self.steer_text.get().trim().to_string();
-        if tid.is_empty() || text.is_empty() {
-            self.set_notice("插话前请先选择任务并填写内容", "warn");
+        let atts = self.steer_attachments.get();
+        if tid.is_empty() || (text.is_empty() && atts.is_empty()) {
+            self.set_notice("插话前请先选择任务并填写内容或添加附件", "warn");
             return;
         }
         let mode = self.steer_mode.get();
@@ -18,22 +19,22 @@ impl Store {
         } else {
             mode
         };
-        self.rpc_do::<Value, _>(
-            "prompt.submit",
-            json!({"taskId": tid, "text": text, "mode": mode}),
-            20,
-            |st, res| {
-                let status = res
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("ok")
-                    .to_string();
-                st.steer_text.set(String::new());
-                st.set_notice(format!("插话已送达 Core 仲裁（{status}）"), "ok");
-                st.refresh_ledger();
-                st.load_timeline();
-            },
-        );
+        let mut params = json!({"taskId": tid, "text": text, "mode": mode});
+        if !atts.is_empty() {
+            params["attachments"] = json!(workstation_desktop_core::attachments_to_rpc_json(&atts));
+        }
+        self.rpc_do::<Value, _>("prompt.submit", params, 20, |st, res| {
+            let status = res
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("ok")
+                .to_string();
+            st.steer_text.set(String::new());
+            st.clear_attachments(workstation_desktop_core::ComposerTarget::Steer);
+            st.set_notice(format!("插话已送达 Core 仲裁（{status}）"), "ok");
+            st.refresh_ledger();
+            st.load_timeline();
+        });
     }
 
     pub fn select_slash_command(
@@ -102,6 +103,7 @@ pub struct ComposerLaunchDraft {
     pub mobile_on: bool,
     pub mobile_plat: String,
     pub mobile_assert: String,
+    pub attachments: Vec<workstation_desktop_core::ComposerAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +111,7 @@ pub struct OmniLaunchDraft {
     pub goal: String,
     pub mode: String,
     pub cwd: String,
+    pub attachments: Vec<workstation_desktop_core::ComposerAttachment>,
 }
 
 fn normalize_launch_mode(mode: &str) -> String {
@@ -180,6 +183,11 @@ pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key
             "steps": build_mobile_steps_from_text(&draft.mobile_assert, ""),
         });
     }
+    if !draft.attachments.is_empty() {
+        p["attachments"] = json!(workstation_desktop_core::attachments_to_rpc_json(
+            &draft.attachments
+        ));
+    }
     p
 }
 
@@ -193,6 +201,11 @@ pub fn build_omni_launch_params(draft: &OmniLaunchDraft, idempotency_key: String
     let cwd = draft.cwd.trim();
     if !cwd.is_empty() {
         p["cwd"] = json!(cwd);
+    }
+    if !draft.attachments.is_empty() {
+        p["attachments"] = json!(workstation_desktop_core::attachments_to_rpc_json(
+            &draft.attachments
+        ));
     }
     p
 }
@@ -214,6 +227,7 @@ impl Store {
         self.launch_mobile_plat.set("ios".to_string());
         self.launch_mobile_assert.set(String::new());
         self.composer_advanced_open.set(false);
+        self.clear_attachments(workstation_desktop_core::ComposerTarget::NewTask);
     }
 
     pub fn build_composer_launch_params(&self, goal: &str) -> Value {
@@ -233,6 +247,7 @@ impl Store {
             mobile_on: self.launch_mobile_on.get(),
             mobile_plat: self.launch_mobile_plat.get(),
             mobile_assert: self.launch_mobile_assert.get(),
+            attachments: self.launch_attachments.get(),
         };
         build_composer_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
@@ -242,6 +257,7 @@ impl Store {
             goal: goal.to_string(),
             mode: self.omni_mode.get(),
             cwd: self.launch_cwd.get(),
+            attachments: self.omni_attachments.get(),
         };
         build_omni_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
@@ -301,6 +317,7 @@ impl Store {
                 Ok(r) => {
                     st.omni_open.set(false);
                     st.omni_goal.set(String::new());
+                    st.clear_attachments(workstation_desktop_core::ComposerTarget::Omni);
                     st.select_task(&r.task_id);
                     if warroom {
                         st.set_notice(
@@ -342,6 +359,7 @@ mod tests {
             mobile_on: true,
             mobile_plat: "android".to_string(),
             mobile_assert: "Checkout OK".to_string(),
+            attachments: Vec::new(),
         };
         let p = build_composer_launch_params(&draft, "nsh-test-1".to_string());
         assert_eq!(p["goal"], "Fix payment retry");
@@ -366,6 +384,7 @@ mod tests {
             goal: "Quick fix".to_string(),
             mode: "session".to_string(),
             cwd: "  /tmp/work  ".to_string(),
+            attachments: Vec::new(),
         };
         let p = build_omni_launch_params(&draft, "nsh-test-2".to_string());
         let obj = p.as_object().expect("omni params should be JSON object");
@@ -397,6 +416,7 @@ mod tests {
             goal: "Quick fix".to_string(),
             mode: "".to_string(),
             cwd: "   ".to_string(),
+            attachments: Vec::new(),
         };
         let p = build_omni_launch_params(&draft, "nsh-test-3".to_string());
         assert_eq!(p["mode"], "autonomy");

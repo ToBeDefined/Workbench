@@ -229,10 +229,12 @@ impl Supervisor {
                             GateChoice {
                                 id: "retry_pool".into(),
                                 label: "重试验证".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "abort".into(),
                                 label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         Some("retry_pool".into()),
@@ -341,14 +343,17 @@ impl Supervisor {
                         GateChoice {
                             id: "provide_and_retry".into(),
                             label: "补充命令后重验（备注填写命令）".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "accept_unverified".into(),
                             label: "接受未验证交付（明确知情确认）".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "abort".into(),
                             label: "终止任务".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("provide_and_retry".into()),
@@ -501,10 +506,12 @@ impl Supervisor {
                         GateChoice {
                             id: "retry_new_direction".into(),
                             label: "换方向继续自修复".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "abort".into(),
                             label: "终止任务".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("retry_new_direction".into()),
@@ -581,7 +588,7 @@ mod tests {
             driver_kind: "omp-rpc".into(),
             closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        let mut ctx = TurnContext::from_task(&task, None);
+        let mut ctx = TurnContext::from_task(&task, None, Vec::new());
         let turn = CompletedTurn {
             run_id: "run_test".into(),
             attempt: 1,

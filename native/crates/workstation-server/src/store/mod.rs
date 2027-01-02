@@ -531,8 +531,8 @@ impl Store {
                     "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
                     "medium", &json!({ "kind": "interrupted", "reason": "server_restart" }),
                     vec![
-                        GateChoice { id: "resume_interrupted".into(), label: "恢复继续执行".into() },
-                        GateChoice { id: "abort".into(), label: "终止任务".into() },
+                        GateChoice { id: "resume_interrupted".into(), label: "恢复继续执行".into(), rule_prefixes: Vec::new() },
+                        GateChoice { id: "abort".into(), label: "终止任务".into(), rule_prefixes: Vec::new() },
                     ], Some("resume_interrupted".into()), json!({ "reason": "server_restart" }),
                     None,
                 ).await
@@ -777,6 +777,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow".into()),
                 json!({}),
@@ -838,6 +839,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({}),

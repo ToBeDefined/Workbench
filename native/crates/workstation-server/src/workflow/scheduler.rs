@@ -275,6 +275,7 @@ pub(super) async fn schedule_ready_nodes(
     status_map: &mut HashMap<String, (String, i64)>,
     running: &mut HashMap<String, RunningNode>,
     directives_md: &str,
+    queued_attachments: &[crate::types::PromptAttachment],
     queued_steer_ids: &[String],
     delivered_steer_ids: &mut Vec<String>,
 ) -> bool {
@@ -325,14 +326,17 @@ pub(super) async fn schedule_ready_nodes(
                         GateChoice {
                             id: "approve".into(),
                             label: "批准通过，继续下游".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "skip_node".into(),
                             label: "知情跳过此审批并继续".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "reject".into(),
                             label: "驳回并终止工作流（标记失败）".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("approve".into()),
@@ -479,14 +483,15 @@ pub(super) async fn schedule_ready_nodes(
         let n_clone = n.clone();
         let bcwd = base_cwd.to_string();
         let pctx_c = pctx.clone();
-        let dirs_c = if n.kind == "agent" && !directives_md.is_empty() {
-            if delivered_steer_ids.is_empty() {
-                *delivered_steer_ids = queued_steer_ids.to_vec();
-            }
-            directives_md.to_string()
-        } else {
-            String::new()
-        };
+        let (dirs_c, atts_c) =
+            if n.kind == "agent" && (!directives_md.is_empty() || !queued_attachments.is_empty()) {
+                if delivered_steer_ids.is_empty() {
+                    *delivered_steer_ids = queued_steer_ids.to_vec();
+                }
+                (directives_md.to_string(), queued_attachments.to_vec())
+            } else {
+                (String::new(), Vec::new())
+            };
         let tx_c = out_tx.clone();
         let tid_c = task_id.to_string();
         let (node_cancel_tx, mut node_cancel_rx) = tokio::sync::watch::channel(false);
@@ -525,6 +530,7 @@ pub(super) async fn schedule_ready_nodes(
                     upstream_md,
                     prev_summary,
                     directives_md: dirs_c,
+                    attachments: atts_c,
                     parent_context: pctx_c,
                     cancel: eff_cancel,
                     cancel_rx: eff_cancel_rx,

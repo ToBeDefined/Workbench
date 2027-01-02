@@ -426,10 +426,12 @@ pub(super) async fn maybe_open_budget_gate(
                         GateChoice {
                             id: "continue_more".into(),
                             label: "追加一倍预算继续".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "abort".into(),
                             label: "终止整个工作流".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("continue_more".into()),
