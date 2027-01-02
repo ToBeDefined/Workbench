@@ -493,6 +493,9 @@ impl Store {
         self.diff.diff_review_line_range.set(String::new());
         self.diff.diff_review_input.set(String::new());
         self.diff.diff_review_queue.set(Vec::new());
+        self.diff.diff_apply_feedback.set(None);
+        self.diff.workspace_path_menu_open.set(false);
+        self.diff.code_path_menu_open.set(false);
         self.reset_draft_pr_state();
         self.mobile.mobile_runs.set(Vec::new());
         self.infra.shot_req_seq.fetch_add(1, Ordering::SeqCst);
