@@ -331,9 +331,12 @@ async fn secret_input_request_delivers_in_memory_and_never_persists_in_sqlite_or
     let event_count = handle
         .state
         .store
-        .events_after(None, 0, 5000)
+        .repos
+        .events
+        .events_after_page(None, 0, 5000)
         .await
         .unwrap()
+        .0
         .into_iter()
         .filter(|e| e.payload.to_string().contains(secret_value))
         .count();

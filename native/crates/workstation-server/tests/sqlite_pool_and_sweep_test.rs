@@ -240,7 +240,12 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             payload: json!({}).into(),
         })
         .collect();
-    store.append_events_batch(batch, false).await.unwrap();
+    store
+        .repos
+        .events
+        .append_events_batch(batch, false)
+        .await
+        .unwrap();
 
     let cap = build_capsule(store, &task, "acp-v1").await;
     // 500 capped events - 40 kept = 460 omitted

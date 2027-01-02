@@ -103,6 +103,7 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
                 .ok();
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
@@ -115,7 +116,8 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
                         "summary": summary,
                     }),
                 )
-                .await;
+                .await
+                .ok();
             FailureOutcome::Handled
         }
         NodeFailureDecision::SkipByPolicy { optional, message } => {
@@ -135,13 +137,15 @@ pub(in crate::workflow) async fn apply_node_failure_policy(
                 .ok();
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
                     "workflow_node_skipped_by_policy",
                     json!({ "nodeId": node.id, "attempt": attempt, "optional": optional }),
                 )
-                .await;
+                .await
+                .ok();
             FailureOutcome::Handled
         }
         NodeFailureDecision::TerminateWorkflow { reason } => {
@@ -271,6 +275,7 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
         .ok();
     state
         .store
+        .repos
         .record_task_event(
             task_id,
             None,
@@ -281,7 +286,8 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
                 "graphVersion": spec.graph_version,
             }),
         )
-        .await;
+        .await
+        .ok();
     state.hub.publish_push(
         "overview",
         json!({ "reason": "task_failed", "taskId": task_id }),

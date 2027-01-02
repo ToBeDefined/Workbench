@@ -107,7 +107,8 @@ impl MobileRunPersistence for StoreMobileAdapter {
             let payload_value =
                 serde_json::to_value(&payload).map_err(|e| AppError::internal(e.to_string()))?;
             store
-                .record_domain_event(task_id, run_id, &kind, payload_value)
+                .repos
+                .emit_event(task_id, run_id, &kind, payload_value)
                 .await
                 .map(|_| ())
                 .map_err(app_err_from_rpc)

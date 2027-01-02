@@ -88,13 +88,15 @@ impl NodeScheduleHook for GateScheduleHook {
             match created {
                 Ok((g, _)) => {
                     store
+                        .repos
                         .record_task_event(
                             task_id,
                             None,
                             "workflow_approval_requested",
                             json!({ "nodeId": node.id, "gateId": g.id, "attempt": new_attempt }),
                         )
-                        .await;
+                        .await
+                        .ok();
                     hub.publish_push(
                         "overview",
                         json!({

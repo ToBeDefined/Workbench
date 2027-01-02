@@ -301,7 +301,12 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
             payload: json!({ "i": i }).into(),
         })
         .collect();
-    let seeded = store.append_events_batch(seed_batch, false).await.unwrap();
+    let seeded = store
+        .repos
+        .events
+        .append_events_batch(seed_batch, false)
+        .await
+        .unwrap();
 
     // Global seq starts at 1 (task_created), so seed events are seq 2..=1251; after_seq of 13th seed is seq 14
     let s13 = seeded[12].seq;
@@ -314,7 +319,8 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     let writer_task = tokio::spawn(async move {
         for i in 0..120 {
             concurrent_store
-                .record_domain_event(
+                .repos
+                .emit_event(
                     Some(concurrent_tid.clone()),
                     None,
                     "during_sub",
@@ -340,7 +346,8 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     writer_task.await.unwrap();
 
     let live_ev = store
-        .record_domain_event(
+        .repos
+        .emit_event(
             Some(tid.clone()),
             None,
             "live_marker",

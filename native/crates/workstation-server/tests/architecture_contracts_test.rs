@@ -397,7 +397,13 @@ async fn app_service_agent_force_policy_and_task_done_payload_shape() {
         )
         .await
         .unwrap();
-    let evs = store.recent_events(&tid, 50).await;
+    let evs = store
+        .repos
+        .events
+        .recent_events_page(Some(tid.to_string()), None, 50)
+        .await
+        .unwrap_or_else(|_| (Vec::new(), false))
+        .0;
     let td = evs
         .iter()
         .find(|e| e.kind == "task_done")

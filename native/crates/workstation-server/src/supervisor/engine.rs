@@ -137,8 +137,10 @@ impl Supervisor {
                             .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(&tid, None, "task_failed", json!({ "error": msg }))
-                            .await;
+                            .await
+                            .ok();
                         state.hub.publish_push(
                             "overview",
                             json!({ "reason": "task_failed", "taskId": tid }),
@@ -695,7 +697,14 @@ mod tests {
 
         let updated = state.store.get_task(&waiter.id).await.unwrap().unwrap();
         assert_eq!(updated.status, "queued_lease");
-        let events = state.store.recent_events(&waiter.id, 50).await;
+        let events = state
+            .store
+            .repos
+            .events
+            .recent_events_page(Some(waiter.id.to_string()), None, 50)
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
+            .0;
         assert!(
             events.iter().any(|e| e.kind == "workspace_lease_queued"),
             "expected workspace_lease_queued event"

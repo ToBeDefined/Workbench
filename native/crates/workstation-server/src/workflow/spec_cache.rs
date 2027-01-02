@@ -56,8 +56,10 @@ pub(super) async fn initialize_workflow_run(
             .ok();
         state
             .store
+            .repos
             .record_task_event(task_id, None, "workflow_invalid", json!({ "error": e }))
-            .await;
+            .await
+            .ok();
         return Ok(None);
     }
 
@@ -73,6 +75,7 @@ pub(super) async fn initialize_workflow_run(
     let initial_gv = state.store.get_workflow_graph_version(task_id).await;
     state
         .store
+        .repos
         .record_task_event(
             task_id,
             None,
@@ -84,7 +87,8 @@ pub(super) async fn initialize_workflow_run(
                 "integrationCwd": base_cwd
             }),
         )
-        .await;
+        .await
+        .ok();
     Ok(Some((task, parent_mobile, initial_spec, initial_gv)))
 }
 
@@ -107,13 +111,15 @@ pub(super) async fn refresh_cached_spec(
             .ok();
         state
             .store
+            .repos
             .record_task_event(
                 task_id,
                 None,
                 "task_failed",
                 json!({ "error": "工作流 spec 丢失或解析失败" }),
             )
-            .await;
+            .await
+            .ok();
         return false;
     };
     if let Err(e) = validate_dag(&new_spec) {
@@ -124,13 +130,15 @@ pub(super) async fn refresh_cached_spec(
             .ok();
         state
             .store
+            .repos
             .record_task_event(
                 task_id,
                 None,
                 "task_failed",
                 json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
             )
-            .await;
+            .await
+            .ok();
         return false;
     }
     *cached_spec_by_id = new_spec

@@ -183,13 +183,15 @@ impl Supervisor {
             PumpOutcome::Settled { status, error } => {
                 state
                     .store
+                    .repos
                     .record_task_event(
                         task_id,
                         Some(run_id.clone()),
                         "turn_completed",
                         json!({ "status": status, "error": error }),
                     )
-                    .await;
+                    .await
+                    .ok();
                 let summary = if pump_res.last_text.is_empty() {
                     format!("turn {}", status)
                 } else {
@@ -260,13 +262,15 @@ impl Supervisor {
                     });
                     state
                         .store
+                        .repos
                         .record_task_event(
                             task_id,
                             Some(run_id.clone()),
                             "turn_usage",
                             usage_payload.clone(),
                         )
-                        .await;
+                        .await
+                        .ok();
                     let mut push_payload = usage_payload;
                     if let Some(obj) = push_payload.as_object_mut() {
                         obj.insert("kind".into(), Value::String("usage_update".into()));

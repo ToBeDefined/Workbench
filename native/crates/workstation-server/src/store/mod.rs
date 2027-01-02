@@ -1,4 +1,3 @@
-mod events;
 mod gates;
 mod pool_reset;
 mod tasks;
@@ -137,6 +136,31 @@ pub(crate) fn test_launch_req(goal: &str, cwd: &std::path::Path) -> LaunchReques
         "cwd": cwd.to_string_lossy().to_string(),
     }))
     .expect("valid test LaunchRequest")
+}
+
+/// 测试专用：经 Outbox 批次写入事件，替代已删除的 store/events 门面。
+#[cfg(test)]
+impl Store {
+    pub(crate) async fn seed_events_for_test(
+        &self,
+        events: Vec<(Option<String>, String, serde_json::Value)>,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        use workstation_application::OutboxEvent;
+        let batch = events
+            .into_iter()
+            .map(|(task_id, kind, payload)| OutboxEvent {
+                task_id,
+                run_id: None,
+                kind,
+                payload: payload.into(),
+            })
+            .collect();
+        self.repos
+            .events
+            .append_events_batch(batch, false)
+            .await
+            .map_err(RpcError::from)
+    }
 }
 
 #[cfg(test)]

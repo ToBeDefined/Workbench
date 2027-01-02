@@ -61,6 +61,8 @@ pub(super) fn search_tasks_and_events(
     let store = store.clone();
     Box::pin(async move {
         store
+            .repos
+            .events
             .search_tasks_and_events(query, limit, include_gates, include_evidence)
             .await
             .map_err(app_err_from_rpc)

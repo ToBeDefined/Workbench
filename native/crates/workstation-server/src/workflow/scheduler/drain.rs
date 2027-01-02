@@ -50,6 +50,7 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
         if cur_st != "running" || cur_att != out.attempt {
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
@@ -61,7 +62,8 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
                         "currentAttempt": cur_att
                     }),
                 )
-                .await;
+                .await
+                .ok();
             continue;
         }
 
@@ -83,13 +85,15 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
                 .ok();
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
                     "workflow_node_cancelled",
                     json!({ "nodeId": out.node_id, "summary": out.summary }),
                 )
-                .await;
+                .await
+                .ok();
         } else if out.ok {
             if let Ok(r) = state
                 .store
@@ -122,6 +126,7 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
                 .ok();
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
@@ -133,7 +138,8 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
                         "summary": out.summary
                     }),
                 )
-                .await;
+                .await
+                .ok();
             match apply_node_failure_policy(
                 state,
                 task_id,

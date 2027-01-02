@@ -1282,4 +1282,60 @@ mod tests {
         assert_eq!(err.code, "INTERNAL_ERROR");
         assert!(!subs.lock().contains_key("ev-generic-rb"));
     }
+
+    #[tokio::test]
+    async fn task_search_rpc_enforces_task_read_scope() {
+        // 原 store/events 门面 RPC 范围测试：经 repos.events 写入后仍走 task.search 鉴权。
+        use crate::server::registry::{RpcRouter, local_test_auth, remote_test_auth};
+
+        let (dir, state) = crate::AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .create_task(
+                &crate::store::test_launch_req("Searchable task", dir.path()),
+                "autonomy",
+            )
+            .await
+            .unwrap();
+        state
+            .store
+            .seed_events_for_test(vec![(
+                Some(task.id.clone()),
+                "agent_message".to_string(),
+                json!({ "text": "UniqueTranscriptNeedle42 in parser.rs" }),
+            )])
+            .await
+            .unwrap();
+
+        let router = RpcRouter::with_builtins();
+        let auth = local_test_auth();
+        let found = router
+            .dispatch(
+                &state,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42",
+                    "limit": 10
+                }),
+                &auth,
+            )
+            .await
+            .unwrap();
+        assert_eq!(found["events"].as_array().unwrap().len(), 1);
+        assert_eq!(found["events"][0]["taskId"], task.id);
+
+        let denied_auth = remote_test_auth(&[]);
+        let err = router
+            .dispatch(
+                &state,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42"
+                }),
+                &denied_auth,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+    }
 }

@@ -56,6 +56,7 @@ impl Supervisor {
             let loop_running_now = rt.flags.loop_running.load(Ordering::SeqCst);
             state
                 .store
+                .repos
                 .record_task_event(
                     &task_id,
                     None,
@@ -67,7 +68,8 @@ impl Supervisor {
                         "attachments": att_summary,
                     }),
                 )
-                .await;
+                .await
+                .ok();
             if forwarded > 0 {
                 return Ok(
                     json!({ "localPromptId": new_id("lp"), "status": "forwarded", "taskId": task_id, "forwardedCount": forwarded }),
@@ -120,8 +122,16 @@ impl Supervisor {
                     }
                     state
                         .store
-                        .record_prompt_queued(&task_id, &sid, "interrupt", &req.text, att_summary)
-                        .await;
+                        .repos
+                        .record_prompt_queued(
+                            &task_id,
+                            &sid,
+                            "interrupt",
+                            &req.text,
+                            att_summary.clone(),
+                        )
+                        .await
+                        .ok();
                     return Ok(
                         json!({ "localPromptId": sid, "status": "interrupting", "taskId": task_id }),
                     );
@@ -157,8 +167,10 @@ impl Supervisor {
                         if steered {
                             state
                                 .store
-                                .record_prompt_sent(&task_id, true, &req.text, att_summary)
-                                .await;
+                                .repos
+                                .record_prompt_sent(&task_id, true, &req.text, att_summary.clone())
+                                .await
+                                .ok();
                             return Ok(
                                 json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
                             );
@@ -175,8 +187,16 @@ impl Supervisor {
                         .await?;
                     state
                         .store
-                        .record_prompt_queued(&task_id, &sid, "steer", &req.text, att_summary)
-                        .await;
+                        .repos
+                        .record_prompt_queued(
+                            &task_id,
+                            &sid,
+                            "steer",
+                            &req.text,
+                            att_summary.clone(),
+                        )
+                        .await
+                        .ok();
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );
@@ -193,8 +213,16 @@ impl Supervisor {
                         .await?;
                     state
                         .store
-                        .record_prompt_queued(&task_id, &sid, "auto", &req.text, att_summary)
-                        .await;
+                        .repos
+                        .record_prompt_queued(
+                            &task_id,
+                            &sid,
+                            "auto",
+                            &req.text,
+                            att_summary.clone(),
+                        )
+                        .await
+                        .ok();
                     return Ok(
                         json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
                     );
@@ -214,9 +242,11 @@ impl Supervisor {
             )
             .await
             .ok();
-        state
+        let att_summary = crate::attachments::summarize_attachments_for_event(&req.attachments);
+        let _ = state
             .store
-            .record_prompt_submitted(&task_id, &req.text, &req.attachments)
+            .repos
+            .record_prompt_submitted(&task_id, &req.text, att_summary)
             .await;
         self.spawn_loop_with_attachments(
             state,
