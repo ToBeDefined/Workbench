@@ -71,6 +71,10 @@ pub fn well() -> View {
     apply_surface_preset(well_preset())
 }
 
+pub fn divider() -> View {
+    view().w_full().h(px(1.0)).bg(t::border())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +101,13 @@ mod tests {
         assert!(!well.shadow_sm);
         assert_ne!(card.radius, flat.radius);
         assert_ne!(flat.radius, well.radius);
+    }
+
+    #[test]
+    fn surface_builders_and_divider_construct_views() {
+        let _card = card();
+        let _flat = flat_card();
+        let _well = well();
+        let _divider = divider();
     }
 }

@@ -244,12 +244,14 @@ mod tests {
         // Detail lines are capped at 20
         assert!(res.summary_text.contains("line-19"));
         assert!(!res.summary_text.contains("line-20"));
-        assert!(res
-            .summary_text
-            .contains("\n⚠ 以下正在运行的节点将被取消并应用新状态：n_run_rm、n_run_dep"));
-        assert!(res
-            .summary_text
-            .contains("\n⚠ 以下 locked 关键锚点将被移除：n_lock_rm"));
+        assert!(
+            res.summary_text
+                .contains("\n⚠ 以下正在运行的节点将被取消并应用新状态：n_run_rm、n_run_dep")
+        );
+        assert!(
+            res.summary_text
+                .contains("\n⚠ 以下 locked 关键锚点将被移除：n_lock_rm")
+        );
         assert!(res.summary_text.contains(
             "\n提示：以下已完成节点的执行参数有调整：n_done_exec、n_skip_exec（可在下方选择是否重跑）"
         ));

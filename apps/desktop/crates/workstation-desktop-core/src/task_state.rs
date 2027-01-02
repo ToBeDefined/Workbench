@@ -976,8 +976,9 @@ mod tests {
         let claude = model_presets_for_driver("claude-code-acp");
         assert!(claude.iter().any(|(id, _)| id == "sonnet"));
         let omp = model_presets_for_driver("omp-rpc");
-        assert!(omp
-            .iter()
-            .any(|(id, _)| id == "anthropic/claude-sonnet-4-5"));
+        assert!(
+            omp.iter()
+                .any(|(id, _)| id == "anthropic/claude-sonnet-4-5")
+        );
     }
 }
