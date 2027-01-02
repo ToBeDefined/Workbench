@@ -212,7 +212,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
 

@@ -97,9 +97,11 @@ mod tests {
             .await
             .unwrap();
         store
-            .patch_task(
+            .transition_task_status_with_patch(
                 &task.id,
-                json!({ "status": "stagnated", "repeatFailCount": 3, "failureSig": "sig-1" }),
+                workstation_domain::TaskStatus::Stagnated,
+                json!({ "repeatFailCount": 3, "failureSig": "sig-1" }),
+                None,
             )
             .await
             .unwrap();

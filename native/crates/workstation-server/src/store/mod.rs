@@ -206,9 +206,13 @@ impl Store {
                 && created
             {
                 gates_created += 1;
-                self.patch_task(tid, json!({ "status": "waiting_gate" }))
-                    .await
-                    .ok();
+                self.transition_task_status(
+                    tid,
+                    workstation_domain::TaskStatus::WaitingGate,
+                    None,
+                )
+                .await
+                .ok();
                 self.hub.publish_push(
                     "overview",
                     json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }),
@@ -479,7 +483,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .update_task_status(&task.id, "running", None)
+            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
             .await
             .unwrap();
         let (perm_gate, _) = store

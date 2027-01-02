@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
-use workstation_domain::{MobileVerifySpec, WorkflowSpec};
+use workstation_domain::{MobileVerifySpec, TaskStatus, WorkflowSpec};
 use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput, DecisionRecord, DeviceLease,
     EventEnvelope, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest,
@@ -173,10 +173,17 @@ pub trait TaskRepository: Send + Sync {
         cursor_updated_at: Option<i64>,
         cursor_id: Option<String>,
     ) -> BoxFuture<'_, Vec<TaskRecord>>;
-    fn update_task_status(
+    fn transition_task_status(
         &self,
         id: &str,
-        status: &str,
+        to: TaskStatus,
+        emit_kind: Option<String>,
+    ) -> BoxFuture<'_, TaskRecord>;
+    fn transition_task_status_with_patch(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        patch: Value,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord>;
     fn patch_task(&self, id: &str, patch: Value) -> BoxFuture<'_, TaskRecord>;

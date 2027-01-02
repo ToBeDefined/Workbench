@@ -1,6 +1,7 @@
 use super::Store;
 use crate::types::*;
 use serde_json::{Value, json};
+use workstation_domain::TaskStatus;
 
 pub use workstation_protocol::{ArchiveFilter, LaunchTaskBundle};
 
@@ -71,15 +72,31 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub async fn update_task_status(
+    pub async fn transition_task_status(
         &self,
         id: &str,
-        status: &str,
+        to: TaskStatus,
         emit_kind: Option<&str>,
     ) -> RpcResult<TaskRecord> {
         let res = self
             .tasks
-            .update_task_status(id, status, emit_kind.map(str::to_string))
+            .transition_task_status(id, to, emit_kind.map(str::to_string))
+            .await
+            .map_err(RpcError::from)?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
+    }
+
+    pub(crate) async fn transition_task_status_with_patch(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        patch: Value,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
+        let res = self
+            .tasks
+            .transition_task_status_with_patch(id, to, patch, emit_kind.map(str::to_string))
             .await
             .map_err(RpcError::from)?;
         self.notify_status_change(&res.id, &res.status);
@@ -121,7 +138,6 @@ impl Store {
             .patch_task(id, patch)
             .await
             .map_err(RpcError::from)?;
-        self.notify_status_change(&res.id, &res.status);
         Ok(res)
     }
 
@@ -412,17 +428,18 @@ mod tests {
             .unwrap();
 
         let patched = store
-            .patch_task(
+            .transition_task_status_with_patch(
                 &t1.id,
+                TaskStatus::Running,
                 json!({
                     "title": "Renamed One",
-                    "status": "running",
                     "threadId": "thread-1",
                     "attempt": 2,
                     "spentUsd": 1.25,
                     "verifyCommands": ["cargo test"],
                     "protectedPaths": ["Cargo.lock"],
                 }),
+                None,
             )
             .await
             .unwrap();
@@ -431,6 +448,19 @@ mod tests {
         assert_eq!(patched.thread_id.as_deref(), Some("thread-1"));
         assert_eq!(patched.verify_commands, vec!["cargo test"]);
         assert_eq!(patched.protected_paths, vec!["Cargo.lock"]);
+
+        // patch_task must reject untyped status writes while allowing metadata patches.
+        let status_err = store
+            .patch_task(&t1.id, json!({ "status": "done" }))
+            .await
+            .unwrap_err();
+        assert_eq!(status_err.code, "INVALID_INPUT");
+        let meta_only = store
+            .patch_task(&t1.id, json!({ "spentUsd": 2.5 }))
+            .await
+            .unwrap();
+        assert_eq!(meta_only.spent_usd, 2.5);
+        assert_eq!(meta_only.status, "running");
 
         let by_thread = store.get_task_by_thread("thread-1").await.unwrap().unwrap();
         assert_eq!(by_thread.id, t1.id);
@@ -589,5 +619,62 @@ mod tests {
         let reloaded = store.get_task(&task.id).await.unwrap().unwrap();
         assert_eq!(reloaded.ci_status.as_deref(), Some("fail"));
         assert_eq!(reloaded.pr_head_sha.as_deref(), Some("deadbeef"));
+    }
+
+    #[tokio::test]
+    async fn transition_task_status_enforces_domain_rules_and_rejects_invalid_jumps() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("transition guard", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        assert_eq!(task.status, "ready");
+
+        // Ready -> Done is invalid (must run / verify first).
+        let err = store
+            .transition_task_status(&task.id, TaskStatus::Done, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(
+            store.get_task(&task.id).await.unwrap().unwrap().status,
+            "ready"
+        );
+
+        // Ready -> Running -> Verifying -> Done is valid.
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "running");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Verifying, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "verifying");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Done, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "done");
+
+        // Done -> Running is invalid; must go Done -> Ready first.
+        let err = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        // Reactivation Done -> Ready -> Running succeeds.
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Ready, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "ready");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "running");
     }
 }

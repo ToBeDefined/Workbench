@@ -254,42 +254,82 @@ async fn seed_workflow_task(
         );
         let (child, _) = state.store.create_task(&child_req, "single").await.unwrap();
         let status = match i % 3 {
-            0 => "done",
-            1 => "running",
-            _ => "waiting_gate",
+            0 => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Running,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Verifying,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .transition_task_status(&child.id, workstation_domain::TaskStatus::Done, None)
+                    .await
+                    .unwrap();
+                "done"
+            }
+            1 => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::Running,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                "running"
+            }
+            _ => {
+                state
+                    .store
+                    .transition_task_status(
+                        &child.id,
+                        workstation_domain::TaskStatus::WaitingGate,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                state
+                    .store
+                    .create_gate(
+                        Some(child.id.clone()),
+                        "permission",
+                        "Approve step",
+                        "Needs review",
+                        "medium",
+                        &json!({ "dig": child.id }),
+                        vec![
+                            workstation_server::types::GateChoice {
+                                id: "approve".into(),
+                                label: "approve".into(),
+                            },
+                            workstation_server::types::GateChoice {
+                                id: "reject".into(),
+                                label: "reject".into(),
+                            },
+                        ],
+                        None,
+                        json!({}),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                "waiting_gate"
+            }
         };
-        state
-            .store
-            .update_task_status(&child.id, status, None)
-            .await
-            .unwrap();
-        if status == "waiting_gate" {
-            state
-                .store
-                .create_gate(
-                    Some(child.id.clone()),
-                    "permission",
-                    "Approve step",
-                    "Needs review",
-                    "medium",
-                    &json!({ "dig": child.id }),
-                    vec![
-                        workstation_server::types::GateChoice {
-                            id: "approve".into(),
-                            label: "approve".into(),
-                        },
-                        workstation_server::types::GateChoice {
-                            id: "reject".into(),
-                            label: "reject".into(),
-                        },
-                    ],
-                    None,
-                    json!({}),
-                    None,
-                )
-                .await
-                .unwrap();
-        }
 
         state
             .store

@@ -632,7 +632,11 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         .unwrap();
 
     store
-        .update_task_status(&stagnated_task.id, "stagnated", None)
+        .transition_task_status(
+            &stagnated_task.id,
+            workstation_domain::TaskStatus::Stagnated,
+            None,
+        )
         .await
         .unwrap();
 

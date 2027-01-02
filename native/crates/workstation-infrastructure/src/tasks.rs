@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use workstation_application::{BoxFuture, EventBroadcaster, TaskRepository};
 use workstation_domain::model::truncate_chars;
+use workstation_domain::{DomainError, TaskStatus, validate_task_status_transition};
 use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, DecisionRecord, EventEnvelope, HypothesisRecord, LaunchRequest,
     LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, RunRecord, TaskRecord, VerificationRecord,
@@ -659,23 +660,207 @@ impl TaskRepository for SqliteTaskRepo {
         })
     }
 
-    fn update_task_status(
+    fn transition_task_status(
         &self,
         id: &str,
-        status: &str,
+        to: TaskStatus,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord> {
         let db = self.db.clone();
         let bus = self.bus.clone();
         let id = id.to_string();
-        let st = status.to_string();
         Box::pin(async move {
             let (t, emitted) = db
                 .run(move |conn| -> anyhow::Result<(TaskRecord, Option<EventEnvelope>)> {
                     let tx = conn.transaction()?;
+                    let cur_status: Option<String> = tx
+                        .query_row(
+                            "SELECT status FROM tasks WHERE id = ?",
+                            params![id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(cur_status) = cur_status else {
+                        return Err(anyhow::Error::new(DomainError::not_found("task", &id)));
+                    };
+                    let from = TaskStatus::parse(&cur_status).map_err(anyhow::Error::new)?;
+                    validate_task_status_transition(from, to).map_err(anyhow::Error::new)?;
+                    let clear_run = to.clears_active_run_id();
                     tx.execute(
-                        "UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?1 IN ('cancelled','done','failed','paused','stagnated','budget_exhausted') THEN NULL ELSE active_run_id END, updated_at = ?2 WHERE id = ?3",
-                        params![st, now_ms(), id],
+                        "UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?2 THEN NULL ELSE active_run_id END, updated_at = ?3 WHERE id = ?4",
+                        params![to.as_str(), clear_run, now_ms(), id],
+                    )?;
+                    let t: TaskRecord = tx.query_row(
+                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                        params![id],
+                        task_from_row,
+                    )?;
+                    let mut emitted = None;
+                    if let Some(kind) = emit_kind {
+                        emitted = Some(emit_event_tx(
+                            &tx,
+                            Some(&id),
+                            t.active_run_id.as_deref(),
+                            &kind,
+                            serde_json::to_value(&t).unwrap_or(Value::Null),
+                        )?);
+                    }
+                    tx.commit()?;
+                    Ok((t, emitted))
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            if let Some(e) = emitted {
+                bus.broadcast(&e);
+            }
+            Ok(t)
+        })
+    }
+
+    fn transition_task_status_with_patch(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        patch: Value,
+        emit_kind: Option<String>,
+    ) -> BoxFuture<'_, TaskRecord> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let id = id.to_string();
+        Box::pin(async move {
+            if patch.get("status").is_some() {
+                return Err(DomainError::field_invalid(
+                    "status",
+                    "task status must be passed as a typed TaskStatus, not inside patch JSON",
+                )
+                .into());
+            }
+            let (t, emitted) = db
+                .run(move |conn| -> anyhow::Result<(TaskRecord, Option<EventEnvelope>)> {
+                    let tx = conn.transaction()?;
+                    let cur: Option<TaskRecord> = tx
+                        .query_row(
+                            &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                            params![id],
+                            task_from_row,
+                        )
+                        .optional()?;
+                    let Some(cur) = cur else {
+                        return Err(anyhow::Error::new(DomainError::not_found("task", &id)));
+                    };
+                    let from = TaskStatus::parse(&cur.status).map_err(anyhow::Error::new)?;
+                    validate_task_status_transition(from, to).map_err(anyhow::Error::new)?;
+                    let eff = patch
+                        .get("effectiveCwd")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&cur.effective_cwd)
+                        .to_string();
+                    let attempt = patch
+                        .get("attempt")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(cur.attempt);
+                    let spent = patch
+                        .get("spentUsd")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(cur.spent_usd);
+                    let thread_id = match patch.get("threadId") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ => cur.thread_id.clone(),
+                    };
+                    let active_run_id = match patch.get("activeRunId") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ if to.clears_active_run_id() => None,
+                        _ => cur.active_run_id.clone(),
+                    };
+                    let pool_slot_id = match patch.get("poolSlotId") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(s)) => Some(s.clone()),
+                        _ => cur.pool_slot_id.clone(),
+                    };
+                    let failure_sig = patch
+                        .get("failureSig")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&cur.failure_sig)
+                        .to_string();
+                    let repeat = patch
+                        .get("repeatFailCount")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(cur.repeat_fail_count);
+                    let max_attempts = patch
+                        .get("maxAttempts")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(cur.max_attempts)
+                        .clamp(1, 50);
+                    let title = patch
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(|s| truncate_chars(s, 300))
+                        .unwrap_or(cur.title);
+                    let verify_json = patch
+                        .get("verifyCommands")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            serde_json::to_string(
+                                &arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|s| s.to_string())
+                                    .collect::<Vec<_>>(),
+                            )
+                            .unwrap_or_else(|_| "[]".into())
+                        })
+                        .unwrap_or_else(|| {
+                            serde_json::to_string(&cur.verify_commands)
+                                .unwrap_or_else(|_| "[]".into())
+                        });
+                    let prot_json = patch
+                        .get("protectedPaths")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            serde_json::to_string(
+                                &arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|s| s.to_string())
+                                    .collect::<Vec<_>>(),
+                            )
+                            .unwrap_or_else(|_| "[]".into())
+                        })
+                        .unwrap_or_else(|| {
+                            serde_json::to_string(&cur.protected_paths)
+                                .unwrap_or_else(|_| "[]".into())
+                        });
+                    let budget_usd: Option<f64> = match patch.get("budgetUsd") {
+                        Some(Value::Null) => None,
+                        Some(v) => v.as_f64().or(cur.budget_usd),
+                        None => cur.budget_usd,
+                    };
+                    let archived_at: Option<i64> = match patch.get("archivedAt") {
+                        Some(Value::Null) => None,
+                        Some(v) => v.as_i64().or(cur.archived_at),
+                        None => cur.archived_at,
+                    };
+                    tx.execute(
+                        "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                        params![
+                            to.as_str(),
+                            eff,
+                            attempt,
+                            spent,
+                            thread_id,
+                            active_run_id,
+                            pool_slot_id,
+                            failure_sig,
+                            repeat,
+                            max_attempts,
+                            now_ms(),
+                            title,
+                            verify_json,
+                            prot_json,
+                            budget_usd,
+                            archived_at,
+                            id
+                        ],
                     )?;
                     let t: TaskRecord = tx.query_row(
                         &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
@@ -708,6 +893,13 @@ impl TaskRepository for SqliteTaskRepo {
         let db = self.db.clone();
         let id = id.to_string();
         Box::pin(async move {
+            if patch.get("status").is_some() {
+                return Err(DomainError::field_invalid(
+                    "status",
+                    "task status cannot be mutated via patch_task; use Store::transition_task_status",
+                )
+                .into());
+            }
             db.run(move |conn| -> anyhow::Result<TaskRecord> {
                 let tx = conn.transaction()?;
                 let cur: TaskRecord = tx.query_row(
@@ -719,11 +911,6 @@ impl TaskRepository for SqliteTaskRepo {
                     .get("effectiveCwd")
                     .and_then(Value::as_str)
                     .unwrap_or(&cur.effective_cwd)
-                    .to_string();
-                let status = patch
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&cur.status)
                     .to_string();
                 let attempt = patch
                     .get("attempt")
@@ -813,9 +1000,8 @@ impl TaskRepository for SqliteTaskRepo {
                     None => cur.archived_at,
                 };
                 tx.execute(
-                    "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                    "UPDATE tasks SET effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
                     params![
-                        status,
                         eff,
                         attempt,
                         spent,
@@ -1708,9 +1894,13 @@ impl TaskRepository for SqliteTaskRepo {
                         };
                         let mut interrupted = Vec::new();
                         for (tid, mode, old_st) in candidates {
+                            let from =
+                                TaskStatus::parse(&old_st).map_err(anyhow::Error::new)?;
+                            validate_task_status_transition(from, TaskStatus::Paused)
+                                .map_err(anyhow::Error::new)?;
                             tx.execute(
-                                "UPDATE tasks SET status='paused', active_run_id=NULL, updated_at=? WHERE id=?",
-                                params![now, tid],
+                                "UPDATE tasks SET status=?1, active_run_id=NULL, updated_at=?2 WHERE id=?3",
+                                params![TaskStatus::Paused.as_str(), now, tid],
                             )?;
                             if let Ok(ev) = emit_event_tx(
                                 &tx,
