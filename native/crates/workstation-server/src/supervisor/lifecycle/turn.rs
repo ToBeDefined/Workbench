@@ -76,11 +76,13 @@ impl Supervisor {
             if loop_running_now {
                 state
                     .store
+                    .repos
+                    .gates
                     .enqueue_steer_with_attachments(
                         &task_id,
                         &req.text,
                         "workflow",
-                        &req.attachments,
+                        req.attachments.clone(),
                     )
                     .await
                     .ok();
@@ -104,11 +106,13 @@ impl Supervisor {
                     let marker_text = format!("__INTERRUPT__{}", req.text);
                     let sid = state
                         .store
+                        .repos
+                        .gates
                         .enqueue_steer_with_attachments(
                             &task_id,
                             &marker_text,
                             "interrupt",
-                            &req.attachments,
+                            req.attachments.clone(),
                         )
                         .await?;
                     rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
@@ -166,11 +170,13 @@ impl Supervisor {
                     }
                     let sid = state
                         .store
+                        .repos
+                        .gates
                         .enqueue_steer_with_attachments(
                             &task_id,
                             &req.text,
                             "steer",
-                            &req.attachments,
+                            req.attachments.clone(),
                         )
                         .await?;
                     state
@@ -184,11 +190,13 @@ impl Supervisor {
                 _ => {
                     let sid = state
                         .store
+                        .repos
+                        .gates
                         .enqueue_steer_with_attachments(
                             &task_id,
                             &req.text,
                             "auto",
-                            &req.attachments,
+                            req.attachments.clone(),
                         )
                         .await?;
                     state

@@ -27,13 +27,24 @@ pub(super) async fn process_resolved_gates(
     rows_dirty: &mut bool,
 ) -> GateProcessOutcome {
     // Consume resolved unconsumed gates via SQL consumed_at IS NULL (no meta keys, no history scans).
+    // 经 repos.gates 读取未消费已决议门禁；payload 转 Value 供下游 nodeId 解析。
     let resolved_gates = state
         .store
+        .repos
+        .gates
         .list_unconsumed_resolved_gates(
             task_id,
-            &["workflow_node_failed", "workflow_approval", "budget"],
+            vec![
+                "workflow_node_failed".into(),
+                "workflow_approval".into(),
+                "budget".into(),
+            ],
         )
-        .await;
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(g, ctx)| (g, ctx.into_value()))
+        .collect::<Vec<_>>();
     for (g, ctx) in resolved_gates {
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             || rt.cancel_signal.load(Ordering::SeqCst)
@@ -50,7 +61,9 @@ pub(super) async fn process_resolved_gates(
                 let Some(n) = spec_by_id.get(&nid).cloned() else {
                     state
                         .store
-                        .mark_gates_consumed(std::slice::from_ref(&g.id))
+                        .repos
+                        .gates
+                        .mark_gates_consumed(vec![g.id.clone()])
                         .await
                         .ok();
                     continue;
@@ -65,7 +78,9 @@ pub(super) async fn process_resolved_gates(
                 else {
                     state
                         .store
-                        .mark_gates_consumed(std::slice::from_ref(&g.id))
+                        .repos
+                        .gates
+                        .mark_gates_consumed(vec![g.id.clone()])
                         .await
                         .ok();
                     continue;
@@ -73,7 +88,9 @@ pub(super) async fn process_resolved_gates(
                 if row.get("status").and_then(Value::as_str) != Some("waiting_gate") {
                     state
                         .store
-                        .mark_gates_consumed(std::slice::from_ref(&g.id))
+                        .repos
+                        .gates
+                        .mark_gates_consumed(vec![g.id.clone()])
                         .await
                         .ok();
                     continue;
@@ -86,7 +103,9 @@ pub(super) async fn process_resolved_gates(
                 if ctx_att != row_att {
                     state
                         .store
-                        .mark_gates_consumed(std::slice::from_ref(&g.id))
+                        .repos
+                        .gates
+                        .mark_gates_consumed(vec![g.id.clone()])
                         .await
                         .ok();
                     continue;
@@ -154,7 +173,9 @@ pub(super) async fn process_resolved_gates(
                             .await;
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         *rows_dirty = true;
@@ -185,7 +206,9 @@ pub(super) async fn process_resolved_gates(
                             .await;
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         *rows_dirty = true;
@@ -196,7 +219,9 @@ pub(super) async fn process_resolved_gates(
                     } => {
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         state
@@ -243,7 +268,9 @@ pub(super) async fn process_resolved_gates(
                             .await;
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         *rows_dirty = true;
@@ -274,7 +301,9 @@ pub(super) async fn process_resolved_gates(
                             .await;
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         *rows_dirty = true;
@@ -282,7 +311,9 @@ pub(super) async fn process_resolved_gates(
                     WorkflowGateAction::FailWorkflowFromNode { workflow_reason } => {
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         state
@@ -308,7 +339,9 @@ pub(super) async fn process_resolved_gates(
                     } => {
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         if record_consumed_event {
@@ -337,7 +370,9 @@ pub(super) async fn process_resolved_gates(
                 {
                     state
                         .store
-                        .mark_gates_consumed(std::slice::from_ref(&g.id))
+                        .repos
+                        .gates
+                        .mark_gates_consumed(vec![g.id.clone()])
                         .await
                         .ok();
                     continue;
@@ -365,14 +400,18 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                     }
                     WorkflowGateAction::AbortWorkflow { .. } => {
                         state
                             .store
-                            .mark_gates_consumed(std::slice::from_ref(&g.id))
+                            .repos
+                            .gates
+                            .mark_gates_consumed(vec![g.id.clone()])
                             .await
                             .ok();
                         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
@@ -403,7 +442,14 @@ pub(super) async fn maybe_open_budget_gate(
     let mut created_open_gate = false;
     if budget_exceeded && !has_open_budget_gate {
         let b = parent_task_now.and_then(|t| t.budget_usd).unwrap_or(0.0);
-        let last_base = state.store.last_workflow_budget_gate_base(task_id).await;
+        let last_base = state
+            .store
+            .repos
+            .gates
+            .last_workflow_budget_gate_base(task_id)
+            .await
+            .ok()
+            .flatten();
         let already_asked_for_b = last_base.map(|lb| (lb - b).abs() < 1e-9).unwrap_or(false);
         if !already_asked_for_b {
             let g_res = state
@@ -478,6 +524,8 @@ mod tests {
 
         let open = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();

@@ -347,6 +347,8 @@ mod tests {
         assert_eq!(updated.status, "budget_exhausted");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();

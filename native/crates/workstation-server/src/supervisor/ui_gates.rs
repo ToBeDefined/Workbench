@@ -175,7 +175,7 @@ pub(super) async fn wait_gate_choice(
     timeout_ms: u64,
     clock: &dyn Clock,
 ) -> Option<GateRecord> {
-    if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+    if let Ok(Some(g)) = state.store.repos.gates.get_gate(gate_id).await
         && g.status != "open"
     {
         return Some(g);
@@ -188,7 +188,7 @@ pub(super) async fn wait_gate_choice(
         tokio::select! {
             _ = clock.sleep(std::time::Duration::from_millis(500)) => {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) { return None; }
-                if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+                if let Ok(Some(g)) = state.store.repos.gates.get_gate(gate_id).await
                     && g.status != "open" { return Some(g); }
             }
             msg = rx.recv() => {
@@ -196,7 +196,7 @@ pub(super) async fn wait_gate_choice(
                     Ok(g) if g.id == gate_id => return Some(g),
                     Ok(_) => continue,
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+                        if let Ok(Some(g)) = state.store.repos.gates.get_gate(gate_id).await
                             && g.status != "open" { return Some(g); }
                     }
                     Err(_) => return None,
@@ -232,7 +232,9 @@ mod tests {
     ) -> GateRecord {
         let resolved = state
             .store
-            .resolve_gate(&GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(GateResolveRequest {
                 gate_id: gate_id.to_string(),
                 choice: choice.to_string(),
                 note,
@@ -241,6 +243,7 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor.notify_gate_resolved(resolved.clone());
         resolved
@@ -330,6 +333,8 @@ mod tests {
         let gate = loop {
             let gates = ctx
                 .store
+                .repos
+                .gates
                 .list_gates(Some("open".into()), Some(task.id.clone()), 10)
                 .await
                 .unwrap();
@@ -341,7 +346,9 @@ mod tests {
 
         let resolved = ctx
             .store
-            .resolve_gate(&GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(GateResolveRequest {
                 gate_id: gate.id.clone(),
                 choice: "allow_once".into(),
                 note: None,
@@ -350,6 +357,7 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor.notify_gate_resolved(resolved);
 
@@ -415,7 +423,14 @@ mod tests {
             )
             .await;
 
-        let updated = ctx.store.get_gate(&gate.id).await.unwrap().unwrap();
+        let updated = ctx
+            .store
+            .repos
+            .gates
+            .get_gate(&gate.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "cancelled");
     }
 
@@ -1012,6 +1027,8 @@ mod tests {
         }
         let gates = ctx2
             .store
+            .repos
+            .gates
             .list_gates(None, Some(task2.id.clone()), 10)
             .await
             .unwrap();
@@ -1082,7 +1099,13 @@ mod tests {
         });
         let gate = wait_for_open_gate(&ctx, &task.id).await;
         assert!(!gate.summary.contains("do-not-echo"));
-        let gctx = ctx.store.get_gate_context(&gate.id).await;
+        let gctx = ctx
+            .store
+            .repos
+            .gates
+            .get_gate_context(&gate.id)
+            .await
+            .unwrap_or_default();
         assert!(gctx.is_secret);
         assert!(!gctx.has_prefill);
         supervisor.store_ephemeral_secret_input(&gate.id, "super-secret-value".into());
@@ -1546,6 +1569,8 @@ mod tests {
         );
         let open_gates = ctx
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(t2.id.clone()), 10)
             .await
             .unwrap();
@@ -1722,6 +1747,8 @@ mod tests {
             .await;
         assert_eq!(
             ctx.store
+                .repos
+                .gates
                 .get_gate(&child_gate.id)
                 .await
                 .unwrap()

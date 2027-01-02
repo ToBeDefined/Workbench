@@ -21,11 +21,19 @@ impl Supervisor {
                     for cid in kids {
                         let open_g = state
                             .store
+                            .repos
+                            .gates
                             .list_gates(Some("open".into()), Some(cid.clone()), 50)
                             .await
                             .unwrap_or_default();
                         for og in open_g.iter().filter(|g| g.kind == "interrupted") {
-                            state.store.cancel_gate_from_driver(&og.id).await.ok();
+                            state
+                                .store
+                                .repos
+                                .gates
+                                .cancel_gate_from_driver(&og.id)
+                                .await
+                                .ok();
                         }
                         state
                             .store
@@ -72,7 +80,9 @@ impl Supervisor {
         if choice == "abort" {
             state
                 .store
-                .mark_gates_consumed(std::slice::from_ref(&gate.id))
+                .repos
+                .gates
+                .mark_gates_consumed(vec![gate.id.clone()])
                 .await
                 .ok();
             rt.flags.cancel_requested.store(true, Ordering::SeqCst);

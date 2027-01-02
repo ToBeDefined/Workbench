@@ -255,6 +255,8 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
     }
     state
         .store
+        .repos
+        .gates
         .cancel_open_workflow_gates(task_id, "工作流已失败终止")
         .await
         .ok();

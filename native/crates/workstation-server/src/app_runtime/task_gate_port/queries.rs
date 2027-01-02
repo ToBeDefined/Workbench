@@ -34,6 +34,8 @@ pub(super) fn list_tasks(
         });
         let open_gates: Vec<GateRecord> = if include_gates {
             store
+                .repos
+                .gates
                 .list_gates(Some("open".into()), None, 200)
                 .await
                 .unwrap_or_default()
@@ -156,10 +158,7 @@ pub(super) fn list_gates(
 ) -> BoxFuture<'static, GateListResponse> {
     let store = store.clone();
     Box::pin(async move {
-        let gates = store
-            .list_gates(status, task_id, limit)
-            .await
-            .map_err(app_err_from_rpc)?;
+        let gates = store.repos.gates.list_gates(status, task_id, limit).await?;
         Ok(GateListResponse { gates })
     })
 }

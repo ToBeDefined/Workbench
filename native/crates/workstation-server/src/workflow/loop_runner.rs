@@ -153,6 +153,8 @@ pub async fn run_workflow_loop(
 
         let open_parent_gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task_id.to_string()), 200)
             .await
             .unwrap_or_default();
@@ -192,7 +194,13 @@ pub async fn run_workflow_loop(
 
         // Peek queued directives WITHOUT consuming them in DB. Only mark consumed once an agent node
         // is actually spawned with the directive text/attachments embedded in its prompt.
-        let queued_steer = state.store.peek_queued_steer_items(task_id, 20).await;
+        let queued_steer = state
+            .store
+            .repos
+            .gates
+            .peek_queued_steer_items(task_id, 20)
+            .await
+            .unwrap_or_default();
         let mut directives_lines: Vec<String> = Vec::new();
         let mut queued_attachments: Vec<crate::types::PromptAttachment> = Vec::new();
         let mut queued_steer_ids: Vec<String> = Vec::new();
@@ -245,7 +253,9 @@ pub async fn run_workflow_loop(
         if !delivered_steer_ids.is_empty() {
             state
                 .store
-                .consume_steer_ids(&delivered_steer_ids)
+                .repos
+                .gates
+                .consume_steer_ids(delivered_steer_ids.clone())
                 .await
                 .ok();
         }

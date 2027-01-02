@@ -427,7 +427,8 @@ impl Supervisor {
             )
             .await
             {
-                let ctx = state.store.get_gate_context(&g.id).await;
+                #[rustfmt::skip]
+                let ctx = state.store.repos.gates.get_gate_context(&g.id).await.unwrap_or_default();
                 let choice_id = res.choice.as_deref().unwrap_or("");
                 if let Some(ent) = ctx.choices.get(choice_id) {
                     let is_allow = ent.is_allow;

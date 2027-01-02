@@ -360,7 +360,12 @@ async fn queued_steer_attachments_persist_across_sqlite_and_replay_on_next_turn(
         db.clone(),
         std::sync::Arc::new(workstation_server::hub::Hub::new()),
     );
-    let queued = probe_store.peek_queued_steer_items(&task_id, 10).await;
+    let queued = probe_store
+        .repos
+        .gates
+        .peek_queued_steer_items(&task_id, 10)
+        .await
+        .unwrap_or_default();
     assert_eq!(queued.len(), 1, "expected 1 queued steer item in SQLite");
     assert_eq!(
         queued[0].attachments.len(),

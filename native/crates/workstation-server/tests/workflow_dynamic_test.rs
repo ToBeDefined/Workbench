@@ -1569,6 +1569,8 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let g_orphan = handle2
         .state
         .store
+        .repos
+        .gates
         .get_gate(&orphan_gate_id)
         .await
         .unwrap()

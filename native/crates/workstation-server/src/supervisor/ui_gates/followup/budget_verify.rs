@@ -17,7 +17,13 @@ impl Supervisor {
         gate: &GateRecord,
         choice: &str,
     ) {
-        let ctx = state.store.get_gate_context(&gate.id).await;
+        let ctx = state
+            .store
+            .repos
+            .gates
+            .get_gate_context(&gate.id)
+            .await
+            .unwrap_or_default();
         if ctx.workflow_budget {
             let rt = self.get_or_create_rt(tid).await;
             rt.wf_notify.notify_waiters();
@@ -118,8 +124,12 @@ impl Supervisor {
         } else if choice == "provide_and_retry" {
             let note = state
                 .store
+                .repos
+                .gates
                 .get_gate_note(&gate.id)
                 .await
+                .ok()
+                .flatten()
                 .unwrap_or_default();
             let cmds = supervisor_policy::parse_verify_commands_from_note(&note);
             if cmds.is_empty() {

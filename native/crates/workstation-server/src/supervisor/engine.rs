@@ -289,11 +289,13 @@ impl Supervisor {
 
     pub(super) async fn cancel_task_open_gates(&self, store: &crate::store::Store, task_id: &str) {
         let open = store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task_id.to_string()), 200)
             .await
             .unwrap_or_default();
         for g in open {
-            if let Ok(Some(cg)) = store.cancel_gate_from_driver(&g.id).await {
+            if let Ok(Some(cg)) = store.repos.gates.cancel_gate_from_driver(&g.id).await {
                 self.notify_gate_resolved(cg);
             }
         }
@@ -745,12 +747,26 @@ mod tests {
 
         state
             .store
-            .enqueue_steer(&task.id, "normal follow-up guidance", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(
+                &task.id,
+                "normal follow-up guidance",
+                "user",
+                Vec::new(),
+            )
             .await
             .unwrap();
         state
             .store
-            .enqueue_steer(&task.id, "__INTERRUPT__urgent redirect", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(
+                &task.id,
+                "__INTERRUPT__urgent redirect",
+                "user",
+                Vec::new(),
+            )
             .await
             .unwrap();
 
@@ -769,7 +785,9 @@ mod tests {
         // Second run with only a normal steer queued verifies normal steer delivery.
         state
             .store
-            .enqueue_steer(&task.id, "only normal follow-up", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(&task.id, "only normal follow-up", "user", Vec::new())
             .await
             .unwrap();
         supervisor
@@ -848,6 +866,8 @@ mod tests {
         assert_eq!(updated.status, "budget_exhausted");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();
@@ -1059,6 +1079,8 @@ mod tests {
         assert_eq!(updated.status, "stagnated");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();
@@ -1342,6 +1364,8 @@ mod tests {
         );
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 20)
             .await
             .unwrap();
@@ -1360,7 +1384,9 @@ mod tests {
         // Resolve with revise_plan + feedback -> runs second read-only planning turn
         let resolved_rev = state
             .store
-            .resolve_gate(&crate::types::GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(crate::types::GateResolveRequest {
                 gate_id: plan_gate.id.clone(),
                 choice: "revise_plan".into(),
                 note: Some("Add error handling".into()),
@@ -1369,6 +1395,7 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor
             .handle_gate_resolved_followup(&ctx, &resolved_rev)
@@ -1380,6 +1407,8 @@ mod tests {
             let t = state.store.get_task(&task.id).await.unwrap().unwrap();
             let gates2 = state
                 .store
+                .repos
+                .gates
                 .list_gates(Some("open".into()), Some(task.id.clone()), 20)
                 .await
                 .unwrap();
@@ -1416,7 +1445,9 @@ mod tests {
         // Resolve with approve_implement -> lifts write barrier and runs implementation turn
         let resolved_app = state
             .store
-            .resolve_gate(&crate::types::GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(crate::types::GateResolveRequest {
                 gate_id: plan_gate2.id.clone(),
                 choice: "approve_implement".into(),
                 note: None,
@@ -1425,6 +1456,7 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor
             .handle_gate_resolved_followup(&ctx, &resolved_app)
@@ -1512,6 +1544,8 @@ mod tests {
 
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(None, Some(task.id.clone()), 20)
             .await
             .unwrap();

@@ -430,6 +430,8 @@ pub(crate) mod test_support {
         for _ in 0..400 {
             let gates = state
                 .store
+                .repos
+                .gates
                 .list_gates(Some("open".into()), Some(task_id.to_string()), 10)
                 .await
                 .unwrap();
