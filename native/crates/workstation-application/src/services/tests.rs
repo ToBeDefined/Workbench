@@ -140,8 +140,8 @@ fn apply_spec_denies_force_locked_for_agent_and_remote_user_but_allows_local() {
     req.force_locked = true;
     let out = block_on(svc.apply_spec(req, &ActorContext::from_actor_id("local-user")))
         .expect("local-user should be allowed to force_locked");
-    assert_eq!(out.result["graphVersion"], json!(2));
-    assert_eq!(out.result["applied"], json!(true));
+    assert_eq!(out.result.graph_version, 2);
+    assert_eq!(out.result.applied, Some(true));
 }
 
 #[test]
@@ -236,21 +236,21 @@ fn apply_spec_idempotent_replay_backfills_missing_spec_and_layout() {
     let mut req1 = apply_req("t-idem", spec.clone());
     req1.idempotency_key = Some("k-no-spec".into());
     let out1 = block_on(svc.apply_spec(req1, &actor)).unwrap();
-    assert_eq!(out1.result["idempotentReplay"], json!(true));
-    assert_eq!(out1.result["taskId"], json!("t-idem"));
-    assert_eq!(out1.result["parentShouldRun"], json!(false));
-    assert_eq!(out1.result["shouldStartLoop"], json!(false));
-    assert_eq!(out1.result["rewiredEdges"], json!([]));
-    assert_eq!(out1.result["warnings"], json!([]));
-    assert_eq!(out1.result["spec"]["nodes"].as_array().unwrap().len(), 2);
-    assert_eq!(out1.result["layout"], json!({ "a": { "x": 10, "y": 20 } }));
+    assert!(out1.result.idempotent_replay);
+    assert_eq!(out1.result.task_id, "t-idem");
+    assert!(!out1.result.parent_should_run);
+    assert!(!out1.result.should_start_loop);
+    assert!(out1.result.rewired_edges.is_empty());
+    assert!(out1.result.warnings.is_empty());
+    assert_eq!(out1.result.spec["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(out1.result.layout, json!({ "a": { "x": 10, "y": 20 } }));
     assert!(!out1.should_spawn);
 
     let mut req2 = apply_req("t-idem", spec);
     req2.idempotency_key = Some("k-no-layout".into());
     let out2 = block_on(svc.apply_spec(req2, &actor)).unwrap();
-    assert_eq!(out2.result["idempotentReplay"], json!(true));
-    assert_eq!(out2.result["layout"], json!({ "a": { "x": 10, "y": 20 } }));
+    assert!(out2.result.idempotent_replay);
+    assert_eq!(out2.result.layout, json!({ "a": { "x": 10, "y": 20 } }));
     assert!(uow.snapshot().outbox_events.is_empty());
 }
 
@@ -269,9 +269,9 @@ fn apply_spec_detects_noop_without_bumping_version_or_emitting_events() {
     let mut req = apply_req("t-noop", spec);
     req.layout = Some(json!({ "a": { "x": 1, "y": 2 } }));
     let out = block_on(svc.apply_spec(req, &ActorContext::from_actor_id("local-user"))).unwrap();
-    assert_eq!(out.result["noop"], json!(true));
-    assert_eq!(out.result["graphVersion"], json!(4));
-    assert_eq!(out.result["previousVersion"], json!(4));
+    assert_eq!(out.result.noop, Some(true));
+    assert_eq!(out.result.graph_version, 4);
+    assert_eq!(out.result.previous_version, 4);
     assert!(!out.should_spawn);
 
     let snap = uow.snapshot();
@@ -307,9 +307,9 @@ fn apply_spec_cancels_waiting_gates_prunes_history_and_handles_revive_vs_clear()
     req.reason = Some("remove gated node".into());
 
     let out = block_on(svc.apply_spec(req, &ActorContext::from_actor_id("local-user"))).unwrap();
-    assert_eq!(out.result["graphVersion"], json!(106));
-    assert_eq!(out.result["parentShouldRun"], json!(true));
-    assert_eq!(out.result["shouldStartLoop"], json!(false));
+    assert_eq!(out.result.graph_version, 106);
+    assert!(out.result.parent_should_run);
+    assert!(!out.result.should_start_loop);
     assert!(!out.should_spawn);
 
     let snap = uow.snapshot();
@@ -351,7 +351,7 @@ fn apply_spec_cancels_waiting_gates_prunes_history_and_handles_revive_vs_clear()
     req2.start = true;
     let out2 = block_on(svc.apply_spec(req2, &ActorContext::from_actor_id("local-user"))).unwrap();
     assert!(out2.should_spawn);
-    assert_eq!(out2.result["shouldStartLoop"], json!(true));
+    assert!(out2.result.should_start_loop);
     assert_eq!(uow.snapshot().revived_tasks, vec!["t-gate".to_string()]);
 }
 
@@ -394,9 +394,9 @@ fn mutate_adds_node_revives_prunes_and_replays_idempotently() {
     };
 
     let out = block_on(svc.mutate(req.clone(), &actor)).unwrap();
-    assert_eq!(out.result["graphVersion"], json!(121));
-    assert_eq!(out.result["previousVersion"], json!(120));
-    assert_eq!(out.result["idempotentReplay"], json!(false));
+    assert_eq!(out.result.graph_version, 121);
+    assert_eq!(out.result.previous_version, 120);
+    assert!(!out.result.idempotent_replay);
     assert!(out.should_spawn);
 
     let snap = uow.snapshot();
@@ -410,8 +410,8 @@ fn mutate_adds_node_revives_prunes_and_replays_idempotently() {
     assert_eq!(snap.outbox_events[0].kind, "workflow_graph_mutated");
 
     let replay = block_on(svc.mutate(req, &actor)).unwrap();
-    assert_eq!(replay.result["idempotentReplay"], json!(true));
-    assert_eq!(replay.result["graphVersion"], json!(121));
+    assert!(replay.result.idempotent_replay);
+    assert_eq!(replay.result.graph_version, 121);
     assert!(!replay.should_spawn);
     assert_eq!(uow.snapshot().tasks["t-mut"].graph_version, 121);
 }
@@ -445,7 +445,7 @@ fn mutate_without_parent_should_run_clears_waiting_gate_and_cancels_open_gates()
     };
 
     let out = block_on(svc.mutate(req, &ActorContext::from_actor_id("desktop"))).unwrap();
-    assert_eq!(out.result["graphVersion"], json!(2));
+    assert_eq!(out.result.graph_version, 2);
     assert!(!out.should_spawn);
 
     let snap = uow.snapshot();

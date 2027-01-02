@@ -74,13 +74,12 @@ impl WorkflowPort for ServerWorkflowPort {
     ) -> BoxFuture<'_, WorkflowMutationResponse> {
         let ctx = self.handles.loop_ctx();
         let graph = self.handles.graph.clone();
+        // supervisor 已返回 typed WorkflowMutationResponse，无需 Value decode。
         Box::pin(async move {
-            let value = ctx
-                .supervisor
+            ctx.supervisor
                 .mutate_workflow_request(&ctx, &graph, req)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -91,12 +90,10 @@ impl WorkflowPort for ServerWorkflowPort {
         let ctx = self.handles.loop_ctx();
         let graph = self.handles.graph.clone();
         Box::pin(async move {
-            let value = ctx
-                .supervisor
+            ctx.supervisor
                 .apply_workflow_request(&ctx, &graph, req)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -109,12 +106,10 @@ impl WorkflowPort for ServerWorkflowPort {
         let graph = self.handles.graph.clone();
         let actor = actor.clone();
         Box::pin(async move {
-            let value = ctx
-                .supervisor
+            ctx.supervisor
                 .rollback_workflow_request(&ctx, &graph, req, &actor)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 

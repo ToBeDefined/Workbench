@@ -2,8 +2,10 @@ use super::{ApplyGraphOutcome, InstanceGraphAppService, truncate_str};
 use crate::error::AppError;
 use crate::ports::{OutboxEvent, UnitOfWork};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use workstation_domain::planner::PlannedMutation;
 use workstation_domain::{DomainError, WorkflowSpec};
+use workstation_protocol::WorkflowMutationResponse;
 
 pub(super) const GRAPH_IDEM_SCOPE: &str = "workflow.graph";
 
@@ -39,6 +41,36 @@ fn workstation_domain_builtin_spec(objective: &str) -> workstation_domain::Workf
     workstation_domain::builtin_workflow_with_verify(objective, None, &[])
 }
 
+/// 将 applySpec 等附加字段并入 typed 结果（applied/diff 提升；其余进 extra）。
+fn merge_extra_result(
+    mut res: WorkflowMutationResponse,
+    extra: Option<Value>,
+) -> WorkflowMutationResponse {
+    let Some(Value::Object(map)) = extra else {
+        return res;
+    };
+    for (k, v) in map {
+        match k.as_str() {
+            "applied" => res.applied = v.as_bool(),
+            "noop" => res.noop = v.as_bool(),
+            _ => {
+                res.extra.insert(k, v);
+            }
+        }
+    }
+    res
+}
+
+fn parse_idem_snapshot(stored: &str) -> Result<WorkflowMutationResponse, AppError> {
+    serde_json::from_str(stored).map_err(|e| {
+        AppError::infra(
+            "INTERNAL_ERROR",
+            format!("幂等快照反序列化失败: {}", e),
+            false,
+        )
+    })
+}
+
 impl<U: UnitOfWork> InstanceGraphAppService<U> {
     pub(super) async fn run_graph_tx(
         &self,
@@ -62,24 +94,30 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         let (result, cancel_child_ids, should_spawn, replayed) = self.uow.run(Box::new(move |tx, events| {
             if let Some(key) = &idem_key
                 && let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
-                    let mut res: Value = serde_json::from_str(&stored).map_err(|e| AppError::infra("INTERNAL_ERROR", format!("幂等快照反序列化失败: {}", e), false))?;
-                    if !res.get("spec").map(|v| !v.is_null()).unwrap_or(false) {
+                    let mut res = parse_idem_snapshot(&stored)?;
+                    if res.spec.is_null() {
                         let (spec_js, lay_js) = tx.load_spec_and_layout(&task_id)?;
-                        res["spec"] = spec_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
-                        res["layout"] = lay_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_else(|| json!({}));
+                        res.spec = spec_js
+                            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                            .unwrap_or(Value::Null);
+                        if res.layout.is_null() || res.layout == json!({}) {
+                            res.layout = lay_js
+                                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                                .unwrap_or_else(|| json!({}));
+                        }
                     }
-                    if res.get("layout").is_none() {
+                    if res.layout.is_null() {
                         let (_, lay_js) = tx.load_spec_and_layout(&task_id)?;
-                        res["layout"] = lay_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_else(|| json!({}));
+                        res.layout = lay_js
+                            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                            .unwrap_or_else(|| json!({}));
                     }
-                    if let Some(obj) = res.as_object_mut() {
-                        obj.insert("taskId".into(), json!(task_id));
-                        obj.insert("idempotentReplay".into(), json!(true));
-                        obj.insert("parentShouldRun".into(), json!(false));
-                        obj.insert("shouldStartLoop".into(), json!(false));
-                        obj.insert("rewiredEdges".into(), json!([]));
-                        obj.entry("warnings".to_string()).or_insert_with(|| json!([]));
-                    }
+                    res.task_id = task_id.clone();
+                    res.idempotent_replay = true;
+                    res.parent_should_run = false;
+                    res.should_start_loop = false;
+                    res.rewired_edges = Vec::new();
+                    // warnings 保留快照值；缺省时保持空 Vec。
                     return Ok((res, Vec::new(), false, true));
                 }
 
@@ -120,16 +158,25 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 && out.plan.cancel_gate_node_ids.is_empty() && out.plan.cancel_child_task_ids.is_empty()
                 && out.plan.rewired_edges.is_empty() && !out.plan.parent_should_run && lay_unchanged
             {
-                let mut res = json!({
-                    "taskId": task_id, "graphVersion": cur_gv, "previousVersion": cur_gv,
-                    "spec": serde_json::to_value(&cur_spec).unwrap_or(Value::Null),
-                    "layout": cur_lay, "rewiredEdges": [], "warnings": out.plan.warnings,
-                    "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": false, "noop": true, "cancelRunningNodeIds": [],
-                });
-                if let Some(Value::Object(map)) = &out.extra_result
-                    && let Some(obj) = res.as_object_mut() {
-                        for (k, v) in map { obj.insert(k.clone(), v.clone()); }
-                    }
+                let res = merge_extra_result(
+                    WorkflowMutationResponse {
+                        task_id: task_id.clone(),
+                        graph_version: cur_gv,
+                        previous_version: cur_gv,
+                        spec: serde_json::to_value(&cur_spec).unwrap_or(Value::Null),
+                        layout: cur_lay,
+                        idempotent_replay: false,
+                        parent_should_run: false,
+                        should_start_loop: false,
+                        rewired_edges: Vec::new(),
+                        warnings: out.plan.warnings.clone(),
+                        cancel_running_node_ids: Vec::new(),
+                        noop: Some(true),
+                        applied: None,
+                        extra: BTreeMap::new(),
+                    },
+                    out.extra_result,
+                );
                 return Ok((res, Vec::new(), false, false));
             }
 
@@ -187,20 +234,29 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 Some(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
                 None => cur_lay.clone(),
             };
-            let mut result = json!({
-                "taskId": task_id, "graphVersion": next_gv, "previousVersion": cur_gv,
-                "spec": serde_json::to_value(&next_spec).unwrap_or(Value::Null),
-                "layout": effective_layout,
-                "rewiredEdges": out.plan.rewired_edges, "warnings": out.plan.warnings,
-                "parentShouldRun": out.plan.parent_should_run, "shouldStartLoop": should_spawn,
-                "idempotentReplay": false, "mutation": payload, "cancelRunningNodeIds": out.plan.cancel_running_node_ids,
-            });
-            if let Some(Value::Object(map)) = out.extra_result
-                && let Some(obj) = result.as_object_mut() {
-                    for (k, v) in map { obj.insert(k, v); }
-                }
+            let mut result = WorkflowMutationResponse {
+                task_id: task_id.clone(),
+                graph_version: next_gv,
+                previous_version: cur_gv,
+                spec: serde_json::to_value(&next_spec).unwrap_or(Value::Null),
+                layout: effective_layout,
+                idempotent_replay: false,
+                parent_should_run: out.plan.parent_should_run,
+                should_start_loop: should_spawn,
+                rewired_edges: out.plan.rewired_edges.clone(),
+                warnings: out.plan.warnings.clone(),
+                cancel_running_node_ids: out.plan.cancel_running_node_ids.clone(),
+                noop: None,
+                applied: None,
+                extra: BTreeMap::new(),
+            };
+            result.extra.insert("mutation".into(), payload);
+            result = merge_extra_result(result, out.extra_result);
             if let Some(key) = &idem_key {
-                tx.idempotency_record(&scope, &task_id, key, &result.to_string(), now_ms)?;
+                let snap = serde_json::to_string(&result).map_err(|e| {
+                    AppError::infra("INTERNAL_ERROR", format!("幂等快照序列化失败: {}", e), false)
+                })?;
+                tx.idempotency_record(&scope, &task_id, key, &snap, now_ms)?;
             }
             Ok((result, out.plan.cancel_child_task_ids, should_spawn, false))
         })).await?;

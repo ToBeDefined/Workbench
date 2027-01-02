@@ -514,6 +514,71 @@ fn dispatch(method: &str) {
             (ports / "bad.rs").unlink()
             ag.check_application_ports_typed(root)
 
+    def test_guard4_apply_graph_outcome_requires_typed_mutation_response(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            app_services = root / "native/crates/workstation-application/src/services.rs"
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) {}\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) {}\n"
+                "}\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n"
+                "fn apply_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n"
+                "fn rollback_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
+            )
+            # typed ApplyGraphOutcome：应通过
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: WorkflowMutationResponse,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # 裸 Value result：应失败
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: Value,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowMutationResponse", str(ctx.exception))
+
+            # supervisor 回流 RpcResult<Value>：应失败
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: WorkflowMutationResponse,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowMutationResponse", str(ctx.exception))
+
     def test_guard4_store_patch_apis_require_task_patch(self) -> None:
         baseline = {
             "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
@@ -531,6 +596,15 @@ fn dispatch(method: &str) {
                 "    async fn patch_task(&self, id: &str, patch: TaskPatch) {}\n"
                 "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) {}\n"
                 "}\n",
+            )
+            # 同步提供 typed ApplyGraphOutcome，避免本用例被 Batch47 ratchet 误伤。
+            _write(
+                root / "native/crates/workstation-application/src/services.rs",
+                "pub struct ApplyGraphOutcome { pub result: WorkflowMutationResponse, }\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
             )
             ag.check_guard4_server(root, baseline)
 

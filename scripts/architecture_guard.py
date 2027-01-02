@@ -1130,6 +1130,38 @@ def check_guard4_server(
         raise SystemExit(
             "ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback"
         )
+    # Phase 3：ApplyGraphOutcome.result 必须为 WorkflowMutationResponse（禁止回流裸 Value）。
+    services_rs = (
+        repo
+        / "native/crates/workstation-application/src/services.rs"
+    )
+    if services_rs.is_file():
+        services_txt = services_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"struct\s+ApplyGraphOutcome\s*\{[^}]*\bresult:\s*(?:serde_json::)?Value\b",
+            services_txt,
+            re.S,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: ApplyGraphOutcome.result must not be bare serde_json::Value "
+                "(use workstation_protocol::WorkflowMutationResponse)"
+            )
+        if "result: WorkflowMutationResponse" not in services_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: ApplyGraphOutcome.result must stay typed as WorkflowMutationResponse"
+            )
+    workflow_ops = srv / "supervisor/workflow_ops.rs"
+    if workflow_ops.is_file():
+        ops_txt = workflow_ops.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+(?:mutate_workflow_request|apply_workflow_request|rollback_workflow_request)\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*Value\s*>",
+            ops_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: supervisor workflow_*_request must return RpcResult<WorkflowMutationResponse> "
+                "(not bare Value); keep Value→DTO decode out of the mutation path"
+            )
+
     # Phase 3 反回归：若 Store 仍暴露 patch/transition_with_patch，则必须吃 TaskPatch（禁止裸 Value / 解码回流）。
     if re.search(
         r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*Value\b",

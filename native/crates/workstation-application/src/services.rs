@@ -9,13 +9,14 @@ mod tests;
 pub use template::TemplateAppService;
 
 use crate::ports::{Clock, UnitOfWork};
-use serde_json::Value;
 use std::sync::Arc;
 use workstation_domain::WorkflowSpec;
+use workstation_protocol::WorkflowMutationResponse;
 
+/// 应用层图变更结果：`result` 已 typed，不再透传裸 `serde_json::Value`。
 #[derive(Debug)]
 pub struct ApplyGraphOutcome {
-    pub result: Value,
+    pub result: WorkflowMutationResponse,
     pub cancel_child_task_ids: Vec<String>,
     pub should_spawn: bool,
 }
