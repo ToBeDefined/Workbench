@@ -259,7 +259,7 @@ pub(crate) fn build_mission_from_snapshot(
 
     let vers_json: Vec<Value> = vers.iter().map(|v| {
         json!({
-            "id": v.id, "runId": v.run_id, "attempt": v.attempt, "status": v.status,
+            "id": v.id, "taskId": v.task_id, "runId": v.run_id, "attempt": v.attempt, "status": v.status,
             "commands": v.commands, "treeHash": v.tree_hash, "baselineTreeHash": v.baseline_tree_hash,
             "protectedViolations": v.protected_violations, "logDigest": v.log_digest,
             "logArtifactId": v.log_artifact_id, "createdAt": v.created_at,

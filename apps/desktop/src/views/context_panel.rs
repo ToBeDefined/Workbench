@@ -1,6 +1,9 @@
 use crate::state::{DesktopIntent, Store, node_status_zh};
 use crate::theme as t;
-use crate::types::{Hypothesis, PlanStep, WorkUnit, WorkflowNode, status_label_zh, status_tone};
+use crate::types::{
+    DecisionRecord, HypothesisRecord, NodeViewDto, PlanStep, VerificationRecord, WorkUnitRecord,
+    status_label_zh, status_tone,
+};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -283,8 +286,8 @@ fn plan_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || st_wu_items.ledger().get().work_units.clone(),
-                    |w: &WorkUnit| w.id.clone(),
-                    move |item: ReadSignal<WorkUnit>, _| -> AnyElement {
+                    |w: &WorkUnitRecord| w.id.clone(),
+                    move |item: ReadSignal<WorkUnitRecord>, _| -> AnyElement {
                         view()
                             .flex_row()
                             .items_center()
@@ -332,8 +335,8 @@ fn hypotheses_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || s_h.ledger().get().hypotheses.clone(),
-                    |h: &Hypothesis| h.id.clone(),
-                    |item: ReadSignal<Hypothesis>, _| -> AnyElement {
+                    |h: &HypothesisRecord| h.id.clone(),
+                    |item: ReadSignal<HypothesisRecord>, _| -> AnyElement {
                         let it = item.get();
                         let statement = it.statement.clone();
                         let evidence = it.evidence.clone();
@@ -373,8 +376,8 @@ fn hypotheses_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || s_d.ledger().get().decisions.clone(),
-                    |d: &crate::types::Decision| d.id.clone(),
-                    |item: ReadSignal<crate::types::Decision>, _| -> AnyElement {
+                    |d: &DecisionRecord| d.id.clone(),
+                    |item: ReadSignal<DecisionRecord>, _| -> AnyElement {
                         let it = item.get();
                         view()
                             .p(px(12.0))
@@ -544,8 +547,8 @@ fn dag_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || st_items.wf_active_nodes(),
-                    |n: &WorkflowNode| format!("{}|{}|{}|{}", n.node_id, n.status, n.attempt, n.depends_on.join(",")),
-                    move |item: ReadSignal<WorkflowNode>, _| -> AnyElement {
+                    |n: &NodeViewDto| format!("{}|{}|{}|{}", n.node_id, n.status, n.attempt, n.depends_on.join(",")),
+                    move |item: ReadSignal<NodeViewDto>, _| -> AnyElement {
                         dag_node_card(st_cards.clone(), item.get()).into_element()
                     },
                 )),
@@ -553,7 +556,7 @@ fn dag_view(st: Store) -> View {
     )
 }
 
-fn dag_node_card(st: Store, n: WorkflowNode) -> View {
+fn dag_node_card(st: Store, n: NodeViewDto) -> View {
     let kind_lbl = if n.kind_label.is_empty() {
         n.kind.clone()
     } else {
@@ -786,14 +789,19 @@ fn verifications_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || st_v.ledger().get().verifications.clone(),
-                    |v: &crate::types::Verification| v.id.clone(),
-                    move |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
+                    |v: &VerificationRecord| v.id.clone(),
+                    move |item: ReadSignal<VerificationRecord>, _| -> AnyElement {
                         let v = item.get();
+                        let log_summary = v
+                            .log_digest
+                            .get("summary")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
                         let vm = workstation_desktop_core::derive_verification_card_vm(
                             v.attempt,
                             &v.status,
-                            &v.verification.status,
-                            &v.verification.summary,
+                            &v.status,
+                            log_summary,
                             &v.commands,
                         );
                         let passed = vm.passed;

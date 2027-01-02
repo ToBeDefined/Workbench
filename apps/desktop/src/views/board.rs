@@ -152,7 +152,8 @@ fn attention_section(st: Store) -> AnyElement {
 }
 
 fn is_input_bearing_attention(item: &AttentionItem) -> bool {
-    !item.gate_id.is_empty() && workstation_desktop_core::is_input_bearing_gate_kind(&item.kind)
+    item.gate_id.as_deref().is_some_and(|id| !id.is_empty())
+        && workstation_desktop_core::is_input_bearing_gate_kind(&item.kind)
 }
 
 fn attention_workspace_cta_label(kind: &str) -> &'static str {
@@ -164,10 +165,11 @@ fn attention_workspace_cta_label(kind: &str) -> &'static str {
 }
 
 fn attention_choices(item: &AttentionItem) -> Vec<crate::ui_copy::GateChoiceAction> {
-    if item.gate_id.is_empty() {
+    if item.gate_id.as_deref().is_none_or(str::is_empty) {
         return Vec::new();
     }
-    let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+    let risk_class = item.risk_class.as_deref().unwrap_or("");
+    let groups = crate::ui_copy::partition_gate_choices(risk_class, &item.choices, None);
     let input_bearing = is_input_bearing_attention(item);
     groups
         .immediate
@@ -213,7 +215,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                         let it = item.get();
                         k::sh(crate::ui_copy::format_gate_summary(
                             &it.summary,
-                            &it.risk_class,
+                            it.risk_class.as_deref().unwrap_or(""),
                         ))
                     })
                     .text_size(px(11.2))
@@ -229,17 +231,24 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(when(
                     move || {
                         let it = item.get();
-                        is_input_bearing_attention(&it) && !it.task_id.is_empty()
+                        is_input_bearing_attention(&it)
+                            && it.task_id.as_deref().is_some_and(|id| !id.is_empty())
                     },
                     move || {
                         let it0 = item.get();
-                        let tid = format!("gate-{}-goto-workspace", it0.gate_id);
+                        let tid = format!(
+                            "gate-{}-goto-workspace",
+                            it0.gate_id.as_deref().unwrap_or("")
+                        );
                         let label = attention_workspace_cta_label(&it0.kind);
                         let st_open = st_ws.clone();
                         k::btn_small(label, k::BtnKind::Primary, &tid, move || {
                             let cur = item.get();
-                            if !cur.task_id.is_empty() {
-                                st_open.open_gate_in_workspace(&cur.task_id, &cur.gate_id);
+                            if let (Some(task_id), Some(gate_id)) = (
+                                cur.task_id.as_deref().filter(|s| !s.is_empty()),
+                                cur.gate_id.as_deref().filter(|s| !s.is_empty()),
+                            ) {
+                                st_open.open_gate_in_workspace(task_id, gate_id);
                             }
                         })
                         .into_element()
@@ -251,16 +260,18 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                     move |act: ReadSignal<crate::ui_copy::GateChoiceAction>, _| -> AnyElement {
                         let a0 = act.get();
                         let it0 = item.get();
-                        let tid = format!("gate-{}-{}", it0.gate_id, a0.id);
+                        let tid =
+                            format!("gate-{}-{}", it0.gate_id.as_deref().unwrap_or(""), a0.id);
                         let st_g = st_btns.clone();
                         k::btn_small(a0.label, a0.kind, &tid, move || {
                             let cur = item.get();
                             let cid = act.get().id;
-                            if !cur.gate_id.is_empty() {
+                            if let Some(gate_id) = cur.gate_id.as_deref().filter(|s| !s.is_empty())
+                            {
                                 st_g.resolve_gate(
-                                    &cur.gate_id,
+                                    gate_id,
                                     &cid,
-                                    &cur.action_digest,
+                                    cur.action_digest.as_deref().unwrap_or(""),
                                     cur.revision,
                                 );
                             }
@@ -271,14 +282,16 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(when(
                     move || {
                         let it = item.get();
-                        !it.task_id.is_empty() && !is_input_bearing_attention(&it)
+                        it.task_id.as_deref().is_some_and(|id| !id.is_empty())
+                            && !is_input_bearing_attention(&it)
                     },
                     move || {
                         let st_j = st_jump.clone();
                         k::btn_small("查看任务 →", k::BtnKind::Secondary, "", move || {
-                            let tid = item.get().task_id;
-                            if !tid.is_empty() {
-                                st_j.select_task(&tid);
+                            if let Some(tid) =
+                                item.get().task_id.as_deref().filter(|s| !s.is_empty())
+                            {
+                                st_j.select_task(tid);
                             }
                         })
                         .into_element()
