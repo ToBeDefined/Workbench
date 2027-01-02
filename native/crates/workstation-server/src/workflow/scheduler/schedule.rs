@@ -32,7 +32,8 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
         {
             let effect = hook
                 .schedule(crate::workflow::handlers::NodeScheduleContext {
-                    state,
+                    store: &state.store,
+                    hub: &state.hub,
                     task_id,
                     node: n,
                     previous_attempt: att,

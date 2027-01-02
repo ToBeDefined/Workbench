@@ -42,8 +42,10 @@ pub trait NodeHandler: Send + Sync {
 }
 
 /// Schedule-time context for nodes that do not enter the execute pool (e.g. `gate`).
+/// 仅注入 store/hub，避免 schedule hook 反向依赖完整 `AppState`。
 pub struct NodeScheduleContext<'a> {
-    pub state: &'a Arc<AppState>,
+    pub store: &'a crate::store::Store,
+    pub hub: &'a crate::hub::Hub,
     pub task_id: &'a str,
     pub node: &'a WorkflowNodeSpec,
     pub previous_attempt: i64,

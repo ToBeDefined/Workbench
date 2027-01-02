@@ -17,7 +17,8 @@ impl NodeScheduleHook for GateScheduleHook {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScheduleHookEffect> + Send + 'a>> {
         Box::pin(async move {
             let NodeScheduleContext {
-                state,
+                store,
+                hub,
                 task_id,
                 node,
                 previous_attempt,
@@ -41,8 +42,7 @@ impl NodeScheduleHook for GateScheduleHook {
                 )
             };
             // 先写入 waiting_gate，避免并发读者看到开放门禁时节点仍为 pending。
-            state
-                .store
+            store
                 .upsert_workflow_node(
                     task_id,
                     &node.id,
@@ -55,8 +55,7 @@ impl NodeScheduleHook for GateScheduleHook {
                 )
                 .await
                 .ok();
-            let created = state
-                .store
+            let created = store
                 .create_gate(
                     Some(task_id.to_string()),
                     "workflow_approval",
@@ -88,8 +87,7 @@ impl NodeScheduleHook for GateScheduleHook {
                 .await;
             match created {
                 Ok((g, _)) => {
-                    state
-                        .store
+                    store
                         .record_task_event(
                             task_id,
                             None,
@@ -97,7 +95,7 @@ impl NodeScheduleHook for GateScheduleHook {
                             json!({ "nodeId": node.id, "gateId": g.id, "attempt": new_attempt }),
                         )
                         .await;
-                    state.hub.publish_push(
+                    hub.publish_push(
                         "overview",
                         json!({
                             "reason": "workflow_approval_gate",
@@ -113,8 +111,7 @@ impl NodeScheduleHook for GateScheduleHook {
                     }
                 }
                 Err(e) => {
-                    state
-                        .store
+                    store
                         .upsert_workflow_node(
                             task_id,
                             &node.id,
