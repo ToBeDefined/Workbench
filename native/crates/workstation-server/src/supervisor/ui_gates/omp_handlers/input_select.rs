@@ -110,7 +110,15 @@ impl Supervisor {
                         let note = if is_secret {
                             self.take_ephemeral_secret_input(&g.id).unwrap_or_default()
                         } else {
-                            state.store.get_gate_note(&g.id).await.unwrap_or_default()
+                            state
+                                .store
+                                .repos
+                                .gates
+                                .get_gate_note(&g.id)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default()
                         };
                         let val = if note.is_empty() && !is_secret {
                             prefill.to_string()
@@ -141,7 +149,7 @@ impl Supervisor {
                     if is_secret {
                         let _ = self.take_ephemeral_secret_input(&g.id);
                     }
-                    let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                    let _ = state.store.repos.gates.cancel_gate_from_driver(&g.id).await;
                     responder.reply_ui(dlg.id, json!({ "cancelled": true, "timedOut": true }));
                 }
             }
@@ -234,7 +242,7 @@ impl Supervisor {
                 }
                 Some(_) => {}
                 None => {
-                    let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                    let _ = state.store.repos.gates.cancel_gate_from_driver(&g.id).await;
                     responder.reply_ui(dlg.id, json!({ "cancelled": true, "timedOut": true }));
                 }
             }

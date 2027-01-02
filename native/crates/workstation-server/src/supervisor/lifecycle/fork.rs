@@ -196,7 +196,14 @@ impl Supervisor {
         } else {
             state
                 .store
-                .enqueue_steer(&forked_task.id, &opening_context, "auto")
+                .repos
+                .gates
+                .enqueue_steer_with_attachments(
+                    &forked_task.id,
+                    &opening_context,
+                    "auto",
+                    Vec::new(),
+                )
                 .await
                 .ok();
             false

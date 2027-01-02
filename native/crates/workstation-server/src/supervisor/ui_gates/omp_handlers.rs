@@ -131,14 +131,22 @@ impl Supervisor {
                 if let Some(target_id) = params.get("targetId").and_then(Value::as_str) {
                     let open = state
                         .store
+                        .repos
+                        .gates
                         .list_gates(Some("open".into()), Some(task_id.to_string()), 100)
                         .await
                         .unwrap_or_default();
                     for g in open {
-                        let ctx = state.store.get_gate_context(&g.id).await;
+                        let ctx = state
+                            .store
+                            .repos
+                            .gates
+                            .get_gate_context(&g.id)
+                            .await
+                            .unwrap_or_default();
                         if ctx.ui_request_id.as_deref() == Some(target_id)
                             && let Ok(Some(cancelled)) =
-                                state.store.cancel_gate_from_driver(&g.id).await
+                                state.store.repos.gates.cancel_gate_from_driver(&g.id).await
                         {
                             self.notify_gate_resolved(cancelled);
                             state.hub.publish_push(
@@ -348,7 +356,7 @@ impl Supervisor {
                     // status != resolved means omp itself cancelled/expired the dialog: pendingRequests already cleaned, do not reply.
                 }
                 None => {
-                    let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                    let _ = state.store.repos.gates.cancel_gate_from_driver(&g.id).await;
                     responder.reply_ui(dlg.id, json!({ "cancelled": true, "timedOut": true }));
                 }
             }

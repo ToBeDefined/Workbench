@@ -66,8 +66,12 @@ impl Supervisor {
         } else if choice == "revise_plan" {
             let note = state
                 .store
+                .repos
+                .gates
                 .get_gate_note(&gate.id)
                 .await
+                .ok()
+                .flatten()
                 .unwrap_or_default();
             let fb = if note.trim().is_empty() {
                 "请重新审视代码库并完善分步执行计划。"

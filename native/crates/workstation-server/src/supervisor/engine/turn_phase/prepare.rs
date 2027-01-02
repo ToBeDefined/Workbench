@@ -37,6 +37,8 @@ impl Supervisor {
 
         let steer_items = state
             .store
+            .repos
+            .gates
             .drain_queued_steer_items(task_id, 30)
             .await
             .unwrap_or_default();

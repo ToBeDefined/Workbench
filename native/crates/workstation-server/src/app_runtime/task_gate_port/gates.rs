@@ -1,4 +1,3 @@
-use super::super::app_err_from_rpc;
 use crate::store::Store;
 use crate::supervisor::LoopCtx;
 use workstation_application::{BoxFuture, GateInfo, GateResolveInput};
@@ -11,7 +10,7 @@ pub(super) fn get_gate(
     let store = store.clone();
     let gid = gate_id.to_string();
     Box::pin(async move {
-        let g = store.get_gate(&gid).await.map_err(app_err_from_rpc)?;
+        let g = store.repos.gates.get_gate(&gid).await?;
         Ok(g.map(|g| GateInfo {
             id: g.id,
             kind: g.kind,
@@ -39,9 +38,10 @@ pub(super) fn resolve_gate_with_transition(
     };
     Box::pin(async move {
         store
-            .resolve_gate_with_transition(&rpc_req)
+            .repos
+            .gates
+            .resolve_gate_with_transition(rpc_req)
             .await
-            .map_err(app_err_from_rpc)
     })
 }
 

@@ -448,6 +448,8 @@ mod tests {
 
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task_id.clone()), 10)
             .await
             .unwrap();
@@ -514,6 +516,8 @@ mod tests {
 
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task_id.clone()), 10)
             .await
             .unwrap();

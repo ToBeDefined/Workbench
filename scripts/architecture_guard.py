@@ -1089,6 +1089,14 @@ def check_guard4_server(
             "(route callers via store.repos.events / store.repos.emit_event|record_*)"
         )
 
+    # Phase 3：gates 薄门面已删除；纯转发经 store.repos.gates，create_gate 的
+    # waiting_gate 状态旁路保留在 store/mod.rs（TaskStatusPublisher）。
+    if (srv / "store/gates.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/gates.rs must remain deleted "
+            "(route callers via store.repos.gates; Store::create_gate keeps notify)"
+        )
+
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
         raise SystemExit(f"ARCH_GUARD_FAIL: missing {store_mod}")

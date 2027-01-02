@@ -574,6 +574,8 @@ mod tests {
         assert_eq!(updated.status, "waiting_gate");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();

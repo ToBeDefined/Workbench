@@ -458,7 +458,9 @@ pub(super) async fn execute_workstation_launch(
         if mode == "workflow" && !req.attachments.is_empty() {
             state
                 .store
-                .enqueue_steer_with_attachments(&task.id, "", "workflow", &req.attachments)
+                .repos
+                .gates
+                .enqueue_steer_with_attachments(&task.id, "", "workflow", req.attachments.clone())
                 .await
                 .ok();
         }
@@ -476,7 +478,9 @@ pub(super) async fn execute_workstation_launch(
     } else if !req.attachments.is_empty() {
         state
             .store
-            .enqueue_steer_with_attachments(&task.id, "", "launch", &req.attachments)
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(&task.id, "", "launch", req.attachments.clone())
             .await
             .ok();
     }

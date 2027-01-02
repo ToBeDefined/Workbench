@@ -135,7 +135,9 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
-        .enqueue_steer(&task.id, "focus on perf", "next")
+        .repos
+        .gates
+        .enqueue_steer_with_attachments(&task.id, "focus on perf", "next", Vec::new())
         .await
         .unwrap();
     store
@@ -195,7 +197,9 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             .await
             .unwrap();
         store
-            .resolve_gate(&GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(GateResolveRequest {
                 gate_id: g.id,
                 choice: "ok".into(),
                 note: None,
@@ -204,6 +208,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
     }
 

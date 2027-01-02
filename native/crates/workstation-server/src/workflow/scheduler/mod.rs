@@ -88,6 +88,8 @@ pub(super) async fn handle_workflow_cancellation(
     }
     state
         .store
+        .repos
+        .gates
         .cancel_open_workflow_gates(task_id, "工作流已取消")
         .await
         .ok();

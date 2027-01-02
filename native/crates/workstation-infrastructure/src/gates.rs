@@ -14,6 +14,8 @@ use workstation_protocol::{
 };
 
 mod rows;
+#[cfg(test)]
+mod tests;
 mod transitions;
 pub use rows::*;
 
