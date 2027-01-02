@@ -542,7 +542,7 @@ fn diff_panel_row_actions_meet_24px_target_6px_gap_and_disabled_state() {
 #[component]
 fn ShellA11yRoot() -> impl IntoElement {
     let st = Store::with_transport(Arc::new(A11yMockTransport));
-    st.set_connection_for_test(None, Some(false), None);
+    st.set_connection_state(workstation_desktop_core::ConnectionState::Disconnected);
     st.set_notice("Saved policy rule", "ok");
     st.set_ledger_state_for_test(LoadState::Error("boom".to_string()));
     st.set_modal_open_for_test("step_up", true);
@@ -585,6 +585,9 @@ fn shell_modals_and_settings_expose_disclosures_labels_and_live_regions() {
     app.press("id:btn-banner-open-settings")
         .expect("open settings");
     advance(&mut app, 150);
+    app.press("id:settings-nav-allowlist")
+        .expect("open allowlist settings section");
+    advance(&mut app, 100);
 
     let policy_status = app
         .screen()

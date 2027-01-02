@@ -165,6 +165,7 @@ pub struct Store {
     pub infra: Arc<StoreInfra>,
 
     connected: Signal<bool>,
+    conn_state: Signal<workstation_desktop_core::ConnectionState>,
     conn_mode: Signal<String>,
     conn_endpoint: Signal<String>,
     active_scopes: Signal<String>,
@@ -421,7 +422,10 @@ pub struct Store {
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub policy_rule_command: Signal<String>,
     policy_rule_status: Signal<String>,
+    policy_rule_status_tone: Signal<String>,
     policy_rule_busy: Signal<bool>,
+    settings_section: Signal<String>,
+    settings_advanced_protocol_open: Signal<bool>,
     mcp_servers: Signal<Vec<McpServerEntry>>,
     mcp_edit_id: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
@@ -472,6 +476,7 @@ macro_rules! readonly_signal_getters {
 
 readonly_signal_getters! {
     connected: bool,
+    conn_state: workstation_desktop_core::ConnectionState,
     conn_mode: String,
     conn_endpoint: String,
     active_scopes: String,
@@ -654,7 +659,10 @@ readonly_signal_getters! {
     policy_rules: Vec<PolicyRule>,
     policy_rule_scope: String,
     policy_rule_status: String,
+    policy_rule_status_tone: String,
     policy_rule_busy: bool,
+    settings_section: String,
+    settings_advanced_protocol_open: bool,
     mcp_servers: Vec<McpServerEntry>,
     mcp_edit_id: String,
     mcp_transport: String,
@@ -681,6 +689,22 @@ readonly_signal_getters! {
 }
 
 impl Store {
+    pub fn set_connection_state(&self, state: workstation_desktop_core::ConnectionState) {
+        self.conn_state.set(state);
+        self.connected
+            .set(state == workstation_desktop_core::ConnectionState::Connected);
+    }
+
+    pub fn effective_connection_state(&self) -> workstation_desktop_core::ConnectionState {
+        if self.connected.get() {
+            workstation_desktop_core::ConnectionState::Connected
+        } else if self.conn_state.get() == workstation_desktop_core::ConnectionState::Connecting {
+            workstation_desktop_core::ConnectionState::Connecting
+        } else {
+            workstation_desktop_core::ConnectionState::Disconnected
+        }
+    }
+
     pub fn effective_tab(&self) -> String {
         workstation_desktop_core::resolve_effective_tab(
             &self.active_tab.get(),
@@ -758,6 +782,11 @@ impl Store {
         if let Some(err) = last_conn_error {
             self.last_conn_error.set(err.to_string());
         }
+    }
+
+    #[doc(hidden)]
+    pub fn set_conn_endpoint_for_test(&self, endpoint: &str) {
+        self.conn_endpoint.set(endpoint.to_string());
     }
 
     #[doc(hidden)]

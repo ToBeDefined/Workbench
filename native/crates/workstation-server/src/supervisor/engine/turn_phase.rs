@@ -113,10 +113,12 @@ impl Supervisor {
                         GateChoice {
                             id: "continue_more".into(),
                             label: "追加轮次继续自修复".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "abort".into(),
                             label: "终止任务".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("abort".into()),
@@ -265,10 +267,12 @@ impl Supervisor {
                             GateChoice {
                                 id: "retry_launch".into(),
                                 label: "重试启动".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "abort".into(),
                                 label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         Some("retry_launch".into()),
