@@ -50,10 +50,10 @@ impl RpcCapabilityModule for MobileCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
-            let mobile = &state.app_runtime.mobile;
+            // mobile 服务已在 AppHandles 上，无需回退 AppState.app_runtime。
+            let mobile = &ctx.handles.mobile;
             match method {
                 "mobile.devices" => {
                     need_scope(auth, "evidence:read")?;

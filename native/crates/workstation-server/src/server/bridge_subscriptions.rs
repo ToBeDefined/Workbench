@@ -1,6 +1,6 @@
 use super::ConnAuth;
 use super::transport::SubSpec;
-use crate::AppState;
+use crate::app_runtime::AppHandles;
 use crate::types::{EventEnvelope, RpcError, RpcResult};
 use parking_lot::Mutex as StdMutex;
 use serde_json::{Value, json};
@@ -46,7 +46,7 @@ mod lifecycle;
 
 impl BridgeSubscriptionCoordinator {
     pub(super) async fn handle_bridge_local(
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         subs: &SubMap,
         out_tx: &mpsc::Sender<Value>,
         stop_rx: &mut watch::Receiver<bool>,
@@ -58,7 +58,9 @@ impl BridgeSubscriptionCoordinator {
             "bridge.ping" | "bridge.status" => {
                 Ok(json!({ "ok": true, "connected": true, "subscriptions": subs.lock().len() }))
             }
-            "bridge.subscribe" => Self::subscribe(state, subs, out_tx, stop_rx, params, auth).await,
+            "bridge.subscribe" => {
+                Self::subscribe(handles, subs, out_tx, stop_rx, params, auth).await
+            }
             "bridge.unsubscribe"
             | "subscription.unsubscribe"
             | "rpc.unsubscribe"

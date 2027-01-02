@@ -1112,6 +1112,35 @@ def check_guard4_server(
             "(route callers via store.repos.workflows)"
         )
 
+    # Phase 3 Batch50：AppState 禁止回流便利方法；acceptance/max_attempts 在 LoopCtx，
+    # maintenance 在 crate::spawn_maintenance，RPC 能力走 AppHandles。
+    appstate_lib = srv / "lib.rs"
+    if appstate_lib.is_file():
+        appstate_src = appstate_lib.read_text(encoding="utf-8")
+        impl_chunks = re.findall(
+            r"impl\s+AppState\s*\{.*?^\}",
+            appstate_src,
+            flags=re.S | re.M,
+        )
+        for banned, hint in (
+            (
+                "fn acceptance_criteria(",
+                "use LoopCtx::acceptance_criteria",
+            ),
+            (
+                "fn max_attempts(",
+                "use LoopCtx::max_attempts",
+            ),
+            (
+                "fn spawn_maintenance(",
+                "use crate::spawn_maintenance(store, shutdown_tx)",
+            ),
+        ):
+            if any(banned in chunk for chunk in impl_chunks):
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: AppState must not regain {banned.strip()} ({hint})"
+                )
+
     # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch notify
     # 编排在 crate::task_status（禁止回流 store/tasks.rs）。
     if (srv / "store/tasks.rs").is_file():

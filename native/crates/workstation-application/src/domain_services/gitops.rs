@@ -17,6 +17,15 @@ pub struct GitOpsAppService {
     port: Arc<dyn GitOpsPort>,
 }
 
+impl Clone for GitOpsAppService {
+    fn clone(&self) -> Self {
+        // 仅递增 Arc；请求期 AppHandles 可廉价克隆。
+        Self {
+            port: Arc::clone(&self.port),
+        }
+    }
+}
+
 impl GitOpsAppService {
     pub fn new(port: Arc<dyn GitOpsPort>) -> Self {
         Self { port }

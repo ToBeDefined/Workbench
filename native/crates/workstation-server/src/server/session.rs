@@ -24,12 +24,13 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
     require_auth_first: bool,
     expected_htu: Option<String>,
 ) {
-    if *state.shutdown_tx.borrow() {
+    // 入口边界：一次派生 handles + shutdown watch，后续 RPC/bridge 不再克隆装配根。
+    let shutdown_tx = state.shutdown_tx.clone();
+    if *shutdown_tx.borrow() {
         return;
     }
-
-    // 会话期细粒度句柄：订阅 catchup / generic subscribe 优先使用，避免反复借用 AppState。
     let handles = crate::app_runtime::AppHandles::from_state(&state);
+    drop(state);
 
     let (rpc_tx, mut rpc_rx) = mpsc::channel::<Value>(SESSION_RPC_QUEUE_CAP);
     let (push_tx, mut push_rx) = mpsc::channel::<Value>(SESSION_PUSH_QUEUE_CAP);
@@ -285,7 +286,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
 
     loop {
         tokio::select! {
-            _ = wait_for_shutdown(&state.shutdown_tx) => {
+            _ = wait_for_shutdown(&shutdown_tx) => {
                 break;
             }
             incoming = r.recv_value() => {
@@ -328,7 +329,8 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                 // Spawn bridge.subscribe onto a background task so snapshots and SQLite replay
                 // never block subsequent RPCs on this connection.
                 if method == "bridge.subscribe" {
-                    let st_c = state.clone();
+                    // bridge 热路径只克隆 AppHandles，不再把装配根拖进订阅任务。
+                    let handles_c = handles.clone();
                     let subs_c = subs.clone();
                     let rpc_c = rpc_tx.clone();
                     let push_c = push_tx.clone();
@@ -341,7 +343,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                     };
                     tokio::spawn(async move {
                         let res = BridgeSubscriptionCoordinator::handle_bridge_local(
-                            &st_c,
+                            &handles_c,
                             &subs_c,
                             &push_c,
                             &mut stop_c,
@@ -362,7 +364,7 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                 if method.starts_with("bridge.") || method == "subscription.unsubscribe" || method == "rpc.unsubscribe" || method == "unsubscribe" {
                     let caller_auth = ConnAuth { scopes: scopes.clone(), full, principal: principal.clone(), peer: peer.clone() };
                     let mut stop_c = stop_rx.clone();
-                    let res = BridgeSubscriptionCoordinator::handle_bridge_local(&state, &subs, &push_tx, &mut stop_c, &method, params, &caller_auth).await;
+                    let res = BridgeSubscriptionCoordinator::handle_bridge_local(&handles, &subs, &push_tx, &mut stop_c, &method, params, &caller_auth).await;
                     match res {
                         Ok(v) => { let _ = rpc_tx.send(response_ok(&id, v)).await; }
                         Err(e) => { let _ = rpc_tx.send(response_err_rpc(&id, &e)).await; }
@@ -405,14 +407,14 @@ pub(super) async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 
                     continue;
                 }
 
-                let st_c = state.clone();
+                let handles_c = handles.clone();
                 let rpc_c = rpc_tx.clone();
                 let scopes_c = scopes.clone();
                 let principal_c = principal.clone();
                 let peer_c = peer.clone();
                 tokio::spawn(async move {
                     let auth = ConnAuth { scopes: scopes_c, full, principal: principal_c, peer: peer_c };
-                    match invoke_method(&st_c, &method, params, &auth).await {
+                    match invoke_with_handles(&handles_c, &method, params, &auth).await {
                         Ok(v) => { let _ = rpc_c.send(response_ok(&id, v)).await; }
                         Err(e) => { let _ = rpc_c.send(response_err_rpc(&id, &e)).await; }
                     }

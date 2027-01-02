@@ -147,7 +147,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         started_at: now_ms(),
         shutdown_tx,
     });
-    state.spawn_maintenance();
+    crate::spawn_maintenance(state.store.clone(), &state.shutdown_tx);
 
     if config.socket_path.exists() {
         if UnixStream::connect(&config.socket_path).await.is_ok() {
@@ -306,14 +306,31 @@ pub(super) fn actor_from_auth(auth: &ConnAuth) -> workstation_application::Actor
     )
 }
 
+/// 测试/兼容入口：从装配根派生 handles 后分发。
 pub async fn invoke_method(
     state: &Arc<AppState>,
     method: &str,
     params: Value,
     auth: &ConnAuth,
 ) -> RpcResult<Value> {
+    invoke_with_handles(
+        &crate::app_runtime::AppHandles::from_state(state),
+        method,
+        params,
+        auth,
+    )
+    .await
+}
+
+/// 会话/桥接热路径：直接吃 AppHandles，避免每请求克隆装配根。
+pub(crate) async fn invoke_with_handles(
+    handles: &crate::app_runtime::AppHandles,
+    method: &str,
+    params: Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
     RpcRouter::default_router()
-        .dispatch(state, method, params, auth)
+        .dispatch(handles, method, params, auth)
         .await
 }
 
@@ -930,6 +947,7 @@ mod tests {
     #[tokio::test]
     async fn handle_bridge_local_covers_control_auth_snapshot_and_rollback() {
         let (_dir, state) = AppState::for_test().await;
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
@@ -938,7 +956,7 @@ mod tests {
 
         // bridge.ping, bridge.status, bridge.resync, unknown method
         let ping = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -952,7 +970,7 @@ mod tests {
         assert_eq!(ping["subscriptions"], 0);
 
         let status = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -965,7 +983,7 @@ mod tests {
         assert_eq!(status["connected"], true);
 
         let resync = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -978,7 +996,7 @@ mod tests {
         assert_eq!(resync["resynced"], 0);
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -992,7 +1010,7 @@ mod tests {
 
         // Rejection of nested bridge.* and other *.subscribe methods
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1005,7 +1023,7 @@ mod tests {
         assert_eq!(err.code, "INVALID_INPUT");
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1019,7 +1037,7 @@ mod tests {
 
         // Remote wildcard and custom topic denials (local_only)
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1033,7 +1051,7 @@ mod tests {
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1048,7 +1066,7 @@ mod tests {
 
         // snapshotMethod: bridge.* rejected
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1063,7 +1081,7 @@ mod tests {
         // snapshotMethod: fail-closed when caller lacks scope for snapshotMethod
         let minimal_auth = auth_with(&["task:read"], false);
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1084,7 +1102,7 @@ mod tests {
 
         // Authorized snapshotMethod + events.subscribe pushes snapshot and registers subscription
         let sub_res = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1108,7 +1126,7 @@ mod tests {
 
         // Unsubscribe by subscriptionId
         let unsub1 = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1123,7 +1141,7 @@ mod tests {
 
         // Subscribe again and unsubscribe by channel name
         BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1138,7 +1156,7 @@ mod tests {
         .await
         .unwrap();
         let unsub2 = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1153,7 +1171,7 @@ mod tests {
 
         // Unsubscribe missing returns unsubscribed: false
         let unsub_miss = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1174,7 +1192,7 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &closed_tx,
             &mut stop_rx,
@@ -1317,9 +1335,10 @@ mod tests {
 
         let router = RpcRouter::with_builtins();
         let auth = local_test_auth();
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         let found = router
             .dispatch(
-                &state,
+                &handles,
                 "task.search",
                 json!({
                     "query": "UniqueTranscriptNeedle42",
@@ -1335,7 +1354,7 @@ mod tests {
         let denied_auth = remote_test_auth(&[]);
         let err = router
             .dispatch(
-                &state,
+                &handles,
                 "task.search",
                 json!({
                     "query": "UniqueTranscriptNeedle42"

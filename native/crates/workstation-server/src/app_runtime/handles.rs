@@ -8,11 +8,13 @@ use crate::store::Store;
 use crate::supervisor::{LoopCtx, Supervisor};
 use crate::workspace::WorkspaceRootsCache;
 use std::sync::Arc;
-use workstation_application::{SystemOpsAppService, TemplateAppService};
+use workstation_application::{
+    GitOpsAppService, MobileVerifyAppService, SystemOpsAppService, TemplateAppService,
+};
 
 /// 请求期显式注入的服务依赖（clone 成本仅为 Arc 递增）。
 ///
-/// Port 适配器应优先使用这些细粒度字段，避免整体借用 `AppState`。
+/// Port 适配器与 RPC 能力模块应优先使用这些细粒度字段，避免整体借用 `AppState`。
 #[derive(Clone)]
 pub(crate) struct AppHandles {
     pub store: Store,
@@ -27,6 +29,10 @@ pub(crate) struct AppHandles {
     pub templates: Arc<TemplateAppService>,
     /// 工作流图服务：mutate/apply/rollback 直接注入。
     pub graph: super::GraphService,
+    /// Mobile 校验服务：RPC mobile.* 不再回退 AppState.app_runtime。
+    pub mobile: MobileVerifyAppService,
+    /// GitOps 服务：RPC repo.*/gitlab.*/mr.* 不再回退 AppState.app_runtime。
+    pub gitops: GitOpsAppService,
 }
 
 impl AppHandles {
@@ -41,6 +47,8 @@ impl AppHandles {
             started_at: state.started_at,
             templates: state.app_runtime.templates.clone(),
             graph: state.app_runtime.graph.clone(),
+            mobile: state.app_runtime.mobile.clone(),
+            gitops: state.app_runtime.gitops.clone(),
         }
     }
 
