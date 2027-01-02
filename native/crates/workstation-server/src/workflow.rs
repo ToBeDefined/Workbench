@@ -5,6 +5,7 @@
 
 mod executor;
 mod gates;
+mod handlers;
 mod scheduler;
 
 use crate::AppState;

@@ -444,9 +444,10 @@ where
                 n.title = v;
             }
             if let Some(v) = p.kind {
-                if !matches!(v.as_str(), "agent" | "command" | "mobile" | "gate") {
+                if !crate::graph::valid_node_kind(&v) {
                     return Err(invalid(format!(
-                        "kind 必须是 agent/command/mobile/gate，收到 {}",
+                        "kind 必须是 {}/gate，收到 {}",
+                        crate::graph::EXECUTABLE_NODE_KINDS.join("/"),
                         v
                     )));
                 }
