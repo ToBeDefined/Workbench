@@ -1,16 +1,27 @@
 use super::{app_err_from_rpc, auth_from_actor};
 
 use crate::read_model;
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::path::Path;
-
-use workstation_application::{ActorContext, BoxFuture, WorkflowPort, WorkflowRollbackRequest};
+use workstation_application::{
+    ActorContext, AppError, BoxFuture, WorkflowPort, WorkflowRollbackRequest,
+};
 use workstation_protocol::{
-    ApplyGraphRequest, TemplateListQuery, WorkflowMutateRequest, WorkflowValidateRequest,
+    ApplyGraphRequest, GetGraphResp, TemplateListQuery, WorkflowArchiveTemplateResponse,
+    WorkflowHistoryResponse, WorkflowMutateRequest, WorkflowMutationResponse,
+    WorkflowNodeSnapshotItem, WorkflowNodesSnapshotResponse, WorkflowTemplateDetailResponse,
+    WorkflowTemplateListResponse, WorkflowTemplateVersionListResponse,
+    WorkflowTemplateVersionResponse, WorkflowValidateRequest, WorkflowValidateResponse,
 };
 
+fn decode_port_dto<T: DeserializeOwned>(value: Value) -> Result<T, AppError> {
+    serde_json::from_value(value)
+        .map_err(|e| AppError::internal(format!("workflow port response decode failed: {}", e)))
+}
+
 impl WorkflowPort for super::RequestPorts<'_> {
-    fn get_nodes_snapshot(&self, task_id: &str) -> BoxFuture<'_, Value> {
+    fn get_nodes_snapshot(&self, task_id: &str) -> BoxFuture<'_, WorkflowNodesSnapshotResponse> {
         let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
@@ -19,43 +30,58 @@ impl WorkflowPort for super::RequestPorts<'_> {
                 .get_workflow_nodes_snapshot(&tid)
                 .await
                 .map_err(app_err_from_rpc)?;
-            Ok(json!({
-                "nodes": snap.nodes,
-                "spec": snap.spec,
-                "graphVersion": snap.graph_version,
-            }))
+            let nodes = snap
+                .nodes
+                .into_iter()
+                .map(decode_port_dto::<WorkflowNodeSnapshotItem>)
+                .collect::<Result<Vec<_>, _>>()?;
+            let spec = snap.spec;
+            Ok(WorkflowNodesSnapshotResponse {
+                nodes,
+                spec,
+                graph_version: snap.graph_version,
+            })
         })
     }
 
-    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, Value> {
+    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, GetGraphResp> {
         let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            read_model::build_workflow_graph(state, &tid)
+            let value = read_model::build_workflow_graph(state, &tid)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto::<GetGraphResp>(value)
         })
     }
 
-    fn mutate_workflow(&self, req: WorkflowMutateRequest) -> BoxFuture<'_, Value> {
+    fn mutate_workflow(
+        &self,
+        req: WorkflowMutateRequest,
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
         let state = self.state;
         Box::pin(async move {
-            state
+            let value = state
                 .supervisor
                 .mutate_workflow_request(state, req)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
-    fn apply_workflow_spec(&self, req: ApplyGraphRequest) -> BoxFuture<'_, Value> {
+    fn apply_workflow_spec(
+        &self,
+        req: ApplyGraphRequest,
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
         let state = self.state;
         Box::pin(async move {
-            state
+            let value = state
                 .supervisor
                 .apply_workflow_request(state, req)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
@@ -63,22 +89,26 @@ impl WorkflowPort for super::RequestPorts<'_> {
         &self,
         req: WorkflowRollbackRequest,
         actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
         let state = self.state;
         let actor = actor.clone();
         Box::pin(async move {
-            state
+            let value = state
                 .supervisor
                 .rollback_workflow_request(state, req, &actor)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
-    fn list_templates(&self, query: TemplateListQuery) -> BoxFuture<'_, Value> {
+    fn list_templates(
+        &self,
+        query: TemplateListQuery,
+    ) -> BoxFuture<'_, WorkflowTemplateListResponse> {
         let state = self.state;
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .list_templates(
                     query.category,
@@ -88,19 +118,21 @@ impl WorkflowPort for super::RequestPorts<'_> {
                     query.offset,
                 )
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
-    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<Value>> {
+    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<WorkflowTemplateDetailResponse>> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .get_template(&id)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            value.map(decode_port_dto).transpose()
         })
     }
 
@@ -109,15 +141,16 @@ impl WorkflowPort for super::RequestPorts<'_> {
         template_id: &str,
         limit: i64,
         offset: i64,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowTemplateVersionListResponse> {
         let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .list_template_versions(&tid, limit, offset)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
@@ -125,15 +158,16 @@ impl WorkflowPort for super::RequestPorts<'_> {
         &self,
         template_id: &str,
         version: i64,
-    ) -> BoxFuture<'_, Option<Value>> {
+    ) -> BoxFuture<'_, Option<WorkflowTemplateVersionResponse>> {
         let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .get_template_version(&tid, version)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            value.map(decode_port_dto).transpose()
         })
     }
 
@@ -142,27 +176,33 @@ impl WorkflowPort for super::RequestPorts<'_> {
         id: &str,
         name: Option<String>,
         version: Option<i64>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowTemplateDetailResponse> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .duplicate_template(&id, name, version)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
-    fn archive_template(&self, id: &str, archived: bool) -> BoxFuture<'_, Value> {
+    fn archive_template(
+        &self,
+        id: &str,
+        archived: bool,
+    ) -> BoxFuture<'_, WorkflowArchiveTemplateResponse> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .archive_template(&id, archived)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 
@@ -170,7 +210,7 @@ impl WorkflowPort for super::RequestPorts<'_> {
         &self,
         req: WorkflowValidateRequest,
         actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowValidateResponse> {
         let state = self.state;
         let auth = auth_from_actor(actor);
         Box::pin(async move {
@@ -200,23 +240,27 @@ impl WorkflowPort for super::RequestPorts<'_> {
                     has_parent_mobile,
                 },
             );
-            let mut vv = serde_json::to_value(v).unwrap_or(Value::Null);
-            if let Some(obj) = vv.as_object_mut() {
-                obj.insert("detectedCommands".into(), json!(detected));
-            }
-            Ok(vv)
+            Ok(WorkflowValidateResponse {
+                ok: v.ok,
+                errors: v.errors,
+                warnings: v.warnings,
+                hints: v.hints,
+                stats: v.stats,
+                detected_commands: detected,
+            })
         })
     }
 
-    fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value> {
+    fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, WorkflowHistoryResponse> {
         let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .store
                 .list_workflow_graph_history(&tid, limit)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_port_dto(value)
         })
     }
 }

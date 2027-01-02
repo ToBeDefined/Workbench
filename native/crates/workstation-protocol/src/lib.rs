@@ -23,9 +23,14 @@ pub use dto::{
     ReviewCommentItem, ReviewCommentsResponse, ReviewDiffResponse, ReviewDiffSummary, RunRecord,
     SaveLayoutRequest, SaveLayoutResponse, TaskRecord, TaskSearchEventHit, TaskSearchResponse,
     TaskSearchTaskHit, TemplateInput, TemplateListQuery, TemplateSeedOwned, TestConnectionResponse,
-    ValidationIssue, VerificationRecord, VerifiedAuthToken, WorkUnitRecord, WorkflowDiffRequest,
-    WorkflowGraphSnapshot, WorkflowMutateRequest, WorkflowNodesSnapshot, WorkflowStats,
-    WorkflowValidateRequest, WorkflowValidation, build_node_view_dto,
+    ValidationIssue, VerificationRecord, VerifiedAuthToken, WorkUnitRecord,
+    WorkflowArchiveTemplateResponse, WorkflowDiffRequest, WorkflowGraphSnapshot,
+    WorkflowHistoryEntry, WorkflowHistoryResponse, WorkflowMutateRequest, WorkflowMutationResponse,
+    WorkflowNodeSnapshotItem, WorkflowNodesSnapshot, WorkflowNodesSnapshotResponse, WorkflowStats,
+    WorkflowTemplateDetail, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateSummary, WorkflowTemplateVersionListResponse, WorkflowTemplateVersionMeta,
+    WorkflowTemplateVersionResponse, WorkflowValidateRequest, WorkflowValidateResponse,
+    WorkflowValidation, build_node_view_dto,
 };
 pub use error::WireErrorPayload;
 pub use event::{EventEnvelope, TaskDonePayload};

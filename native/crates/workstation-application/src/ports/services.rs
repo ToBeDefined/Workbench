@@ -5,25 +5,12 @@ use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
 use workstation_domain::MobileVerifySpec;
-use workstation_protocol::{
-    ApplyGraphRequest, EventEnvelope, TemplateListQuery, WorkflowMutateRequest,
-    WorkflowValidateRequest,
-};
+use workstation_protocol::EventEnvelope;
 
 pub type BackgroundJob = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 pub trait BackgroundJobPort: Send + Sync {
     fn spawn(&self, name: &'static str, job: BackgroundJob);
-}
-
-#[derive(Debug, Clone)]
-pub struct WorkflowRollbackRequest {
-    pub task_id: String,
-    pub target_graph_version: i64,
-    pub expected_graph_version: Option<i64>,
-    pub start: bool,
-    pub reset_done_node_ids: Vec<String>,
-    pub force_locked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -93,41 +80,6 @@ pub struct VerifyTaskInfo {
     pub autonomy_profile: String,
     pub verify_commands: Vec<String>,
     pub protected_paths: Vec<String>,
-}
-
-pub trait WorkflowPort: Send + Sync {
-    fn get_nodes_snapshot(&self, task_id: &str) -> BoxFuture<'_, Value>;
-    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, Value>;
-    fn mutate_workflow(&self, req: WorkflowMutateRequest) -> BoxFuture<'_, Value>;
-    fn apply_workflow_spec(&self, req: ApplyGraphRequest) -> BoxFuture<'_, Value>;
-    fn rollback_workflow(
-        &self,
-        req: WorkflowRollbackRequest,
-        actor: &ActorContext,
-    ) -> BoxFuture<'_, Value>;
-    fn list_templates(&self, query: TemplateListQuery) -> BoxFuture<'_, Value>;
-    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<Value>>;
-    fn list_template_versions(
-        &self,
-        template_id: &str,
-        limit: i64,
-        offset: i64,
-    ) -> BoxFuture<'_, Value>;
-    fn get_template_version(&self, template_id: &str, version: i64)
-    -> BoxFuture<'_, Option<Value>>;
-    fn duplicate_template(
-        &self,
-        id: &str,
-        name: Option<String>,
-        version: Option<i64>,
-    ) -> BoxFuture<'_, Value>;
-    fn archive_template(&self, id: &str, archived: bool) -> BoxFuture<'_, Value>;
-    fn validate_workflow(
-        &self,
-        req: WorkflowValidateRequest,
-        actor: &ActorContext,
-    ) -> BoxFuture<'_, Value>;
-    fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
 }
 
 #[derive(Debug, Clone, Copy, Default)]

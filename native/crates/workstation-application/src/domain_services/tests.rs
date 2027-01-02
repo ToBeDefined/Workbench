@@ -163,15 +163,37 @@ fn instance_graph_rollback_enforces_remote_override_guards_and_applies_snapshot(
     assert_eq!(snap.inserted_versions.last().unwrap().actor, "rollback");
 }
 
+use workstation_protocol::{
+    GetGraphResp, WorkflowArchiveTemplateResponse, WorkflowHistoryResponse,
+    WorkflowMutationResponse, WorkflowNodesSnapshotResponse, WorkflowTemplateDetailResponse,
+    WorkflowTemplateListResponse, WorkflowTemplateVersionListResponse,
+    WorkflowTemplateVersionResponse, WorkflowValidateResponse,
+};
+
+fn fake_mutation_response() -> WorkflowMutationResponse {
+    serde_json::from_value(json!({
+        "taskId": "wf-1",
+        "graphVersion": 2,
+        "previousVersion": 1,
+        "spec": { "name": "wf", "maxParallel": 1, "graphVersion": 2, "nodes": [] },
+        "layout": {},
+        "idempotentReplay": false
+    }))
+    .unwrap()
+}
+
 struct FakeWorkflowPort {
-    graphs: Mutex<HashMap<String, Value>>,
+    graphs: Mutex<HashMap<String, GetGraphResp>>,
 }
 
 impl WorkflowPort for FakeWorkflowPort {
-    fn get_nodes_snapshot(&self, _task_id: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "nodes": [] }))))
+    fn get_nodes_snapshot(&self, _task_id: &str) -> BoxFuture<'_, WorkflowNodesSnapshotResponse> {
+        Box::pin(std::future::ready(Ok(serde_json::from_value(
+            json!({ "nodes": [], "spec": null, "graphVersion": 1 }),
+        )
+        .unwrap())))
     }
-    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, Value> {
+    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, GetGraphResp> {
         let res = self
             .graphs
             .lock()
@@ -181,23 +203,35 @@ impl WorkflowPort for FakeWorkflowPort {
             .ok_or_else(|| AppError::not_found("task not found"));
         Box::pin(std::future::ready(res))
     }
-    fn mutate_workflow(&self, _req: WorkflowMutateRequest) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn mutate_workflow(
+        &self,
+        _req: WorkflowMutateRequest,
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
+        Box::pin(std::future::ready(Ok(fake_mutation_response())))
     }
-    fn apply_workflow_spec(&self, _req: ApplyGraphRequest) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn apply_workflow_spec(
+        &self,
+        _req: ApplyGraphRequest,
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
+        Box::pin(std::future::ready(Ok(fake_mutation_response())))
     }
     fn rollback_workflow(
         &self,
         _req: WorkflowRollbackRequest,
         _actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, WorkflowMutationResponse> {
+        Box::pin(std::future::ready(Ok(fake_mutation_response())))
     }
-    fn list_templates(&self, _query: TemplateListQuery) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "templates": [] }))))
+    fn list_templates(
+        &self,
+        _query: TemplateListQuery,
+    ) -> BoxFuture<'_, WorkflowTemplateListResponse> {
+        Box::pin(std::future::ready(Ok(serde_json::from_value(
+            json!({ "templates": [], "total": 0 }),
+        )
+        .unwrap())))
     }
-    fn get_template(&self, _id: &str) -> BoxFuture<'_, Option<Value>> {
+    fn get_template(&self, _id: &str) -> BoxFuture<'_, Option<WorkflowTemplateDetailResponse>> {
         Box::pin(std::future::ready(Ok(None)))
     }
     fn list_template_versions(
@@ -205,14 +239,17 @@ impl WorkflowPort for FakeWorkflowPort {
         _template_id: &str,
         _limit: i64,
         _offset: i64,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "versions": [] }))))
+    ) -> BoxFuture<'_, WorkflowTemplateVersionListResponse> {
+        Box::pin(std::future::ready(Ok(serde_json::from_value(
+            json!({ "templateId": "tpl-1", "versions": [], "total": 0 }),
+        )
+        .unwrap())))
     }
     fn get_template_version(
         &self,
         _template_id: &str,
         _version: i64,
-    ) -> BoxFuture<'_, Option<Value>> {
+    ) -> BoxFuture<'_, Option<WorkflowTemplateVersionResponse>> {
         Box::pin(std::future::ready(Ok(None)))
     }
     fn duplicate_template(
@@ -220,21 +257,45 @@ impl WorkflowPort for FakeWorkflowPort {
         _id: &str,
         _name: Option<String>,
         _version: Option<i64>,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, WorkflowTemplateDetailResponse> {
+        Box::pin(std::future::ready(Err(AppError::not_found(
+            "template not found",
+        ))))
     }
-    fn archive_template(&self, _id: &str, _archived: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn archive_template(
+        &self,
+        _id: &str,
+        _archived: bool,
+    ) -> BoxFuture<'_, WorkflowArchiveTemplateResponse> {
+        Box::pin(std::future::ready(Ok(WorkflowArchiveTemplateResponse {
+            id: "tpl-1".into(),
+            archived: false,
+        })))
     }
     fn validate_workflow(
         &self,
         _req: WorkflowValidateRequest,
         _actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    ) -> BoxFuture<'_, WorkflowValidateResponse> {
+        Box::pin(std::future::ready(Ok(serde_json::from_value(json!({
+            "ok": true,
+            "errors": [],
+            "warnings": [],
+            "hints": [],
+            "stats": {
+                "nodeCount": 0, "edgeCount": 0, "layerCount": 0,
+                "criticalPathLength": 0, "components": 0, "maxParallel": 0,
+                "estimatedTimeoutSec": 0
+            },
+            "detectedCommands": []
+        }))
+        .unwrap())))
     }
-    fn list_history(&self, _task_id: &str, _limit: i64) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "versions": [] }))))
+    fn list_history(&self, _task_id: &str, _limit: i64) -> BoxFuture<'_, WorkflowHistoryResponse> {
+        Box::pin(std::future::ready(Ok(serde_json::from_value(
+            json!({ "taskId": "wf-1", "currentGraphVersion": 1, "versions": [] }),
+        )
+        .unwrap())))
     }
 }
 
@@ -243,7 +304,14 @@ fn workflow_app_service_get_graph_returns_graph_and_propagates_not_found() {
     let mut map = HashMap::new();
     map.insert(
         "wf-1".into(),
-        json!({ "taskId": "wf-1", "supported": true, "graphVersion": 2, "nodes": [{ "id": "impl" }] }),
+        serde_json::from_value(json!({
+            "taskId": "wf-1", "mode": "workflow", "supported": true, "graphVersion": 2,
+            "maxParallel": 1, "name": "wf", "verifyCommands": [], "cwd": "/tmp",
+            "hasParentMobile": false, "spec": null, "layout": {},
+            "sourceTemplateId": null, "sourceTemplateVersion": null,
+            "layers": [], "nodes": []
+        }))
+        .unwrap(),
     );
     let port = FakeWorkflowPort {
         graphs: Mutex::new(map),

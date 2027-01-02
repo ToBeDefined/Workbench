@@ -4,10 +4,13 @@ mod gitops;
 mod launch;
 mod task;
 mod workflow;
+mod workflow_port;
 mod workspace;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workflow_port_tests;
 
 pub use code_host::{
     CodeHostProjectItem, CreateDraftReviewResponse, GetReviewResponse, GithubCreateReviewResponse,
@@ -40,6 +43,13 @@ pub use workflow::{
     SaveLayoutResponse, TemplateInput, TemplateListQuery, ValidationIssue, WorkflowDiffRequest,
     WorkflowMutateRequest, WorkflowStats, WorkflowValidateRequest, WorkflowValidation,
     build_node_view_dto,
+};
+pub use workflow_port::{
+    WorkflowArchiveTemplateResponse, WorkflowHistoryEntry, WorkflowHistoryResponse,
+    WorkflowMutationResponse, WorkflowNodeSnapshotItem, WorkflowNodesSnapshotResponse,
+    WorkflowTemplateDetail, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateSummary, WorkflowTemplateVersionListResponse, WorkflowTemplateVersionMeta,
+    WorkflowTemplateVersionResponse, WorkflowValidateResponse,
 };
 pub use workspace::{
     DeviceLease, DiffFileEntry, MobileRunResult, MobileStepResult, PoolSlot, PoolSlotReleaseCheck,
