@@ -70,6 +70,8 @@ impl BridgeSubscriptionCoordinator {
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<()> {
+        // 订阅 catchup 边界：一次性 from_state，循环内仅克隆 handles。
+        let handles = crate::app_runtime::AppHandles::from_state(state);
         loop {
             if *stop_rx.borrow() {
                 return Err(RpcError::internal("session stopped during replay"));
@@ -80,10 +82,7 @@ impl BridgeSubscriptionCoordinator {
                 return Err(RpcError::internal("subscription removed during replay"));
             }
             let from_seq = ev_state.lock().last_seq;
-            // 订阅 catchup：经 AppHandles 组装 TaskGate Port，避免整体借用 AppState。
-            let batch = state
-                .app_runtime
-                .task_gate_port(crate::app_runtime::AppHandles::from_state(state))
+            let batch = crate::app_runtime::ServerTaskGatePort::from_handles(handles.clone())
                 .service()
                 .events_after(task_filter.clone(), from_seq, 500)
                 .await

@@ -46,10 +46,7 @@ async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
     let (_dir, state) = AppState::for_test().await;
 
     let local_auth = local_test_auth();
-    let local_ctx = RpcContext {
-        state: &state,
-        auth: &local_auth,
-    };
+    let local_ctx = RpcContext::new(&state, &local_auth);
     let local_resp = SYSTEM_CAPABILITY
         .dispatch(&local_ctx, "system.health", json!({}))
         .await
@@ -59,10 +56,7 @@ async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
     assert!(local_resp.get("home").is_some());
 
     let remote_read = remote_test_auth(&["local:read"]);
-    let remote_ctx = RpcContext {
-        state: &state,
-        auth: &remote_read,
-    };
+    let remote_ctx = RpcContext::new(&state, &remote_read);
     let remote_resp = SYSTEM_CAPABILITY
         .dispatch(&remote_ctx, "system.health", json!({}))
         .await
@@ -72,10 +66,7 @@ async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
     assert!(remote_resp.get("home").is_none());
 
     let no_scope = remote_test_auth(&["task:read"]);
-    let denied_ctx = RpcContext {
-        state: &state,
-        auth: &no_scope,
-    };
+    let denied_ctx = RpcContext::new(&state, &no_scope);
     let err = SYSTEM_CAPABILITY
         .dispatch(&denied_ctx, "system.health", json!({}))
         .await
@@ -87,10 +78,7 @@ async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
 async fn settings_get_and_set_enforce_key_allowlists() {
     let (_dir, state) = AppState::for_test().await;
     let auth = local_test_auth();
-    let ctx = RpcContext {
-        state: &state,
-        auth: &auth,
-    };
+    let ctx = RpcContext::new(&state, &auth);
 
     SYSTEM_CAPABILITY
         .dispatch(
@@ -135,10 +123,7 @@ async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
     let local_auth = local_test_auth();
     let remote_auth = remote_test_auth(&["local:control", "local:read"]);
 
-    let local_ctx = RpcContext {
-        state: &state,
-        auth: &local_auth,
-    };
+    let local_ctx = RpcContext::new(&state, &local_auth);
     SYSTEM_CAPABILITY
         .dispatch(
             &local_ctx,
@@ -152,10 +137,7 @@ async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
         .await
         .expect("local UDS import with safe resetCmd must succeed");
 
-    let remote_ctx = RpcContext {
-        state: &state,
-        auth: &remote_auth,
-    };
+    let remote_ctx = RpcContext::new(&state, &remote_auth);
 
     let err_reset = SYSTEM_CAPABILITY
         .dispatch(
@@ -273,10 +255,7 @@ async fn pool_import_reuses_existing_slot_through_symlinked_root() {
     let aliased_ws = link_root.join("registered_ws");
 
     let local_auth = local_test_auth();
-    let local_ctx = RpcContext {
-        state: &state,
-        auth: &local_auth,
-    };
+    let local_ctx = RpcContext::new(&state, &local_auth);
 
     SYSTEM_CAPABILITY
         .dispatch(

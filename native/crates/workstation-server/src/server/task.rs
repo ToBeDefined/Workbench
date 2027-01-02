@@ -68,11 +68,9 @@ impl RpcCapabilityModule for TaskCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
-            // RPC 边界：AppState → AppHandles，Port 层不再整体借用 AppState。
-            let task_ports = state
-                .app_runtime
-                .task_gate_port(crate::app_runtime::AppHandles::from_state(state));
+            // 复用 RpcContext 已构造的 handles，避免每个 dispatch 再 from_state。
+            let task_ports =
+                crate::app_runtime::ServerTaskGatePort::from_handles(ctx.handles.clone());
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
             match method {
@@ -501,10 +499,7 @@ mod tests {
             .unwrap();
 
         let auth = local_test_auth();
-        let ctx = RpcContext {
-            state: &state,
-            auth: &auth,
-        };
+        let ctx = RpcContext::new(&state, &auth);
 
         let listed = TASK_CAPABILITY
             .dispatch(&ctx, "task.list", json!({ "limit": 10 }))
@@ -521,10 +516,7 @@ mod tests {
         assert_eq!(mission["mode"], "autonomy");
 
         let denied_auth = remote_test_auth(&[]);
-        let denied_ctx = RpcContext {
-            state: &state,
-            auth: &denied_auth,
-        };
+        let denied_ctx = RpcContext::new(&state, &denied_auth);
         let err = TASK_CAPABILITY
             .dispatch(&denied_ctx, "task.list", json!({}))
             .await

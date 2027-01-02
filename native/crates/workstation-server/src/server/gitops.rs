@@ -453,10 +453,7 @@ mod tests {
     async fn gitlab_config_and_mr_list_handlers_work_without_network() {
         let (_dir, state) = AppState::for_test().await;
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
 
         let initial = GITOPS_CAPABILITY
             .dispatch(&local_ctx, "gitlab.getConfig", json!({}))
@@ -489,10 +486,7 @@ mod tests {
         assert_eq!(updated["baseUrl"], "https://gitlab.internal.example");
 
         let remote_read = remote_test_auth(&["gitlab:read"]);
-        let remote_ctx = RpcContext {
-            state: &state,
-            auth: &remote_read,
-        };
+        let remote_ctx = RpcContext::new(&state, &remote_read);
         let mrs = GITOPS_CAPABILITY
             .dispatch(&remote_ctx, "mr.list", json!({}))
             .await
@@ -500,10 +494,7 @@ mod tests {
         assert_eq!(mrs["mrs"].as_array().unwrap().len(), 0);
 
         let no_scope = remote_test_auth(&["task:read"]);
-        let denied_ctx = RpcContext {
-            state: &state,
-            auth: &no_scope,
-        };
+        let denied_ctx = RpcContext::new(&state, &no_scope);
         let denied = GITOPS_CAPABILITY
             .dispatch(&denied_ctx, "mr.list", json!({}))
             .await
@@ -539,10 +530,7 @@ mod tests {
 
         // Missing local:control scope is rejected.
         let read_only = remote_test_auth(&["repo:read"]);
-        let read_ctx = RpcContext {
-            state: &state,
-            auth: &read_only,
-        };
+        let read_ctx = RpcContext::new(&state, &read_only);
         let denied = GITOPS_CAPABILITY
             .dispatch(&read_ctx, "repo.applyToBase", json!({ "taskId": "t_1" }))
             .await
@@ -560,10 +548,7 @@ mod tests {
         let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
         let err = GITOPS_CAPABILITY
             .dispatch(&local_ctx, "repo.applyToBase", json!({ "taskId": task.id }))
             .await
@@ -576,10 +561,7 @@ mod tests {
     async fn github_read_rpcs_enforce_repo_read_scope_and_validate_inputs() {
         let (_dir, state) = AppState::for_test().await;
         let no_scope = remote_test_auth(&["task:read"]);
-        let denied_ctx = RpcContext {
-            state: &state,
-            auth: &no_scope,
-        };
+        let denied_ctx = RpcContext::new(&state, &no_scope);
         for method in [
             "github.listPrs",
             "github.getPr",
@@ -598,10 +580,7 @@ mod tests {
         }
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
         for method in [
             "github.getPr",
             "github.getPrDiff",

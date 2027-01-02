@@ -64,11 +64,9 @@ impl RpcCapabilityModule for WorkflowCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
-            // RPC 边界：AppState → AppHandles，Port 层不再整体借用 AppState。
-            let workflow_ports = state
-                .app_runtime
-                .workflow_port(crate::app_runtime::AppHandles::from_state(state));
+            // 复用 RpcContext 已构造的 handles，避免每个 dispatch 再 from_state。
+            let workflow_ports =
+                crate::app_runtime::ServerWorkflowPort::from_handles(ctx.handles.clone());
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
             match method {
@@ -283,12 +281,8 @@ impl RpcCapabilityModule for WorkflowCapability {
                 "workflow.diff" => {
                     need_scope(auth, "task:read")?;
                     let q = parse_diff_query(params)?;
-                    state
-                        .app_runtime
-                        .graph
-                        .diff(q)
-                        .await
-                        .map_err(RpcError::from)
+                    // graph 已在 AppHandles 上，无需回退 AppState。
+                    ctx.handles.graph.diff(q).await.map_err(RpcError::from)
                 }
 
                 "workflow.saveLayout" => {
@@ -297,8 +291,8 @@ impl RpcCapabilityModule for WorkflowCapability {
                         serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("layout 参数格式错误: {}", e))
                         })?;
-                    let resp = state
-                        .app_runtime
+                    let resp = ctx
+                        .handles
                         .graph
                         .save_layout(req)
                         .await
@@ -327,8 +321,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .or_else(|| params.get("version"))
                         .and_then(Value::as_i64)
                         .ok_or_else(|| RpcError::invalid("graphVersion required"))?;
-                    state
-                        .app_runtime
+                    ctx.handles
                         .graph
                         .get_version_with_diff(tid, gv)
                         .await
@@ -470,10 +463,7 @@ mod tests {
             .unwrap();
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
 
         let non_wf = WORKFLOW_CAPABILITY
             .dispatch(
@@ -499,10 +489,7 @@ mod tests {
 
         // Remote session attempting command override via workflow.mutate is blocked.
         let remote_auth = remote_test_auth(&["task:submit"]);
-        let remote_ctx = RpcContext {
-            state: &state,
-            auth: &remote_auth,
-        };
+        let remote_ctx = RpcContext::new(&state, &remote_auth);
         let err = WORKFLOW_CAPABILITY
             .dispatch(
                 &remote_ctx,

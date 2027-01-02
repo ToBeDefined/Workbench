@@ -82,7 +82,8 @@ impl RpcCapabilityModule for SystemCapability {
     ) -> RpcFuture<'a> {
         Box::pin(async move {
             let actor = crate::server::actor_from_auth(ctx.auth);
-            dispatch::dispatch_method(ctx.state, ctx.auth, &actor, method, params).await
+            // 经 ctx.handles 组装 System Port，不再在此 from_state。
+            dispatch::dispatch_method(ctx.handles.clone(), ctx.auth, &actor, method, params).await
         })
     }
 }

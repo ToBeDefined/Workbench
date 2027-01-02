@@ -95,24 +95,6 @@ impl AppRuntime {
             gitops,
         }
     }
-
-    /// 组装请求期 TaskGate 端口（显式注入 AppHandles，装配根仍可 from_state）。
-    pub(crate) fn task_gate_port(&self, handles: AppHandles) -> ServerTaskGatePort {
-        let _ = self;
-        ServerTaskGatePort::from_handles(handles)
-    }
-
-    /// 组装请求期 System 端口。
-    pub(crate) fn system_port(&self, handles: AppHandles) -> ServerSystemOpsPort {
-        let _ = self;
-        ServerSystemOpsPort::from_handles(handles)
-    }
-
-    /// 组装请求期 Workflow 端口。
-    pub(crate) fn workflow_port(&self, handles: AppHandles) -> ServerWorkflowPort {
-        let _ = self;
-        ServerWorkflowPort::from_handles(handles)
-    }
 }
 
 pub(super) fn auth_from_actor(actor: &ActorContext) -> ConnAuth {

@@ -187,10 +187,7 @@ mod tests {
             .unwrap();
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
 
         let runs = MOBILE_CAPABILITY
             .dispatch(&local_ctx, "mobile.runs", json!({ "taskId": task.id }))
@@ -229,10 +226,7 @@ mod tests {
 
         // Remote mobile.verify rejects inline buildCommand override.
         let remote_auth = remote_test_auth(&["task:submit"]);
-        let remote_ctx = RpcContext {
-            state: &state,
-            auth: &remote_auth,
-        };
+        let remote_ctx = RpcContext::new(&state, &remote_auth);
         let blocked = MOBILE_CAPABILITY
             .dispatch(
                 &remote_ctx,

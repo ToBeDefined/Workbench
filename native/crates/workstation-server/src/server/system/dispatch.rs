@@ -1,21 +1,19 @@
 use super::params::{encode_dto, parse_create_token, parse_pool_import, req_str};
+use crate::app_runtime::{AppHandles, ServerSystemOpsPort};
 use crate::server::need_scope;
 use crate::types::*;
 use serde_json::Value;
-use std::sync::Arc;
 use workstation_application::policy::ActorContext;
 
 pub(super) async fn dispatch_method(
-    state: &Arc<crate::AppState>,
+    handles: AppHandles,
     auth: &crate::server::ConnAuth,
     actor: &ActorContext,
     method: &str,
     params: Value,
 ) -> RpcResult<Value> {
-    // RPC 边界：AppState → AppHandles，Port 层不再整体借用 AppState。
-    let system_ports = state
-        .app_runtime
-        .system_port(crate::app_runtime::AppHandles::from_state(state));
+    // handles 已在 RpcContext 边界构造；此处仅组装 Port。
+    let system_ports = ServerSystemOpsPort::from_handles(handles);
     match method {
         "system.health" | "server.info" => {
             need_scope(auth, "local:read")?;

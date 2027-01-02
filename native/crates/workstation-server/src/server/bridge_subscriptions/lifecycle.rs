@@ -227,14 +227,14 @@ impl BridgeSubscriptionCoordinator {
             );
             if topic == "overview" {
                 let actor = actor_from_auth(auth);
-                // 订阅快照：经 AppHandles 组装 System Port，避免整体借用 AppState。
-                let snap = state
-                    .app_runtime
-                    .system_port(crate::app_runtime::AppHandles::from_state(state))
-                    .service()
-                    .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
-                    .await
-                    .map_err(RpcError::from)?;
+                // 订阅快照：经 AppHandles 组装 System Port（边界一次性 from_state）。
+                let snap = crate::app_runtime::ServerSystemOpsPort::from_handles(
+                    crate::app_runtime::AppHandles::from_state(state),
+                )
+                .service()
+                .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
+                .await
+                .map_err(RpcError::from)?;
                 let snap =
                     serde_json::to_value(snap).map_err(|e| RpcError::internal(e.to_string()))?;
                 let _ =

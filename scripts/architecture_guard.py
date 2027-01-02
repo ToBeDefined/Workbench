@@ -993,12 +993,14 @@ def check_guard4_server(
                 f"ARCH_GUARD_FAIL: expected exactly 1 RPC arm for '{delegated_arm}' under server/, found {len(matches)}"
             )
         arm = matches[0]
-        # RequestPorts 拆除后，RPC arm 可能经 task_ports/system_ports/workflow_ports.service() 委托。
+        # RequestPorts 拆除后，RPC arm 可能经 ports.service() / ctx.handles(.graph) 等委托。
+        # 注意：多行链式调用会把 `ctx.handles.graph` 拆开，故同时认 `.handles`。
         if (
             "app_runtime" not in arm.body
             and "workflow_ports" not in arm.body
             and "task_ports" not in arm.body
             and "system_ports" not in arm.body
+            and ".handles" not in arm.body
             and "state.supervisor." not in arm.body
             and "handle_workstation_launch" not in arm.body
         ):

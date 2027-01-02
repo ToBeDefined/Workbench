@@ -8,8 +8,22 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 pub struct RpcContext<'a> {
+    /// 装配根：gitlab/mobile/gitops 等尚未迁入 AppHandles 的字段仍经此访问。
     pub state: &'a Arc<AppState>,
+    /// 请求期细粒度句柄：在 invoke/dispatch 边界一次性 from_state，能力模块勿再转换。
+    pub(crate) handles: crate::app_runtime::AppHandles,
     pub auth: &'a ConnAuth,
+}
+
+impl<'a> RpcContext<'a> {
+    /// 在 RPC 分发边界构造上下文（handles 仅克隆一次）。
+    pub(crate) fn new(state: &'a Arc<AppState>, auth: &'a ConnAuth) -> Self {
+        Self {
+            handles: crate::app_runtime::AppHandles::from_state(state),
+            state,
+            auth,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -40,7 +54,7 @@ pub(super) async fn dispatch_local(
     params: Value,
 ) -> RpcResult<Value> {
     let auth = local_test_auth();
-    let ctx = RpcContext { state, auth: &auth };
+    let ctx = RpcContext::new(state, &auth);
     module.dispatch(&ctx, method, params).await
 }
 
@@ -53,7 +67,7 @@ pub(super) async fn dispatch_remote(
     params: Value,
 ) -> RpcResult<Value> {
     let auth = remote_test_auth(scopes);
-    let ctx = RpcContext { state, auth: &auth };
+    let ctx = RpcContext::new(state, &auth);
     module.dispatch(&ctx, method, params).await
 }
 
@@ -208,7 +222,8 @@ impl RpcRouter {
         auth: &ConnAuth,
     ) -> RpcResult<Value> {
         if let Some(module) = self.routes.get(method) {
-            let ctx = RpcContext { state, auth };
+            // 分发边界：AppState → AppHandles，下游能力模块复用 ctx.handles。
+            let ctx = RpcContext::new(state, auth);
             module.dispatch(&ctx, method, params).await
         } else {
             Err(
