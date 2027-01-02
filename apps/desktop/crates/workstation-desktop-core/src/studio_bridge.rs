@@ -215,6 +215,22 @@ pub fn studio_nodes_vec(snap: &DocSnapshot) -> Vec<StudioNodeSpec> {
     snap.nodes.iter().map(from_domain_node).collect()
 }
 
+pub fn snapshot_from_parts(
+    nodes: &[StudioNodeSpec],
+    name: &str,
+    positions: &std::collections::HashMap<String, (f64, f64)>,
+    mp_str: &str,
+) -> DocSnapshot {
+    DocSnapshot {
+        nodes: nodes.iter().map(to_domain_node).collect(),
+        positions: positions.clone(),
+        name: name.to_string(),
+        max_parallel: mp_str.trim().parse::<usize>().ok().or(Some(3)),
+        graph_version: 1,
+        updated_at: 0,
+    }
+}
+
 pub fn spec_value_from_snapshot(snap: &DocSnapshot, fallback_name: &str) -> Value {
     let mp = snap.max_parallel.unwrap_or(3).clamp(1, 16);
     let name = if snap.name.trim().is_empty() {
@@ -369,6 +385,30 @@ mod tests {
         assert_eq!(val["name"], "Release Flow");
         assert_eq!(val["maxParallel"], 1);
         assert_eq!(val["graphVersion"], 5);
+    }
+
+    #[test]
+    fn snapshot_from_parts_parses_max_parallel_and_defaults_invalid_input() {
+        let nodes = vec![StudioNodeSpec {
+            id: "n1".into(),
+            title: "Build".into(),
+            kind: "command".into(),
+            ..Default::default()
+        }];
+        let mut positions = HashMap::new();
+        positions.insert("n1".into(), (120.0, 64.0));
+
+        let snap = snapshot_from_parts(&nodes, "CI Flow", &positions, " 6 ");
+        assert_eq!(snap.nodes.len(), 1);
+        assert_eq!(snap.nodes[0].id, "n1");
+        assert_eq!(snap.positions.get("n1"), Some(&(120.0, 64.0)));
+        assert_eq!(snap.name, "CI Flow");
+        assert_eq!(snap.max_parallel, Some(6));
+        assert_eq!(snap.graph_version, 1);
+        assert_eq!(snap.updated_at, 0);
+
+        let fallback = snapshot_from_parts(&nodes, "Fallback", &positions, "invalid");
+        assert_eq!(fallback.max_parallel, Some(3));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod capabilities;
 pub mod diff_review;
 pub mod gates;
@@ -11,6 +12,15 @@ pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
 pub mod workflow_apply;
+pub mod workflow_studio;
+
+pub use attachments::{
+    ALLOWED_IMAGE_MIMES, ComposerAttachment, ComposerAttachmentKind, ComposerTarget,
+    MAX_COMPOSER_ATTACHMENTS, MAX_COMPOSER_IMAGE_BYTES, MentionCandidate, MentionCandidateKind,
+    apply_at_mention_selection, attachments_to_rpc_json, detect_at_mention, detect_image_mime,
+    filter_mention_candidates, format_byte_size, is_supported_image_mime, make_diff_attachment,
+    make_file_attachment, make_image_attachment,
+};
 
 pub use capabilities::{
     CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState, ConnectionState, DesktopFeature,
@@ -56,8 +66,8 @@ pub use store_helpers::{
     toast_ttl_ms, truncate_chars,
 };
 pub use studio_bridge::{
-    StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot,
-    studio_nodes_vec, to_domain_node,
+    StudioNodeSpec, clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,
+    spec_value_from_snapshot, studio_nodes_vec, to_domain_node,
 };
 pub use task_state::{
     ContextMeterDisplay, DagNodeActionsVm, GateInputFieldSpec, TaskCandidate, TaskLifecycleActions,
@@ -77,6 +87,15 @@ pub use vm::{
 pub use workflow_apply::{
     ApplyImpactAnalysis, ApplyImpactInput, ApplyModifiedNode, ApplyPrecheckError,
     analyze_apply_impact, check_apply_preconditions,
+};
+pub use workflow_studio::{
+    RevealOutcome, STUDIO_UNDO_COALESCE_WINDOW_MS, STUDIO_UNDO_MAX_ENTRIES, StudioRuntimeRow,
+    StudioSnapshot, StudioUndoHistory, build_studio_layout_value, build_studio_spec_value,
+    clamp_auto_retry_input, compute_reveal_node_outcome, desired_pos_for_new_node,
+    filter_selection_after_snapshot, insert_goal_placeholder, instance_graph_display_name,
+    instance_max_parallel_str, instance_runtime_row_key, is_studio_doc_dirty,
+    is_timeout_input_invalid, is_valid_on_failure, normalize_max_parallel_input,
+    normalize_optional_text,
 };
 
 #[cfg(test)]

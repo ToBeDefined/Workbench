@@ -1,12 +1,14 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -28,15 +30,9 @@ struct DiffMockState {
     prompt_submit_hold: Option<Arc<std::sync::Barrier>>,
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
-fn mock_state() -> &'static Mutex<DiffMockState> {
-    static STATE: OnceLock<Mutex<DiffMockState>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        Mutex::new(DiffMockState {
+impl DiffMockState {
+    fn new() -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
             calls: Vec::new(),
             lib_staged: false,
             lib_unstaged: true,
@@ -52,34 +48,17 @@ fn mock_state() -> &'static Mutex<DiffMockState> {
             mr_diff_empty: false,
             mr_diff_hold: None,
             prompt_submit_hold: None,
-        })
-    })
+        }))
+    }
 }
 
-fn reset_mock_state() {
-    let mut s = mock_state().lock().unwrap();
-    s.calls.clear();
-    s.lib_staged = false;
-    s.lib_unstaged = true;
-    s.untracked_present = true;
-    s.github_pr_error = None;
-    s.workspace_mode = "in-place".to_string();
-    s.effective_cwd = "/tmp/demo".to_string();
-    s.apply_error = None;
-    s.include_second_task = false;
-    s.branch_clean_ahead = false;
-    s.push_hold = None;
-    s.mr_diff_error = None;
-    s.mr_diff_empty = false;
-    s.mr_diff_hold = None;
-    s.prompt_submit_hold = None;
+struct DiffMockTransport {
+    state: Arc<Mutex<DiffMockState>>,
 }
-
-struct DiffMockTransport;
 
 impl RpcTransport for DiffMockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.calls.push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => {
@@ -437,8 +416,9 @@ impl RpcTransport for DiffMockTransport {
 #[component]
 fn DiffMockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(DiffMockTransport);
-    let st = Store::with_transport(mock);
+    let (state, paths): (Arc<Mutex<DiffMockState>>, DesktopPaths) = common::take_fixture();
+    let mock = Arc::new(DiffMockTransport { state });
+    let st = Store::with_transport_and_paths(mock, paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -451,13 +431,12 @@ fn advance(app: &mut Headless, ms: u64) {
 
 #[test]
 fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-local");
+    let state = DiffMockState::new();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -490,7 +469,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         "staged badge should appear after repo.stage + refresh"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -504,7 +483,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         .expect("unstage src/lib.rs");
     advance(&mut app, 300);
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -522,7 +501,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         "discard confirmation modal must appear"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             !s.calls.iter().any(|(m, _)| m == "repo.discard"),
             "repo.discard must NOT be called before user confirms"
@@ -539,7 +518,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         }
     }
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -586,7 +565,7 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let prompt_call = s
             .calls
             .iter()
@@ -643,13 +622,12 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
 
 #[test]
 fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-draft-pr");
+    let state = DiffMockState::new();
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -683,7 +661,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         "GitHub provider should be auto-selected from repo.branchInfo"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -715,7 +693,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let seq: Vec<&str> = s
             .calls
             .iter()
@@ -749,7 +727,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
 
     // Verify gh auth error is surfaced cleanly
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.github_pr_error = Some("gh CLI 未登录，请先在终端运行 `gh auth login`".to_string());
     }
     app.press("id:btn-create-draft-mr")
@@ -806,7 +784,7 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
         app.screen().texts()
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let mr_call = s
             .calls
             .iter()
@@ -818,45 +796,17 @@ fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() 
     }
 }
 
-struct EnvGuard {
-    key: &'static str,
-    prev: Option<String>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, val: &str) -> Self {
-        let prev = std::env::var(key).ok();
-        unsafe {
-            std::env::set_var(key, val);
-        }
-        Self { key, prev }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        unsafe {
-            match &self.prev {
-                Some(v) => std::env::set_var(self.key, v),
-                None => std::env::remove_var(self.key),
-            }
-        }
-    }
-}
-
 #[test]
 fn worktree_path_launcher_menu_and_apply_to_local_flow() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let _env_guard = EnvGuard::set("WORKSTATION_DETECTED_EDITORS", "cursor,vscode,zed");
-    reset_mock_state();
-
     // 1. Verify Apply to Local button is hidden when workspace_mode is in-place.
     {
+        let guard = common::TestPathsGuard::new("diff-actions-worktree-inplace");
+        let state = DiffMockState::new();
         let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
         config.viewport = Size::new(px(1440.0), px(900.0));
         config.clock = Clock::manual(SystemTime::now());
-        let mut app = Headless::start(config).expect("start in-place DiffMockRoot");
-        app.first_render().expect("first render");
+        let paths = guard.paths().with_detected_editors_csv("cursor,vscode,zed");
+        let mut app = common::start_with_fixture(config, (state, paths));
         for _ in 0..20 {
             advance(&mut app, 100);
             if app.shows("Diff 审阅测试任务") {
@@ -878,9 +828,10 @@ fn worktree_path_launcher_menu_and_apply_to_local_flow() {
 
     // 2. Verify worktree task: path launcher menu in workspace header & code view,
     //    plus Apply to Local success and error feedback banners.
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-worktree-apply");
+    let state = DiffMockState::new();
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.workspace_mode = "worktree".to_string();
         s.effective_cwd = "/tmp/worktrees/task_diff_1".to_string();
     }
@@ -888,8 +839,8 @@ fn worktree_path_launcher_menu_and_apply_to_local_flow() {
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start worktree DiffMockRoot");
-    app.first_render().expect("first render");
+    let paths = guard.paths().with_detected_editors_csv("cursor,vscode,zed");
+    let mut app = common::start_with_fixture(config, (state.clone(), paths));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -964,7 +915,7 @@ fn worktree_path_launcher_menu_and_apply_to_local_flow() {
         "success banner must include quick action to open base repo in preferred editor"
     );
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         assert!(
             s.calls
                 .iter()
@@ -980,7 +931,7 @@ fn worktree_path_launcher_menu_and_apply_to_local_flow() {
 
     // Simulate dirty base / conflict error
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.apply_error = Some("Base checkout has uncommitted changes".to_string());
     }
     app.press("id:local-btn-apply-to-local")
@@ -1031,11 +982,11 @@ fn worktree_path_launcher_menu_and_apply_to_local_flow() {
 
 #[test]
 fn draft_pr_modal_resets_across_tasks_blocks_dismiss_while_busy_and_renders_inline_actions() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-draft-pr-reset");
+    let state = DiffMockState::new();
     let push_barrier = Arc::new(std::sync::Barrier::new(2));
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.include_second_task = true;
         s.branch_clean_ahead = true;
         s.push_hold = Some(push_barrier.clone());
@@ -1044,8 +995,7 @@ fn draft_pr_modal_resets_across_tasks_blocks_dismiss_while_busy_and_renders_inli
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") && app.shows("任务 B 修复") {
@@ -1176,7 +1126,7 @@ fn draft_pr_modal_resets_across_tasks_blocks_dismiss_while_busy_and_renders_inli
 
     // Verify the RPC payload used Task B's freshly seeded title and cleared Task A's description
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let (_, last_pr) = s
             .calls
             .iter()
@@ -1217,11 +1167,11 @@ fn draft_pr_modal_resets_across_tasks_blocks_dismiss_while_busy_and_renders_inli
 
 #[test]
 fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-mr-panel");
+    let state = DiffMockState::new();
     let mr_hold = Arc::new(std::sync::Barrier::new(2));
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.mr_diff_hold = Some(mr_hold.clone());
         s.mr_diff_error = Some("GitLab 502 Bad Gateway".to_string());
     }
@@ -1229,8 +1179,7 @@ fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {
@@ -1305,7 +1254,7 @@ fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
 
     // Release barrier -> RPC error renders inline error card with retry button
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.mr_diff_hold = None;
     }
     mr_hold.wait();
@@ -1332,7 +1281,7 @@ fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
 
     // Switch mock to return 0 files and click inline Retry button
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.mr_diff_error = None;
         s.mr_diff_empty = true;
     }
@@ -1356,19 +1305,18 @@ fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
 
 #[test]
 fn discard_modal_escape_and_review_drawer_guardrails() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("diff-actions-discard-review");
+    let state = DiffMockState::new();
     let send_barrier = Arc::new(std::sync::Barrier::new(2));
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.prompt_submit_hold = Some(send_barrier.clone());
     }
 
     let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start DiffMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
     for _ in 0..20 {
         advance(&mut app, 100);
         if app.shows("Diff 审阅测试任务") {

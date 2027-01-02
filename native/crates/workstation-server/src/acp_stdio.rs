@@ -109,7 +109,7 @@ where
                             "protocolVersion": 1,
                             "agentCapabilities": {
                                 "loadSession": true,
-                                "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
+                                "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
                                 "mcpCapabilities": { "http": true, "sse": true }
                             },
                             "agentInfo": { "name": "workstation-omp", "title": "Workstation omp (Rust Server)", "version": "1.0.0" }
@@ -231,16 +231,8 @@ where
                         }
                         return;
                     };
-                    let text: String = params
-                        .get("prompt")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        })
-                        .unwrap_or_default();
+                    let (text, attachments) =
+                        parse_acp_prompt_blocks(params.get("prompt").and_then(Value::as_array));
 
                     // Open dedicated UDS watch connection BEFORE submitting prompt so no settle event is missed.
                     let (watch_ready_tx, watch_ready_rx) = tokio::sync::oneshot::channel();
@@ -264,13 +256,12 @@ where
                     }
                     let _ = watch_ready_rx.await;
 
-                    let sub_res = rpc_c
-                        .request(
-                            "prompt.submit",
-                            json!({ "taskId": tid, "text": text, "mode": "auto" }),
-                            15_000,
-                        )
-                        .await;
+                    let mut submit_params = json!({ "taskId": tid, "text": text, "mode": "auto" });
+                    if !attachments.is_empty() {
+                        submit_params["attachments"] =
+                            serde_json::to_value(&attachments).unwrap_or_else(|_| json!([]));
+                    }
+                    let sub_res = rpc_c.request("prompt.submit", submit_params, 15_000).await;
                     if let Err(e) = sub_res
                         && let Some(idv) = id
                     {
@@ -309,6 +300,102 @@ where
 
 fn acp_sid_clone(s: &str) -> String {
     s.to_string()
+}
+
+fn parse_acp_prompt_blocks(
+    blocks: Option<&Vec<Value>>,
+) -> (String, Vec<crate::types::PromptAttachment>) {
+    let Some(arr) = blocks else {
+        return (String::new(), Vec::new());
+    };
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut attachments: Vec<crate::types::PromptAttachment> = Vec::new();
+    for b in arr {
+        let btype = b.get("type").and_then(Value::as_str).unwrap_or("");
+        match btype {
+            "image" => {
+                let data = b
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let mime_type = b
+                    .get("mimeType")
+                    .or_else(|| b.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("image/png")
+                    .to_string();
+                let name = b.get("name").and_then(Value::as_str).map(str::to_string);
+                if !data.is_empty() {
+                    attachments.push(crate::types::PromptAttachment::Image {
+                        data,
+                        mime_type,
+                        name,
+                        byte_size: None,
+                    });
+                }
+            }
+            "resource" => {
+                let res = b.get("resource").unwrap_or(b);
+                let uri = res.get("uri").and_then(Value::as_str).map(str::to_string);
+                let mime_type = res
+                    .get("mimeType")
+                    .or_else(|| res.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let content = res.get("text").and_then(Value::as_str).map(str::to_string);
+                let name = res
+                    .get("name")
+                    .or_else(|| b.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let path = uri
+                    .as_deref()
+                    .and_then(|u| u.strip_prefix("file://"))
+                    .or(uri.as_deref())
+                    .or(name.as_deref())
+                    .unwrap_or("embedded-resource")
+                    .to_string();
+                attachments.push(crate::types::PromptAttachment::File {
+                    path,
+                    name,
+                    uri,
+                    mime_type,
+                    content,
+                });
+            }
+            "resource_link" => {
+                let uri = b.get("uri").and_then(Value::as_str).map(str::to_string);
+                let name = b.get("name").and_then(Value::as_str).map(str::to_string);
+                let mime_type = b
+                    .get("mimeType")
+                    .or_else(|| b.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let path = uri
+                    .as_deref()
+                    .and_then(|u| u.strip_prefix("file://"))
+                    .or(name.as_deref())
+                    .unwrap_or("")
+                    .to_string();
+                if !path.is_empty() || uri.is_some() {
+                    attachments.push(crate::types::PromptAttachment::File {
+                        path,
+                        name,
+                        uri,
+                        mime_type,
+                        content: None,
+                    });
+                }
+            }
+            _ => {
+                if let Some(txt) = b.get("text").and_then(Value::as_str) {
+                    text_parts.push(txt.to_string());
+                }
+            }
+        }
+    }
+    (text_parts.join("\n"), attachments)
 }
 
 async fn watch_prompt_stream<C: PipeConnector>(
