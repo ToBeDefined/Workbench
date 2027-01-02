@@ -68,6 +68,8 @@ test("02 selected theme persists into a fresh app instance and resets cleanly", 
   await app.waitFor("id:btn-new-task", { timeout: 20_000 });
   await app.waitFor("id:nav-util-settings", { timeout: 10_000 });
   await app.press("id:nav-util-settings");
+  await app.waitFor("id:settings-nav-appearance", { timeout: 10_000 });
+  await app.press("id:settings-nav-appearance");
   await app.waitFor("text:当前主题：星云紫晶", { timeout: 10_000 });
   await app.wait(500);
   await app.screenshot(`${SHOTS}/theme-05-persisted-violet-relaunch.png`);

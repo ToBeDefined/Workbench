@@ -339,17 +339,18 @@ pub fn time_ago_cn(ts_ms: i64) -> String {
 }
 
 fn utility_section(st: Store) -> View {
-    let items: [(&str, &str, &str, Option<&str>); 6] = [
+    use workstation_desktop_core::DesktopFeature;
+    let items: [(&str, &str, &str, Option<DesktopFeature>); 6] = [
         (
             "workflow_studio",
             "workflow",
             "工作流编排",
-            Some("workflow"),
+            Some(DesktopFeature::WorkflowStudio),
         ),
         ("board", "board", "任务看板", None),
         ("pool", "pool", "资源与设备", None),
-        ("mr", "mr", "GitLab MR", Some("gitops")),
-        ("code", "code", "代码浏览", Some("gitops")),
+        ("mr", "mr", "GitLab MR", Some(DesktopFeature::Mr)),
+        ("code", "code", "代码浏览", Some(DesktopFeature::Code)),
         ("settings", "settings", "连接与设置", None),
     ];
     let mut kids: Vec<AnyElement> = Vec::new();
@@ -361,13 +362,13 @@ fn utility_section(st: Store) -> View {
             .child(k::text_label("工具与资源", 10.5, t::text_muted()))
             .into_element(),
     );
-    for (id, icon, label, required_cap) in items {
-        if let Some(cap) = required_cap {
+    for (id, icon, label, required_feature) in items {
+        if let Some(feature) = required_feature {
             let st_cap = st.clone();
             let st_row = st.clone();
             kids.push(
                 when(
-                    move || st_cap.has_capability(cap),
+                    move || st_cap.supports_feature(feature),
                     move || button_row(st_row.clone(), id, icon, label).into_element(),
                 )
                 .into_element(),
@@ -379,6 +380,8 @@ fn utility_section(st: Store) -> View {
 
     let st_d = st.clone();
     let st_t = st.clone();
+    let st_ws_cond = st.clone();
+    let st_ws_btn = st.clone();
     let win_row = view()
         .flex_row()
         .items_center()
@@ -414,16 +417,20 @@ fn utility_section(st: Store) -> View {
                         st_t.term_window_open.set(true);
                     },
                 ))
-                .child(k::btn_small(
-                    "编排",
-                    k::BtnKind::Ghost,
-                    "btn-open-studio-window",
-                    {
-                        let st_ws = st.clone();
-                        move || {
-                            st_ws.set_tab("workflow_studio");
-                            st_ws.wf_studio.window_open.set(true);
-                        }
+                .child(when(
+                    move || st_ws_cond.supports_feature(DesktopFeature::WorkflowStudio),
+                    move || {
+                        let st_ws = st_ws_btn.clone();
+                        k::btn_small(
+                            "编排",
+                            k::BtnKind::Ghost,
+                            "btn-open-studio-window",
+                            move || {
+                                st_ws.set_tab("workflow_studio");
+                                st_ws.wf_studio.window_open.set(true);
+                            },
+                        )
+                        .into_element()
                     },
                 )),
         );

@@ -149,7 +149,7 @@ impl Store {
             );
         });
         self.close_active_transports();
-        self.connected.set(false);
+        self.set_connection_state(workstation_desktop_core::ConnectionState::Connecting);
         self.set_dock_badge(0);
         self.last_conn_error.set(String::new());
         self.infra
@@ -212,7 +212,7 @@ impl Store {
             );
         });
         self.close_active_transports();
-        self.connected.set(false);
+        self.set_connection_state(workstation_desktop_core::ConnectionState::Connecting);
         self.set_dock_badge(0);
         self.last_conn_error.set(String::new());
         self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
@@ -243,6 +243,7 @@ impl Store {
                 self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
             }
             Err(e) => {
+                self.set_connection_state(workstation_desktop_core::ConnectionState::Disconnected);
                 let msg = format!("创建远程连接失败: {e}");
                 self.last_conn_error.set(msg.clone());
                 self.set_notice(msg, "bad");
