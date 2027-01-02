@@ -1,5 +1,7 @@
+mod roles;
 use crate::tokens as t;
 use nsh_core::prelude::*;
+pub use roles::{Metric, Paint};
 
 /// Semantic spacing scale mapped strictly to design tokens (`t::spacing::*`).
 ///
