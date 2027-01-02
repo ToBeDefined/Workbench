@@ -37,14 +37,31 @@ impl Store {
         self.studio_clear_core_banner_only();
         s.history_diff_title.set(String::new());
         s.history_diff_lines.set(Vec::new());
-        self.infra.studio.autosave_due_ms.store(0, Ordering::SeqCst);
-        self.infra.studio.layout_due_ms.store(0, Ordering::SeqCst);
+        self.infra
+            .features
+            .studio
+            .autosave_due_ms
+            .store(0, Ordering::SeqCst);
+        self.infra
+            .features
+            .studio
+            .layout_due_ms
+            .store(0, Ordering::SeqCst);
         self.clear_studio_history();
         self.sync_selected_form();
         self.studio_recompute_local_validation();
-        self.infra.studio.doc_epoch.fetch_add(1, Ordering::SeqCst);
-        self.infra.studio.val_dirty.store(true, Ordering::SeqCst);
         self.infra
+            .features
+            .studio
+            .doc_epoch
+            .fetch_add(1, Ordering::SeqCst);
+        self.infra
+            .features
+            .studio
+            .val_dirty
+            .store(true, Ordering::SeqCst);
+        self.infra
+            .features
             .studio
             .last_val_edit_ms
             .store(now_ms(), Ordering::SeqCst);

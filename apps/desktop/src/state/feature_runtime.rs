@@ -1,11 +1,84 @@
 //! Per-session caches and async bookkeeping. Feature reducers live in desktop-core.
-use super::{PendingGate, workflow_studio};
+use super::{PendingGate, RequestTrackers, workflow_studio};
+use crate::rpc::{RpcTransport, UdsClient};
 use crate::timeline::TimelineRawStore;
 use nsh_core::prelude::Signal;
+use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use workstation_desktop_core::{DirtyScope, should_flush_dirty_window};
+
+/// 垂直特性运行时聚合袋：从根 StoreInfra 收拢散装 feature bags（DSK-04）。
+pub struct FeatureRuntimes {
+    pub dirty: DirtyRuntime,
+    pub notice: NoticeRuntime,
+    pub gates: GatesRuntime,
+    pub screenshots: ScreenshotsRuntime,
+    pub timeline: TimelineRuntime,
+    pub diff: DiffRuntime,
+    pub studio: StudioRuntime,
+    pub omni: OmniRuntime,
+    pub mr: MrRuntime,
+    /// 按特性域划分的请求代次跟踪（DSK-06）。
+    pub reqs: RequestTrackers,
+}
+
+impl FeatureRuntimes {
+    /// 启动时初始化 dirty 合并窗口；其余袋取默认值。
+    pub fn startup(now_ms: u64) -> Self {
+        Self {
+            dirty: DirtyRuntime::startup(now_ms),
+            notice: NoticeRuntime::default(),
+            gates: GatesRuntime::default(),
+            screenshots: ScreenshotsRuntime::default(),
+            timeline: TimelineRuntime::default(),
+            diff: DiffRuntime::default(),
+            studio: StudioRuntime::default(),
+            omni: OmniRuntime::default(),
+            mr: MrRuntime::default(),
+            reqs: RequestTrackers::default(),
+        }
+    }
+}
+
+/// 连接/传输运行时：RPC 句柄、本机 UDS、推送通道与引擎 interval 启动标志。
+pub struct TransportRuntime {
+    pub rpc: Mutex<Option<Arc<dyn RpcTransport>>>,
+    pub local_client: Mutex<Option<Arc<UdsClient>>>,
+    pub local_socket: Mutex<String>,
+    pub push_tx: mpsc::Sender<(String, Value)>,
+    pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
+    pub tagged_push_tx: mpsc::Sender<(u64, String, Value)>,
+    pub tagged_push_rx: Mutex<mpsc::Receiver<(u64, String, Value)>>,
+    /// 连接代次与推送订阅健康/轮询游标。
+    pub push: PushRuntime,
+    /// 引擎 tick interval 是否已挂载（防重复 set_interval）。
+    pub intervals_started: AtomicBool,
+}
+
+impl TransportRuntime {
+    pub fn new(
+        preset_transport: Option<Arc<dyn RpcTransport>>,
+        local_socket: String,
+        push_tx: mpsc::Sender<(String, Value)>,
+        push_rx: mpsc::Receiver<(String, Value)>,
+        tagged_push_tx: mpsc::Sender<(u64, String, Value)>,
+        tagged_push_rx: mpsc::Receiver<(u64, String, Value)>,
+    ) -> Self {
+        Self {
+            rpc: Mutex::new(preset_transport),
+            local_client: Mutex::new(None),
+            local_socket: Mutex::new(local_socket),
+            push_tx,
+            push_rx: Mutex::new(push_rx),
+            tagged_push_tx,
+            tagged_push_rx: Mutex::new(tagged_push_rx),
+            push: PushRuntime::default(),
+            intervals_started: AtomicBool::new(false),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct TimelineRuntime {
@@ -196,6 +269,18 @@ pub struct NoticeRuntime {
 #[derive(Default)]
 pub struct MrRuntime {
     pub last_poll_ms: AtomicU64,
+}
+
+impl MrRuntime {
+    /// 记录最近一次 checks 轮询时刻。
+    pub fn mark_polled(&self, now_ms: u64) {
+        self.last_poll_ms.store(now_ms, Ordering::SeqCst);
+    }
+
+    /// 读取最近一次 checks 轮询时刻。
+    pub fn polled_at_ms(&self) -> u64 {
+        self.last_poll_ms.load(Ordering::SeqCst)
+    }
 }
 
 impl TimelineRuntime {

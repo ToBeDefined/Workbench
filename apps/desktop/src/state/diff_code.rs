@@ -17,7 +17,15 @@ impl Store {
     pub fn open_diff_window(&self) {
         self.windows.diff_window_open.set(true);
         let tid = self.nav.selected_id.get();
-        let needs_load = self.infra.diff.loaded_task_id.lock().unwrap().as_str() != tid.as_str()
+        let needs_load = self
+            .infra
+            .features
+            .diff
+            .loaded_task_id
+            .lock()
+            .unwrap()
+            .as_str()
+            != tid.as_str()
             || self.diff.diff_files.get().is_empty();
         if needs_load {
             self.load_diff();
@@ -47,7 +55,15 @@ impl Store {
         let mode = if all_files { "patch" } else { "summary" };
         p["mode"] = json!(mode);
 
-        let same_task = self.infra.diff.loaded_task_id.lock().unwrap().as_str() == task_id;
+        let same_task = self
+            .infra
+            .features
+            .diff
+            .loaded_task_id
+            .lock()
+            .unwrap()
+            .as_str()
+            == task_id;
         let requested_selected_path = if !all_files && same_task {
             let prev_files = self.diff.diff_files.get();
             prev_files
@@ -61,11 +77,11 @@ impl Store {
         }
 
         let requested_tid = task_id.to_string();
-        let req_ticket = self.infra.reqs.diff.begin(requested_tid.clone());
+        let req_ticket = self.infra.features.reqs.diff.begin(requested_tid.clone());
         self.diff.diff_loading.set(true);
         self.diff.diff_error.set(String::new());
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
-            if !st.infra.reqs.diff.is_current(&req_ticket) {
+            if !st.infra.features.reqs.diff.is_current(&req_ticket) {
                 return;
             }
             st.diff.diff_loading.set(false);
@@ -74,7 +90,14 @@ impl Store {
             }
             match res {
                 Ok(d) => {
-                    let prev_tid = st.infra.diff.loaded_task_id.lock().unwrap().clone();
+                    let prev_tid = st
+                        .infra
+                        .features
+                        .diff
+                        .loaded_task_id
+                        .lock()
+                        .unwrap()
+                        .clone();
                     let keep_cache = preserve_cached_contents && prev_tid == requested_tid;
                     let prev_files = st.diff.diff_files.get();
                     let prev_path = prev_files
@@ -91,7 +114,7 @@ impl Store {
                         };
 
                     let mut loaded_paths = if keep_cache {
-                        st.infra.diff.loaded_paths.lock().unwrap().clone()
+                        st.infra.features.diff.loaded_paths.lock().unwrap().clone()
                     } else {
                         std::collections::HashSet::new()
                     };
@@ -132,10 +155,18 @@ impl Store {
                     st.diff.diff_files.set(arc_files);
                     if all_files || !d.patch.is_empty() {
                         st.diff.diff_patch.set(Arc::new(d.patch));
-                        st.infra.diff.patch_loaded.store(true, Ordering::SeqCst);
+                        st.infra
+                            .features
+                            .diff
+                            .patch_loaded
+                            .store(true, Ordering::SeqCst);
                     } else if !keep_cache {
                         st.diff.diff_patch.set(Arc::new(String::new()));
-                        st.infra.diff.patch_loaded.store(false, Ordering::SeqCst);
+                        st.infra
+                            .features
+                            .diff
+                            .patch_loaded
+                            .store(false, Ordering::SeqCst);
                     }
                     st.diff.diff_summary.set(format_diff_summary(
                         is_empty,
@@ -143,8 +174,8 @@ impl Store {
                         d.summary.deletions,
                     ));
                     st.diff.diff_error.set(String::new());
-                    *st.infra.diff.loaded_task_id.lock().unwrap() = requested_tid;
-                    *st.infra.diff.loaded_paths.lock().unwrap() = loaded_paths;
+                    *st.infra.features.diff.loaded_task_id.lock().unwrap() = requested_tid;
+                    *st.infra.features.diff.loaded_paths.lock().unwrap() = loaded_paths;
 
                     if let Some(path) = selected_to_fetch {
                         st.load_diff_file(&path);
@@ -163,7 +194,14 @@ impl Store {
         self.diff.diff_sel.set(idx);
         let path_opt = self.diff.diff_files.get().get(idx).map(|f| f.path.clone());
         if let Some(path) = path_opt {
-            let already_loaded = self.infra.diff.loaded_paths.lock().unwrap().contains(&path);
+            let already_loaded = self
+                .infra
+                .features
+                .diff
+                .loaded_paths
+                .lock()
+                .unwrap()
+                .contains(&path);
             if !already_loaded {
                 self.load_diff_file(&path);
             }
@@ -179,7 +217,12 @@ impl Store {
         };
         let requested_tid = self.nav.selected_id.get();
         let requested_path = path.to_string();
-        let req_ticket = self.infra.reqs.diff_file.begin(requested_path.clone());
+        let req_ticket = self
+            .infra
+            .features
+            .reqs
+            .diff_file
+            .begin(requested_path.clone());
         self.rpc_silent::<DiffFileEntry, _>("repo.diffFile", params, 20, move |st, res| {
             if !requested_tid.is_empty() && st.nav.selected_id.get() != requested_tid {
                 return;
@@ -190,7 +233,7 @@ impl Store {
                 .get()
                 .get(st.diff.diff_sel.get())
                 .map(|f| f.path.clone());
-            if !st.infra.reqs.diff_file.is_current(&req_ticket)
+            if !st.infra.features.reqs.diff_file.is_current(&req_ticket)
                 && current_active_path.as_deref() != Some(requested_path.as_str())
             {
                 return;
@@ -211,6 +254,7 @@ impl Store {
                     if found {
                         st.diff.diff_files.set(Arc::new(updated));
                         st.infra
+                            .features
                             .diff
                             .loaded_paths
                             .lock()
@@ -228,14 +272,21 @@ impl Store {
     pub fn set_diff_all_files(&self, all: bool) {
         self.diff.diff_all_files.set(all);
         if all {
-            let patch_loaded = self.infra.diff.patch_loaded.load(Ordering::SeqCst);
+            let patch_loaded = self.infra.features.diff.patch_loaded.load(Ordering::SeqCst);
             if !patch_loaded && self.diff.diff_patch.get().is_empty() {
                 self.load_diff_patch();
             }
         } else {
             let sel = self.diff.diff_sel.get();
             if let Some(path) = self.diff.diff_files.get().get(sel).map(|f| f.path.clone()) {
-                let already_loaded = self.infra.diff.loaded_paths.lock().unwrap().contains(&path);
+                let already_loaded = self
+                    .infra
+                    .features
+                    .diff
+                    .loaded_paths
+                    .lock()
+                    .unwrap()
+                    .contains(&path);
                 if !already_loaded {
                     self.load_diff_file(&path);
                 }
@@ -256,10 +307,15 @@ impl Store {
             p["cwd"] = json!(cwd);
         }
         let requested_tid = task_id;
-        let req_ticket = self.infra.reqs.diff.begin(format!("patch:{requested_tid}"));
+        let req_ticket = self
+            .infra
+            .features
+            .reqs
+            .diff
+            .begin(format!("patch:{requested_tid}"));
         self.diff.diff_loading.set(true);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
-            if !st.infra.reqs.diff.is_current(&req_ticket) {
+            if !st.infra.features.reqs.diff.is_current(&req_ticket) {
                 return;
             }
             st.diff.diff_loading.set(false);
@@ -269,7 +325,11 @@ impl Store {
             match res {
                 Ok(d) => {
                     st.diff.diff_patch.set(Arc::new(d.patch));
-                    st.infra.diff.patch_loaded.store(true, Ordering::SeqCst);
+                    st.infra
+                        .features
+                        .diff
+                        .patch_loaded
+                        .store(true, Ordering::SeqCst);
                 }
                 Err(e) => {
                     st.set_notice(format!("加载全量 Patch 失败: {e}"), "bad");

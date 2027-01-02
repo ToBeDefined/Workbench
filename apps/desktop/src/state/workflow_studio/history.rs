@@ -15,7 +15,7 @@ impl Store {
     }
 
     pub(super) fn clear_studio_history(&self) {
-        self.infra.studio.history.lock().unwrap().clear();
+        self.infra.features.studio.history.lock().unwrap().clear();
         self.wf_studio.undo_epoch.update(|n| *n += 1);
     }
 
@@ -24,6 +24,7 @@ impl Store {
         let snap = self.snapshot_studio_doc();
         let pushed = self
             .infra
+            .features
             .studio
             .history
             .lock()
@@ -35,16 +36,28 @@ impl Store {
     }
 
     pub fn studio_can_undo(&self) -> bool {
-        self.infra.studio.history.lock().unwrap().can_undo()
+        self.infra
+            .features
+            .studio
+            .history
+            .lock()
+            .unwrap()
+            .can_undo()
     }
 
     pub fn studio_can_redo(&self) -> bool {
-        self.infra.studio.history.lock().unwrap().can_redo()
+        self.infra
+            .features
+            .studio
+            .history
+            .lock()
+            .unwrap()
+            .can_redo()
     }
 
     pub fn studio_undo(&self) {
         let cur = self.snapshot_studio_doc();
-        let prev = self.infra.studio.history.lock().unwrap().undo(cur);
+        let prev = self.infra.features.studio.history.lock().unwrap().undo(cur);
         if let Some(p) = prev {
             self.apply_studio_snapshot(p);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
@@ -53,7 +66,7 @@ impl Store {
 
     pub fn studio_redo(&self) {
         let cur = self.snapshot_studio_doc();
-        let next = self.infra.studio.history.lock().unwrap().redo(cur);
+        let next = self.infra.features.studio.history.lock().unwrap().redo(cur);
         if let Some(n) = next {
             self.apply_studio_snapshot(n);
             self.wf_studio.undo_epoch.update(|n| *n += 1);
@@ -130,13 +143,21 @@ impl Store {
     }
 
     pub fn flush_studio_local_validation_if_pending(&self) {
-        if self.infra.studio.local_val_due_ms.swap(0, Ordering::SeqCst) > 0 {
+        if self
+            .infra
+            .features
+            .studio
+            .local_val_due_ms
+            .swap(0, Ordering::SeqCst)
+            > 0
+        {
             self.studio_recompute_local_validation();
         }
     }
 
     pub fn studio_recompute_local_validation(&self) {
         self.infra
+            .features
             .studio
             .local_val_due_ms
             .store(0, Ordering::SeqCst);
@@ -180,7 +201,7 @@ impl Store {
         }
         self.studio_on_local_doc_edited(mark_draft_dirty);
         let now = now_ms();
-        self.infra.studio.schedule_validation(now);
+        self.infra.features.studio.schedule_validation(now);
         if mark_draft_dirty {
             let s = &self.wf_studio;
             if s.mode.get() == "template"
@@ -188,6 +209,7 @@ impl Store {
                 && !s.current_tpl_id.get().is_empty()
             {
                 self.infra
+                    .features
                     .studio
                     .autosave_due_ms
                     .store(now + 1200, Ordering::SeqCst);
@@ -201,9 +223,18 @@ impl Store {
         self.studio_on_local_doc_edited(mark_draft_dirty);
         self.studio_recompute_local_validation();
         let now = now_ms();
-        self.infra.studio.doc_epoch.fetch_add(1, Ordering::SeqCst);
-        self.infra.studio.val_dirty.store(true, Ordering::SeqCst);
         self.infra
+            .features
+            .studio
+            .doc_epoch
+            .fetch_add(1, Ordering::SeqCst);
+        self.infra
+            .features
+            .studio
+            .val_dirty
+            .store(true, Ordering::SeqCst);
+        self.infra
+            .features
             .studio
             .last_val_edit_ms
             .store(now, Ordering::SeqCst);
@@ -214,6 +245,7 @@ impl Store {
                 && !s.current_tpl_id.get().is_empty()
             {
                 self.infra
+                    .features
                     .studio
                     .autosave_due_ms
                     .store(now + 1200, Ordering::SeqCst);
@@ -224,6 +256,7 @@ impl Store {
 
     pub(super) fn schedule_studio_layout_save(&self) {
         self.infra
+            .features
             .studio
             .layout_due_ms
             .store(now_ms() + 1400, Ordering::SeqCst);

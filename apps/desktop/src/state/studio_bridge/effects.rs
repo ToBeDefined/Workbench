@@ -17,6 +17,7 @@ impl Store {
                 Effect::ScheduleAutosave { after_ms } => {
                     let now = now_ms();
                     self.infra
+                        .features
                         .studio
                         .autosave_due_ms
                         .store(now + after_ms.max(0) as u64, Ordering::SeqCst);
@@ -24,6 +25,7 @@ impl Store {
                 Effect::ScheduleLayoutSave { after_ms } => {
                     let now = now_ms();
                     self.infra
+                        .features
                         .studio
                         .layout_due_ms
                         .store(now + after_ms.max(0) as u64, Ordering::SeqCst);

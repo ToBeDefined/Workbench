@@ -22,14 +22,19 @@ impl Store {
         s.mode.set("instance".into());
         s.instance_task_id.set(task_id.to_string());
         self.wf_studio.busy.set(true);
-        let req_ticket = self.infra.reqs.studio.begin(format!("instance:{task_id}"));
+        let req_ticket = self
+            .infra
+            .features
+            .reqs
+            .studio
+            .begin(format!("instance:{task_id}"));
         let tid = task_id.to_string();
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             20,
             move |st, res| {
-                if !st.infra.reqs.studio.is_current(&req_ticket) {
+                if !st.infra.features.reqs.studio.is_current(&req_ticket) {
                     return;
                 }
                 st.wf_studio.busy.set(false);
@@ -74,7 +79,11 @@ impl Store {
             .set(g.source_template_version.unwrap_or(0));
         s.instance_supported.set(g.supported);
         if !g.supported {
-            self.infra.studio.history_seq.fetch_add(1, Ordering::SeqCst);
+            self.infra
+                .features
+                .studio
+                .history_seq
+                .fetch_add(1, Ordering::SeqCst);
             s.graph_history.set(Vec::new());
             s.nodes.set(Vec::new());
             self.bump_studio_topology_and_cards();
@@ -139,13 +148,19 @@ impl Store {
         if tid.is_empty() {
             return;
         }
-        let my_seq = self.infra.studio.rt_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self
+            .infra
+            .features
+            .studio
+            .rt_seq
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
             move |st, res| {
-                if st.infra.studio.rt_seq.load(Ordering::SeqCst) != my_seq {
+                if st.infra.features.studio.rt_seq.load(Ordering::SeqCst) != my_seq {
                     return;
                 }
                 if let Ok(g) = res {
@@ -165,14 +180,20 @@ impl Store {
         if tid.is_empty() {
             return;
         }
-        let my_seq = self.infra.studio.history_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let my_seq = self
+            .infra
+            .features
+            .studio
+            .history_seq
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         let tid_c = tid.clone();
         self.rpc_silent::<GraphHistoryResp, _>(
             "workflow.history",
             json!({ "taskId": tid, "limit": 30 }),
             15,
             move |st, res| {
-                if st.infra.studio.history_seq.load(Ordering::SeqCst) != my_seq
+                if st.infra.features.studio.history_seq.load(Ordering::SeqCst) != my_seq
                     || st.wf_studio.instance_task_id.get() != tid_c
                 {
                     return;

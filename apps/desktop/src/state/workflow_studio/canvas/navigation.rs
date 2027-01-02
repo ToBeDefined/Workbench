@@ -46,7 +46,7 @@ impl Store {
         let s = &self.wf_studio;
         let vp = s.viewport.get();
         let (ox, oy) = s.positions.get().get(id).copied().unwrap_or((0.0, 0.0));
-        *self.infra.studio.drag.lock().unwrap() = Some(StudioDragState {
+        *self.infra.features.studio.drag.lock().unwrap() = Some(StudioDragState {
             node_id: id.to_string(),
             is_pan: false,
             start_px: page_x,
@@ -65,7 +65,7 @@ impl Store {
     pub fn studio_begin_canvas_pan(&self, page_x: f64, page_y: f64) {
         let s = &self.wf_studio;
         let vp = s.viewport.get();
-        *self.infra.studio.drag.lock().unwrap() = Some(StudioDragState {
+        *self.infra.features.studio.drag.lock().unwrap() = Some(StudioDragState {
             node_id: String::new(),
             is_pan: true,
             start_px: page_x,
@@ -98,7 +98,7 @@ impl Store {
             s.cursor_g
                 .set(((local_x - pan_x) / z, (local_y - pan_y) / z));
         }
-        let mut drag_opt = self.infra.studio.drag.lock().unwrap();
+        let mut drag_opt = self.infra.features.studio.drag.lock().unwrap();
         let Some(d) = drag_opt.as_mut() else { return };
         d.last_px = page_x;
         d.last_py = page_y;
@@ -156,7 +156,7 @@ impl Store {
     }
 
     pub fn studio_drag_end(&self) {
-        let had = self.infra.studio.drag.lock().unwrap().take();
+        let had = self.infra.features.studio.drag.lock().unwrap().take();
         if let Some(d) = had
             && d.moved
         {
@@ -175,6 +175,7 @@ impl Store {
                     self.studio_on_local_doc_edited(true);
                     if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
                         self.infra
+                            .features
                             .studio
                             .autosave_due_ms
                             .store(now_ms() + 1200, Ordering::SeqCst);
@@ -247,6 +248,7 @@ impl Store {
             self.studio_on_local_doc_edited(true);
             if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
                 self.infra
+                    .features
                     .studio
                     .autosave_due_ms
                     .store(now_ms() + 1200, Ordering::SeqCst);

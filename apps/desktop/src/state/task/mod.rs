@@ -47,14 +47,19 @@ impl Store {
         {
             self.nav.overview_state.set(LoadState::Loading);
         }
-        let tgen = self.infra.push.transport_gen.load(Ordering::SeqCst);
+        let tgen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .load(Ordering::SeqCst);
         let params = if self.nav.task_filter.get_untracked() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
             json!({"limit": 100})
         };
         self.rpc_silent::<Overview, _>("workstation.overview", params, 15, move |st, res| {
-            if st.infra.push.transport_gen.load(Ordering::SeqCst) != tgen {
+            if st.infra.transport.push.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             match res {
@@ -67,7 +72,11 @@ impl Store {
                     if !st.conn.last_conn_error.get_untracked().is_empty() {
                         st.conn.last_conn_error.set(String::new());
                     }
-                    st.infra.dirty.overview.store(false, Ordering::SeqCst);
+                    st.infra
+                        .features
+                        .dirty
+                        .overview
+                        .store(false, Ordering::SeqCst);
                     let open_gates = ov.stats.open_gates.max(0) as usize;
                     let candidates: Vec<TaskCandidate> = ov
                         .missions
@@ -154,7 +163,7 @@ impl Store {
             self.mission.ledger_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
-        let req_ticket = self.infra.reqs.mission.begin(tid_check.clone());
+        let req_ticket = self.infra.features.reqs.mission.begin(tid_check.clone());
         let cached_is_wf = self
             .nav
             .overview
@@ -175,7 +184,7 @@ impl Store {
             15,
             move |st, res| {
                 if st.nav.selected_id.get_untracked() != tid_check
-                    || !st.infra.reqs.mission.is_current(&req_ticket)
+                    || !st.infra.features.reqs.mission.is_current(&req_ticket)
                 {
                     return;
                 }
@@ -209,7 +218,11 @@ impl Store {
                         if st.mission.ledger_state.get_untracked() != LoadState::Ready(()) {
                             st.mission.ledger_state.set(LoadState::Ready(()));
                         }
-                        st.infra.dirty.mission.store(false, Ordering::SeqCst);
+                        st.infra
+                            .features
+                            .dirty
+                            .mission
+                            .store(false, Ordering::SeqCst);
                         if is_wf {
                             if !prefetched_wf_graph
                                 && (st.capsule.ctx_subtab.get_untracked() == "dag"
@@ -226,7 +239,7 @@ impl Store {
                                 st.wf.wf_graph_nodes.set(Vec::new());
                             }
                             if prefetched_wf_graph {
-                                st.infra.reqs.wf_graph.invalidate();
+                                st.infra.features.reqs.wf_graph.invalidate();
                                 if !st.wf.wf_graph_error.get_untracked().is_empty() {
                                     st.wf.wf_graph_error.set(String::new());
                                 }
@@ -250,17 +263,22 @@ impl Store {
             self.mission.timeline_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
-        let after_seq = self.infra.timeline.latest_seq.load(Ordering::SeqCst);
+        let after_seq = self
+            .infra
+            .features
+            .timeline
+            .latest_seq
+            .load(Ordering::SeqCst);
         let is_incremental = after_seq > 0;
         let params = if is_incremental {
             json!({"taskId": tid, "afterSeq": after_seq, "limit": 200})
         } else {
             json!({"taskId": tid, "limit": 160, "tail": true})
         };
-        let req_ticket = self.infra.reqs.timeline.begin(tid_check.clone());
+        let req_ticket = self.infra.features.reqs.timeline.begin(tid_check.clone());
         self.rpc_silent::<Value, _>("context.events", params, 15, move |st, res| {
             if st.nav.selected_id.get() != tid_check
-                || !st.infra.reqs.timeline.is_current(&req_ticket)
+                || !st.infra.features.reqs.timeline.is_current(&req_ticket)
             {
                 return;
             }
@@ -270,11 +288,12 @@ impl Store {
                         serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
                             .unwrap_or_default();
                     let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                    let prev_latest = st.infra.timeline.latest_seq.load(Ordering::SeqCst);
+                    let prev_latest = st.infra.features.timeline.latest_seq.load(Ordering::SeqCst);
                     let (should_clear, new_latest) =
                         check_newer_stream_terminal_event(&events, prev_latest);
                     if new_latest > prev_latest {
                         st.infra
+                            .features
                             .timeline
                             .latest_seq
                             .store(new_latest, Ordering::SeqCst);
@@ -308,9 +327,14 @@ impl Store {
                         let mut is_empty = false;
                         st.mission.timeline.update(|arc_items| {
                             let items = Arc::make_mut(arc_items);
-                            let mut open_tools = st.infra.timeline.open_tools.lock().unwrap();
-                            let mut fallback_seq =
-                                st.infra.timeline.fallback_seq.load(Ordering::SeqCst);
+                            let mut open_tools =
+                                st.infra.features.timeline.open_tools.lock().unwrap();
+                            let mut fallback_seq = st
+                                .infra
+                                .features
+                                .timeline
+                                .fallback_seq
+                                .load(Ordering::SeqCst);
                             append_timeline_events_arc(
                                 items,
                                 &mut open_tools,
@@ -319,13 +343,14 @@ impl Store {
                                 None,
                             );
                             st.infra
+                                .features
                                 .timeline
                                 .fallback_seq
                                 .store(fallback_seq, Ordering::SeqCst);
                             is_empty = items.is_empty();
                         });
                         {
-                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
+                            let mut raw = st.infra.features.timeline.raw_events.lock().unwrap();
                             raw.insert_batch(fresh_events);
                         }
                         st.mission.timeline_state.set(if is_empty {
@@ -336,7 +361,7 @@ impl Store {
                     } else {
                         let incoming_min = min_event_seq(&events);
                         let (built, open_tools, fallback_seq, oldest_seq, update_has_more) = {
-                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
+                            let mut raw = st.infra.features.timeline.raw_events.lock().unwrap();
                             let prev_min = raw.min_seq();
                             raw.insert_batch(events);
                             let merged_min = raw.min_seq().unwrap_or(0);
@@ -349,8 +374,9 @@ impl Store {
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min, should_update_has_more)
                         };
-                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
+                        *st.infra.features.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
+                            .features
                             .timeline
                             .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);
@@ -405,15 +431,16 @@ impl Store {
                         let has_more = !older_events.is_empty()
                             && v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
                         let (built, open_tools, fallback_seq, oldest_seq) = {
-                            let mut raw = st.infra.timeline.raw_events.lock().unwrap();
+                            let mut raw = st.infra.features.timeline.raw_events.lock().unwrap();
                             raw.insert_batch(older_events);
                             let merged_min = raw.min_seq().unwrap_or(0);
                             let (items, tools, fb_seq) =
                                 build_timeline_arc_with_open_tools(raw.iter());
                             (items, tools, fb_seq, merged_min)
                         };
-                        *st.infra.timeline.open_tools.lock().unwrap() = open_tools;
+                        *st.infra.features.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
+                            .features
                             .timeline
                             .fallback_seq
                             .store(fallback_seq, Ordering::SeqCst);
