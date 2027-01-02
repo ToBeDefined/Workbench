@@ -11,6 +11,7 @@ pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
 pub mod workflow_apply;
+pub mod workflow_studio;
 
 pub use capabilities::{
     reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
@@ -56,8 +57,8 @@ pub use store_helpers::{
     HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
 };
 pub use studio_bridge::{
-    clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,
-    to_domain_node, StudioNodeSpec,
+    clean_json_nulls, dedup_strings, from_domain_node, snapshot_from_parts,
+    spec_value_from_snapshot, studio_nodes_vec, to_domain_node, StudioNodeSpec,
 };
 pub use task_state::{
     derive_dag_node_actions, derive_gate_input_spec, derive_task_lifecycle_actions,
@@ -78,6 +79,14 @@ pub use vm::{
 pub use workflow_apply::{
     analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
     ApplyModifiedNode, ApplyPrecheckError,
+};
+pub use workflow_studio::{
+    build_studio_layout_value, build_studio_spec_value, clamp_auto_retry_input,
+    compute_reveal_node_outcome, desired_pos_for_new_node, filter_selection_after_snapshot,
+    insert_goal_placeholder, instance_graph_display_name, instance_max_parallel_str,
+    instance_runtime_row_key, is_studio_doc_dirty, is_timeout_input_invalid, is_valid_on_failure,
+    normalize_max_parallel_input, normalize_optional_text, RevealOutcome, StudioRuntimeRow,
+    StudioSnapshot, StudioUndoHistory, STUDIO_UNDO_COALESCE_WINDOW_MS, STUDIO_UNDO_MAX_ENTRIES,
 };
 
 #[cfg(test)]

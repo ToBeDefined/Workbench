@@ -1,3 +1,5 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
@@ -7,14 +9,20 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use workstation_desktop::config::DesktopConfig;
 use workstation_desktop::dpop::DPoPKey;
 use workstation_desktop::rpc::{RpcError, RpcTransport, UdsClient};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
+
+/// Process-wide `/proc/self/task` thread-count audit guard: sibling tests that
+/// spawn `workstation-uds`/`workstation-wss` threads hold a shared read lock so
+/// they run concurrently with each other, while the thread-leak test takes an
+/// exclusive write lock so its `/proc/self/task` baseline is deterministic.
+static THREAD_AUDIT_LOCK: RwLock<()> = RwLock::new(());
 
 struct ServerGuard {
     child: Child,
@@ -308,23 +316,19 @@ impl RpcTransport for SpyTransport {
     }
 }
 
-fn env_serial_lock() -> &'static std::sync::Mutex<()> {
-    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
-}
-
-fn spy_closed_counter() -> &'static Arc<AtomicUsize> {
-    static COUNT: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
-    COUNT.get_or_init(|| Arc::new(AtomicUsize::new(0)))
+struct SwitchFixture {
+    closed_count: Arc<AtomicUsize>,
+    paths: DesktopPaths,
 }
 
 #[component]
 fn SwitchTestRoot() -> impl IntoElement {
     theme::apply_active_theme();
+    let fixture = common::take_fixture::<SwitchFixture>();
     let spy = Arc::new(SpyTransport {
-        closed_count: spy_closed_counter().clone(),
+        closed_count: fixture.closed_count,
     });
-    let st = Store::with_transport(spy);
+    let st = Store::with_transport_and_paths(spy, fixture.paths);
     st.set_tab("settings");
 
     let st_close = st.clone();
@@ -345,28 +349,20 @@ fn SwitchTestRoot() -> impl IntoElement {
         .child(app_shell(st))
 }
 
+#[component]
+fn PathsAppRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let paths = common::take_fixture::<DesktopPaths>();
+    let st = Store::from_paths(paths);
+    st.start_engine_loops();
+    app_shell(st)
+}
+
 #[test]
 fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
-    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let tmp_home = std::env::temp_dir().join(format!(
-        "workstation-nsh-switch-home-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&tmp_home);
-    std::fs::create_dir_all(&tmp_home).unwrap();
-    let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
-    unsafe {
-        std::env::set_var("HOME", &tmp_home);
-        std::env::set_var(
-            "WORKSTATION_CORE_SOCKET",
-            format!(
-                "/tmp/workstation-nsh-switch-none-{}.sock",
-                std::process::id()
-            ),
-        );
-    }
-    spy_closed_counter().store(0, Ordering::SeqCst);
+    let _audit = THREAD_AUDIT_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let paths = common::TestPathsGuard::new("transport-switch");
+    let closed_count = Arc::new(AtomicUsize::new(0));
 
     #[cfg(target_os = "linux")]
     let (uds_before, wss_before) = (
@@ -377,8 +373,13 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
     let mut config = EngineConfig::new(Root::of::<SwitchTestRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        SwitchFixture {
+            closed_count: Arc::clone(&closed_count),
+            paths: paths.paths().with_socket_override(paths.socket_path()),
+        },
+    );
     advance(&mut app, 150);
 
     // Fill remote URL + token once in Settings.
@@ -393,7 +394,7 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
         .expect("switch to local UDS");
     advance(&mut app, 100);
     assert_eq!(
-        spy_closed_counter().load(Ordering::SeqCst),
+        closed_count.load(Ordering::SeqCst),
         1,
         "previous transport must be closed before replacement"
     );
@@ -427,41 +428,20 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
             "all prior workstation-wss-actor threads must exit after close()"
         );
     }
-
-    unsafe {
-        if let Some(h) = orig_home {
-            std::env::set_var("HOME", h);
-        }
-        match orig_sock {
-            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_home);
 }
 
 #[test]
 fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surface_inline() {
-    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _audit = THREAD_AUDIT_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let (_guard, live_sock, port, cert) = spawn_wss_server("banner-doc-wss");
-    let tmp_home =
-        std::env::temp_dir().join(format!("workstation-nsh-rec-home-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp_home);
-    std::fs::create_dir_all(&tmp_home).unwrap();
-    let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
+    let paths = common::TestPathsGuard::new("transport-recovery");
+    let dead_sock = paths.socket_path().to_string();
 
-    let dead_sock = format!("/tmp/workstation-nsh-stopped-{}.sock", std::process::id());
-    unsafe {
-        std::env::set_var("HOME", &tmp_home);
-        std::env::set_var("WORKSTATION_CORE_SOCKET", &dead_sock);
-    }
-
-    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
+    let mut config = EngineConfig::new(Root::of::<PathsAppRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start Headless");
-    app.first_render().expect("first render");
+    let mut app =
+        common::start_with_fixture(config, paths.paths().with_socket_override(&dead_sock));
 
     // Advance virtual clock by 6000ms (past the 4600ms toast expiry).
     for _ in 0..30 {
@@ -590,33 +570,18 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
         screen_contains(&app, "rust-workstation-server"),
         "Run Doctor must also display system.health engine info"
     );
-
-    unsafe {
-        if let Some(h) = orig_home {
-            std::env::set_var("HOME", h);
-        }
-        match orig_sock {
-            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_home);
 }
 
 #[test]
 fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
-    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let tmp_home = std::env::temp_dir().join(format!(
-        "workstation-nsh-persist-home-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&tmp_home);
-    let repo_alpha = tmp_home.join("repo-alpha");
-    let repo_beta = tmp_home.join("repo-beta");
+    let _audit = THREAD_AUDIT_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let paths = common::TestPathsGuard::new("transport-persist");
+    let repo_alpha = paths.config_dir().join("repo-alpha");
+    let repo_beta = paths.config_dir().join("repo-beta");
     std::fs::create_dir_all(&repo_alpha).unwrap();
     std::fs::create_dir_all(&repo_beta).unwrap();
 
-    let saved_sock = format!("/tmp/workstation-nsh-saved-{}.sock", std::process::id());
+    let saved_sock = paths.socket_path().to_string();
     let saved_wss = "wss://saved-host.example.com/ws".to_string();
 
     let mut cfg = DesktopConfig {
@@ -630,23 +595,15 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     };
     cfg.record_recent_repo(repo_beta.to_str().unwrap());
     cfg.record_recent_repo(repo_alpha.to_str().unwrap());
-    cfg.save_to_dir(&tmp_home.join(".workstation")).unwrap();
+    cfg.save_to_dir(paths.config_dir()).unwrap();
 
-    let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
-    unsafe {
-        std::env::set_var("HOME", &tmp_home);
-        std::env::remove_var("WORKSTATION_CORE_SOCKET");
-    }
+    // Also verify DPoP key & config live side by side under config_dir.
+    let _ = DPoPKey::load_or_create(paths.config_dir()).unwrap();
 
-    // Also verify DPoP key & config live side by side under ~/.workstation/.
-    let _ = DPoPKey::load_or_create(&tmp_home.join(".workstation")).unwrap();
-
-    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
+    let mut config = EngineConfig::new(Root::of::<PathsAppRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start restarted App");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, paths.paths());
     advance(&mut app, 300);
 
     // Saved socket restored in disconnected banner.
@@ -686,21 +643,9 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     advance(&mut app, 200);
 
     // Verify saved WSS URL is restored in config file (and no bearer token was written to disk).
-    let raw_cfg =
-        std::fs::read_to_string(tmp_home.join(".workstation/desktop-config.json")).unwrap();
+    let raw_cfg = std::fs::read_to_string(paths.config_dir().join("desktop-config.json")).unwrap();
     assert!(raw_cfg.contains(&saved_wss));
     assert!(!raw_cfg.contains("remoteToken"));
-
-    unsafe {
-        if let Some(h) = orig_home {
-            std::env::set_var("HOME", h);
-        }
-        match orig_sock {
-            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_home);
 }
 
 struct DisconnectedOverviewTransport {
@@ -731,24 +676,26 @@ impl RpcTransport for DisconnectedOverviewTransport {
 
 type RecoveryStoreAction = Box<dyn FnOnce(&Store) + Send + 'static>;
 
-fn recovery_action_slot() -> &'static std::sync::Mutex<Option<RecoveryStoreAction>> {
-    static SLOT: OnceLock<std::sync::Mutex<Option<RecoveryStoreAction>>> = OnceLock::new();
-    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+struct OverviewErrorRaceFixture {
+    action: Arc<Mutex<Option<RecoveryStoreAction>>>,
+    paths: DesktopPaths,
 }
 
 #[component]
 fn OverviewErrorRaceRoot() -> impl IntoElement {
     theme::apply_active_theme();
+    let fixture = common::take_fixture::<OverviewErrorRaceFixture>();
     let tr = Arc::new(DisconnectedOverviewTransport {
         delay: Duration::from_millis(80),
     });
-    let st = Store::with_transport(tr);
+    let st = Store::with_transport_and_paths(tr, fixture.paths);
     let st_act = st.clone();
+    let action = fixture.action;
     view().w_full().h_full().child(
         nsh_base::button()
             .test_id("btn-rec-action")
             .on_press(move || {
-                if let Some(act) = recovery_action_slot().lock().unwrap().take() {
+                if let Some(act) = action.lock().unwrap().take() {
                     act(&st_act);
                 }
             })
@@ -756,19 +703,30 @@ fn OverviewErrorRaceRoot() -> impl IntoElement {
     )
 }
 
-fn run_on_rec(app: &mut Headless, f: impl FnOnce(&Store) + Send + 'static) {
-    *recovery_action_slot().lock().unwrap() = Some(Box::new(f));
+fn run_on_rec(
+    app: &mut Headless,
+    action_slot: &Arc<Mutex<Option<RecoveryStoreAction>>>,
+    f: impl FnOnce(&Store) + Send + 'static,
+) {
+    *action_slot.lock().unwrap() = Some(Box::new(f));
     app.press("id:btn-rec-action").expect("press rec action");
     app.settle();
 }
 
 #[test]
 fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
+    let paths = common::TestPathsGuard::new("overview-error-race");
+    let action_slot: Arc<Mutex<Option<RecoveryStoreAction>>> = Arc::new(Mutex::new(None));
     let mut config = EngineConfig::new(Root::of::<OverviewErrorRaceRoot>());
     config.viewport = Size::new(px(800.0), px(600.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start OverviewErrorRaceRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        OverviewErrorRaceFixture {
+            action: Arc::clone(&action_slot),
+            paths: paths.paths(),
+        },
+    );
 
     let specific_err =
         "WSS dial failed: IO error: invalid peer certificate: UnknownIssuer".to_string();
@@ -776,7 +734,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     // 1. Deliver ConnectionEvent::Failed for the current generation, then trigger refresh_overview
     //    which fails with generic BRIDGE_UNAVAILABLE ("workstation.overview: WSS 尚未连接或正在重连").
     let specific_clone = specific_err.clone();
-    run_on_rec(&mut app, move |st| {
+    run_on_rec(&mut app, &action_slot, move |st| {
         let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
         st.conn_mode.set("wss".to_string());
         st.infra
@@ -798,7 +756,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     }
 
     let expected = specific_err.clone();
-    run_on_rec(&mut app, move |st| {
+    run_on_rec(&mut app, &action_slot, move |st| {
         assert_eq!(
             st.last_conn_error.get(),
             expected,
@@ -808,7 +766,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
 
     // 2. Start refresh_overview on current generation, then advance transport_gen and mark connected
     //    before the RPC completes; the stale-generation RPC failure must be ignored.
-    run_on_rec(&mut app, |st| {
+    run_on_rec(&mut app, &action_slot, |st| {
         st.refresh_overview();
         st.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
         st.connected.set(true);
@@ -820,7 +778,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
         advance(&mut app, 60);
     }
 
-    run_on_rec(&mut app, |st| {
+    run_on_rec(&mut app, &action_slot, |st| {
         assert!(
             st.connected.get(),
             "stale-generation overview RPC failure must not flip connected to false"

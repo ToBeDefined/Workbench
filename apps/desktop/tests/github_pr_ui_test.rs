@@ -1,12 +1,14 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -15,27 +17,18 @@ struct GithubMockState {
     auth_error: Option<(&'static str, &'static str)>,
 }
 
-fn mock_state() -> &'static Mutex<GithubMockState> {
-    static STATE: OnceLock<Mutex<GithubMockState>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        Mutex::new(GithubMockState {
-            calls: Vec::new(),
-            auth_error: None,
-        })
-    })
+struct GithubFixture {
+    state: Arc<Mutex<GithubMockState>>,
+    paths: DesktopPaths,
 }
 
-fn reset_mock_state() {
-    let mut s = mock_state().lock().unwrap();
-    s.calls.clear();
-    s.auth_error = None;
+struct GithubMockTransport {
+    state: Arc<Mutex<GithubMockState>>,
 }
-
-struct GithubMockTransport;
 
 impl RpcTransport for GithubMockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.calls.push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(json!({
@@ -225,8 +218,11 @@ impl RpcTransport for GithubMockTransport {
 #[component]
 fn GithubMockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let mock = Arc::new(GithubMockTransport);
-    let st = Store::with_transport(mock);
+    let fixture: GithubFixture = common::take_fixture();
+    let mock = Arc::new(GithubMockTransport {
+        state: fixture.state,
+    });
+    let st = Store::with_transport_and_paths(mock, fixture.paths);
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
@@ -243,12 +239,21 @@ fn screen_contains(app: &Headless, needle: &str) -> bool {
 
 #[test]
 fn github_pr_ci_review_steering_and_auth_recovery_ui() {
-    reset_mock_state();
+    let guard = common::TestPathsGuard::new("github-pr");
+    let state = Arc::new(Mutex::new(GithubMockState {
+        calls: Vec::new(),
+        auth_error: None,
+    }));
     let mut config = EngineConfig::new(Root::of::<GithubMockRoot>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start GithubMockRoot");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(
+        config,
+        GithubFixture {
+            state: Arc::clone(&state),
+            paths: guard.paths(),
+        },
+    );
 
     for _ in 0..25 {
         advance(&mut app, 100);
@@ -315,7 +320,7 @@ fn github_pr_ci_review_steering_and_auth_recovery_ui() {
     }
 
     {
-        let s = mock_state().lock().unwrap();
+        let s = state.lock().unwrap();
         let prompts: Vec<&Value> = s
             .calls
             .iter()
@@ -342,7 +347,7 @@ fn github_pr_ci_review_steering_and_auth_recovery_ui() {
 
     // Simulate GH_AUTH_REQUIRED and verify inline gh auth login recovery notice
     {
-        let mut s = mock_state().lock().unwrap();
+        let mut s = state.lock().unwrap();
         s.auth_error = Some(("GH_AUTH_REQUIRED", "gh auth status failed"));
     }
     let _ = app.press("关闭");
