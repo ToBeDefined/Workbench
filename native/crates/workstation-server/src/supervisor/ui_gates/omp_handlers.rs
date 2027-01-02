@@ -126,7 +126,7 @@ impl Supervisor {
                         .unwrap_or_default();
                     for g in open {
                         let ctx = state.store.get_gate_context(&g.id).await;
-                        if ctx.get("uiRequestId").and_then(Value::as_str) == Some(target_id)
+                        if ctx.ui_request_id.as_deref() == Some(target_id)
                             && let Ok(Some(cancelled)) =
                                 state.store.cancel_gate_from_driver(&g.id).await
                         {

@@ -80,12 +80,15 @@ impl Store {
             .map_err(RpcError::from)
     }
 
-    pub(crate) async fn get_gate_context(&self, gate_id: &str) -> Value {
+    pub(crate) async fn get_gate_context(
+        &self,
+        gate_id: &str,
+    ) -> workstation_application::ports::GateContext {
         self.repos
             .gates
             .get_gate_context(gate_id)
             .await
-            .unwrap_or_else(|_| serde_json::json!({}))
+            .unwrap_or_default()
     }
 
     pub async fn list_gates(
@@ -662,9 +665,13 @@ mod tests {
             .await
             .unwrap();
 
-        // get_gate_context returns stored JSON and defaults to {} for unknown ID
-        assert_eq!(store.get_gate_context(&g1.id).await, ctx_1);
-        assert_eq!(store.get_gate_context("gate_missing").await, json!({}));
+        let ctx = store.get_gate_context(&g1.id).await;
+        assert_eq!(ctx.node_id.as_deref(), Some("n1"));
+        assert_eq!(ctx.reason.as_deref(), Some("approval"));
+        assert_eq!(
+            store.get_gate_context("gate_missing").await,
+            Default::default()
+        );
 
         // Resolve g1, g2, g_other_kind, and g_task_b
         for (gid, choice) in [

@@ -151,6 +151,26 @@ pub trait TaskRepository: Send + Sync {
     fn recover_after_restart_tx(&self) -> BoxFuture<'_, Vec<(String, String, bool)>>;
 }
 
+/// Read projection used by approval follow-ups. Driver-specific payloads stay
+/// in storage. No secret input or prefill contents are exposed here.
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct GateContext {
+    pub node_id: Option<String>,
+    pub reason: Option<String>,
+    pub is_secret: bool,
+    pub has_prefill: bool,
+    pub workflow_budget: bool,
+    pub ui_request_id: Option<String>,
+    pub choices: HashMap<String, GateOption>,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub struct GateOption {
+    pub is_allow: bool,
+    pub kind: String,
+    pub option_id: Option<String>,
+}
+
 pub trait GateRepository: Send + Sync {
     fn create_gate(&self, input: CreateGateInput) -> BoxFuture<'_, (GateRecord, bool, bool)>;
     fn resolve_gate_with_transition(
@@ -160,7 +180,7 @@ pub trait GateRepository: Send + Sync {
     fn cancel_gate_from_driver(&self, gate_id: &str) -> BoxFuture<'_, Option<GateRecord>>;
     fn get_gate_note(&self, gate_id: &str) -> BoxFuture<'_, Option<String>>;
     fn get_gate(&self, gate_id: &str) -> BoxFuture<'_, Option<GateRecord>>;
-    fn get_gate_context(&self, gate_id: &str) -> BoxFuture<'_, Value>;
+    fn get_gate_context(&self, gate_id: &str) -> BoxFuture<'_, GateContext>;
     fn list_gates(
         &self,
         status: Option<String>,

@@ -203,11 +203,7 @@ impl Supervisor {
         choice: &str,
     ) {
         let ctx = state.store.get_gate_context(&gate.id).await;
-        if ctx
-            .get("workflowBudget")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if ctx.workflow_budget {
             let rt = self.get_or_create_rt(tid).await;
             rt.wf_notify.notify_waiters();
             if choice == "abort" {
