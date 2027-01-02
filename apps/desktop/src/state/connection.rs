@@ -147,12 +147,12 @@ impl Store {
         let infra_push = Arc::clone(&self.infra);
         let infra_lc = Arc::clone(&self.infra);
         let push_cb: PushCallback = Arc::new(move |channel, data| {
-            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
+            if infra_push.push.transport_gen.load(Ordering::SeqCst) == tgen {
                 let _ = infra_push.tagged_push_tx.send((tgen, channel, data));
             }
         });
         let lifecycle_cb: LifecycleCallback = Arc::new(move |ev| {
-            if infra_lc.transport_gen.load(Ordering::SeqCst) != tgen {
+            if infra_lc.push.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             let payload = match ev {
@@ -186,13 +186,13 @@ impl Store {
         };
         *self.infra.local_socket.lock().unwrap() = path.clone();
         self.settings.local_socket_input.set(path.clone());
-        *self.infra.last_seen_seq.lock().unwrap() = 0;
-        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        *self.infra.push.last_seen_seq.lock().unwrap() = 0;
+        self.infra.push.domain_sub_epoch.store(0, Ordering::SeqCst);
         self.reset_push_health();
-        self.infra.stream_sub_keys.lock().unwrap().clear();
+        self.infra.push.stream_sub_keys.lock().unwrap().clear();
 
-        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -204,7 +204,8 @@ impl Store {
         self.set_dock_badge(0);
         self.conn.last_conn_error.set(String::new());
         self.infra
-            .pending_connect_notice
+            .notice
+            .pending_connect
             .store(persist, Ordering::SeqCst);
 
         let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
@@ -222,7 +223,8 @@ impl Store {
             self.set_notice("正在连接本地 UDS 服务…", "info");
         }
         self.infra
-            .last_dirty_ms
+            .dirty
+            .last_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
         self.mark_dirty(true);
     }
@@ -256,8 +258,8 @@ impl Store {
                 }
             }
         };
-        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -271,12 +273,13 @@ impl Store {
         self.conn
             .active_scopes
             .set("正在完成 DPoP 鉴权…".to_string());
-        *self.infra.last_seen_seq.lock().unwrap() = 0;
-        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        *self.infra.push.last_seen_seq.lock().unwrap() = 0;
+        self.infra.push.domain_sub_epoch.store(0, Ordering::SeqCst);
         self.reset_push_health();
-        self.infra.stream_sub_keys.lock().unwrap().clear();
+        self.infra.push.stream_sub_keys.lock().unwrap().clear();
         self.infra
-            .pending_connect_notice
+            .notice
+            .pending_connect
             .store(true, Ordering::SeqCst);
 
         let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);

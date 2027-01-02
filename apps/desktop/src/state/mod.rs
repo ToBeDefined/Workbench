@@ -115,33 +115,23 @@ pub struct StoreInfra {
     pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
     pub tagged_push_tx: mpsc::Sender<(u64, String, Value)>,
     pub tagged_push_rx: Mutex<mpsc::Receiver<(u64, String, Value)>>,
-    pub dirty_overview: AtomicBool,
-    pub dirty_mission: AtomicBool,
-    pub dirty_timeline: AtomicBool,
-    pub dirty_resources: AtomicBool,
-    pub first_dirty_ms: AtomicU64,
-    pub last_dirty_ms: AtomicU64,
-    pub pending_connect_notice: AtomicBool,
-    pub toast_expire_ms: AtomicU64,
+    /// 推送合并脏标记（overview/mission/timeline/resources）。
+    pub dirty: feature_runtime::DirtyRuntime,
+    /// Toast / 连接提示短暂通知态。
+    pub notice: feature_runtime::NoticeRuntime,
     pub gates: feature_runtime::GatesRuntime,
     pub reqs: RequestTrackers,
     pub started: AtomicBool,
     pub intervals_started: AtomicBool,
-    pub conn_epoch: AtomicU64,
-    pub transport_gen: AtomicU64,
-    pub domain_sub_epoch: AtomicU64,
-    pub domain_push_active_epoch: AtomicU64,
-    pub hub_push_active_epoch: AtomicU64,
-    pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
-    pub last_poll_ms: AtomicU64,
+    /// 连接代次与推送订阅健康/轮询游标。
+    pub push: feature_runtime::PushRuntime,
     pub screenshots: feature_runtime::ScreenshotsRuntime,
-    pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline: feature_runtime::TimelineRuntime,
     pub diff: feature_runtime::DiffRuntime,
-    pub mention_loaded_key: Mutex<String>,
     pub studio: feature_runtime::StudioRuntime,
     pub omni: feature_runtime::OmniRuntime,
-    pub mr_last_poll_ms: AtomicU64,
+    /// Code-host MR/PR 轮询游标。
+    pub mr: feature_runtime::MrRuntime,
 }
 
 /// Thread-safe desktop wrapper around `workstation_desktop_core::RequestTracker<String>` (`DSK-06`).

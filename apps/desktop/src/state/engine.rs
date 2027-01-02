@@ -9,14 +9,15 @@ impl Store {
 
     pub fn start_engine_loops_with(&self, transport: Arc<dyn RpcTransport>) {
         self.start_intervals_only();
-        self.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
+        self.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst);
         self.reset_push_health();
         self.close_active_transports();
         self.infra.transport.lock().unwrap().replace(transport);
         self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
         self.conn.last_conn_error.set(String::new());
         self.infra
-            .last_dirty_ms
+            .dirty
+            .last_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
         self.subscribe_streams_if_needed();
         self.refresh_capabilities();
@@ -24,7 +25,7 @@ impl Store {
     }
 
     pub fn refresh_capabilities(&self) {
-        let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
+        let epoch = self.infra.push.conn_epoch.load(Ordering::SeqCst);
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -140,7 +141,7 @@ impl Store {
     }
 
     pub fn tick_pushes(&self) {
-        let current_gen = self.infra.transport_gen.load(Ordering::SeqCst);
+        let current_gen = self.infra.push.transport_gen.load(Ordering::SeqCst);
         let mut events: Vec<(String, Value)> = Vec::new();
         {
             let rx = self.infra.tagged_push_rx.lock().unwrap();
@@ -159,7 +160,7 @@ impl Store {
         }
         let sel = self.nav.selected_id.get();
         let out = {
-            let mut seq_guard = self.infra.last_seen_seq.lock().unwrap();
+            let mut seq_guard = self.infra.push.last_seen_seq.lock().unwrap();
             crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
         };
 
@@ -195,7 +196,8 @@ impl Store {
                     }
                     let should_notify = self
                         .infra
-                        .pending_connect_notice
+                        .notice
+                        .pending_connect
                         .swap(false, Ordering::SeqCst);
                     if should_notify || !was_connected {
                         if mode == "wss" {
@@ -219,7 +221,8 @@ impl Store {
                     }
                     let had_pending = self
                         .infra
-                        .pending_connect_notice
+                        .notice
+                        .pending_connect
                         .swap(false, Ordering::SeqCst);
                     if had_pending || prev_err != error {
                         if mode == "wss" {
@@ -331,7 +334,7 @@ impl Store {
         }
         if out.opened {
             self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
-            let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let epoch = self.infra.push.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
             self.reset_push_health();
             self.conn.capabilities.update(|cap| {
                 workstation_desktop_core::reduce_capabilities(
@@ -339,10 +342,13 @@ impl Store {
                     workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
                 );
             });
-            self.infra.stream_sub_keys.lock().unwrap().clear();
+            self.infra.push.stream_sub_keys.lock().unwrap().clear();
             // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
             self.infra.timeline.reset();
-            self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
+            self.infra
+                .push
+                .last_poll_ms
+                .store(now_ms(), Ordering::SeqCst);
             self.subscribe_streams_if_needed();
             self.refresh_capabilities();
         }

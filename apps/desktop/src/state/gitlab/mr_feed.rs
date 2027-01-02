@@ -222,7 +222,7 @@ impl Store {
             return;
         };
         params["number"] = json!(number);
-        self.infra.mr_last_poll_ms.store(now_ms(), Ordering::SeqCst);
+        self.infra.mr.last_poll_ms.store(now_ms(), Ordering::SeqCst);
         if !silent {
             self.mr.mr_checks_loading.set(true);
         }
@@ -275,7 +275,7 @@ impl Store {
             return;
         }
         let now = now_ms();
-        let last = self.infra.mr_last_poll_ms.load(Ordering::SeqCst);
+        let last = self.infra.mr.last_poll_ms.load(Ordering::SeqCst);
         if now.saturating_sub(last) >= MR_CHECKS_POLL_INTERVAL_MS {
             self.refresh_github_pr_checks(true);
         }

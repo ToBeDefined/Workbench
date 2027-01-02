@@ -102,7 +102,7 @@ impl Store {
             return;
         }
         {
-            let mut guard = self.infra.mention_loaded_key.lock().unwrap();
+            let mut guard = self.infra.timeline.mention_loaded_key.lock().unwrap();
             if *guard == cache_key
                 && (!self.mission.mention_files.get().is_empty()
                     || !self.mission.mention_diffs.get().is_empty())

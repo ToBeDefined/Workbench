@@ -120,13 +120,14 @@ impl Store {
         self.conn.notice_tone.set(tone.to_string());
         let ttl = workstation_desktop_core::toast_ttl_ms(tone);
         self.infra
+            .notice
             .toast_expire_ms
             .store(now_ms() + ttl, Ordering::SeqCst);
         self.conn.toast_visible.set(true);
     }
 
     pub fn dismiss_toast(&self) {
-        self.infra.toast_expire_ms.store(0, Ordering::SeqCst);
+        self.infra.notice.toast_expire_ms.store(0, Ordering::SeqCst);
         self.conn.toast_visible.set(false);
     }
 
@@ -141,27 +142,9 @@ impl Store {
         timeline: bool,
         resources: bool,
     ) {
-        if !(overview || mission || timeline || resources) {
-            return;
-        }
-        if overview {
-            self.infra.dirty_overview.store(true, Ordering::SeqCst);
-        }
-        if mission {
-            self.infra.dirty_mission.store(true, Ordering::SeqCst);
-        }
-        if timeline {
-            self.infra.dirty_timeline.store(true, Ordering::SeqCst);
-        }
-        if resources {
-            self.infra.dirty_resources.store(true, Ordering::SeqCst);
-        }
-        let now = now_ms();
-        let _ =
-            self.infra
-                .first_dirty_ms
-                .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
-        self.infra.last_dirty_ms.store(now, Ordering::SeqCst);
+        self.infra
+            .dirty
+            .mark_scoped(overview, mission, timeline, resources, now_ms());
     }
 
     #[doc(hidden)]

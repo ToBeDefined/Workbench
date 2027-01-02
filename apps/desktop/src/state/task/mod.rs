@@ -47,14 +47,14 @@ impl Store {
         {
             self.nav.overview_state.set(LoadState::Loading);
         }
-        let tgen = self.infra.transport_gen.load(Ordering::SeqCst);
+        let tgen = self.infra.push.transport_gen.load(Ordering::SeqCst);
         let params = if self.nav.task_filter.get_untracked() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
             json!({"limit": 100})
         };
         self.rpc_silent::<Overview, _>("workstation.overview", params, 15, move |st, res| {
-            if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
+            if st.infra.push.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             match res {
@@ -67,7 +67,7 @@ impl Store {
                     if !st.conn.last_conn_error.get_untracked().is_empty() {
                         st.conn.last_conn_error.set(String::new());
                     }
-                    st.infra.dirty_overview.store(false, Ordering::SeqCst);
+                    st.infra.dirty.overview.store(false, Ordering::SeqCst);
                     let open_gates = ov.stats.open_gates.max(0) as usize;
                     let candidates: Vec<TaskCandidate> = ov
                         .missions
@@ -209,7 +209,7 @@ impl Store {
                         if st.mission.ledger_state.get_untracked() != LoadState::Ready(()) {
                             st.mission.ledger_state.set(LoadState::Ready(()));
                         }
-                        st.infra.dirty_mission.store(false, Ordering::SeqCst);
+                        st.infra.dirty.mission.store(false, Ordering::SeqCst);
                         if is_wf {
                             if !prefetched_wf_graph
                                 && (st.capsule.ctx_subtab.get_untracked() == "dag"

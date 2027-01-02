@@ -739,7 +739,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     //    which fails with generic BRIDGE_UNAVAILABLE ("workstation.overview: WSS 尚未连接或正在重连").
     let specific_clone = specific_err.clone();
     run_on_rec(&mut app, &action_slot, move |st| {
-        let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
+        let current_gen = st.infra.push.transport_gen.load(Ordering::SeqCst);
         st.set_connection_for_test(Some("wss"), None, None);
         st.infra
             .tagged_push_tx
@@ -772,7 +772,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     //    before the RPC completes; the stale-generation RPC failure must be ignored.
     run_on_rec(&mut app, &action_slot, |st| {
         st.refresh_overview();
-        st.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
+        st.infra.push.transport_gen.fetch_add(1, Ordering::SeqCst);
         st.set_connection_for_test(None, Some(true), Some(""));
     });
 

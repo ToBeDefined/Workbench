@@ -60,7 +60,7 @@ pub use settings::{
     reduce_mint_remote_token_result, remote_token_scopes,
 };
 pub use store_helpers::{
-    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, EventDedup,
+    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, DirtyScope, EventDedup,
     FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS,
     OverviewErrorResolution, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
     collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,

@@ -74,6 +74,26 @@ pub fn should_flush_dirty_window(now_ms: u64, first_dirty_ms: u64, last_dirty_ms
     debounce_elapsed || max_window_elapsed
 }
 
+/// 推送合并刷新的脏范围快照（overview / mission / timeline / resources）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirtyScope {
+    pub overview: bool,
+    pub mission: bool,
+    pub timeline: bool,
+    pub resources: bool,
+}
+
+impl DirtyScope {
+    pub fn any(self) -> bool {
+        self.overview || self.mission || self.timeline || self.resources
+    }
+
+    /// 回退轮询是否应跳过（resources 脏不阻塞 fallback）。
+    pub fn blocks_fallback_poll(self) -> bool {
+        self.overview || self.mission || self.timeline
+    }
+}
+
 pub fn poll_fallback_interval_ms(push_streams_healthy: bool) -> u64 {
     if push_streams_healthy {
         HEALTHY_PUSH_POLL_INTERVAL_MS
@@ -263,6 +283,27 @@ mod tests {
         assert!(should_flush_dirty_window(1600, 1000, 1590));
         // first_dirty_ms == 0 does not trigger max window
         assert!(!should_flush_dirty_window(2000, 0, 1950));
+    }
+
+    #[test]
+    fn dirty_scope_any_and_fallback_blocker() {
+        let empty = DirtyScope::default();
+        assert!(!empty.any());
+        assert!(!empty.blocks_fallback_poll());
+
+        let resources_only = DirtyScope {
+            resources: true,
+            ..DirtyScope::default()
+        };
+        assert!(resources_only.any());
+        assert!(!resources_only.blocks_fallback_poll());
+
+        let mission = DirtyScope {
+            mission: true,
+            ..DirtyScope::default()
+        };
+        assert!(mission.any());
+        assert!(mission.blocks_fallback_poll());
     }
 
     #[test]

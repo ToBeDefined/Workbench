@@ -342,7 +342,7 @@ fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
     pump(&mut app, 4, 80);
 
     run_on_store(&mut app, |st| {
-        let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
+        let current_gen = st.infra.push.transport_gen.load(Ordering::SeqCst);
         let stale_gen = current_gen.saturating_sub(1);
         assert!(st.connected().get());
         assert!(st.last_conn_error().get().is_empty());
@@ -394,9 +394,9 @@ fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
             "stale stream delta must not leak into stream_text"
         );
         assert!(
-            !st.infra.dirty_overview.load(Ordering::SeqCst)
-                && !st.infra.dirty_mission.load(Ordering::SeqCst)
-                && !st.infra.dirty_timeline.load(Ordering::SeqCst),
+            !st.infra.dirty.overview.load(Ordering::SeqCst)
+                && !st.infra.dirty.mission.load(Ordering::SeqCst)
+                && !st.infra.dirty.timeline.load(Ordering::SeqCst),
             "stale domain events must not dirty any flags"
         );
     });
@@ -460,7 +460,7 @@ fn hundred_stream_deltas_trigger_zero_snapshot_rpcs() {
 
     app.state.lock().unwrap().calls.clear();
     run_on_store(&mut app, |st| {
-        let tgen = st.infra.transport_gen.load(Ordering::SeqCst);
+        let tgen = st.infra.push.transport_gen.load(Ordering::SeqCst);
         for i in 0..100 {
             let kind = if i % 2 == 0 {
                 "text_delta"
@@ -507,7 +507,7 @@ fn unselected_task_domain_events_trigger_zero_selected_task_rpcs() {
 
     app.state.lock().unwrap().calls.clear();
     run_on_store(&mut app, |st| {
-        let tgen = st.infra.transport_gen.load(Ordering::SeqCst);
+        let tgen = st.infra.push.transport_gen.load(Ordering::SeqCst);
         for (seq, ev_type) in [
             (20, "task_status_changed"),
             (21, "agent_message"),

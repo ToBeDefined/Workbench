@@ -2,8 +2,10 @@
 use super::{PendingGate, workflow_studio};
 use crate::timeline::TimelineRawStore;
 use nsh_core::prelude::Signal;
-use std::sync::Mutex;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use workstation_desktop_core::{DirtyScope, should_flush_dirty_window};
 
 #[derive(Default)]
 pub struct TimelineRuntime {
@@ -11,6 +13,8 @@ pub struct TimelineRuntime {
     pub open_tools: Mutex<std::collections::HashMap<String, usize>>,
     pub latest_seq: AtomicI64,
     pub fallback_seq: AtomicI64,
+    /// Mentions 候选缓存键（task_id|cwd），避免重复拉取。
+    pub mention_loaded_key: Mutex<String>,
 }
 
 #[derive(Default)]
@@ -57,12 +61,150 @@ pub struct GatesRuntime {
     pub notes: Mutex<std::collections::HashMap<String, Signal<String>>>,
 }
 
+/// 推送合并脏标记与 debounce 窗口（从根 StoreInfra 抽出，避免继续膨胀）。
+pub struct DirtyRuntime {
+    pub overview: AtomicBool,
+    pub mission: AtomicBool,
+    pub timeline: AtomicBool,
+    pub resources: AtomicBool,
+    pub first_ms: AtomicU64,
+    pub last_ms: AtomicU64,
+}
+
+impl DirtyRuntime {
+    /// 启动时标记 overview/mission/timeline 脏，并初始化合并窗口。
+    pub fn startup(now_ms: u64) -> Self {
+        Self {
+            overview: AtomicBool::new(true),
+            mission: AtomicBool::new(true),
+            timeline: AtomicBool::new(true),
+            resources: AtomicBool::new(false),
+            first_ms: AtomicU64::new(now_ms),
+            last_ms: AtomicU64::new(now_ms),
+        }
+    }
+
+    pub fn snapshot(&self) -> DirtyScope {
+        DirtyScope {
+            overview: self.overview.load(Ordering::SeqCst),
+            mission: self.mission.load(Ordering::SeqCst),
+            timeline: self.timeline.load(Ordering::SeqCst),
+            resources: self.resources.load(Ordering::SeqCst),
+        }
+    }
+
+    /// 标记脏范围，并刷新合并窗口时间戳。
+    pub fn mark_scoped(
+        &self,
+        overview: bool,
+        mission: bool,
+        timeline: bool,
+        resources: bool,
+        now_ms: u64,
+    ) {
+        if !(overview || mission || timeline || resources) {
+            return;
+        }
+        if overview {
+            self.overview.store(true, Ordering::SeqCst);
+        }
+        if mission {
+            self.mission.store(true, Ordering::SeqCst);
+        }
+        if timeline {
+            self.timeline.store(true, Ordering::SeqCst);
+        }
+        if resources {
+            self.resources.store(true, Ordering::SeqCst);
+        }
+        let _ = self
+            .first_ms
+            .compare_exchange(0, now_ms, Ordering::SeqCst, Ordering::SeqCst);
+        self.last_ms.store(now_ms, Ordering::SeqCst);
+    }
+
+    /// 若合并窗口到期则清空 first_ms，并原子取出当前脏位（调用方负责刷新）。
+    pub fn take_ready(&self, now_ms: u64) -> Option<DirtyScope> {
+        let scope = self.snapshot();
+        if !scope.any() {
+            return None;
+        }
+        let first = self.first_ms.load(Ordering::SeqCst);
+        let last = self.last_ms.load(Ordering::SeqCst);
+        if !should_flush_dirty_window(now_ms, first, last) {
+            return None;
+        }
+        self.first_ms.store(0, Ordering::SeqCst);
+        Some(DirtyScope {
+            overview: self.overview.swap(false, Ordering::SeqCst),
+            mission: self.mission.swap(false, Ordering::SeqCst),
+            timeline: self.timeline.swap(false, Ordering::SeqCst),
+            resources: self.resources.swap(false, Ordering::SeqCst),
+        })
+    }
+}
+
+/// 连接代次、推送订阅健康与 fallback 轮询游标。
+pub struct PushRuntime {
+    pub conn_epoch: AtomicU64,
+    pub transport_gen: AtomicU64,
+    pub domain_sub_epoch: AtomicU64,
+    pub domain_push_active_epoch: AtomicU64,
+    pub hub_push_active_epoch: AtomicU64,
+    pub stream_sub_keys: Mutex<HashSet<String>>,
+    pub last_poll_ms: AtomicU64,
+    pub last_seen_seq: Arc<Mutex<i64>>,
+}
+
+impl Default for PushRuntime {
+    fn default() -> Self {
+        Self {
+            conn_epoch: AtomicU64::new(1),
+            transport_gen: AtomicU64::new(1),
+            domain_sub_epoch: AtomicU64::new(0),
+            domain_push_active_epoch: AtomicU64::new(0),
+            hub_push_active_epoch: AtomicU64::new(0),
+            stream_sub_keys: Mutex::new(HashSet::new()),
+            last_poll_ms: AtomicU64::new(0),
+            last_seen_seq: Arc::new(Mutex::new(0)),
+        }
+    }
+}
+
+impl PushRuntime {
+    pub fn reset_health(&self) {
+        self.domain_push_active_epoch.store(0, Ordering::SeqCst);
+        self.hub_push_active_epoch.store(0, Ordering::SeqCst);
+    }
+
+    pub fn streams_healthy(&self) -> bool {
+        let epoch = self.conn_epoch.load(Ordering::SeqCst);
+        epoch > 0
+            && self.domain_push_active_epoch.load(Ordering::SeqCst) == epoch
+            && self.hub_push_active_epoch.load(Ordering::SeqCst) == epoch
+    }
+}
+
+/// Toast / 连接提示等短暂通知运行时。
+#[derive(Default)]
+pub struct NoticeRuntime {
+    pub pending_connect: AtomicBool,
+    pub toast_expire_ms: AtomicU64,
+}
+
+/// Code-host（GitLab MR / GitHub PR）轮询游标。
+#[derive(Default)]
+pub struct MrRuntime {
+    pub last_poll_ms: AtomicU64,
+}
+
 impl TimelineRuntime {
     pub(super) fn reset(&self) {
         self.latest_seq.store(0, Ordering::SeqCst);
         self.fallback_seq.store(0, Ordering::SeqCst);
         self.raw_events.lock().unwrap().clear();
         self.open_tools.lock().unwrap().clear();
+        self.mention_loaded_key.lock().unwrap().clear();
     }
 }
 
@@ -86,6 +228,7 @@ impl StudioRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use workstation_desktop_core::{COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS};
 
     #[test]
     fn timeline_reset_clears_both_cursors_and_only_its_own_session() {
@@ -100,14 +243,20 @@ mod tests {
                 .unwrap()
                 .insert_batch([serde_json::json!({"seq": 30})]);
             timeline.open_tools.lock().unwrap().insert("tool".into(), 0);
+            *timeline.mention_loaded_key.lock().unwrap() = "t1|/repo".into();
         }
         first.reset();
         assert_eq!(first.latest_seq.load(Ordering::SeqCst), 0);
         assert_eq!(first.fallback_seq.load(Ordering::SeqCst), 0);
         assert!(first.raw_events.lock().unwrap().is_empty());
         assert!(first.open_tools.lock().unwrap().is_empty());
+        assert!(first.mention_loaded_key.lock().unwrap().is_empty());
         assert_eq!(second.latest_seq.load(Ordering::SeqCst), 30);
         assert_eq!(second.raw_events.lock().unwrap().len(), 1);
+        assert_eq!(
+            second.mention_loaded_key.lock().unwrap().as_str(),
+            "t1|/repo"
+        );
     }
 
     #[test]
@@ -119,5 +268,41 @@ mod tests {
         assert_eq!(runtime.local_val_due_ms.load(Ordering::SeqCst), 270);
         assert_eq!(runtime.last_val_edit_ms.load(Ordering::SeqCst), 20);
         assert!(runtime.val_dirty.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn dirty_runtime_marks_and_takes_ready_after_debounce() {
+        let dirty = DirtyRuntime::startup(1_000);
+        assert!(dirty.snapshot().any());
+        assert!(dirty.take_ready(1_000).is_none());
+
+        // startup 已标 overview/mission/timeline；补标 resources 后一起冲刷。
+        dirty.mark_scoped(false, false, false, true, 1_100);
+        let ready = dirty
+            .take_ready(1_100 + COALESCE_DEBOUNCE_MS)
+            .expect("debounce 后应冲刷");
+        assert!(ready.overview && ready.mission && ready.timeline && ready.resources);
+        assert!(!dirty.snapshot().any());
+        assert_eq!(dirty.first_ms.load(Ordering::SeqCst), 0);
+
+        dirty.mark_scoped(false, true, false, false, 2_000);
+        assert!(
+            dirty
+                .take_ready(2_000 + COALESCE_MAX_WINDOW_MS)
+                .expect("max window 后应冲刷")
+                .mission
+        );
+    }
+
+    #[test]
+    fn push_runtime_health_tracks_conn_epoch() {
+        let push = PushRuntime::default();
+        assert!(!push.streams_healthy());
+        let epoch = push.conn_epoch.load(Ordering::SeqCst);
+        push.domain_push_active_epoch.store(epoch, Ordering::SeqCst);
+        push.hub_push_active_epoch.store(epoch, Ordering::SeqCst);
+        assert!(push.streams_healthy());
+        push.reset_health();
+        assert!(!push.streams_healthy());
     }
 }
