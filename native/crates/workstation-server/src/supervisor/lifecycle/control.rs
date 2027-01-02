@@ -14,7 +14,7 @@ impl Supervisor {
             task.max_attempts,
         )
         .map_err(map_lifecycle_err)?;
-        self.cancel_task_open_gates(state, task_id).await;
+        self.cancel_task_open_gates(&state.store, task_id).await;
         let updated = state
             .store
             .transition_task_status_with_patch(
@@ -55,9 +55,11 @@ impl Supervisor {
 
     pub(crate) async fn cancel_task(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
+        // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let rt = self.get_or_create_rt(task_id).await;
         rt.clear_pending_restart();
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
@@ -67,9 +69,8 @@ impl Supervisor {
         if let Some(h) = rt.driver.lock().await.take() {
             h.close();
         }
-        self.cancel_task_open_gates(state, task_id).await;
-        state
-            .store
+        self.cancel_task_open_gates(store, task_id).await;
+        store
             .transition_task_status(task_id, TaskStatus::Cancelled, Some("task_cancelled"))
             .await?;
         let ws_opt = {
@@ -77,14 +78,13 @@ impl Supervisor {
             g.take()
         };
         if let Some(ws) = ws_opt {
-            workspace::release_workspace(&state.store, &ws, task_id, false).await;
+            workspace::release_workspace(store, &ws, task_id, false).await;
         }
-        state.hub.publish_push(
+        hub.publish_push(
             "overview",
             json!({ "reason": "task_cancelled", "taskId": task_id }),
         );
-        state
-            .store
+        store
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))

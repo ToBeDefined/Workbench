@@ -254,22 +254,23 @@ impl Supervisor {
 
     pub(crate) async fn interrupt_turn(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
-        let task = self.store_task(&state.store, task_id).await?;
+        // 仅依赖 store/hub，避免 Port 层继续经 AppState 过渡桥转发。
+        let task = self.store_task(store, task_id).await?;
         let rt = self.get_or_create_rt(task_id).await;
         self.stop_loop_for_pause(&rt).await;
         let target_status = pause_target_task_status(&task.mode);
         let updated = if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
-            self.store_task(&state.store, task_id).await?
+            self.store_task(store, task_id).await?
         } else {
-            state
-                .store
+            store
                 .transition_task_status(task_id, target_status, Some("turn_interrupted"))
                 .await?
         };
-        state.hub.publish_push(
+        hub.publish_push(
             "overview",
             json!({ "reason": "turn_interrupted", "taskId": task_id, "status": updated.status }),
         );
@@ -278,19 +279,19 @@ impl Supervisor {
 
     pub(crate) async fn pause_task(
         &self,
-        state: &Arc<AppState>,
+        store: &crate::store::Store,
+        hub: &crate::hub::Hub,
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
-        let task = self.store_task(&state.store, task_id).await?;
+        let task = self.store_task(store, task_id).await?;
         supervisor_policy::validate_pause_transition(&task.id, &task.status)
             .map_err(map_lifecycle_err)?;
         let rt = self.get_or_create_rt(task_id).await;
         self.stop_loop_for_pause(&rt).await;
-        let updated = state
-            .store
+        let updated = store
             .transition_task_status(task_id, TaskStatus::Paused, Some("task_paused"))
             .await?;
-        state.hub.publish_push(
+        hub.publish_push(
             "overview",
             json!({ "reason": "task_paused", "taskId": task_id }),
         );

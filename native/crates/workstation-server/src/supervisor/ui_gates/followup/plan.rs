@@ -109,7 +109,7 @@ impl Supervisor {
                 .await
                 .ok();
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 
@@ -151,7 +151,7 @@ impl Supervisor {
             .await
             .ok();
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 }

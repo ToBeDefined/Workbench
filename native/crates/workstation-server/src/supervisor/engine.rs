@@ -281,14 +281,13 @@ impl Supervisor {
         Ok(())
     }
 
-    pub(super) async fn cancel_task_open_gates(&self, state: &Arc<AppState>, task_id: &str) {
-        let open = state
-            .store
+    pub(super) async fn cancel_task_open_gates(&self, store: &crate::store::Store, task_id: &str) {
+        let open = store
             .list_gates(Some("open".into()), Some(task_id.to_string()), 200)
             .await
             .unwrap_or_default();
         for g in open {
-            if let Ok(Some(cg)) = state.store.cancel_gate_from_driver(&g.id).await {
+            if let Ok(Some(cg)) = store.cancel_gate_from_driver(&g.id).await {
                 self.notify_gate_resolved(cg);
             }
         }
@@ -639,7 +638,10 @@ mod tests {
         assert!(!spawned, "must queue pending restart while loop is active");
         assert!(rt.has_pending_restart());
 
-        supervisor.cancel_task(&state, &task.id).await.unwrap();
+        supervisor
+            .cancel_task(&state.store, &state.hub, &task.id)
+            .await
+            .unwrap();
         assert!(
             !rt.has_pending_restart(),
             "cancel_task must clear pending_restart to prevent spurious relaunch"

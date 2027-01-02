@@ -23,7 +23,7 @@ impl Supervisor {
             rt.wf_notify.notify_waiters();
             if choice == "abort" {
                 if !rt.flags.loop_running.load(Ordering::SeqCst) {
-                    self.cancel_task(state, tid).await.ok();
+                    self.cancel_task(&state.store, &state.hub, tid).await.ok();
                 }
             } else {
                 if !rt.flags.loop_running.load(Ordering::SeqCst) {
@@ -67,7 +67,7 @@ impl Supervisor {
             .await
             .ok();
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 
@@ -200,7 +200,7 @@ impl Supervisor {
             .await
             .ok();
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 }

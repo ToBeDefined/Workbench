@@ -77,15 +77,30 @@ impl TaskGatePort for ServerTaskGatePort {
     }
 
     fn interrupt_turn(&self, task_id: &str) -> BoxFuture<'_, InterruptTurnResponse> {
-        lifecycle::interrupt_turn(&self.handles.app, task_id)
+        lifecycle::interrupt_turn(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+        )
     }
 
     fn cancel_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
-        lifecycle::cancel_task(&self.handles.app, task_id)
+        lifecycle::cancel_task(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+        )
     }
 
     fn pause_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {
-        lifecycle::pause_task(&self.handles.app, task_id)
+        lifecycle::pause_task(
+            &self.handles.supervisor,
+            &self.handles.store,
+            &self.handles.hub,
+            task_id,
+        )
     }
 
     fn resume_task(&self, task_id: &str) -> BoxFuture<'_, TaskStatusResponse> {

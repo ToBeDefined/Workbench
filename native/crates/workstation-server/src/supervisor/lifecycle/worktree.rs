@@ -186,7 +186,9 @@ impl Supervisor {
             .ok_or_else(|| RpcError::not_found("task not found"))?;
         let _ = self.preflight_worktree_cleanup(&task, opts).await?;
         if self.is_turn_in_flight(task_id).await {
-            self.cancel_task(state, task_id).await.ok();
+            self.cancel_task(&state.store, &state.hub, task_id)
+                .await
+                .ok();
         }
         self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
             .await;

@@ -1,6 +1,9 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
 use crate::AppState;
+use crate::hub::Hub;
+use crate::store::Store;
+use crate::supervisor::Supervisor;
 use std::sync::Arc;
 use workstation_application::{
     ArchiveTaskResponse, BoxFuture, DeleteTaskResponse, ForkTaskInput, ForkTaskResponse,
@@ -10,21 +13,46 @@ use workstation_application::{
 use workstation_protocol::TaskRecord;
 
 pub(super) fn interrupt_turn(
-    state: &Arc<AppState>,
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
     task_id: &str,
 ) -> BoxFuture<'static, InterruptTurnResponse> {
-    let state = state.clone();
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
     let tid = task_id.to_string();
     Box::pin(async move {
-        let t = state
-            .supervisor
-            .interrupt_turn(&state, &tid)
+        let t = supervisor
+            .interrupt_turn(&store, &hub, &tid)
             .await
             .map_err(app_err_from_rpc)?;
         Ok(InterruptTurnResponse {
             status: t.status.clone(),
             task: t,
             ok: true,
+        })
+    })
+}
+
+pub(super) fn pause_task(
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
+    task_id: &str,
+) -> BoxFuture<'static, TaskStatusResponse> {
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
+    let tid = task_id.to_string();
+    Box::pin(async move {
+        let t = supervisor
+            .pause_task(&store, &hub, &tid)
+            .await
+            .map_err(app_err_from_rpc)?;
+        Ok(TaskStatusResponse {
+            status: t.status.clone(),
+            task: t,
         })
     })
 }
@@ -52,8 +80,28 @@ macro_rules! status_action {
     };
 }
 
-status_action!(cancel_task, cancel_task);
-status_action!(pause_task, pause_task);
+pub(super) fn cancel_task(
+    supervisor: &Arc<Supervisor>,
+    store: &Store,
+    hub: &Arc<Hub>,
+    task_id: &str,
+) -> BoxFuture<'static, TaskStatusResponse> {
+    let supervisor = Arc::clone(supervisor);
+    let store = store.clone();
+    let hub = Arc::clone(hub);
+    let tid = task_id.to_string();
+    Box::pin(async move {
+        let t = supervisor
+            .cancel_task(&store, &hub, &tid)
+            .await
+            .map_err(app_err_from_rpc)?;
+        Ok(TaskStatusResponse {
+            status: t.status.clone(),
+            task: t,
+        })
+    })
+}
+
 status_action!(resume_task, resume_task);
 status_action!(retry_task, retry_task);
 

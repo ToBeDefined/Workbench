@@ -53,7 +53,7 @@ impl Supervisor {
         self.cancel_running_workflow_nodes(&task_id, &cancel_node_ids)
             .await;
         for cid in &cancel_child_task_ids {
-            self.cancel_task(state, cid).await.ok();
+            self.cancel_task(&state.store, &state.hub, cid).await.ok();
         }
 
         let rt = self.get_or_create_rt(&task_id).await;
@@ -157,7 +157,7 @@ impl Supervisor {
         self.cancel_running_workflow_nodes(task_id, &cancel_node_ids)
             .await;
         for cid in &cancel_child_task_ids {
-            self.cancel_task(state, cid).await.ok();
+            self.cancel_task(&state.store, &state.hub, cid).await.ok();
         }
 
         let rt = self.get_or_create_rt(task_id).await;

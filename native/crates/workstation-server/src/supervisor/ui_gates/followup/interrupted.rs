@@ -61,7 +61,7 @@ impl Supervisor {
                 }
             }
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 
@@ -85,7 +85,7 @@ impl Supervisor {
             rt.set_cancel(true);
             rt.wf_notify.notify_waiters();
             if !rt.flags.loop_running.load(Ordering::SeqCst) {
-                self.cancel_task(state, tid).await.ok();
+                self.cancel_task(&state.store, &state.hub, tid).await.ok();
             }
         } else if choice == "fail_workflow" {
             if !rt.flags.loop_running.load(Ordering::SeqCst) {
@@ -172,7 +172,7 @@ impl Supervisor {
                 .await
                 .ok();
         } else if choice == "abort" {
-            self.cancel_task(state, tid).await.ok();
+            self.cancel_task(&state.store, &state.hub, tid).await.ok();
         }
     }
 }

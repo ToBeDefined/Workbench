@@ -10,6 +10,7 @@ use crate::read_model;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Arc;
 use workstation_application::{ActorContext, AppError, BoxFuture, SystemOpsPort, VerifyTaskInfo};
 
 mod mcp;
@@ -163,12 +164,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         task_id: &str,
         quarantine: bool,
     ) -> BoxFuture<'_, ()> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let sid = slot_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .release_pool_slot(&sid, &tid, quarantine)
                 .await
                 .map_err(app_err_from_rpc)
@@ -211,12 +211,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         task_id: &str,
         ttl_ms: i64,
     ) -> BoxFuture<'_, DeviceLease> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .acquire_device(&did, &tid, ttl_ms)
                 .await
                 .map_err(app_err_from_rpc)
@@ -224,12 +223,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn release_device(&self, device_id: &str, task_id: &str) -> BoxFuture<'_, ()> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .release_device(&did, &tid)
                 .await
                 .map_err(app_err_from_rpc)
@@ -261,8 +259,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn effective_verify_policy_profile(&self, task_id: &str, default_profile: &str) -> String {
-        let state = &self.handles.app;
-        state
+        self.handles
             .supervisor
             .effective_verify_policy_profile(task_id, default_profile)
             .to_string()
@@ -372,12 +369,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         jwk: Option<JwkParams>,
         kind: &str,
     ) -> BoxFuture<'_, CreateTokenResponse> {
-        let state = &self.handles.app;
+        let auth = Arc::clone(&self.handles.auth);
         let pid = principal_id.to_string();
         let kind = kind.to_string();
         Box::pin(async move {
-            let value = state
-                .auth
+            let value = auth
                 .create_token(
                     &pid,
                     scopes,
@@ -397,14 +393,14 @@ impl SystemOpsPort for ServerSystemOpsPort {
         actor: &ActorContext,
         peer: &str,
     ) -> BoxFuture<'_, CreateTokenResponse> {
-        let state = &self.handles.app;
+        let auth = Arc::clone(&self.handles.auth);
+        let config = self.handles.config.clone();
         let actor = actor.clone();
         let peer = peer.to_string();
         Box::pin(async move {
             let jwk_value = input.jwk.as_ref().map(JwkParams::to_rpc_value);
             if peer == "uds" {
-                let value = state
-                    .auth
+                let value = auth
                     .create_token(
                         "stepup",
                         vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
@@ -418,29 +414,28 @@ impl SystemOpsPort for ServerSystemOpsPort {
             }
             let ip_key = peer.strip_prefix("ws:").unwrap_or(&peer);
             let principal_key = format!("stepup:{}", actor.actor_id);
-            if state.auth.is_ip_locked(ip_key) || state.auth.is_ip_locked(&principal_key) {
+            if auth.is_ip_locked(ip_key) || auth.is_ip_locked(&principal_key) {
                 return Err(AppError::rate_limited(
                     "too many failed step-up attempts",
                     "locked",
                 ));
             }
             let code = input.totp_code.as_str();
-            let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
+            let secret = config.totp_secret_hex.as_deref().ok_or_else(|| {
                 AppError::wire(
                     "STEP_UP_UNAVAILABLE",
                     "TOTP step-up secret not configured on server",
                     400,
                 )
             })?;
-            if !state.auth.verify_totp(secret, code).await {
-                state.auth.record_auth_failure(ip_key);
-                state.auth.record_auth_failure(&principal_key);
+            if !auth.verify_totp(secret, code).await {
+                auth.record_auth_failure(ip_key);
+                auth.record_auth_failure(&principal_key);
                 return Err(AppError::forbidden("invalid or replayed TOTP code"));
             }
-            state.auth.record_auth_success(ip_key);
-            state.auth.record_auth_success(&principal_key);
-            let value = state
-                .auth
+            auth.record_auth_success(ip_key);
+            auth.record_auth_success(&principal_key);
+            let value = auth
                 .create_token(
                     &format!("stepup:{}", actor.actor_id),
                     vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
@@ -461,16 +456,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn setting_set(&self, key: &str, value: &str) -> BoxFuture<'_, ()> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let key = key.to_string();
         let value = value.to_string();
-        Box::pin(async move {
-            state
-                .store
-                .meta_set(&key, &value)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        Box::pin(async move { store.meta_set(&key, &value).await.map_err(app_err_from_rpc) })
     }
 
     fn mcp_list(&self, input: McpListInput) -> BoxFuture<'_, McpListResponse> {

@@ -54,7 +54,11 @@ pub(super) async fn handle_workflow_cancellation(
     for r in state.store.list_workflow_nodes(task_id).await.iter() {
         if r.get("status").and_then(Value::as_str) == Some("running") {
             if let Some(cid) = r.get("childTaskId").and_then(Value::as_str) {
-                state.supervisor.cancel_task(state, cid).await.ok();
+                state
+                    .supervisor
+                    .cancel_task(&state.store, &state.hub, cid)
+                    .await
+                    .ok();
             }
             let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");
             let nt = r.get("title").and_then(Value::as_str).unwrap_or(nid);

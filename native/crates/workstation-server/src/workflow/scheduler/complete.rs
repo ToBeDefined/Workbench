@@ -228,7 +228,11 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
             if st == "running"
                 && let Some(cid) = r.get("childTaskId").and_then(Value::as_str)
             {
-                state.supervisor.cancel_task(state, cid).await.ok();
+                state
+                    .supervisor
+                    .cancel_task(&state.store, &state.hub, cid)
+                    .await
+                    .ok();
             }
             state
                 .store

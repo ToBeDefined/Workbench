@@ -68,7 +68,7 @@ impl Supervisor {
 
         loop {
             if rt.flags.cancel_requested.load(Ordering::SeqCst) {
-                self.cancel_task_open_gates(state, task_id).await;
+                self.cancel_task_open_gates(&state.store, task_id).await;
                 emit_stream_end("cancelled");
                 out.outcome = PumpOutcome::Cancelled;
                 break;
@@ -82,7 +82,7 @@ impl Supervisor {
                     8_000
                 };
                 if interrupt_sent_at_ms.is_none() {
-                    self.cancel_task_open_gates(state, task_id).await;
+                    self.cancel_task_open_gates(&state.store, task_id).await;
                     handle.interrupt().await.ok();
                     interrupt_sent_at_ms = Some(self.clock.monotonic_ms());
                 } else if interrupt_sent_at_ms

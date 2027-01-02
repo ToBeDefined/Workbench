@@ -177,7 +177,7 @@ impl Supervisor {
                 .transition_task_status(task_id, TaskStatus::Cancelled, Some("task_cancelled"))
                 .await
                 .ok();
-            self.cancel_task_open_gates(state, task_id).await;
+            self.cancel_task_open_gates(&state.store, task_id).await;
             workspace::release_workspace(&state.store, ws_ref, task_id, false).await;
             *rt.workspace.lock() = None;
             *rt.driver.lock().await = None;

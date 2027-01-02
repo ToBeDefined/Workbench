@@ -20,8 +20,7 @@ pub(crate) struct AppHandles {
     pub hub: Arc<Hub>,
     pub supervisor: Arc<Supervisor>,
     pub config: ServerConfig,
-    /// 供后续 token/鉴权 Port 去 AppState 化；当前仍多经 `app` 桥接。
-    #[allow(dead_code)]
+    /// 鉴权句柄：token/step-up 等路径直接使用，避免经 `app` 桥。
     pub auth: Arc<AuthManager>,
     /// 供后续 workspace 解析去 AppState 化；当前仍多经 `app` 桥接。
     #[allow(dead_code)]

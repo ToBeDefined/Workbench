@@ -171,7 +171,11 @@ impl NodeHandler for AgentNodeHandler {
             let mut need_db_refresh = false;
             loop {
                 if cancel.load(Ordering::SeqCst) || *cancel_rx.borrow() {
-                    state.supervisor.cancel_task(&state, &child_id).await.ok();
+                    state
+                        .supervisor
+                        .cancel_task(&state.store, &state.hub, &child_id)
+                        .await
+                        .ok();
                     return NodeOutcome {
                         node_id: node.id.clone(),
                         attempt,
@@ -277,7 +281,11 @@ impl NodeHandler for AgentNodeHandler {
                     };
                 }
                 if clock.is_timed_out(now) {
-                    state.supervisor.cancel_task(&state, &child_id).await.ok();
+                    state
+                        .supervisor
+                        .cancel_task(&state.store, &state.hub, &child_id)
+                        .await
+                        .ok();
                     return NodeOutcome {
                         node_id: node.id.clone(),
                         attempt,

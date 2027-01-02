@@ -74,7 +74,10 @@ mod tests {
         rt.flags.loop_running.store(true, Ordering::SeqCst);
         rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
 
-        let updated = supervisor.pause_task(&state, &task.id).await.unwrap();
+        let updated = supervisor
+            .pause_task(&state.store, &state.hub, &task.id)
+            .await
+            .unwrap();
         assert_eq!(updated.status, "paused");
         assert!(!rt.flags.turn_in_flight.load(Ordering::SeqCst));
         assert!(!rt.flags.pause_requested.load(Ordering::SeqCst));
