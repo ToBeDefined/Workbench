@@ -29,7 +29,16 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
             continue;
         };
         if *rows_dirty {
-            *rows = state.store.list_workflow_nodes(task_id).await;
+            *rows = state
+                .store
+                .repos
+                .workflows
+                .list_workflow_nodes(task_id)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.to_value())
+                .collect::<Vec<Value>>();
             *rows_dirty = false;
         }
         let cur_row = rows
@@ -71,13 +80,15 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
         if out.cancelled {
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &out.node_id,
                     &node.title,
                     &node.kind,
                     "cancelled",
-                    out.child_task_id.as_deref(),
+                    out.child_task_id.clone(),
                     &out.summary,
                     None,
                 )
@@ -97,18 +108,20 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
         } else if out.ok {
             if let Ok(r) = state
                 .store
+                .repos
+                .workflows
                 .complete_workflow_node_ok(
                     task_id,
                     &out.node_id,
                     &node.title,
                     &node.kind,
-                    out.child_task_id.as_deref(),
+                    out.child_task_id.clone(),
                     &out.summary,
                     out.attempt,
                 )
                 .await
             {
-                updated_rows = Some(r);
+                updated_rows = Some(r.into_iter().map(|row| row.to_value()).collect());
             }
         } else {
             state
@@ -160,7 +173,16 @@ pub(in crate::workflow) async fn drain_and_apply_outcomes(
         }
         *rows = match updated_rows {
             Some(r) => r,
-            None => state.store.list_workflow_nodes(task_id).await,
+            None => state
+                .store
+                .repos
+                .workflows
+                .list_workflow_nodes(task_id)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.to_value())
+                .collect::<Vec<Value>>(),
         };
         *rows_dirty = false;
         sync_plan(&state.store, task_id, spec, rows).await;

@@ -32,7 +32,16 @@ impl Supervisor {
         let att_summary = crate::attachments::summarize_attachments_for_event(&req.attachments);
         let task_id = task.id.clone();
         if task.mode == "workflow" {
-            let rows = state.store.list_workflow_nodes(&task_id).await;
+            let rows = state
+                .store
+                .repos
+                .workflows
+                .list_workflow_nodes(&task_id)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.to_value())
+                .collect::<Vec<Value>>();
             let mut forwarded = 0usize;
             for r in &rows {
                 if r.get("status").and_then(Value::as_str) != Some("running") {

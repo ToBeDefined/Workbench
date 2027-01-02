@@ -349,7 +349,17 @@ async fn bench_5_stage_transition_latency_and_idle_8_node_qps() {
     // Wait until all 8 child tasks are running
     let wait_deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let rows = env.state().store.list_workflow_nodes(&tid8).await;
+        let rows = env
+            .state()
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&tid8)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<serde_json::Value>>();
         let running_with_child = rows
             .iter()
             .filter(|r| {
@@ -483,7 +493,17 @@ async fn event_driven_cancel_propagates_immediately_to_agent_and_command() {
     // Wait until both nodes are running and agent has childTaskId
     let deadline = Instant::now() + Duration::from_secs(10);
     let child_id = loop {
-        let rows = env.state().store.list_workflow_nodes(&tid).await;
+        let rows = env
+            .state()
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&tid)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<serde_json::Value>>();
         let cmd_running = rows.iter().any(|r| {
             r.get("nodeId").and_then(Value::as_str) == Some("cmd_sleep")
                 && r.get("status").and_then(Value::as_str) == Some("running")
@@ -519,7 +539,17 @@ async fn event_driven_cancel_propagates_immediately_to_agent_and_command() {
     )
     .await;
     loop {
-        let rows = env.state().store.list_workflow_nodes(&tid).await;
+        let rows = env
+            .state()
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&tid)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<serde_json::Value>>();
         let st = rows
             .iter()
             .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("cmd_sleep"))

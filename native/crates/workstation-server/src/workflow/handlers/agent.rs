@@ -95,8 +95,10 @@ impl NodeHandler for AgentNodeHandler {
             let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
             let (child, _) = match state
                 .store
+                .repos
+                .workflows
                 .create_workflow_child_task(
-                    &launch_req,
+                    launch_req,
                     &parent_task_id,
                     &node.id,
                     &node.title,
@@ -114,7 +116,7 @@ impl NodeHandler for AgentNodeHandler {
                         ok: false,
                         cancelled: false,
                         infra_busy: false,
-                        summary: format!("创建子任务失败: {}", e.message),
+                        summary: format!("创建子任务失败: {}", e.safe_message()),
                         child_task_id: None,
                     };
                 }

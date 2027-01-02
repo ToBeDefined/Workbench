@@ -1097,6 +1097,13 @@ def check_guard4_server(
             "(route callers via store.repos.gates; Store::create_gate keeps notify)"
         )
 
+    # Phase 3：workflows 薄门面已删除，调用方经 store.repos.workflows。
+    if (srv / "store/workflows.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/workflows.rs must remain deleted "
+            "(route callers via store.repos.workflows)"
+        )
+
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
         raise SystemExit(f"ARCH_GUARD_FAIL: missing {store_mod}")

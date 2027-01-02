@@ -63,6 +63,8 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
                 let new_attempt = att + 1;
                 state
                     .store
+                    .repos
+                    .workflows
                     .upsert_workflow_node(
                         task_id,
                         &n.id,
@@ -124,6 +126,8 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
         let new_attempt = att + 1;
         state
             .store
+            .repos
+            .workflows
             .upsert_workflow_node(
                 task_id,
                 &n.id,

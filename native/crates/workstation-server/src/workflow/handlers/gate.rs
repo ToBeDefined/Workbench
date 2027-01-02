@@ -43,6 +43,8 @@ impl NodeScheduleHook for GateScheduleHook {
             };
             // 先写入 waiting_gate，避免并发读者看到开放门禁时节点仍为 pending。
             store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &node.id,
@@ -114,6 +116,8 @@ impl NodeScheduleHook for GateScheduleHook {
                 }
                 Err(e) => {
                     store
+                        .repos
+                        .workflows
                         .upsert_workflow_node(
                             task_id,
                             &node.id,

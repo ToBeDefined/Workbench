@@ -117,7 +117,13 @@ pub async fn run_workflow_loop(
         }
 
         // Aggregate child spend onto parent task cost ledger.
-        let child_spent = state.store.sum_child_spent(task_id).await;
+        let child_spent = state
+            .store
+            .repos
+            .workflows
+            .sum_child_spent(task_id)
+            .await
+            .unwrap_or(0.0);
         let parent_task_now = state.store.get_task(task_id).await.ok().flatten();
         if let Some(pt) = &parent_task_now
             && (pt.spent_usd - child_spent).abs() > 1e-9
@@ -130,7 +136,16 @@ pub async fn run_workflow_loop(
         }
 
         if rows_dirty {
-            rows = state.store.list_workflow_nodes(task_id).await;
+            rows = state
+                .store
+                .repos
+                .workflows
+                .list_workflow_nodes(task_id)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.to_value())
+                .collect::<Vec<Value>>();
             rows_dirty = false;
         }
         let mut status_map: HashMap<String, (String, i64)> = rows
@@ -261,7 +276,16 @@ pub async fn run_workflow_loop(
         }
 
         if rows_dirty {
-            rows = state.store.list_workflow_nodes(task_id).await;
+            rows = state
+                .store
+                .repos
+                .workflows
+                .list_workflow_nodes(task_id)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.to_value())
+                .collect::<Vec<Value>>();
         }
         let has_open_now = !open_parent_gates.is_empty() || created_open_gate;
         match try_complete_workflow(
@@ -299,7 +323,16 @@ pub(super) async fn ensure_spec_node_rows(
     task_id: &str,
     spec: &WorkflowSpec,
 ) -> (Vec<Value>, bool) {
-    let rows = state.store.list_workflow_nodes(task_id).await;
+    let rows = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(task_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<Value>>();
     let mut dirty = false;
     for n in &spec.nodes {
         if !rows
@@ -308,6 +341,8 @@ pub(super) async fn ensure_spec_node_rows(
         {
             state
                 .store
+                .repos
+                .workflows
                 .upsert_workflow_node(
                     task_id,
                     &n.id,

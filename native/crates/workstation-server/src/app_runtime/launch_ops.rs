@@ -387,11 +387,11 @@ pub(super) async fn execute_workstation_launch(
                 .await
                 .map_err(app_err_from_rpc)?;
         }
-        let real_gv = state.store.get_workflow_graph_version(&task.id).await;
         return Ok(json!({
             "taskId": task.id, "mode": task.mode, "status": task.status, "reused": true,
             "started": started || in_flight, "threadId": task.thread_id,
-            "verifyCommands": task.verify_commands, "graphVersion": real_gv,
+            "verifyCommands": task.verify_commands,
+            "graphVersion": state.store.repos.workflows.get_workflow_graph_version(&task.id).await.unwrap_or(1),
         }));
     }
     if !req.mcp_servers.is_empty() {
@@ -488,7 +488,7 @@ pub(super) async fn execute_workstation_launch(
         "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },
         "reused": reused, "started": started, "threadId": task.thread_id,
         "verifyCommands": req.verify_commands,
-        "graphVersion": if mode == "workflow" { 1 } else { state.store.get_workflow_graph_version(&task.id).await },
+        "graphVersion": if mode == "workflow" { 1 } else { state.store.repos.workflows.get_workflow_graph_version(&task.id).await.unwrap_or(1) },
         "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
         "preflight": launch_preflight,
     }))

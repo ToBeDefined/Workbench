@@ -864,7 +864,13 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
         env.mutate_raw(&tid, json!([{ "op": "setMaxParallel", "maxParallel": mp }]))
             .await;
     }
-    let cur_gv = env.store().get_workflow_graph_version(&tid).await;
+    let cur_gv = env
+        .store()
+        .repos
+        .workflows
+        .get_workflow_graph_version(&tid)
+        .await
+        .unwrap_or(1);
     assert!(
         cur_gv > 105,
         "expected >105 graph versions after mutations, got {}",
@@ -890,6 +896,8 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
     // Tombstone pruning: seed 120 fake removed rows via Store, then trigger one mutation -> <=100 removed remain.
     for i in 0..120 {
         env.store()
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &tid,
                 &format!("dead_{}", i),
@@ -907,10 +915,13 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
         .await;
     let rem_cnt = env
         .store()
+        .repos
+        .workflows
         .list_workflow_nodes(&tid)
         .await
+        .unwrap_or_default()
         .into_iter()
-        .filter(|n| n["status"] == "removed")
+        .filter(|n| n.status == "removed")
         .count();
     assert!(
         rem_cnt <= 100,

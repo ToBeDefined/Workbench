@@ -70,8 +70,23 @@ impl Supervisor {
             }
             self.ensure_loop_running(state, &task_id, None).await.ok();
         }
-        let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
-        let child_map = state.store.child_runtime_map(&task_id).await;
+        let runtime_rows = state
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<Value>>();
+        let child_map = state
+            .store
+            .repos
+            .workflows
+            .child_runtime_map(&task_id)
+            .await
+            .unwrap_or_default();
         let merged_nodes = res
             .get("spec")
             .cloned()
@@ -180,7 +195,15 @@ impl Supervisor {
                 verify_commands: task_now.verify_commands.clone(),
                 detected_commands: detected,
                 has_parent_mobile: task_now.mode == "workflow"
-                    && state.store.get_task_mobile_spec(task_id).await.is_some(),
+                    && state
+                        .store
+                        .repos
+                        .workflows
+                        .get_task_mobile_spec(task_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some(),
             },
         );
 
@@ -188,10 +211,13 @@ impl Supervisor {
             let has_pending = should_start_loop
                 || state
                     .store
+                    .repos
+                    .workflows
                     .list_workflow_nodes(task_id)
                     .await
+                    .unwrap_or_default()
                     .iter()
-                    .any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
+                    .any(|r| r.status == "pending");
             if has_pending {
                 if !matches!(
                     task_now.status.as_str(),
@@ -211,8 +237,23 @@ impl Supervisor {
             }
         }
 
-        let runtime_rows = state.store.list_workflow_nodes(task_id).await;
-        let child_map = state.store.child_runtime_map(task_id).await;
+        let runtime_rows = state
+            .store
+            .repos
+            .workflows
+            .list_workflow_nodes(task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.to_value())
+            .collect::<Vec<Value>>();
+        let child_map = state
+            .store
+            .repos
+            .workflows
+            .child_runtime_map(task_id)
+            .await
+            .unwrap_or_default();
         let merged_nodes = res
             .get("spec")
             .cloned()

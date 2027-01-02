@@ -174,6 +174,8 @@ mod tests {
             .unwrap();
         state
             .store
+            .repos
+            .workflows
             .insert_mobile_run(
                 "mr-1",
                 &task.id,
@@ -181,7 +183,7 @@ mod tests {
                 "sim-1",
                 "passed",
                 "all checks passed",
-                &json!({ "id": "mr-1", "screenshots": [] }),
+                serde_json::from_value(json!({ "id": "mr-1", "screenshots": [] })).unwrap(),
             )
             .await
             .unwrap();

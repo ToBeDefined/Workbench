@@ -65,7 +65,13 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
         .get_task(tid)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
-    let gv = state.store.get_workflow_graph_version(tid).await;
+    let gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(tid)
+        .await
+        .unwrap_or(1);
     if task.mode != "workflow" {
         let resp = workstation_protocol::GetGraphResp {
             task_id: tid.to_string(),
@@ -87,23 +93,53 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
         return serde_json::to_value(resp)
             .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)));
     }
-    let spec_val = state.store.get_workflow_spec(tid).await.unwrap_or_else(|| {
-        serde_json::to_value(workstation_server::workflow::builtin_workflow_with_verify(
-            &task.objective,
-            None,
-            &task.verify_commands,
-        ))
-        .unwrap_or(Value::Null)
-    });
+    let spec_val = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_spec(tid)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| {
+            serde_json::to_value(workstation_server::workflow::builtin_workflow_with_verify(
+                &task.objective,
+                None,
+                &task.verify_commands,
+            ))
+            .unwrap_or(Value::Null)
+        });
     let mut spec: workstation_server::workflow::WorkflowSpec = serde_json::from_value(spec_val)
         .map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
     spec.graph_version = gv;
-    let runtime_rows = state.store.list_workflow_nodes(tid).await;
-    let child_map = state.store.child_runtime_map(tid).await;
+    let runtime_rows = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(tid)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<serde_json::Value>>();
+    let child_map = state
+        .store
+        .repos
+        .workflows
+        .child_runtime_map(tid)
+        .await
+        .unwrap_or_default();
     let dto_nodes =
         workstation_server::workflow::merge_workflow_nodes_dtos(&spec, &runtime_rows, &child_map);
-    let (raw_layout, src_tpl_id, src_tpl_ver) =
-        state.store.get_workflow_layout_and_origin(tid).await;
+    let (raw_layout, src_tpl_id, src_tpl_ver) = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_layout_and_origin(tid)
+        .await
+        .map(|(layout, sid, sver)| (layout.into_value(), sid, sver))
+        .unwrap_or_else(|_| (serde_json::json!({}), None, None));
     let has_layout_nodes = raw_layout
         .get("nodes")
         .and_then(Value::as_object)
@@ -117,7 +153,15 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
     let layers = workstation_server::workflow::topo_layers(&spec);
     let max_parallel = spec.max_parallel.unwrap_or(3);
     let name = spec.name.clone().unwrap_or_default();
-    let has_mobile = state.store.get_task_mobile_spec(tid).await.is_some();
+    let has_mobile = state
+        .store
+        .repos
+        .workflows
+        .get_task_mobile_spec(tid)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
     let resp = workstation_protocol::GetGraphResp {
         task_id: tid.to_string(),
         mode: task.mode,
@@ -141,10 +185,16 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
 
 /// Legacy pre-batching `workflow.nodes` implementation using 3 sequential standalone `Store` reads.
 async fn legacy_workflow_nodes(state: &AppState, tid: &str) -> Value {
-    let gv = state.store.get_workflow_graph_version(tid).await;
+    let gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(tid)
+        .await
+        .unwrap_or(1);
     json!({
-        "nodes": state.store.list_workflow_nodes(tid).await,
-        "spec": state.store.get_workflow_spec(tid).await,
+        "nodes": state.store.repos.workflows.list_workflow_nodes(tid).await.unwrap_or_default().into_iter().map(|row| row.to_value()).collect::<Vec<serde_json::Value>>(),
+        "spec": state.store.repos.workflows.get_workflow_spec(tid).await.ok().flatten().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
         "graphVersion": gv,
     })
 }
@@ -232,6 +282,8 @@ async fn seed_workflow_task(
         .to_string();
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&tid, &spec_json)
             .await
             .unwrap();
@@ -243,12 +295,25 @@ async fn seed_workflow_task(
         };
         state
             .store
-            .set_task_workflow_origin_and_layout(&tid, Some("tpl_seed"), Some(3), layout.as_ref())
+            .repos
+            .workflows
+            .set_task_workflow_origin_and_layout(
+                &tid,
+                Some("tpl_seed".into()),
+                Some(3),
+                layout.map(workstation_protocol::WorkflowLayoutJson::from),
+            )
             .await
             .unwrap();
 
         if let Some(ms) = mobile_spec_json {
-            state.store.set_task_mobile_spec(&tid, ms).await.unwrap();
+            state
+                .store
+                .repos
+                .workflows
+                .set_task_mobile_spec(&tid, ms)
+                .await
+                .unwrap();
         }
     }
 
@@ -343,13 +408,15 @@ async fn seed_workflow_task(
 
         state
             .store
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &tid,
                 &format!("node_{:02}", i),
                 &format!("Step {}", i),
                 if i % 4 == 3 { "verify" } else { "implement" },
                 status,
-                Some(&child.id),
+                Some(child.id.clone()),
                 &format!("Summary for node {}", i),
                 Some(1),
             )

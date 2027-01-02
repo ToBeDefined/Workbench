@@ -141,6 +141,8 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .workflows
         .insert_mobile_run(
             "mrun_1",
             &task.id,
@@ -148,7 +150,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             "sim-1",
             "passed",
             "ok",
-            &json!({ "id": "mrun_1", "status": "passed" }),
+            serde_json::from_value(json!({ "id": "mrun_1", "status": "passed" })).unwrap(),
         )
         .await
         .unwrap();

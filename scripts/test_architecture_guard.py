@@ -131,7 +131,7 @@ def _make_minimal_server(
         srv / "store/mod.rs",
         "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
     )
-    # store/events.rs 已删除：fixture 不得再写出该文件（否则触发 Phase 3 ratchet）。
+    # store/events.rs / store/workflows.rs 已删除：fixture 不得再写出这些文件（否则触发 Phase 3 ratchet）。
     _write(
         srv / "types.rs",
         "impl RpcError {\n"

@@ -77,20 +77,13 @@ impl MobileRunPersistence for StoreMobileAdapter {
         let summary = run.summary.clone();
         let evidence = evidence.clone();
         Box::pin(async move {
-            let evidence_value =
-                serde_json::to_value(&evidence).map_err(|e| AppError::internal(e.to_string()))?;
             store
+                .repos
+                .workflows
                 .insert_mobile_run(
-                    &id,
-                    &task_id,
-                    &platform,
-                    &device_id,
-                    &status,
-                    &summary,
-                    &evidence_value,
+                    &id, &task_id, &platform, &device_id, &status, &summary, evidence,
                 )
                 .await
-                .map_err(app_err_from_rpc)
         })
     }
 
