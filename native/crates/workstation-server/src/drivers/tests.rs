@@ -1,4 +1,5 @@
 use super::*;
+use base64::Engine;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, duplex};
 

@@ -5,19 +5,23 @@ use rpc_io::*;
 mod acp;
 mod acp_session;
 mod acp_updates;
+mod chunk;
 mod omp;
 #[cfg(test)]
 mod tests;
+mod workspace_io;
 
-use acp::*;
+pub(crate) use acp::*;
 pub use acp_session::*;
 pub(crate) use acp_updates::*;
+use chunk::ChunkReassembler;
 pub(crate) use omp::*;
+pub use workspace_io::{read_workspace_file, resolve_write_path_in_workspace};
 
+// 子模块通过 `use super::*` 复用下列导入；请勿因本文件未直接引用而删除。
 use crate::attachments::{ResolvedAttachment, format_context_attachments_for_text};
 use crate::tail_buffer::TailBuffer;
 use crate::types::{RpcError, RpcResult, new_id, now_ms};
-use base64::Engine;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -351,142 +355,21 @@ pub(super) fn make_command(
     cmd
 }
 
-pub(super) struct ChunkReassembler {
-    chunk_id: String,
-    count: usize,
-    next: usize,
-    bytes: Vec<u8>,
-    byte_length: usize,
-}
-
-impl ChunkReassembler {
-    fn new() -> Self {
-        Self {
-            chunk_id: String::new(),
-            count: 0,
-            next: 0,
-            bytes: Vec::new(),
-            byte_length: 0,
-        }
-    }
-    fn push(&mut self, f: &Value) -> Option<Value> {
-        if f.get("type").and_then(Value::as_str) != Some("rpc_chunk") {
-            self.reset();
-            return Some(f.clone());
-        }
-        let cid = f.get("chunkId")?.as_str()?.to_string();
-        let idx = f.get("index")?.as_u64()? as usize;
-        let cnt = f.get("count")?.as_u64()? as usize;
-        let bl = f.get("byteLength")?.as_u64()? as usize;
-        let data = f.get("data")?.as_str()?;
-        if !(2..=512).contains(&cnt) || bl > 64 * 1024 * 1024 {
-            self.reset();
-            return None;
-        }
-        if self.count == 0 {
-            if idx != 0 {
-                self.reset();
-                return None;
-            }
-            self.chunk_id = cid.clone();
-            self.count = cnt;
-            self.byte_length = bl;
-            self.bytes = Vec::with_capacity(bl.min(4 * 1024 * 1024));
-            self.next = 0;
-        }
-        if self.chunk_id != cid || cnt != self.count || idx != self.next {
-            self.reset();
-            return None;
-        }
-        if let Ok(dec) = base64::engine::general_purpose::STANDARD.decode(data) {
-            self.bytes.extend_from_slice(&dec);
-        }
-        self.next += 1;
-        if self.next == self.count {
-            let assembled = std::mem::take(&mut self.bytes);
-            self.reset();
-            if assembled.len() == bl
-                && let Ok(v) = serde_json::from_slice::<Value>(&assembled)
-            {
-                return Some(v);
-            }
-        }
-        None
-    }
-    fn reset(&mut self) {
-        self.chunk_id.clear();
-        self.count = 0;
-        self.next = 0;
-        self.bytes.clear();
-        self.byte_length = 0;
-    }
-}
-
 pub(super) fn extract_assistant_text(msg: &Value) -> (String, i64) {
     workstation_application::driver_policy::extract_assistant_text(msg)
 }
 
+/// 测试/集成兼容入口。生产路径经 `AgentDriverRegistry` 解析后直接调用
+/// `spawn_omp` / `spawn_acp`（或自定义驱动的 `AgentDriver::spawn`），
+/// **不要**在此继续扩张 `match` 臂来接入新驱动。
 pub async fn spawn_driver(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
-    if spec.driver_kind == "omp-rpc" {
-        spawn_omp(spec, home).await
-    } else {
-        spawn_acp(spec).await
+    match spec.driver_kind.as_str() {
+        "omp-rpc" => spawn_omp(spec, home).await,
+        kind if kind.starts_with("acp") => spawn_acp(spec).await,
+        other => Err(RpcError::invalid(format!(
+            "unknown driver kind '{other}'; register an AgentDriver instead of extending spawn_driver"
+        ))),
     }
-}
-pub fn read_workspace_file(root_cwd: &str, req_path: &str) -> Result<String, String> {
-    let base =
-        std::fs::canonicalize(root_cwd).map_err(|e| format!("invalid workspace cwd: {}", e))?;
-    let canon = std::fs::canonicalize(req_path)
-        .map_err(|e| format!("cannot resolve path '{}': {}", req_path, e))?;
-    if !canon.starts_with(&base) {
-        return Err(format!(
-            "read outside workspace root denied: {}",
-            canon.display()
-        ));
-    }
-    if has_sensitive_dir_component(&canon) {
-        return Err("reading sensitive credential directories is forbidden".into());
-    }
-    let meta = std::fs::metadata(&canon).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("not a regular file".into());
-    }
-    if meta.len() > 8 * 1024 * 1024 {
-        return Err("file exceeds 8MB read limit".into());
-    }
-    std::fs::read_to_string(&canon).map_err(|e| e.to_string())
-}
-
-pub fn resolve_write_path_in_workspace(root_cwd: &str, req_path: &str) -> Result<PathBuf, String> {
-    let base =
-        std::fs::canonicalize(root_cwd).map_err(|e| format!("invalid workspace cwd: {}", e))?;
-    let raw = PathBuf::from(req_path);
-    let target = if raw.is_absolute() {
-        raw
-    } else {
-        base.join(&raw)
-    };
-    let resolved = if target.symlink_metadata().is_ok() {
-        std::fs::canonicalize(&target).map_err(|e| format!("cannot resolve target: {}", e))?
-    } else {
-        let fname = target
-            .file_name()
-            .ok_or_else(|| "invalid target file name".to_string())?;
-        let parent = target.parent().unwrap_or(&base);
-        let pcanon = std::fs::canonicalize(parent)
-            .map_err(|e| format!("cannot resolve parent dir: {}", e))?;
-        pcanon.join(fname)
-    };
-    if !resolved.starts_with(&base) {
-        return Err(format!(
-            "write outside workspace root denied: {}",
-            resolved.display()
-        ));
-    }
-    if has_sensitive_dir_component(&resolved) {
-        return Err("writing to sensitive credential directories is forbidden".into());
-    }
-    Ok(resolved)
 }
 
 #[cfg(unix)]

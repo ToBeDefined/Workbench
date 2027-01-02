@@ -1,8 +1,10 @@
+mod builtins;
 mod switch;
 
 use super::{Supervisor, TaskRuntime};
 use crate::drivers::{self, DriverHandle, SpawnDriverSpec};
 use crate::types::*;
+use builtins::{AcpDriver, OmpRpcDriver};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
@@ -70,132 +72,18 @@ pub trait AgentDriver: Send + Sync {
 
     /// Spawns a driver process using the prepared `SpawnDriverSpec`.
     fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a>;
-}
 
-struct OmpRpcDriver;
-
-impl AgentDriver for OmpRpcDriver {
-    fn canonical_kind(&self) -> &'static str {
-        "omp-rpc"
-    }
-
-    fn display_label(&self) -> &'static str {
-        "omp RPC (主力)"
-    }
-
-    fn capabilities(&self) -> &'static [&'static str] {
-        &["streaming", "steer", "interrupt", "workflow", "session"]
-    }
-
-    fn supports_custom_command(&self) -> bool {
-        true
-    }
-
-    fn describe(&self, default_omp_bin: Option<&str>) -> workstation_protocol::DriverDescriptor {
-        let omp = drivers::resolve_omp_bin(default_omp_bin);
-        workstation_protocol::DriverDescriptor {
-            id: self.canonical_kind().to_string(),
-            label: self.display_label().to_string(),
-            aliases: self.aliases().iter().map(|s| (*s).to_string()).collect(),
-            available: omp.is_ok(),
-            binary_path: omp.ok(),
-            capabilities: self
-                .capabilities()
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-            supports_custom_command: self.supports_custom_command(),
-        }
-    }
-
-    fn matches_kind(&self, requested_kind: &str) -> bool {
-        requested_kind == "omp-rpc"
-    }
-
-    fn resolve_command(
-        &self,
-        supervisor: &Supervisor,
-        task: &TaskRecord,
-        allow_custom: bool,
-    ) -> Option<String> {
-        if allow_custom {
-            let override_cmd = supervisor
-                .driver_env_extra
-                .lock()
-                .unwrap()
-                .get(&format!("__task_driver:{}", task.id))
-                .cloned();
-            if override_cmd.is_some() {
-                return override_cmd;
-            }
-        }
-        supervisor.default_omp_bin.clone()
-    }
-
-    fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a> {
-        Box::pin(async move { drivers::spawn_driver(spec, home).await })
-    }
-}
-
-struct AcpDriver;
-
-impl AgentDriver for AcpDriver {
-    fn canonical_kind(&self) -> &'static str {
-        "acp"
-    }
-
-    fn display_label(&self) -> &'static str {
-        "通用 ACP stdio Agent"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["acp-v1"]
-    }
-
-    fn capabilities(&self) -> &'static [&'static str] {
-        &["stdio", "custom_command", "workflow", "session"]
-    }
-
-    fn supports_custom_command(&self) -> bool {
-        true
-    }
-
-    fn matches_kind(&self, requested_kind: &str) -> bool {
-        requested_kind.starts_with("acp")
-    }
-
-    fn resolve_command(
-        &self,
-        supervisor: &Supervisor,
-        task: &TaskRecord,
-        allow_custom: bool,
-    ) -> Option<String> {
-        if allow_custom {
-            let task_acp = supervisor
-                .driver_env_extra
-                .lock()
-                .unwrap()
-                .get(&format!("__task_acp:{}", task.id))
-                .cloned();
-            let suffix = task
-                .driver_kind
-                .strip_prefix("acp:")
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1");
-            task_acp
-                .or(suffix)
-                .or_else(|| Some("claude-code-acp".into()))
-        } else {
-            Some("claude-code-acp".into())
-        }
-    }
-
-    fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a> {
-        Box::pin(async move { drivers::spawn_driver(spec, home).await })
+    /// Env-map key used to persist a per-task custom command override.
+    fn custom_command_env_key(&self, task_id: &str) -> String {
+        format!("__task_driver:{}", task_id)
     }
 }
 
 /// Registry of available `AgentDriver` implementations.
+///
+/// Extension point: call [`AgentDriverRegistry::register`] (or inject via
+/// `Supervisor::with_registry`) to add drivers — do not grow central spawn/switch
+/// match arms in `drivers::spawn_driver` or Supervisor core.
 pub struct AgentDriverRegistry {
     drivers: Vec<Arc<dyn AgentDriver>>,
     fallback: Arc<dyn AgentDriver>,
@@ -209,13 +97,16 @@ impl AgentDriverRegistry {
         }
     }
 
+    /// Registers an additional driver. First matching `matches_kind` wins on resolve.
+    pub fn register(&mut self, driver: Arc<dyn AgentDriver>) {
+        self.drivers.push(driver);
+    }
+
     pub(crate) fn with_builtins() -> Self {
         let omp: Arc<dyn AgentDriver> = Arc::new(OmpRpcDriver);
-        let acp: Arc<dyn AgentDriver> = Arc::new(AcpDriver);
-        Self {
-            drivers: vec![omp.clone(), acp],
-            fallback: omp,
-        }
+        let mut reg = Self::new(omp);
+        reg.register(Arc::new(AcpDriver));
+        reg
     }
 
     pub(crate) fn default_registry() -> &'static Self {
@@ -246,6 +137,7 @@ impl AgentDriverRegistry {
             .collect()
     }
 }
+
 impl Supervisor {
     #[cfg(test)]
     pub(super) async fn ensure_driver(
@@ -347,6 +239,22 @@ mod tests {
         assert_eq!(reg.resolve("acp").canonical_kind(), "acp");
         assert_eq!(reg.resolve("acp:claude-code-acp").canonical_kind(), "acp");
         assert_eq!(reg.resolve("unknown-fallback").canonical_kind(), "omp-rpc");
+    }
+
+    #[test]
+    fn register_appends_driver_ahead_of_fallback_only() {
+        use crate::supervisor::test_support::FakeAgentDriver;
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "custom-rpc",
+            |_spec, _cmd_rx, _ev_tx| {},
+        ));
+        let mut reg = AgentDriverRegistry::with_builtins();
+        reg.register(fake);
+        assert_eq!(reg.registered_kinds(), vec!["omp-rpc", "acp", "custom-rpc"]);
+        assert_eq!(reg.resolve("custom-rpc").canonical_kind(), "custom-rpc");
+        // Built-ins still win for their kinds.
+        assert_eq!(reg.resolve("omp-rpc").canonical_kind(), "omp-rpc");
     }
 
     #[test]

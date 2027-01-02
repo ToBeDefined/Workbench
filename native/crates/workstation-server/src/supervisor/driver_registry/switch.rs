@@ -41,42 +41,16 @@ impl Supervisor {
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
-        let is_acp = target_driver_kind.starts_with("acp");
-
-        let resolved_cmd: Option<String> = if is_acp {
-            if allow_custom_override {
-                driver_command
-                    .clone()
-                    .or_else(|| {
-                        self.driver_env_extra
-                            .lock()
-                            .unwrap()
-                            .get(&format!("__task_acp:{}", task_id))
-                            .cloned()
-                    })
-                    .or_else(|| {
-                        target_driver_kind
-                            .strip_prefix("acp:")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1")
-                    })
-                    .or_else(|| Some("claude-code-acp".into()))
-            } else {
-                Some("claude-code-acp".into())
-            }
-        } else if allow_custom_override {
+        // 经 AgentDriverRegistry 解析命令，避免在 switch 路径再扩张 ACP/OMP 分支。
+        let driver = self.driver_registry.resolve(target_driver_kind);
+        let mut task_for_resolve = task.clone();
+        task_for_resolve.driver_kind = target_driver_kind.to_string();
+        let resolved_cmd: Option<String> = if allow_custom_override {
             driver_command
                 .clone()
-                .or_else(|| {
-                    self.driver_env_extra
-                        .lock()
-                        .unwrap()
-                        .get(&format!("__task_driver:{}", task_id))
-                        .cloned()
-                })
-                .or_else(|| self.default_omp_bin.clone())
+                .or_else(|| driver.resolve_command(self, &task_for_resolve, true))
         } else {
-            self.default_omp_bin.clone()
+            driver.resolve_command(self, &task_for_resolve, false)
         };
 
         drivers::validate_driver_binary(
@@ -153,11 +127,7 @@ impl Supervisor {
         if allow_custom_override {
             self.authorize_local_task(task_id);
             if let Some(cmd) = &driver_command {
-                let key = if is_acp {
-                    format!("__task_acp:{}", task_id)
-                } else {
-                    format!("__task_driver:{}", task_id)
-                };
+                let key = driver.custom_command_env_key(task_id);
                 self.driver_env_extra
                     .lock()
                     .unwrap()

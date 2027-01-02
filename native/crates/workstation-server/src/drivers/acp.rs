@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
+pub(crate) async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
     validate_driver_binary(
         &spec.driver_kind,
         spec.driver_command.as_deref(),

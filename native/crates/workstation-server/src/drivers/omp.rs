@@ -272,7 +272,7 @@ pub(crate) fn build_omp_args(
     args
 }
 
-pub(super) async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
+pub(crate) async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
     validate_driver_binary(
         "omp-rpc",
         spec.driver_command.as_deref(),
