@@ -241,6 +241,11 @@ pub struct Store {
     pub diff_review_input: Signal<String>,
     pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
     pub diff_review_sending: Signal<bool>,
+    pub diff_apply_busy: Signal<bool>,
+    pub diff_apply_feedback: Signal<Option<ApplyToBaseFeedback>>,
+    pub workspace_path_menu_open: Signal<bool>,
+    pub code_path_menu_open: Signal<bool>,
+    pub detected_editors: Signal<Vec<crate::editor::DetectedEditor>>,
 
     pub resources: Signal<Resources>,
     pub resources_state: Signal<LoadState<()>>,
