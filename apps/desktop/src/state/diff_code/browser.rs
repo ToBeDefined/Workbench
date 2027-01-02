@@ -101,6 +101,7 @@ impl Store {
 
     fn detect_editors(&self) -> Vec<crate::editor::DetectedEditor> {
         self.infra
+            .host
             .detected_editors_override
             .clone()
             .unwrap_or_else(crate::editor::detect_installed_editors)

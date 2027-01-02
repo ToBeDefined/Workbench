@@ -3,7 +3,7 @@ use workstation_desktop_core::{TaskCandidate, select_first_pending_gate_task};
 
 impl Store {
     pub fn set_dock_badge(&self, count: usize) {
-        self.infra.notifier.set_dock_badge(count);
+        self.infra.session.notify.notifier.set_dock_badge(count);
     }
 
     pub(in super::super) fn enrich_notification_body(

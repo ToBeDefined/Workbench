@@ -61,24 +61,19 @@ impl Store {
             }
         };
         let persisted = DesktopConfig::load_from_dir(&paths.config_dir);
-        let local_socket = if let Some(ov) = paths
-            .socket_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
-            ov.to_string()
-        } else if !persisted.local_socket_path.trim().is_empty() {
-            persisted.local_socket_path.clone()
-        } else {
-            paths.default_socket.clone()
-        };
+        let local_socket = workstation_desktop_core::resolve_local_socket(
+            paths.socket_override.as_deref(),
+            &persisted.local_socket_path,
+            &paths.default_socket,
+        );
         let dpop_jwk = dpop.public_jwk_json();
         let dpop_jkt = dpop.thumbprint();
         let infra = Arc::new(StoreInfra {
-            config_dir: paths.config_dir,
-            default_socket: paths.default_socket,
-            detected_editors_override: paths.detected_editors_override,
+            host: super::feature_runtime::HostConfig::new(
+                paths.config_dir,
+                paths.default_socket,
+                paths.detected_editors_override,
+            ),
             transport: super::feature_runtime::TransportRuntime::new(
                 preset_transport,
                 local_socket.clone(),
@@ -87,9 +82,7 @@ impl Store {
                 tagged_push_tx,
                 tagged_push_rx,
             ),
-            dpop,
-            notifier,
-            notified_events: Mutex::new(EventDedup::default()),
+            session: super::feature_runtime::SessionRuntime::new(dpop, notifier),
             features: super::feature_runtime::FeatureRuntimes::startup(now_ms()),
         });
         let store = Self {

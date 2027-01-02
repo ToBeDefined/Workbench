@@ -66,9 +66,9 @@ pub use store_helpers::{
     STUDIO_SERVER_VAL_REQ_GAP_MS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
     collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,
     format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
-    resolve_overview_error, should_flush_dirty_window, should_poll_studio_runtime,
-    should_request_studio_server_validation, should_skip_fallback_ledger_poll, toast_ttl_ms,
-    truncate_chars,
+    resolve_local_socket, resolve_overview_error, should_flush_dirty_window,
+    should_poll_studio_runtime, should_request_studio_server_validation,
+    should_skip_fallback_ledger_poll, toast_ttl_ms, truncate_chars,
 };
 pub use store_logic::{
     ConnectionEvent, EnterAction, EscapeAction, PIPELINE_STAGE_LABELS, PushBatchOutcome,

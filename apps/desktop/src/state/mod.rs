@@ -101,15 +101,14 @@ impl<T> LoadState<T> {
 
 pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
+/// 根基础设施组装器：宿主配置 + 传输 / 会话 / 特性三类运行时袋。
 pub struct StoreInfra {
-    pub config_dir: std::path::PathBuf,
-    pub default_socket: String,
-    pub detected_editors_override: Option<Vec<crate::editor::DetectedEditor>>,
-    /// RPC / UDS / 推送通道与订阅健康（连接传输袋）。
+    /// 配置目录、默认 socket 与编辑器探测覆盖。
+    pub host: feature_runtime::HostConfig,
+    /// RPC / UDS / 推送通道与订阅健康。
     pub transport: feature_runtime::TransportRuntime,
-    pub dpop: Arc<DPoPKey>,
-    pub notifier: Arc<dyn Notifier>,
-    pub notified_events: Mutex<EventDedup>,
+    /// 会话身份（DPoP）与系统通知。
+    pub session: feature_runtime::SessionRuntime,
     /// 垂直特性运行时聚合袋（gates/timeline/diff/studio/...）。
     pub features: feature_runtime::FeatureRuntimes,
 }

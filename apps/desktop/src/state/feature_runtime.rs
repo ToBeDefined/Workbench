@@ -1,13 +1,68 @@
 //! Per-session caches and async bookkeeping. Feature reducers live in desktop-core.
 use super::{PendingGate, RequestTrackers, workflow_studio};
+use crate::dpop::DPoPKey;
+use crate::editor::DetectedEditor;
+use crate::notify::Notifier;
 use crate::rpc::{RpcTransport, UdsClient};
 use crate::timeline::TimelineRawStore;
 use nsh_core::prelude::Signal;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use workstation_desktop_core::{DirtyScope, should_flush_dirty_window};
+use workstation_desktop_core::{DirtyScope, EventDedup, should_flush_dirty_window};
+
+/// 宿主路径与探测配置（从 StoreInfra 根字段收拢）。
+pub struct HostConfig {
+    pub config_dir: PathBuf,
+    pub default_socket: String,
+    pub detected_editors_override: Option<Vec<DetectedEditor>>,
+}
+
+impl HostConfig {
+    pub fn new(
+        config_dir: PathBuf,
+        default_socket: String,
+        detected_editors_override: Option<Vec<DetectedEditor>>,
+    ) -> Self {
+        Self {
+            config_dir,
+            default_socket,
+            detected_editors_override,
+        }
+    }
+}
+
+/// 系统通知端口与事件去重缓存。
+pub struct NotifyRuntime {
+    pub notifier: Arc<dyn Notifier>,
+    pub notified_events: Mutex<EventDedup>,
+}
+
+impl NotifyRuntime {
+    pub fn new(notifier: Arc<dyn Notifier>) -> Self {
+        Self {
+            notifier,
+            notified_events: Mutex::new(EventDedup::default()),
+        }
+    }
+}
+
+/// 会话级身份与通知袋（DPoP + 系统通知）。
+pub struct SessionRuntime {
+    pub dpop: Arc<DPoPKey>,
+    pub notify: NotifyRuntime,
+}
+
+impl SessionRuntime {
+    pub fn new(dpop: Arc<DPoPKey>, notifier: Arc<dyn Notifier>) -> Self {
+        Self {
+            dpop,
+            notify: NotifyRuntime::new(notifier),
+        }
+    }
+}
 
 /// 垂直特性运行时聚合袋：从根 StoreInfra 收拢散装 feature bags（DSK-04）。
 pub struct FeatureRuntimes {

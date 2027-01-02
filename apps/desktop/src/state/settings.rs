@@ -166,8 +166,8 @@ impl Store {
             return;
         }
         let preset = self.settings.mint_preset.get();
-        let jwk = self.infra.dpop.public_jwk_value();
-        let jkt = self.infra.dpop.thumbprint();
+        let jwk = self.infra.session.dpop.public_jwk_value();
+        let jkt = self.infra.session.dpop.thumbprint();
         let payload = build_mint_remote_token_payload(&preset, &jkt, jwk);
         let sock = self.local_socket_path();
         self.settings.mint_busy.set(true);
@@ -290,8 +290,8 @@ mod tests {
             .expect("scenario config must be set");
         let store = Store::with_transport(cfg.transport);
         store.settings.mint_preset.set(cfg.preset);
-        let jkt = store.infra.dpop.thumbprint();
-        let jwk = store.infra.dpop.public_jwk_value();
+        let jkt = store.infra.session.dpop.thumbprint();
+        let jwk = store.infra.session.dpop.public_jwk_value();
         store.mint_remote_token();
 
         let st_eff = store.clone();

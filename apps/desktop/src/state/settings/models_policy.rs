@@ -61,7 +61,7 @@ impl Store {
         let model = self.settings.settings_default_model.get();
         let reasoning = self.settings.settings_default_reasoning.get();
 
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.default_models = self.settings.default_models.get();
         cfg.default_reasoning_efforts = self.settings.default_reasoning_efforts.get();
         cfg.set_driver_defaults(&driver, &model, &reasoning);
@@ -72,7 +72,7 @@ impl Store {
         if self.launch.launch_driver.get() == driver {
             self.apply_driver_defaults_to_composer(&driver);
         }
-        match cfg.save_to_dir(&self.infra.config_dir) {
+        match cfg.save_to_dir(&self.infra.host.config_dir) {
             Ok(()) => {
                 let model_disp = if model.trim().is_empty() {
                     "默认"

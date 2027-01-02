@@ -298,15 +298,19 @@ impl Store {
             for ev in out.notifications {
                 let should_send = self
                     .infra
+                    .session
+                    .notify
                     .notified_events
                     .lock()
                     .unwrap()
                     .insert_if_new(&ev.dedup_key);
                 if should_send {
                     let body = Self::enrich_notification_body(&ov, &ev);
-                    self.infra
-                        .notifier
-                        .notify(&ev.title, &body, ev.sound.as_deref());
+                    self.infra.session.notify.notifier.notify(
+                        &ev.title,
+                        &body,
+                        ev.sound.as_deref(),
+                    );
                 }
             }
         }

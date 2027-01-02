@@ -243,7 +243,7 @@ impl Store {
         let Some(tr) = transport else {
             return;
         };
-        let jwk = self.infra.dpop.public_jwk_value();
+        let jwk = self.infra.session.dpop.public_jwk_value();
         let st = self.clone();
         rpc_spawn(async move {
             let res = blocking(move || tr.step_up(&code, jwk)).await;

@@ -67,7 +67,7 @@ impl Store {
     }
 
     pub fn persist_connection_config(&self, mode: &str) {
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.transport_mode = if mode == "wss" {
             "wss".to_string()
         } else {
@@ -81,7 +81,7 @@ impl Store {
         cfg.dev_diagnostics = self.settings.dev_diagnostics.get();
         cfg.default_models = self.settings.default_models.get();
         cfg.default_reasoning_efforts = self.settings.default_reasoning_efforts.get();
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn set_dev_diagnostics(&self, enabled: bool) {
@@ -89,9 +89,9 @@ impl Store {
         if !enabled {
             set_fps_enabled(false);
         }
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.dev_diagnostics = enabled;
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn most_recent_valid_repo(&self) -> Option<String> {
@@ -107,11 +107,11 @@ impl Store {
         if trimmed.is_empty() {
             return;
         }
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.recent_repos = self.launch.recent_repos.get();
         cfg.record_recent_repo(trimmed);
         self.launch.recent_repos.set(cfg.recent_repos.clone());
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn select_recent_repo(&self, path: &str) {
@@ -189,7 +189,7 @@ impl Store {
 
     pub(super) fn connect_local_with_persist(&self, socket_path: &str, persist: bool) {
         let path = if socket_path.trim().is_empty() {
-            self.infra.default_socket.clone()
+            self.infra.host.default_socket.clone()
         } else {
             socket_path.trim().to_string()
         };
@@ -347,7 +347,7 @@ impl Store {
         match WsClient::new_with_lifecycle(
             &raw_url,
             &token,
-            self.infra.dpop.clone(),
+            self.infra.session.dpop.clone(),
             ca_pem,
             self.settings.remote_insecure.get(),
             lifecycle_cb,

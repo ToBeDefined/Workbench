@@ -59,6 +59,22 @@ pub fn resolve_effective_tab(active_tab: &str, selected_id: &str) -> String {
     }
 }
 
+/// 解析本机 UDS 路径：环境覆盖 > 持久化配置 > 默认 socket。
+pub fn resolve_local_socket(
+    socket_override: Option<&str>,
+    persisted_socket: &str,
+    default_socket: &str,
+) -> String {
+    if let Some(ov) = socket_override.map(str::trim).filter(|v| !v.is_empty()) {
+        return ov.to_string();
+    }
+    let persisted = persisted_socket.trim();
+    if !persisted.is_empty() {
+        return persisted.to_string();
+    }
+    default_socket.to_string()
+}
+
 pub fn toast_ttl_ms(tone: &str) -> u64 {
     if tone == "bad" {
         TOAST_TTL_BAD_MS
@@ -288,6 +304,26 @@ mod tests {
         assert_eq!(resolve_effective_tab("task", ""), "board");
         assert_eq!(resolve_effective_tab("task", "t1"), "task");
         assert_eq!(resolve_effective_tab("settings", ""), "settings");
+    }
+
+    #[test]
+    fn resolve_local_socket_prefers_override_then_persisted_then_default() {
+        assert_eq!(
+            resolve_local_socket(
+                Some(" /tmp/ov.sock "),
+                "/tmp/persisted.sock",
+                "/tmp/default.sock"
+            ),
+            "/tmp/ov.sock"
+        );
+        assert_eq!(
+            resolve_local_socket(Some("  "), "/tmp/persisted.sock", "/tmp/default.sock"),
+            "/tmp/persisted.sock"
+        );
+        assert_eq!(
+            resolve_local_socket(None, "  ", "/tmp/default.sock"),
+            "/tmp/default.sock"
+        );
     }
 
     #[test]
