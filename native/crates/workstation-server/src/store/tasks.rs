@@ -17,6 +17,31 @@ impl Store {
             .map_err(RpcError::from)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_task_forked(
+        &self,
+        task_id: &str,
+        effective_cwd: &str,
+        worktree_repo_root: &str,
+        forked_from_task_id: &str,
+        forked_from_checkpoint_id: &str,
+        checkpoint_attempt: i64,
+        tree_oid: &str,
+    ) -> RpcResult<TaskRecord> {
+        self.tasks
+            .record_task_forked(
+                task_id,
+                effective_cwd,
+                worktree_repo_root,
+                forked_from_task_id,
+                forked_from_checkpoint_id,
+                checkpoint_attempt,
+                tree_oid,
+            )
+            .await
+            .map_err(RpcError::from)
+    }
+
     pub async fn create_launched_task_bundle(
         &self,
         bundle: LaunchTaskBundle,
@@ -87,7 +112,7 @@ impl Store {
         Ok(res)
     }
 
-    pub(crate) async fn transition_task_status_with_patch(
+    pub async fn transition_task_status_with_patch(
         &self,
         id: &str,
         to: TaskStatus,

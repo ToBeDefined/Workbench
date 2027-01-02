@@ -21,7 +21,7 @@ use workstation_protocol::{
     WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
-pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status";
+pub const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at,model,reasoning_effort,worktree_repo_root,worktree_path,pr_provider,pr_url,pr_number,pr_head_sha,ci_status,forked_from_task_id,forked_from_checkpoint_id";
 
 pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -63,6 +63,8 @@ pub fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         pr_number: r.get(33)?,
         pr_head_sha: r.get(34)?,
         ci_status: r.get(35)?,
+        forked_from_task_id: r.get(36)?,
+        forked_from_checkpoint_id: r.get(37)?,
     })
 }
 
@@ -626,6 +628,60 @@ impl TaskRepository for SqliteTaskRepo {
                 bus.broadcast(&ev);
             }
             Ok((t, dedup))
+        })
+    }
+
+    fn record_task_forked(
+        &self,
+        task_id: &str,
+        effective_cwd: &str,
+        worktree_repo_root: &str,
+        forked_from_task_id: &str,
+        forked_from_checkpoint_id: &str,
+        checkpoint_attempt: i64,
+        tree_oid: &str,
+    ) -> BoxFuture<'_, TaskRecord> {
+        let db = self.db.clone();
+        let bus = self.bus.clone();
+        let tid = task_id.to_string();
+        let eff = effective_cwd.to_string();
+        let repo_root = worktree_repo_root.to_string();
+        let src_tid = forked_from_task_id.to_string();
+        let src_cp = forked_from_checkpoint_id.to_string();
+        let oid = tree_oid.to_string();
+        Box::pin(async move {
+            let (t, ev) = db
+                .run(move |conn| -> anyhow::Result<(TaskRecord, EventEnvelope)> {
+                    let tx = conn.transaction()?;
+                    let now = now_ms();
+                    let changed = tx.execute(
+                        "UPDATE tasks SET effective_cwd = ?1, workspace_mode = 'worktree', isolation_mode = 'worktree', worktree_repo_root = ?2, worktree_path = ?1, forked_from_task_id = ?3, forked_from_checkpoint_id = ?4, updated_at = ?5 WHERE id = ?6",
+                        params![eff, repo_root, src_tid, src_cp, now, tid],
+                    )?;
+                    if changed == 0 {
+                        return Err(anyhow::Error::new(DomainError::not_found("task", &tid)));
+                    }
+                    let t: TaskRecord = tx.query_row(
+                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                        params![tid],
+                        task_from_row,
+                    )?;
+                    let payload = json!({
+                        "taskId": t.id,
+                        "forkedFromTaskId": src_tid,
+                        "forkedFromCheckpointId": src_cp,
+                        "worktreePath": eff,
+                        "attempt": checkpoint_attempt,
+                        "treeOid": oid,
+                    });
+                    let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_forked", payload)?;
+                    tx.commit()?;
+                    Ok((t, ev_tx))
+                })
+                .await
+                .map_err(map_repo_anyhow)?;
+            bus.broadcast(&ev);
+            Ok(t)
         })
     }
 

@@ -1,9 +1,9 @@
 use crate::error::AppError;
 use crate::policy::ActorContext;
 use crate::ports::{
-    BackgroundJobPort, EventsHistoryQuery, GateResolveInput, GitOpsPort, MobileVerifyExecRequest,
-    MobileVerifyPort, MobileVerifyRequest, SystemOpsPort, TaskGatePort, WorkflowPort,
-    WorkflowRollbackRequest, WorktreeCleanupInput,
+    BackgroundJobPort, EventsHistoryQuery, ForkTaskInput, GateResolveInput, GitOpsPort,
+    MobileVerifyExecRequest, MobileVerifyPort, MobileVerifyRequest, SystemOpsPort, TaskGatePort,
+    WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 use crate::security_policy::{
     authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,
@@ -247,6 +247,18 @@ impl TaskGateAppService {
 
     pub async fn task_rewind(&self, task_id: &str, checkpoint_id: &str) -> Result<Value, AppError> {
         self.port.rewind_task(task_id, checkpoint_id).await
+    }
+
+    pub async fn task_fork(
+        &self,
+        task_id: &str,
+        checkpoint_id: &str,
+        mut input: ForkTaskInput,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        reject_remote_driver_overrides(actor, input.driver_kind.as_deref(), None)?;
+        input.authorize_local = actor.is_local_full();
+        self.port.fork_task(task_id, checkpoint_id, input).await
     }
 
     pub async fn task_archive(
@@ -1545,6 +1557,14 @@ mod tests {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
         fn rewind_task(&self, _task_id: &str, _checkpoint_id: &str) -> BoxFuture<'_, Value> {
+            Box::pin(std::future::ready(Ok(json!({}))))
+        }
+        fn fork_task(
+            &self,
+            _task_id: &str,
+            _checkpoint_id: &str,
+            _input: ForkTaskInput,
+        ) -> BoxFuture<'_, Value> {
             Box::pin(std::future::ready(Ok(json!({}))))
         }
         fn archive_task(

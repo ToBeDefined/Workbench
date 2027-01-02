@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use workstation_application::{
     ActorContext, AppError, BackgroundJob, BackgroundJobPort, BoxFuture, CommandOutcome,
-    EventBroadcaster, GateInfo, GateResolveInput, GitOpsAppService, GitOpsPort,
+    EventBroadcaster, ForkTaskInput, GateInfo, GateResolveInput, GitOpsAppService, GitOpsPort,
     InstanceGraphAppService, MobileDeviceLeaseStore, MobileRunPersistence, MobileShellRunner,
     MobileTaskContext, MobileToolBins, MobileVerifyAppService, MobileVerifyExecRequest,
     MobileVerifyExecResult, MobileVerifyPort, PortFuture, SystemOpsAppService, SystemOpsPort,
@@ -597,6 +597,35 @@ impl TaskGatePort for ServerTaskGatePort {
             state
                 .supervisor
                 .rewind_task(&state, &tid, &cid)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn fork_task(
+        &self,
+        task_id: &str,
+        checkpoint_id: &str,
+        input: ForkTaskInput,
+    ) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let tid = task_id.to_string();
+        let cid = checkpoint_id.to_string();
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            state
+                .supervisor
+                .fork_task(
+                    &state,
+                    &tid,
+                    &cid,
+                    crate::supervisor::ForkTaskOptions {
+                        title: input.title,
+                        prompt: input.prompt,
+                        driver_kind: input.driver_kind,
+                        authorize_local: input.authorize_local,
+                    },
+                )
                 .await
                 .map_err(app_err_from_rpc)
         })

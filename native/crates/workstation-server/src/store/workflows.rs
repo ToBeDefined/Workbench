@@ -169,7 +169,7 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub(crate) async fn sum_child_spent(&self, parent_id: &str) -> f64 {
+    pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         self.workflows
             .sum_child_spent(parent_id)
             .await

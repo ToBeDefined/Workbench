@@ -400,6 +400,10 @@ pub struct TaskRecord {
     pub pr_head_sha: Option<String>,
     #[serde(default)]
     pub ci_status: Option<String>,
+    #[serde(default)]
+    pub forked_from_task_id: Option<String>,
+    #[serde(default)]
+    pub forked_from_checkpoint_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

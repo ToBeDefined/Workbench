@@ -32,7 +32,7 @@ pub use policy::{
 pub use ports::{
     AuthRepository, BackgroundJob, BackgroundJobPort, BoxFuture, CheckpointRepository, Clock,
     CommandOutcome, EngineControlPort, EventBroadcaster, EventRepository, EventsHistoryQuery,
-    GateInfo, GateRepository, GateResolveInput, GitOpsPort, GraphVersionInsert,
+    ForkTaskInput, GateInfo, GateRepository, GateResolveInput, GitOpsPort, GraphVersionInsert,
     IdempotencyRepository, LeaseRepository, MaintenanceRepository, MetaRepository, MobileClock,
     MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence,
     MobileShellRunner, MobileStore, MobileTaskContext, MobileToolBins, MobileVerifyExecRequest,

@@ -161,6 +161,17 @@ pub trait EngineControlPort: Send + Sync {
 
 pub trait TaskRepository: Send + Sync {
     fn create_task(&self, req: LaunchRequest, mode: String) -> BoxFuture<'_, (TaskRecord, bool)>;
+    #[allow(clippy::too_many_arguments)]
+    fn record_task_forked(
+        &self,
+        task_id: &str,
+        effective_cwd: &str,
+        worktree_repo_root: &str,
+        forked_from_task_id: &str,
+        forked_from_checkpoint_id: &str,
+        checkpoint_attempt: i64,
+        tree_oid: &str,
+    ) -> BoxFuture<'_, TaskRecord>;
     fn create_launched_task_bundle(
         &self,
         bundle: LaunchTaskBundle,
@@ -715,6 +726,14 @@ pub struct WorktreeCleanupInput {
     pub keep_worktree: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ForkTaskInput {
+    pub title: Option<String>,
+    pub prompt: Option<String>,
+    pub driver_kind: Option<String>,
+    pub authorize_local: bool,
+}
+
 pub trait TaskGatePort: Send + Sync {
     fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value>;
     fn list_threads(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value>;
@@ -726,6 +745,12 @@ pub trait TaskGatePort: Send + Sync {
     fn retry_task(&self, task_id: &str) -> BoxFuture<'_, Value>;
     fn list_checkpoints(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
     fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, Value>;
+    fn fork_task(
+        &self,
+        task_id: &str,
+        checkpoint_id: &str,
+        input: ForkTaskInput,
+    ) -> BoxFuture<'_, Value>;
     fn archive_task(
         &self,
         task_id: &str,

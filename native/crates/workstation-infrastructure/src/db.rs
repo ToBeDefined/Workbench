@@ -332,7 +332,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     pr_url TEXT,
     pr_number INTEGER,
     pr_head_sha TEXT,
-    ci_status TEXT
+    ci_status TEXT,
+    forked_from_task_id TEXT,
+    forked_from_checkpoint_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idem ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status_updated ON tasks(status, updated_at DESC);
@@ -660,6 +662,8 @@ COMMIT;
     ensure_column(conn, "tasks", "pr_number", "INTEGER")?;
     ensure_column(conn, "tasks", "pr_head_sha", "TEXT")?;
     ensure_column(conn, "tasks", "ci_status", "TEXT")?;
+    ensure_column(conn, "tasks", "forked_from_task_id", "TEXT")?;
+    ensure_column(conn, "tasks", "forked_from_checkpoint_id", "TEXT")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tasks_archived_updated ON tasks(archived_at, updated_at DESC);",
     )?;

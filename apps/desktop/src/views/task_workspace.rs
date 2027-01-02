@@ -1733,19 +1733,35 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
                             && resolve_checkpoint(&st_can, &it).is_some()
                     },
                     move || {
+                        let st_fk = st_click.clone();
                         let st_rw = st_click.clone();
-                        k::btn_small(
-                            "回退到此快照",
-                            k::BtnKind::Secondary,
-                            &format!("btn-timeline-rewind-{cp_id_for_tid}"),
-                            move || {
-                                let cur = item.get();
-                                if let Some(cp) = resolve_checkpoint(&st_rw, &cur) {
-                                    st_rw.request_rewind(cp);
-                                }
-                            },
-                        )
-                        .into_element()
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(k::btn_small(
+                                "从快照分叉",
+                                k::BtnKind::Secondary,
+                                &format!("btn-timeline-fork-{cp_id_for_tid}"),
+                                move || {
+                                    let cur = item.get();
+                                    if let Some(cp) = resolve_checkpoint(&st_fk, &cur) {
+                                        st_fk.request_fork(cp);
+                                    }
+                                },
+                            ))
+                            .child(k::btn_small(
+                                "回退到此快照",
+                                k::BtnKind::Secondary,
+                                &format!("btn-timeline-rewind-{cp_id_for_tid}"),
+                                move || {
+                                    let cur = item.get();
+                                    if let Some(cp) = resolve_checkpoint(&st_rw, &cur) {
+                                        st_rw.request_rewind(cp);
+                                    }
+                                },
+                            ))
+                            .into_element()
                     },
                 ))
                 .child(when(
