@@ -93,6 +93,8 @@ fn workspace_header(st: Store) -> View {
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
     let st_lifecycle = st.clone();
+    let st_path_toggle = st.clone();
+    let st_path_target = st.clone();
     let st_ctx_cond = st.clone();
     let st_ctx_txt = st.clone();
     let st_ctx_col = st.clone();
@@ -177,19 +179,14 @@ fn workspace_header(st: Store) -> View {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(12.0))
-                                .child(
-                                    text(move || {
-                                        let l = st_cwd.ledger.get();
-                                        k::sh(crate::timeline::truncate_chars(
-                                            &l.task.effective_cwd,
-                                            52,
-                                        ))
-                                    })
-                                    .text_size(px(11.0))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_muted())
-                                    .number_of_lines(1),
-                                )
+                                .child(path_launcher_control(
+                                    st_cwd,
+                                    st.workspace_path_menu_open,
+                                    move || st_path_toggle.toggle_workspace_path_menu(),
+                                    move || st_path_target.active_workspace_path(),
+                                    "workspace-",
+                                    52,
+                                ))
                                 .child(
                                     text(move || {
                                         let l = st_meta.ledger.get();
@@ -313,6 +310,315 @@ fn workspace_header(st: Store) -> View {
         )
 }
 
+pub(crate) fn path_launcher_control(
+    st: Store,
+    open_sig: Signal<bool>,
+    on_toggle: impl Fn() + 'static,
+    target_path: impl Fn() -> String + 'static,
+    id_prefix: &str,
+    max_chars: usize,
+) -> View {
+    let target_rc = std::rc::Rc::new(target_path);
+    let target_pill = target_rc.clone();
+    let target_ed = target_rc.clone();
+    let target_finder = target_rc.clone();
+    let target_copy = target_rc.clone();
+
+    let st_ed_list = st.clone();
+    let st_ed_has = st.clone();
+    let st_ed_click = st.clone();
+    let st_finder = st.clone();
+    let st_copy = st.clone();
+    let prefix = id_prefix.to_string();
+    let prefix_menu = prefix.clone();
+
+    view()
+        .relative()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            k::interactive_row(&format!("{prefix}btn-path-menu"), on_toggle)
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(3.5))
+                .rounded(px(7.0))
+                .bg(t::well())
+                .border(px(1.0))
+                .border_color(t::border())
+                .hover(|s| s.bg(t::hover_tint(0.08)))
+                .child(
+                    text(move || {
+                        let raw = target_pill();
+                        let display = if raw.trim().is_empty() {
+                            "未选择目录".to_string()
+                        } else {
+                            crate::timeline::truncate_chars(&raw, max_chars)
+                        };
+                        k::sh(format!("📁 {display} ▾"))
+                    })
+                    .text_size(px(11.0))
+                    .font_family("SF Mono, Menlo, monospace")
+                    .text_color(t::text_sec())
+                    .number_of_lines(1),
+                ),
+        )
+        .child(when(
+            move || open_sig.get(),
+            move || {
+                let st_el = st_ed_list.clone();
+                let st_eh = st_ed_has.clone();
+                let st_ec = st_ed_click.clone();
+                let st_f = st_finder.clone();
+                let st_c = st_copy.clone();
+                let t_ed = target_ed.clone();
+                let t_f = target_finder.clone();
+                let t_c = target_copy.clone();
+                let p_ed = prefix_menu.clone();
+                let p_f = prefix_menu.clone();
+                let p_c = prefix_menu.clone();
+
+                view()
+                    .w(px(216.0))
+                    .flex_col()
+                    .gap(px(2.0))
+                    .p(px(5.0))
+                    .rounded(px(10.0))
+                    .bg(t::modal_bg())
+                    .border(px(1.0))
+                    .border_color(t::modal_border())
+                    .test_id(&format!("{prefix_menu}path-menu-popover"))
+                    .child(each(
+                        move || st_el.detected_editors.get(),
+                        |ed: &crate::editor::DetectedEditor| ed.id.to_string(),
+                        move |item: ReadSignal<crate::editor::DetectedEditor>, _| -> AnyElement {
+                            let ed = item.get();
+                            let ed_id = ed.id;
+                            let ed_name = ed.name;
+                            let st_click = st_ec.clone();
+                            let t_click = t_ed.clone();
+                            k::interactive_row(&format!("{p_ed}menu-open-{ed_id}"), move || {
+                                let p = t_click();
+                                st_click.open_path_in_editor(ed_id, &p);
+                            })
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .px(px(8.0))
+                            .py(px(5.5))
+                            .rounded(px(6.0))
+                            .hover(|s| s.bg(t::hover_tint(0.08)))
+                            .child(k::text_label(format!("Open in {ed_name}"), 11.8, t::text()))
+                            .into_element()
+                        },
+                    ))
+                    .child(when(
+                        move || !st_eh.detected_editors.get().is_empty(),
+                        || {
+                            view()
+                                .w_full()
+                                .h(px(1.0))
+                                .my(px(2.0))
+                                .bg(t::hairline())
+                                .into_element()
+                        },
+                    ))
+                    .child(
+                        k::interactive_row(&format!("{p_f}menu-reveal-finder"), move || {
+                            let p = t_f();
+                            st_f.reveal_path_in_finder(&p);
+                        })
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(8.0))
+                        .py(px(5.5))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(t::hover_tint(0.08)))
+                        .child(k::text_label(
+                            "Reveal in Finder",
+                            11.8,
+                            t::text(),
+                        )),
+                    )
+                    .child(
+                        k::interactive_row(&format!("{p_c}menu-copy-path"), move || {
+                            let p = t_c();
+                            st_c.copy_path_to_clipboard(&p);
+                        })
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(8.0))
+                        .py(px(5.5))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(t::hover_tint(0.08)))
+                        .child(k::text_label(
+                            "Copy Path",
+                            11.8,
+                            t::text(),
+                        )),
+                    )
+                    .into_element()
+            },
+        ))
+}
+
+fn lifecycle_action_btn(
+    st: Store,
+    action_key: &'static str,
+    label: &'static str,
+    busy_label: &'static str,
+    kind: k::BtnKind,
+    test_id: &'static str,
+    on_press: impl Fn(Store, String) + 'static,
+) -> nsh_base::ButtonElement {
+    let (base_bg, hover_bg, fg, border, weight) = match kind {
+        k::BtnKind::Primary => (
+            t::accent(),
+            t::accent_hover(),
+            t::accent_ink(),
+            t::primary_border(),
+            FontWeight::SEMIBOLD,
+        ),
+        k::BtnKind::Secondary => (
+            t::btn_sec(),
+            t::btn_sec_hover(),
+            t::text(),
+            t::border(),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ghost => (
+            t::hover_tint(0.0),
+            t::hover_tint(0.065),
+            t::text_sec(),
+            t::hover_tint(0.0),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Danger => (
+            t::bad().opacity(0.10),
+            t::bad().opacity(0.19),
+            t::tone_color("bad"),
+            t::bad().opacity(0.25),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ok => (
+            t::ok().opacity(0.12),
+            t::ok().opacity(0.21),
+            t::tone_color("ok"),
+            t::ok().opacity(0.28),
+            FontWeight::MEDIUM,
+        ),
+    };
+    let st_dis = st.clone();
+    let st_op = st.clone();
+    let st_a11y = st.clone();
+    let st_hov = st.clone();
+    let st_act = st.clone();
+    let st_press = st.clone();
+    let st_dot = st.clone();
+    let st_txt = st;
+
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border)
+        .cursor_pointer()
+        .disabled(move || {
+            let tid = st_dis.selected_id.get();
+            st_dis.is_task_lifecycle_busy(&tid)
+        })
+        .opacity(move || {
+            let tid = st_op.selected_id.get();
+            if st_op.is_task_lifecycle_busy(&tid) {
+                0.45_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .accessibility_state(move || {
+            let tid = st_a11y.selected_id.get();
+            let active = st_a11y.task_lifecycle_busy_action(&tid);
+            nsh_core::AccessibilityState {
+                busy: active == Some(action_key),
+                disabled: active.is_some(),
+                ..Default::default()
+            }
+        })
+        .transition_all()
+        .duration(160.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| {
+            let tid = st_hov.selected_id.get();
+            if st_hov.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.bg(hover_bg)
+            }
+        })
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(move |s| {
+            let tid = st_act.selected_id.get();
+            if st_act.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.scale(0.97).opacity(0.92)
+            }
+        })
+        .on_press(move || {
+            let tid = st_press.selected_id.get();
+            if !st_press.is_task_lifecycle_busy(&tid) {
+                on_press(st_press.clone(), tid);
+            }
+        })
+        .child(when(
+            move || {
+                let tid = st_dot.selected_id.get();
+                st_dot.task_lifecycle_busy_action(&tid) == Some(action_key)
+            },
+            move || {
+                view()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(fg)
+                    .animate_pulse()
+                    .flex_none()
+                    .into_element()
+            },
+        ))
+        .child(
+            text(move || {
+                let tid = st_txt.selected_id.get();
+                if st_txt.task_lifecycle_busy_action(&tid) == Some(action_key) {
+                    k::sh(busy_label)
+                } else {
+                    k::sh(label)
+                }
+            })
+            .text_size(px(11.5))
+            .font_weight(weight)
+            .text_color(fg)
+            .number_of_lines(1),
+        )
+        .test_id(test_id)
+}
+
 fn lifecycle_action_controls(st: Store) -> View {
     let st_c_act = st.clone();
     let st_b_act = st.clone();
@@ -348,23 +654,23 @@ fn lifecycle_action_controls(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(7.0))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_int,
+                        "interrupt",
                         "停止本轮",
+                        "正在停止…",
                         k::BtnKind::Secondary,
                         "btn-interrupt-turn",
-                        move || {
-                            let tid = st_int.selected_id.get();
-                            st_int.interrupt_turn(&tid);
-                        },
+                        move |s, tid| s.interrupt_turn(&tid),
                     ))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_pau,
+                        "pause",
                         "暂停",
+                        "正在暂停…",
                         k::BtnKind::Secondary,
                         "btn-pause-task",
-                        move || {
-                            let tid = st_pau.selected_id.get();
-                            st_pau.pause_or_resume_task(&tid, true);
-                        },
+                        move |s, tid| s.pause_or_resume_task(&tid, true),
                     ))
                     .into_element()
             },
@@ -378,15 +684,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_resume
             },
             move || {
-                let st_res = st_b_pau.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_pau.clone(),
+                    "resume",
                     "继续运行",
+                    "正在恢复…",
                     k::BtnKind::Primary,
                     "btn-resume-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.pause_or_resume_task(&tid, false);
-                    },
+                    move |s, tid| s.pause_or_resume_task(&tid, false),
                 )
                 .into_element()
             },
@@ -400,11 +705,15 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_retry
             },
             move || {
-                let st_ret = st_b_ret.clone();
-                k::btn_small("重试", k::BtnKind::Primary, "btn-retry-task", move || {
-                    let tid = st_ret.selected_id.get();
-                    st_ret.retry_task(&tid);
-                })
+                lifecycle_action_btn(
+                    st_b_ret.clone(),
+                    "retry",
+                    "重试",
+                    "正在重试…",
+                    k::BtnKind::Primary,
+                    "btn-retry-task",
+                    move |s, tid| s.retry_task(&tid),
+                )
                 .into_element()
             },
         ))
@@ -417,15 +726,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_verify
             },
             move || {
-                let st_ver = st_b_ver.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_ver.clone(),
+                    "verify",
                     "立即验证",
+                    "正在验证…",
                     k::BtnKind::Secondary,
                     "btn-verify-task",
-                    move || {
-                        let tid = st_ver.selected_id.get();
-                        st_ver.run_verify(&tid);
-                    },
+                    move |s, tid| s.run_verify(&tid),
                 )
                 .into_element()
             },
@@ -439,15 +747,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_archive
             },
             move || {
-                let st_arc = st_b_arc.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_arc.clone(),
+                    "archive",
                     "归档",
+                    "正在归档…",
                     k::BtnKind::Secondary,
                     "btn-archive-task",
-                    move || {
-                        let tid = st_arc.selected_id.get();
-                        st_arc.set_task_archived(&tid, true);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, true),
                 )
                 .into_element()
             },
@@ -461,15 +768,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_restore
             },
             move || {
-                let st_res = st_b_res.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_res.clone(),
+                    "restore",
                     "恢复",
+                    "正在恢复…",
                     k::BtnKind::Secondary,
                     "btn-restore-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.set_task_archived(&tid, false);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, false),
                 )
                 .into_element()
             },
@@ -741,43 +1047,48 @@ fn session_tab(st: Store) -> View {
         .h_full()
         .flex_col()
         .gap(px(10.0))
-        .child(when(
-            move || st_lerr_c.ledger_state.get().is_error(),
-            move || {
-                let msg = st_lerr_b
-                    .ledger_state
-                    .get()
-                    .error_message()
-                    .unwrap_or("加载任务详情失败")
-                    .to_string();
-                let st_retry = st_lerr_b.clone();
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
-                    .bg(t::tone_bg("bad"))
-                    .border(px(1.0))
-                    .border_color(t::bad().opacity(0.35))
-                    .test_id("ledger-error-banner")
-                    .child(k::text_label(
-                        format!("任务详情加载失败：{msg}"),
-                        11.5,
-                        t::bad(),
-                    ))
-                    .child(k::btn_small(
-                        "重试",
-                        k::BtnKind::Secondary,
-                        "btn-ledger-retry",
-                        move || st_retry.refresh_ledger(),
-                    ))
-                    .into_element()
-            },
-        ))
+        .child(
+            k::live_alert()
+                .w_full()
+                .test_id("ledger-error-live")
+                .child(when(
+                    move || st_lerr_c.ledger_state.get().is_error(),
+                    move || {
+                        let msg = st_lerr_b
+                            .ledger_state
+                            .get()
+                            .error_message()
+                            .unwrap_or("加载任务详情失败")
+                            .to_string();
+                        let st_retry = st_lerr_b.clone();
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(9.0))
+                            .bg(t::tone_bg("bad"))
+                            .border(px(1.0))
+                            .border_color(t::bad().opacity(0.35))
+                            .test_id("ledger-error-banner")
+                            .child(k::text_label(
+                                format!("任务详情加载失败：{msg}"),
+                                11.5,
+                                t::bad(),
+                            ))
+                            .child(k::btn_small(
+                                "重试",
+                                k::BtnKind::Secondary,
+                                "btn-ledger-retry",
+                                move || st_retry.refresh_ledger(),
+                            ))
+                            .into_element()
+                    },
+                )),
+        )
         .child(when(
             move || {
                 let l = st_ng.ledger.get();
@@ -1927,10 +2238,10 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 .into_element()
                             },
                         ))
-                        .child(when(
+                        .child(k::live_status().child(when(
                             move || st_badge.busy_gate.get() == gate.get().id,
                             || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                        )),
+                        ))),
                 )
                 .child(when(
                     move || {

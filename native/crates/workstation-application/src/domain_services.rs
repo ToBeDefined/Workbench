@@ -933,6 +933,14 @@ impl GitOpsAppService {
         self.port.repo_push(params, actor).await
     }
 
+    pub async fn repo_apply_to_base(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.repo_apply_to_base(params, actor).await
+    }
+
     pub async fn github_create_draft_pr(
         &self,
         params: Value,

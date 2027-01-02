@@ -9,6 +9,7 @@ local hostStore = require("../src/host-store")
 local capabilitiesSlice = require("../src/store/capabilities-slice")
 local vm = require("../src/view-model")
 local shared = require("../views/shared")
+local fakeUi = require("./helpers/fake-ui")
 local shellUi = require("../ui")
 local launchView = require("../views/launch")
 local overviewView = require("../views/overview")
@@ -244,7 +245,7 @@ end
 
 -- 3. UI gating in shell (ui.luau): MR tab hidden when gitops absent, shown when present or offline/unloaded.
 do
-	local fakeNoGitops = shared.createFakeUi()
+	local fakeNoGitops = fakeUi.createFakeUi()
 	shellUi.mount(fakeNoGitops.ui, {
 		mountKind = "block",
 		activeTab = "mr",
@@ -261,7 +262,7 @@ do
 	truthy(fakeNoGitops.nodes["ov-cap-strip"] ~= nil, "overview renders capability strip when loaded")
 	truthy(fakeNoGitops.nodes["ov-cap-badge-system"] ~= nil, "overview renders system capability badge")
 
-	local fakeWithGitops = shared.createFakeUi()
+	local fakeWithGitops = fakeUi.createFakeUi()
 	shellUi.mount(fakeWithGitops.ui, {
 		mountKind = "block",
 		activeTab = "mr",
@@ -276,7 +277,7 @@ do
 	truthy(fakeWithGitops.nodes["tab-mr"] ~= nil, "tab-mr visible when gitops present")
 	truthy(fakeWithGitops.nodes["mr-root"] ~= nil, "mr view renders when gitops present")
 
-	local fakeUnloaded = shared.createFakeUi()
+	local fakeUnloaded = fakeUi.createFakeUi()
 	shellUi.mount(fakeUnloaded.ui, {
 		mountKind = "block",
 		activeTab = "overview",
@@ -295,7 +296,7 @@ end
 do
 	local deps = { shared = shared, viewModel = vm }
 
-	local fakeLive = shared.createFakeUi()
+	local fakeLive = fakeUi.createFakeUi()
 	launchView.render(fakeLive.ui, {
 		offline = false,
 		bridgeConnected = true,
@@ -311,7 +312,7 @@ do
 	eq(fakeLive.nodes["launch-driver-opt:acp"].attrs["data-driver-available"], "false", "acp marked unavailable")
 	truthy(string.find(fakeLive.nodes["launch-driver-opt:acp"].text or "", "未就绪", 1, true) ~= nil, "unavailable driver shows status hint")
 
-	local fakeFallback = shared.createFakeUi()
+	local fakeFallback = fakeUi.createFakeUi()
 	launchView.render(fakeFallback.ui, {
 		offline = true,
 		bridgeConnected = false,
@@ -326,7 +327,7 @@ end
 
 -- 5. MR view & controller gracefully gate when gitops is unavailable.
 do
-	local fakeMr = shared.createFakeUi()
+	local fakeMr = fakeUi.createFakeUi()
 	viewsMr.render(fakeMr.ui, {
 		offline = false,
 		bridgeConnected = true,

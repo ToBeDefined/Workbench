@@ -2478,6 +2478,65 @@ impl GitOpsPort for ServerGitOpsPort {
         })
     }
 
+    fn repo_apply_to_base(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let req: RepoApplyToBaseRequest = serde_json::from_value(params).map_err(|e| {
+                AppError::invalid(format!("invalid repo.applyToBase params: {}", e))
+            })?;
+            let task_id = req.task_id.trim();
+            if task_id.is_empty() {
+                return Err(AppError::invalid("taskId required"));
+            }
+            let task = state
+                .store
+                .get_task(task_id)
+                .await
+                .map_err(app_err_from_rpc)?
+                .ok_or_else(|| AppError::not_found("task not found"))?;
+            if task.workspace_mode != "worktree" {
+                return Err(AppError::invalid_with_reason(
+                    format!(
+                        "task '{}' is running in '{}' mode, not 'worktree' mode",
+                        task.id, task.workspace_mode
+                    ),
+                    "not_worktree_task",
+                ));
+            }
+
+            let canon_base =
+                crate::workspace::resolve_allowed_workspace_root(&state, &auth, &task.cwd)
+                    .await
+                    .map_err(app_err_from_rpc)?;
+            let eff = task.effective_cwd.trim();
+            let wt_root = state.config.home.join("worktrees");
+            let canon_wt = if let (Ok(canon_eff), Ok(canon_wt_root)) =
+                (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+                && canon_eff.starts_with(&canon_wt_root)
+                && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+            {
+                canon_eff
+            } else {
+                crate::workspace::resolve_allowed_workspace_root(&state, &auth, eff)
+                    .await
+                    .map_err(app_err_from_rpc)?
+            };
+
+            let trust = resolve_git_trust_options(&state).await;
+            let resp = crate::gitops::repo_apply_to_base_with_options(
+                &canon_wt,
+                &canon_base,
+                &task.id,
+                trust,
+            )
+            .await
+            .map_err(app_err_from_rpc)?;
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
     fn github_create_draft_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         let auth = auth_from_actor(actor);

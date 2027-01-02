@@ -17,6 +17,7 @@ const METHODS: &[&str] = &[
     "repo.discard",
     "repo.commit",
     "repo.push",
+    "repo.applyToBase",
     "repo.tree",
     "repo.file",
     "github.createDraftPr",
@@ -114,6 +115,16 @@ impl RpcCapabilityModule for GitopsCapability {
                         .app_runtime
                         .gitops
                         .repo_push(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.applyToBase" => {
+                    need_scope(auth, "local:control")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_apply_to_base(params, &actor)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -516,6 +527,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repo_apply_to_base_enforces_scope_and_worktree_mode() {
+        let (_dir, state) = AppState::for_test().await;
+
+        // Missing local:control scope is rejected.
+        let read_only = remote_test_auth(&["repo:read"]);
+        let read_ctx = RpcContext {
+            state: &state,
+            auth: &read_only,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&read_ctx, "repo.applyToBase", json!({ "taskId": "t_1" }))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
+
+        // Non-worktree task is rejected cleanly.
+        let repo_dir = tempfile::tempdir().unwrap();
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "in-place task",
+            "cwd": repo_dir.path().to_string_lossy(),
+            "isolationMode": "in-place"
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let err = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "repo.applyToBase", json!({ "taskId": task.id }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_worktree_task"));
+    }
+
+    #[tokio::test]
     async fn github_read_rpcs_enforce_repo_read_scope_and_validate_inputs() {
         let (_dir, state) = AppState::for_test().await;
         let no_scope = remote_test_auth(&["task:read"]);
@@ -573,7 +623,7 @@ mod tests {
         std::fs::create_dir_all(ws_dir.join("src")).unwrap();
         std::fs::write(ws_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
 
-        // Table-driven scope enforcement across all 19 gitops methods.
+        // Table-driven scope enforcement across all 20 gitops methods.
         let scope_cases: Vec<(&str, Value, &[&str])> = vec![
             ("repo.diff", json!({}), &["gitlab:read"]),
             ("repo.branchInfo", json!({}), &["gitlab:read"]),
@@ -582,6 +632,7 @@ mod tests {
             ("repo.discard", json!({}), &["repo:read"]),
             ("repo.commit", json!({}), &["repo:read"]),
             ("repo.push", json!({}), &["repo:read"]),
+            ("repo.applyToBase", json!({}), &["repo:read"]),
             ("repo.tree", json!({}), &["gitlab:read"]),
             ("repo.file", json!({}), &["gitlab:read"]),
             ("github.createDraftPr", json!({}), &["repo:read"]),

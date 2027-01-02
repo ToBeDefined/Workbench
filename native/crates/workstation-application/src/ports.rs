@@ -449,6 +449,7 @@ pub trait GitOpsPort: Send + Sync {
     fn repo_branch_info(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_commit(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_push(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn repo_apply_to_base(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn github_create_draft_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn github_list_prs(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn github_get_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
