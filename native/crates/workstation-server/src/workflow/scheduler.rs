@@ -325,14 +325,17 @@ pub(super) async fn schedule_ready_nodes(
                         GateChoice {
                             id: "approve".into(),
                             label: "批准通过，继续下游".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "skip_node".into(),
                             label: "知情跳过此审批并继续".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "reject".into(),
                             label: "驳回并终止工作流（标记失败）".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("approve".into()),

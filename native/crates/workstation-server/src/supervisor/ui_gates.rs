@@ -272,6 +272,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow_once".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 Some("allow_once".into()),
                 json!({}),
@@ -388,6 +389,7 @@ mod tests {
                 vec![GateChoice {
                     id: "allow_once".into(),
                     label: "Allow".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 None,
                 json!({ "uiRequestId": "req-cancel-99" }),
@@ -1284,10 +1286,12 @@ mod tests {
                 GateChoice {
                     id: "retry_new_direction".into(),
                     label: "Retry".into(),
+                    rule_prefixes: Vec::new(),
                 },
                 GateChoice {
                     id: "abort".into(),
                     label: "Abort".into(),
+                    rule_prefixes: Vec::new(),
                 },
             ],
             json!({}),
@@ -1313,6 +1317,7 @@ mod tests {
             vec![GateChoice {
                 id: "abort".into(),
                 label: "Abort".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1352,6 +1357,7 @@ mod tests {
             vec![GateChoice {
                 id: "continue_more".into(),
                 label: "Continue".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1373,6 +1379,7 @@ mod tests {
             vec![GateChoice {
                 id: "abort".into(),
                 label: "Abort".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1408,6 +1415,7 @@ mod tests {
             vec![GateChoice {
                 id: "continue_more".into(),
                 label: "Continue".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({ "workflowBudget": true }),
         )
@@ -1430,6 +1438,7 @@ mod tests {
             vec![GateChoice {
                 id: "abort".into(),
                 label: "Abort".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({ "workflowBudget": true }),
         )
@@ -1470,6 +1479,7 @@ mod tests {
             vec![GateChoice {
                 id: "accept_unverified".into(),
                 label: "Accept".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1504,6 +1514,7 @@ mod tests {
             vec![GateChoice {
                 id: "provide_and_retry".into(),
                 label: "Provide".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1547,6 +1558,7 @@ mod tests {
             vec![GateChoice {
                 id: "provide_and_retry".into(),
                 label: "Provide".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1576,6 +1588,7 @@ mod tests {
             vec![GateChoice {
                 id: "abort".into(),
                 label: "Abort".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1615,6 +1628,7 @@ mod tests {
             vec![GateChoice {
                 id: "resume_interrupted".into(),
                 label: "Resume".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1670,6 +1684,7 @@ mod tests {
             vec![GateChoice {
                 id: "resume_interrupted".into(),
                 label: "Resume".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1682,6 +1697,7 @@ mod tests {
             vec![GateChoice {
                 id: "resume_interrupted".into(),
                 label: "Resume".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1750,6 +1766,7 @@ mod tests {
             vec![GateChoice {
                 id: "abort".into(),
                 label: "Abort".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1797,6 +1814,7 @@ mod tests {
             vec![GateChoice {
                 id: "fail_workflow".into(),
                 label: "Fail".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1837,6 +1855,7 @@ mod tests {
             vec![GateChoice {
                 id: "retry_node".into(),
                 label: "Retry".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )
@@ -1879,6 +1898,7 @@ mod tests {
                 vec![GateChoice {
                     id: choice.into(),
                     label: label.into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 json!({}),
             )
@@ -1924,6 +1944,7 @@ mod tests {
                 vec![GateChoice {
                     id: retry_choice.into(),
                     label: "Retry".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 json!({}),
             )
@@ -1945,6 +1966,7 @@ mod tests {
                 vec![GateChoice {
                     id: "abort".into(),
                     label: "Abort".into(),
+                    rule_prefixes: Vec::new(),
                 }],
                 json!({}),
             )
@@ -1981,6 +2003,7 @@ mod tests {
             vec![GateChoice {
                 id: "retry_new_direction".into(),
                 label: "Retry".into(),
+                rule_prefixes: Vec::new(),
             }],
             json!({}),
         )

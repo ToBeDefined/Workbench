@@ -191,23 +191,53 @@ fn shell_quote_token(token: &str) -> String {
     format!("'{}'", token.replace('\'', "'\\''"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyRuleValidationError {
+    pub reason_code: &'static str,
+    pub message: String,
+}
+
+impl PolicyRuleValidationError {
+    pub fn new(reason_code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            reason_code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for PolicyRuleValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// Validate and normalize `(program, prefix_tokens)` for persistent policy allowlist rules.
 /// Rejects empty/whitespace programs, empty-prefix wildcard rules for script interpreters or
 /// shell wrappers, and any prefix that triggers unsafe allowlist signals in `cmd-guard`.
-pub fn validate_policy_rule_spec(
+pub fn validate_policy_rule_spec_detailed(
     program: &str,
     prefix_tokens: &[String],
-) -> Result<(String, Vec<String>), String> {
+) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
     let prog_trimmed = program.trim();
     if prog_trimmed.is_empty() {
-        return Err("program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "program must not be empty",
+        ));
     }
     if prog_trimmed.chars().any(char::is_whitespace) {
-        return Err("program must be a single executable name without whitespace".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_program_whitespace",
+            "program must be a single executable name without whitespace",
+        ));
     }
     let prog_norm = workstation_cmd_guard::normalize_program_name(prog_trimmed).to_string();
     if prog_norm.is_empty() {
-        return Err("program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "program must not be empty",
+        ));
     }
     let tokens_clean: Vec<String> = prefix_tokens
         .iter()
@@ -215,9 +245,12 @@ pub fn validate_policy_rule_spec(
         .filter(|t| !t.is_empty())
         .collect();
     if is_wildcard_restricted_interpreter(&prog_norm) && tokens_clean.is_empty() {
-        return Err(format!(
-            "interpreter or shell wrapper '{}' requires non-empty prefixTokens",
-            prog_norm
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_bare_program",
+            format!(
+                "interpreter or shell wrapper '{}' requires non-empty prefixTokens",
+                prog_norm
+            ),
         ));
     }
 
@@ -228,14 +261,25 @@ pub fn validate_policy_rule_spec(
     }
     let analysis = workstation_cmd_guard::analyze(&synthetic);
     if !analysis.parse_ok || analysis.invocations.len() != 1 {
-        return Err(
-            "policy rule must represent a single valid command prefix (no pipes or chains)".into(),
-        );
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_compound",
+            "policy rule must represent a single valid command prefix (no pipes or chains)",
+        ));
     }
     if has_unsafe_allowlist_signal(&analysis.risk_signals) {
-        return Err("policy rule contains unsafe shell signals and cannot be allowlisted".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_unsafe_signal",
+            "policy rule contains unsafe shell signals and cannot be allowlisted",
+        ));
     }
     Ok((prog_norm, tokens_clean))
+}
+
+pub fn validate_policy_rule_spec(
+    program: &str,
+    prefix_tokens: &[String],
+) -> Result<(String, Vec<String>), String> {
+    validate_policy_rule_spec_detailed(program, prefix_tokens).map_err(|e| e.message)
 }
 
 pub fn invocation_matches_rule(
@@ -354,32 +398,76 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
 }
 
 /// Parse a user-entered command prefix string (e.g. `cargo test` or `pnpm lint`) into
-/// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands.
-pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+/// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands,
+/// bare program names without a subcommand, and flag-only prefixes.
+pub fn parse_command_prefix_rule_detailed(
+    command_prefix: &str,
+) -> Result<(String, Vec<String>), PolicyRuleValidationError> {
     let trimmed = command_prefix.trim();
     if trimmed.is_empty() {
-        return Err("commandPrefix must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "commandPrefix must not be empty",
+        ));
     }
     let analysis = workstation_cmd_guard::analyze(trimmed);
     if !analysis.parse_ok || analysis.invocations.len() != 1 {
-        return Err(
-            "commandPrefix must be a single valid command prefix (no pipes or chains)".into(),
-        );
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_compound",
+            "commandPrefix must be a single valid command prefix (no pipes or chains)",
+        ));
     }
     if has_unsafe_allowlist_signal(&analysis.risk_signals) {
-        return Err("commandPrefix contains unsafe shell signals and cannot be allowlisted".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_unsafe_signal",
+            "commandPrefix contains unsafe shell signals and cannot be allowlisted",
+        ));
     }
     let inv = &analysis.invocations[0];
     let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_string();
     if prog.is_empty() {
-        return Err("commandPrefix program must not be empty".into());
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_empty",
+            "commandPrefix program must not be empty",
+        ));
     }
-    let tokens = if inv.argv.len() > 1 {
-        inv.argv[1..].to_vec()
+    let tokens: Vec<String> = if inv.argv.len() > 1 {
+        inv.argv[1..]
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
     } else {
         Vec::new()
     };
-    validate_policy_rule_spec(&prog, &tokens)
+    if tokens.is_empty() {
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_bare_program",
+            format!(
+                "commandPrefix '{}' must include a subcommand or argument prefix (for example 'cargo test')",
+                prog
+            ),
+        ));
+    }
+    if !tokens.iter().any(|t| !t.starts_with('-')) {
+        return Err(PolicyRuleValidationError::new(
+            "policy_prefix_flag_only",
+            "commandPrefix cannot contain only flags; include a subcommand (for example 'cargo test')",
+        ));
+    }
+    validate_policy_rule_spec_detailed(&prog, &tokens)
+}
+
+pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+    parse_command_prefix_rule_detailed(command_prefix).map_err(|e| e.message)
+}
+
+pub fn format_rule_prefix(program: &str, prefix_tokens: &[String]) -> String {
+    if prefix_tokens.is_empty() {
+        program.to_string()
+    } else {
+        format!("{program} {}", prefix_tokens.join(" "))
+    }
 }
 
 fn is_safe_readonly_git_signal(sig: &str) -> bool {
@@ -690,28 +778,34 @@ pub fn gate_choices_for(risk_class: &str) -> Vec<GateChoice> {
             GateChoice {
                 id: "allow_once".into(),
                 label: "仅批准本次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "reject_once".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ],
         _ => vec![
             GateChoice {
                 id: "allow_once".into(),
                 label: "批准一次".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "allow_session".into(),
                 label: "本任务内允许同类操作".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "allow_workspace".into(),
                 label: "当前工作区始终允许".into(),
+                rule_prefixes: Vec::new(),
             },
             GateChoice {
                 id: "reject_once".into(),
                 label: "拒绝".into(),
+                rule_prefixes: Vec::new(),
             },
         ],
     }
@@ -1522,6 +1616,77 @@ mod tests {
         assert!(parse_command_prefix_rule("python3 -c 'print(1)'").is_err());
         assert!(parse_command_prefix_rule("node -e '1+1'").is_err());
         assert!(parse_command_prefix_rule("cargo test").is_ok());
+    }
+
+    #[test]
+    fn parse_command_prefix_rule_detailed_rejects_bare_and_flag_only_with_reason_codes() {
+        let empty = parse_command_prefix_rule_detailed("   ").unwrap_err();
+        assert_eq!(empty.reason_code, "policy_prefix_empty");
+
+        for bare in ["cargo", "pnpm", "git", "python3"] {
+            let err = parse_command_prefix_rule_detailed(bare).unwrap_err();
+            assert_eq!(
+                err.reason_code, "policy_prefix_bare_program",
+                "expected bare program rejection for `{bare}`, got: {err:?}"
+            );
+        }
+
+        for flag_only in ["cargo --version", "git -v", "ls -la"] {
+            let err = parse_command_prefix_rule_detailed(flag_only).unwrap_err();
+            assert_eq!(
+                err.reason_code, "policy_prefix_flag_only",
+                "expected flag-only rejection for `{flag_only}`, got: {err:?}"
+            );
+        }
+
+        let compound = parse_command_prefix_rule_detailed("cargo test && echo ok").unwrap_err();
+        assert_eq!(compound.reason_code, "policy_prefix_compound");
+
+        let unsafe_sig = parse_command_prefix_rule_detailed("python3 -c 'print(1)'").unwrap_err();
+        assert_eq!(unsafe_sig.reason_code, "policy_prefix_unsafe_signal");
+
+        assert_eq!(
+            parse_command_prefix_rule_detailed("cargo test").unwrap(),
+            ("cargo".to_string(), vec!["test".to_string()])
+        );
+        assert_eq!(
+            parse_command_prefix_rule_detailed("python3 -m pytest").unwrap(),
+            (
+                "python3".to_string(),
+                vec!["-m".to_string(), "pytest".to_string()]
+            )
+        );
+        assert_eq!(
+            format_rule_prefix("cargo", &["test".to_string()]),
+            "cargo test"
+        );
+        assert_eq!(format_rule_prefix("cargo", &[]), "cargo");
+        assert_eq!(format!("{empty}"), empty.message);
+
+        assert_eq!(
+            validate_policy_rule_spec_detailed("  ", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_empty"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("cargo test", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_program_whitespace"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &[])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_bare_program"
+        );
+        assert_eq!(
+            validate_policy_rule_spec_detailed("python3", &["-c".to_string(), "1".to_string()])
+                .unwrap_err()
+                .reason_code,
+            "policy_prefix_unsafe_signal"
+        );
     }
 
     #[test]

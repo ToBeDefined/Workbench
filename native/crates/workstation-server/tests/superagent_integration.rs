@@ -924,6 +924,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             vec![workstation_server::types::GateChoice {
                 id: "allow_once".into(),
                 label: "允许".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("allow_once".into()),
             json!({}),

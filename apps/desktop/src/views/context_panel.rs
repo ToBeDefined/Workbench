@@ -1111,7 +1111,9 @@ fn capsule_view(st: Store) -> View {
                             .gap(px(8.0))
                             .child({
                                 let st_cap_opts = st_cap.clone();
-                                k::select_pills_dynamic(
+                                let st_cap_p = st_cap.clone();
+                                super::shell::driver_picker(
+                                    st_cap_p,
                                     move || st_cap_opts.driver_options(true),
                                     st.capsule_driver,
                                     move |v| st_cap.capsule_driver.set(v),

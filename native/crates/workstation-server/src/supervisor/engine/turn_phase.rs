@@ -122,10 +122,12 @@ impl Supervisor {
                         GateChoice {
                             id: "continue_more".into(),
                             label: "追加轮次继续自修复".into(),
+                            rule_prefixes: Vec::new(),
                         },
                         GateChoice {
                             id: "abort".into(),
                             label: "终止任务".into(),
+                            rule_prefixes: Vec::new(),
                         },
                     ],
                     Some("abort".into()),
@@ -281,10 +283,12 @@ impl Supervisor {
                             GateChoice {
                                 id: "retry_launch".into(),
                                 label: "重试启动".into(),
+                                rule_prefixes: Vec::new(),
                             },
                             GateChoice {
                                 id: "abort".into(),
                                 label: "终止任务".into(),
+                                rule_prefixes: Vec::new(),
                             },
                         ],
                         Some("retry_launch".into()),
@@ -669,14 +673,8 @@ impl Supervisor {
                     "medium",
                     &json!({ "kind": "plan_approval", "attempt": attempt }),
                     vec![
-                        GateChoice {
-                            id: "approve_implement".into(),
-                            label: "批准并开始实现".into(),
-                        },
-                        GateChoice {
-                            id: "revise_plan".into(),
-                            label: "修改计划".into(),
-                        },
+                        GateChoice::new("approve_implement", "批准并开始实现"),
+                        GateChoice::new("revise_plan", "修改计划"),
                     ],
                     Some("approve_implement".into()),
                     json!({ "attempt": attempt }),

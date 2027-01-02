@@ -12,7 +12,7 @@ impl Store {
         self.reset_push_health();
         self.close_active_transports();
         self.infra.transport.lock().unwrap().replace(transport);
-        self.connected.set(true);
+        self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
         self.last_conn_error.set(String::new());
         self.infra
             .last_dirty_ms
@@ -35,8 +35,10 @@ impl Store {
             json!({}),
             8,
             move |st, res| {
+                let mut succeeded = false;
                 st.capabilities.update(|cap| match res {
                     Ok(manifest) => {
+                        succeeded = true;
                         workstation_desktop_core::reduce_capabilities(
                             cap,
                             workstation_desktop_core::CapabilityEvent::FetchSucceeded {
@@ -56,19 +58,61 @@ impl Store {
                         );
                     }
                 });
+                if succeeded {
+                    st.reconcile_driver_selections();
+                }
             },
         );
+    }
+
+    pub fn reconcile_driver_selections(&self) {
+        let cap = self.capabilities.get_untracked();
+        let launch_opts = cap.driver_options(false);
+        let next_launch =
+            cap.resolve_selected_driver(&self.launch_driver.get_untracked(), &launch_opts);
+        if self.launch_driver.get_untracked() != next_launch {
+            self.launch_driver.set(next_launch);
+        }
+        let capsule_opts = cap.driver_options(true);
+        let next_capsule =
+            cap.resolve_selected_driver(&self.capsule_driver.get_untracked(), &capsule_opts);
+        if self.capsule_driver.get_untracked() != next_capsule {
+            self.capsule_driver.set(next_capsule);
+        }
+        let studio_launch_opts = cap.studio_driver_options(false);
+        let next_studio_launch = cap.resolve_selected_driver(
+            &self.wf_studio.launch_driver.get_untracked(),
+            &studio_launch_opts,
+        );
+        if self.wf_studio.launch_driver.get_untracked() != next_studio_launch {
+            self.wf_studio.launch_driver.set(next_studio_launch);
+        }
+        let studio_node_opts = cap.studio_driver_options(true);
+        let next_studio_node = cap.resolve_selected_driver(
+            &self.wf_studio.sel_driver_kind.get_untracked(),
+            &studio_node_opts,
+        );
+        if self.wf_studio.sel_driver_kind.get_untracked() != next_studio_node {
+            self.wf_studio.sel_driver_kind.set(next_studio_node);
+        }
     }
 
     pub fn has_capability(&self, capability_id: &str) -> bool {
         self.capabilities.get().has_capability(capability_id)
     }
 
-    pub fn driver_options(&self, compact: bool) -> Vec<(String, String)> {
+    pub fn supports_feature(&self, feature: workstation_desktop_core::DesktopFeature) -> bool {
+        self.capabilities.get().supports_feature(feature)
+    }
+
+    pub fn driver_options(&self, compact: bool) -> Vec<workstation_desktop_core::DriverOption> {
         self.capabilities.get().driver_options(compact)
     }
 
-    pub fn studio_driver_options(&self, include_inherit: bool) -> Vec<(String, String)> {
+    pub fn studio_driver_options(
+        &self,
+        include_inherit: bool,
+    ) -> Vec<workstation_desktop_core::DriverOption> {
         self.capabilities
             .get()
             .studio_driver_options(include_inherit)
@@ -119,13 +163,18 @@ impl Store {
         for lc in out.lifecycle_events {
             match lc {
                 ConnectionEvent::Connecting => {
+                    if !self.connected.get() {
+                        self.set_connection_state(
+                            workstation_desktop_core::ConnectionState::Connecting,
+                        );
+                    }
                     if self.conn_mode.get() == "wss" && !self.connected.get() {
                         self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
                     }
                 }
                 ConnectionEvent::Connected { scopes } => {
                     let was_connected = self.connected.get();
-                    self.connected.set(true);
+                    self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
                     self.last_conn_error.set(String::new());
                     let mode = self.conn_mode.get();
                     if mode == "wss" {
@@ -151,6 +200,9 @@ impl Store {
                 }
                 ConnectionEvent::Failed { error } => {
                     self.reset_push_health();
+                    self.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
                     let prev_err = self.last_conn_error.get();
                     self.last_conn_error.set(error.clone());
                     let mode = self.conn_mode.get();
@@ -171,7 +223,9 @@ impl Store {
                 }
                 ConnectionEvent::Disconnected { reason } => {
                     self.reset_push_health();
-                    self.connected.set(false);
+                    self.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
                     self.set_dock_badge(0);
                     if let Some(r) = reason
                         && !r.is_empty()
@@ -186,8 +240,20 @@ impl Store {
         if let Some(err) = out.conn_error {
             self.last_conn_error.set(err);
         }
-        if let Some(conn) = out.status_conn {
-            self.connected.set(conn);
+        if let Some(next_state) = out.conn_state {
+            self.set_connection_state(next_state);
+            if next_state == workstation_desktop_core::ConnectionState::Connected {
+                self.last_conn_error.set(String::new());
+            } else if next_state == workstation_desktop_core::ConnectionState::Disconnected {
+                self.reset_push_health();
+                self.set_dock_badge(0);
+            }
+        } else if let Some(conn) = out.status_conn {
+            self.set_connection_state(if conn {
+                workstation_desktop_core::ConnectionState::Connected
+            } else {
+                workstation_desktop_core::ConnectionState::Disconnected
+            });
             if conn {
                 self.last_conn_error.set(String::new());
             } else {
@@ -250,7 +316,7 @@ impl Store {
             });
         }
         if out.opened {
-            self.connected.set(true);
+            self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
             let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
             self.reset_push_health();
             self.capabilities.update(|cap| {
@@ -319,7 +385,9 @@ impl Store {
             self.infra.dirty_resources.store(false, Ordering::SeqCst);
             if self.active_tab.get() == "pool" {
                 self.refresh_resources();
-                self.load_mobile_devices();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                }
             }
         }
     }
