@@ -1,12 +1,13 @@
 use super::app_err_from_rpc;
 use crate::{ServerConfig, store::Store};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 use workstation_application::{
-    BoxFuture, CommandOutcome, MobileDeviceLeaseStore, MobileRunPersistence, MobileShellRunner,
-    MobileToolBins, PortFuture,
+    AppError, BoxFuture, CommandOutcome, MobileDeviceLeaseStore, MobileRunPersistence,
+    MobileShellRunner, MobileToolBins, PortFuture,
 };
-use workstation_protocol::{DeviceLease, MobileRunResult};
+use workstation_protocol::{
+    DeviceLease, MobileRunEvidence, MobileRunResult, MobileVerifyCompletedEvent,
+};
 
 pub struct StoreMobileAdapter {
     pub store: Store,
@@ -66,7 +67,7 @@ impl MobileRunPersistence for StoreMobileAdapter {
     fn insert_mobile_run<'a>(
         &'a self,
         run: &'a MobileRunResult,
-        evidence: &'a Value,
+        evidence: &'a MobileRunEvidence,
     ) -> BoxFuture<'a, ()> {
         let store = self.store.clone();
         let id = run.id.clone();
@@ -77,9 +78,17 @@ impl MobileRunPersistence for StoreMobileAdapter {
         let summary = run.summary.clone();
         let evidence = evidence.clone();
         Box::pin(async move {
+            let evidence_value =
+                serde_json::to_value(&evidence).map_err(|e| AppError::internal(e.to_string()))?;
             store
                 .insert_mobile_run(
-                    &id, &task_id, &platform, &device_id, &status, &summary, &evidence,
+                    &id,
+                    &task_id,
+                    &platform,
+                    &device_id,
+                    &status,
+                    &summary,
+                    &evidence_value,
                 )
                 .await
                 .map_err(app_err_from_rpc)
@@ -91,13 +100,15 @@ impl MobileRunPersistence for StoreMobileAdapter {
         task_id: Option<String>,
         run_id: Option<String>,
         kind: &'a str,
-        payload: Value,
+        payload: MobileVerifyCompletedEvent,
     ) -> BoxFuture<'a, ()> {
         let store = self.store.clone();
         let kind = kind.to_string();
         Box::pin(async move {
+            let payload_value =
+                serde_json::to_value(&payload).map_err(|e| AppError::internal(e.to_string()))?;
             store
-                .record_domain_event(task_id, run_id, &kind, payload)
+                .record_domain_event(task_id, run_id, &kind, payload_value)
                 .await
                 .map(|_| ())
                 .map_err(app_err_from_rpc)

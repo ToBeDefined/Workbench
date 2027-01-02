@@ -1,6 +1,6 @@
 use super::{
     app_err_from_rpc, auth_from_actor, check_remote_verify_commands_app, mobile_boot_device,
-    mobile_list_devices, mobile_run_verify_with_policy, mobile_shutdown_device, mobile_to_value,
+    mobile_list_devices, mobile_run_verify_with_policy, mobile_shutdown_device,
 };
 
 use crate::types::*;
@@ -8,10 +8,15 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use workstation_application::{
-    ActorContext, AppError, BoxFuture, MobileTaskContext, MobileVerifyExecRequest,
-    MobileVerifyExecResult, MobileVerifyPort,
+    ActorContext, AppError, BoxFuture, MobileArtifactResponse, MobileDeviceListResponse,
+    MobileRunListResponse, MobileTaskContext, MobileVerifyExecRequest, MobileVerifyExecResult,
+    MobileVerifyPayload, MobileVerifyPort,
 };
 use workstation_domain::MobileVerifySpec;
+
+fn decode_dto<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, AppError> {
+    serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))
+}
 
 pub(super) struct ServerMobileVerifyPort {
     pub(super) roots: Arc<crate::workspace::WorkspaceRootsCache>,
@@ -21,24 +26,35 @@ pub(super) struct ServerMobileVerifyPort {
 }
 
 impl MobileVerifyPort for ServerMobileVerifyPort {
-    fn list_devices(&self, platform: Option<String>, include_full: bool) -> BoxFuture<'_, Value> {
+    fn list_devices(
+        &self,
+        platform: Option<String>,
+        include_full: bool,
+    ) -> BoxFuture<'_, MobileDeviceListResponse> {
         Box::pin(async move {
             let tools = &self.tools;
-            Ok(mobile_list_devices(&self.store, platform.as_deref(), tools, include_full).await)
+            let raw =
+                mobile_list_devices(&self.store, platform.as_deref(), tools, include_full).await;
+            decode_dto(raw)
         })
     }
 
-    fn list_runs(&self, task_id: Option<String>, limit: i64) -> BoxFuture<'_, Value> {
-        Box::pin(
-            async move { Ok(json!({ "runs": self.store.list_mobile_runs(task_id, limit).await })) },
-        )
+    fn list_runs(
+        &self,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> BoxFuture<'_, MobileRunListResponse> {
+        Box::pin(async move {
+            let runs = self.store.list_mobile_runs(task_id, limit).await;
+            decode_dto(json!({ "runs": runs }))
+        })
     }
 
-    fn read_artifact(&self, path: &str) -> BoxFuture<'_, Value> {
+    fn read_artifact(&self, path: &str) -> BoxFuture<'_, MobileArtifactResponse> {
         let pstr = path.to_string();
         Box::pin(async move {
             let artifacts_dir = self.store.artifacts_dir();
-            tokio::task::spawn_blocking(move || -> RpcResult<Value> {
+            tokio::task::spawn_blocking(move || -> RpcResult<MobileArtifactResponse> {
                 let base_dir = std::fs::canonicalize(artifacts_dir)
                     .map_err(|_| RpcError::not_found("artifacts dir not found"))?;
                 let canon = std::fs::canonicalize(&pstr)
@@ -60,11 +76,11 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
                 use base64::Engine;
                 let bytes = std::fs::read(&canon).map_err(RpcError::internal)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                Ok(json!({
-                    "path": canon.to_string_lossy(),
-                    "bytes": bytes.len(),
-                    "base64": b64
-                }))
+                Ok(MobileArtifactResponse {
+                    path: canon.to_string_lossy().into_owned(),
+                    bytes: bytes.len() as u64,
+                    base64: b64,
+                })
             })
             .await
             .map_err(|e| AppError::internal(e.to_string()))?
@@ -178,7 +194,7 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
             .await;
             Ok(MobileVerifyExecResult {
                 passed: r.passed,
-                payload: mobile_to_value(&r),
+                payload: MobileVerifyPayload::from(&r),
             })
         })
     }

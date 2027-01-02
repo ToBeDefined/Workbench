@@ -1,10 +1,11 @@
 use super::BoxFuture;
-use serde_json::Value;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
-use workstation_protocol::{DeviceLease, MobileRunResult};
+use workstation_protocol::{
+    DeviceLease, MobileRunEvidence, MobileRunResult, MobileVerifyCompletedEvent,
+};
 
 pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -121,14 +122,14 @@ pub trait MobileRunPersistence: Send + Sync {
     fn insert_mobile_run<'a>(
         &'a self,
         run: &'a MobileRunResult,
-        evidence: &'a Value,
+        evidence: &'a MobileRunEvidence,
     ) -> BoxFuture<'a, ()>;
     fn append_mobile_event<'a>(
         &'a self,
         task_id: Option<String>,
         run_id: Option<String>,
         kind: &'a str,
-        payload: Value,
+        payload: MobileVerifyCompletedEvent,
     ) -> BoxFuture<'a, ()>;
 }
 

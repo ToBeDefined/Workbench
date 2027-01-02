@@ -2,7 +2,8 @@ use super::*;
 use crate::error::AppError;
 use crate::policy::ActorContext;
 use crate::ports::{
-    BoxFuture, GateInfo, MobileTaskContext, MobileVerifyExecResult, TaskHeader, VerifyTaskInfo,
+    BoxFuture, GateInfo, MobileArtifactResponse, MobileDeviceListResponse, MobileRunListResponse,
+    MobileTaskContext, MobileVerifyExecResult, MobileVerifyPayload, TaskHeader, VerifyTaskInfo,
 };
 use crate::ports::{
     ForkTaskInput, GateResolveInput, MobileVerifyExecRequest, MobileVerifyPort,
@@ -342,14 +343,22 @@ struct FakeMobilePort {
 }
 
 impl MobileVerifyPort for FakeMobilePort {
-    fn list_devices(&self, _platform: Option<String>, _include_full: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "devices": [] }))))
+    fn list_devices(
+        &self,
+        _platform: Option<String>,
+        _include_full: bool,
+    ) -> BoxFuture<'_, MobileDeviceListResponse> {
+        Box::pin(std::future::ready(Ok(MobileDeviceListResponse::default())))
     }
-    fn list_runs(&self, _task_id: Option<String>, _limit: i64) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "runs": [] }))))
+    fn list_runs(
+        &self,
+        _task_id: Option<String>,
+        _limit: i64,
+    ) -> BoxFuture<'_, MobileRunListResponse> {
+        Box::pin(std::future::ready(Ok(MobileRunListResponse::default())))
     }
-    fn read_artifact(&self, _path: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn read_artifact(&self, _path: &str) -> BoxFuture<'_, MobileArtifactResponse> {
+        Box::pin(std::future::ready(Ok(MobileArtifactResponse::default())))
     }
     fn boot_device(&self, _device_key: &str) -> BoxFuture<'_, bool> {
         Box::pin(std::future::ready(Ok(true)))
@@ -396,7 +405,11 @@ impl MobileVerifyPort for FakeMobilePort {
         self.executed.lock().unwrap().push(req);
         Box::pin(std::future::ready(Ok(MobileVerifyExecResult {
             passed: true,
-            payload: json!({ "passed": true, "platform": "ios" }),
+            payload: MobileVerifyPayload {
+                platform: "ios".into(),
+                passed: true,
+                ..Default::default()
+            },
         })))
     }
     fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> BoxFuture<'_, ()> {

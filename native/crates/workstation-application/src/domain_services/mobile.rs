@@ -8,6 +8,13 @@ use crate::security_policy::reject_remote_mobile_build_override;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+macro_rules! encode_response {
+    ($value:expr $(,)?) => {
+        serde_json::to_value(&$value)
+            .map_err(|e| AppError::internal(format!("mobile response serialize failed: {}", e)))
+    };
+}
+
 pub struct MobileVerifyAppService {
     port: Arc<dyn MobileVerifyPort>,
     jobs: Arc<dyn BackgroundJobPort>,
@@ -23,17 +30,21 @@ impl MobileVerifyAppService {
         platform: Option<String>,
         actor: &ActorContext,
     ) -> Result<Value, AppError> {
-        self.port
+        let res = self
+            .port
             .list_devices(platform, actor.is_local_full())
-            .await
+            .await?;
+        encode_response!(res)
     }
 
     pub async fn runs(&self, task_id: Option<String>, limit: i64) -> Result<Value, AppError> {
-        self.port.list_runs(task_id, limit).await
+        let res = self.port.list_runs(task_id, limit).await?;
+        encode_response!(res)
     }
 
     pub async fn artifact(&self, path: &str) -> Result<Value, AppError> {
-        self.port.read_artifact(path).await
+        let res = self.port.read_artifact(path).await?;
+        encode_response!(res)
     }
 
     pub async fn boot(&self, device_key: &str) -> Result<Value, AppError> {
@@ -125,7 +136,7 @@ impl MobileVerifyAppService {
             Ok(json!({ "started": true, "taskId": run_task_id }))
         } else {
             let res = self.port.run_mobile_verify(exec_req).await?;
-            Ok(res.payload)
+            encode_response!(res.payload)
         }
     }
 }

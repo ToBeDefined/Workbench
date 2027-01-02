@@ -1,12 +1,12 @@
 use super::devices::{acquire_session_with, cleanup_session};
 use super::ports::MobileContext;
 use super::ui::{step_result_error_screenshot, ui_text_haystack};
-use super::{MobileRunResult, MobileStepResult, MobileVerifySpec, to_value};
-use serde_json::json;
+use super::{MobileRunResult, MobileStepResult, MobileVerifySpec};
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::ports::{MobileShellRunner, MobileStore, MobileToolBins};
 use workstation_domain::model::truncate_chars;
+use workstation_protocol::{MobileRunEvidence, MobileVerifyCompletedEvent};
 
 mod phases;
 mod steps;
@@ -218,16 +218,16 @@ pub(super) async fn run_mobile_verify_with_ctx(
             Some(task_id.to_string()),
             None,
             "mobile_verify_completed",
-            json!({
-                "runId": res.id,
-                "platform": res.platform,
-                "deviceId": res.device_id,
-                "passed": res.passed,
-                "status": res.status,
-                "summary": res.summary,
-                "screenshots": res.screenshots,
-                "stepCount": res.steps.len()
-            }),
+            MobileVerifyCompletedEvent {
+                run_id: res.id.clone(),
+                platform: res.platform.clone(),
+                device_id: res.device_id.clone(),
+                passed: res.passed,
+                status: res.status.clone(),
+                summary: res.summary.clone(),
+                screenshots: res.screenshots.clone(),
+                step_count: res.steps.len(),
+            },
         )
         .await
         .ok();
@@ -235,8 +235,8 @@ pub(super) async fn run_mobile_verify_with_ctx(
 }
 
 async fn persist_run(store: &dyn MobileStore, r: &MobileRunResult) {
-    let v = to_value(r);
-    store.insert_mobile_run(r, &v).await.ok();
+    let evidence = MobileRunEvidence::from(r);
+    store.insert_mobile_run(r, &evidence).await.ok();
 }
 
 #[cfg(test)]
