@@ -1,6 +1,9 @@
+use crate::ui_kit::{Metric, Paint};
+mod quick_dispatch;
 use super::composer::recent_repo_picker;
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
+pub(super) use quick_dispatch::omni_quick_dispatch_body;
+
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
@@ -19,7 +22,7 @@ pub(super) fn omni_modal(st: Store) -> AnyElement {
             let st_disp_body = st.clone();
             view()
                 .flex_col()
-                .h(px(570.0))
+                .h(Metric::HeightDialog.points())
                 .child(when(
                     move || !st_mode_cond.omni_dispatch_mode().get(),
                     move || omni_command_palette_body(st_search_body.clone()).into_element(),
@@ -64,11 +67,11 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(12.0))
-        .border_b(px(1.0))
-        .border_color(t::border())
+        .gap(k::Space::Md.to_points())
+        .px(k::Space::Xl.to_points())
+        .py(k::Space::Lg.to_points())
+        .border_b(Metric::StrokeOutline.points())
+        .border_color(Paint::Outline.color())
         .child(k::themed_svg_icon("search", 15.0))
         .child(
             k::text_field_on_change(
@@ -96,8 +99,8 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
     let results_list = scroll().flex_1().w_full().child(
         view()
             .flex_col()
-            .gap(px(4.0))
-            .p(px(12.0))
+            .gap(k::Space::Xs.to_points())
+            .p(k::Space::Lg.to_points())
             .test_id("omni-palette-results")
             .child(each(
                 move || {
@@ -125,34 +128,43 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
                     let action = item.action.clone();
                     let test_id = format!("palette-item-{}", item.id);
 
-                    let mut container = view().w_full().flex_col().gap(px(4.0));
+                    let mut container = view().w_full().flex_col().gap(k::Space::Xs.to_points());
                     if show_header {
                         container = container.child(
                             view()
-                                .px(px(8.0))
-                                .pt(px(if row_idx == 0 { 2.0 } else { 8.0 }))
-                                .pb(px(2.0))
+                                .px(k::Space::Md.to_points())
+                                .pt(if row_idx == 0 {
+                                    k::Space::Xxs
+                                } else {
+                                    k::Space::Md
+                                }
+                                .to_points())
+                                .pb(k::Space::Xxs.to_points())
                                 .child(
                                     text(section_label)
-                                        .text_size(px(10.5))
+                                        .text_size(Metric::TypeBadge.points())
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t::text_muted()),
+                                        .text_color(Paint::Hint.color()),
                                 ),
                         );
                     }
 
-                    let mut right_meta = view().flex_row().items_center().gap(px(6.0)).flex_none();
+                    let mut right_meta = view()
+                        .flex_row()
+                        .items_center()
+                        .gap(k::Space::Sm.to_points())
+                        .flex_none();
                     if let Some(badge) = item.badge.clone() {
                         right_meta = right_meta.child(
                             view()
-                                .px(px(6.0))
-                                .py(px(1.5))
-                                .rounded(px(5.0))
-                                .bg(t::chip_bg())
+                                .px(k::Space::Sm.to_points())
+                                .py(Metric::InsetTight.points())
+                                .rounded(Metric::CornerChip.points())
+                                .bg(Paint::Chip.color())
                                 .child(
                                     text(badge)
-                                        .text_size(px(10.0))
-                                        .text_color(t::text_sec())
+                                        .text_size(Metric::TypeMicro.points())
+                                        .text_color(Paint::Secondary.color())
                                         .number_of_lines(1),
                                 ),
                         );
@@ -168,42 +180,42 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
-                    .border(px(1.0))
+                    .gap(Metric::InsetField.points())
+                    .px(Metric::InsetField.points())
+                    .py(k::Space::Md.to_points())
+                    .rounded(Metric::CornerControl.points())
+                    .border(Metric::StrokeOutline.points())
                     .bg(move || {
                         if st_bg.omni_selected_idx().get() == row_idx {
-                            t::accent().opacity(0.16)
+                            Paint::Action.color().opacity(0.16)
                         } else {
-                            t::card_alt().opacity(0.6)
+                            Paint::AlternatePanel.color().opacity(0.6)
                         }
                     })
                     .border_color(move || {
                         if st_bd.omni_selected_idx().get() == row_idx {
-                            t::accent().opacity(0.55)
+                            Paint::Action.color().opacity(0.55)
                         } else {
-                            t::hairline()
+                            Paint::Divider.color()
                         }
                     })
-                    .hover(|s| s.bg(t::accent().opacity(0.12)))
+                    .hover(|s| s.bg(Paint::Action.color().opacity(0.12)))
                     .child(
                         view()
                             .flex_1()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(k::Space::Xxs.to_points())
                             .child(
                                 text(item.title.clone())
-                                    .text_size(px(12.5))
+                                    .text_size(Metric::TypeControl.points())
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t::text())
+                                    .text_color(Paint::Body.color())
                                     .number_of_lines(1),
                             )
                             .child(
                                 text(item.subtitle.clone())
-                                    .text_size(px(11.0))
-                                    .text_color(t::text_sec())
+                                    .text_size(Metric::TypeCaption.points())
+                                    .text_color(Paint::Secondary.color())
                                     .number_of_lines(2),
                             ),
                     )
@@ -216,12 +228,12 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
                 move || st_empty.palette_items().is_empty(),
                 || {
                     view()
-                        .py(px(28.0))
+                        .py(Metric::InsetEmpty.points())
                         .items_center()
                         .child(k::text_label(
                             "暂无匹配结果，试试输入任务关键字或点击「快速派发」",
                             12.0,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                         .into_element()
                 },
@@ -233,14 +245,14 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(16.0))
-        .py(px(10.0))
-        .border_t(px(1.0))
-        .border_color(t::border())
+        .px(k::Space::Xl.to_points())
+        .py(Metric::InsetField.points())
+        .border_t(Metric::StrokeOutline.points())
+        .border_color(Paint::Outline.color())
         .child(k::text_label(
             "↑↓ 选择 · ↵ 执行 · Esc 关闭",
             11.0,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .child(
             text(move || {
@@ -250,8 +262,8 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
                     k::sh("支持 FTS5 对话全文检索")
                 }
             })
-            .text_size(px(11.0))
-            .text_color(t::text_sec()),
+            .text_size(Metric::TypeCaption.points())
+            .text_color(Paint::Secondary.color()),
         );
 
     view()
@@ -267,135 +279,6 @@ pub(super) fn omni_command_palette_body(st: Store) -> View {
         .child(search_bar)
         .child(results_list)
         .child(footer)
-}
-
-pub(super) fn omni_quick_dispatch_body(st: Store) -> View {
-    let st_c = st.clone();
-    let st_back = st.clone();
-    let st_cancel = st.clone();
-    let st_go = st.clone();
-    let st_w_bg = st.clone();
-    let st_w_lbl = st.clone();
-    let st_w_set = st.clone();
-    let st_m = st.clone();
-    let st_repos = st.clone();
-    view()
-        .flex_1()
-        .flex_col()
-        .h_full()
-        .child(k::modal_header(
-            "⌘K 快速派发",
-            "一句话交给 Super-agent，自动进入自主验收闭环（Esc 返回命令面板）",
-            move || st_c.dispatch(DesktopIntent::CloseOmni),
-            "btn-close-omni",
-        ))
-        .child(
-            scroll().flex_1().w_full().child(
-                view()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .p(px(20.0))
-                    .child(crate::views::attachments::composer_attachment_chips(
-                        st.clone(),
-                        workstation_desktop_core::ComposerTarget::Omni,
-                    ))
-                    .child(crate::views::attachments::composer_mention_picker(
-                        st.clone(),
-                        workstation_desktop_core::ComposerTarget::Omni,
-                    ))
-                    .child(k::labeled_text_field_with(
-                        "任务目标",
-                        st.omni.omni_goal,
-                        "例如：把结算模块超时重试逻辑修好并通过所有测试…",
-                        "input-omni-goal",
-                        true,
-                        74.0,
-                        |i| i.auto_focus(true),
-                    ))
-                    .child(crate::views::attachments::composer_attachment_toolbar(
-                        st.clone(),
-                        workstation_desktop_core::ComposerTarget::Omni,
-                    ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(k::field_label("模式"))
-                            .child(k::select_pills(
-                                &[
-                                    ("autonomy", "自主闭环"),
-                                    ("workflow", "工作流"),
-                                    ("session", "会话"),
-                                ],
-                                st.omni_mode(),
-                                move |v| st_m.dispatch(DesktopIntent::SetOmniMode(v)),
-                                "omni-mode-",
-                            )),
-                    )
-                    .child(k::labeled_text_field(
-                        "工程目录（可选）",
-                        st.launch.launch_cwd,
-                        "留空继承当前任务或默认目录",
-                        "input-omni-cwd",
-                        false,
-                        34.0,
-                    ))
-                    .child(recent_repo_picker(st_repos, "omni-repo-"))
-                    .child(view().flex_row().child(k::toggle_btn(
-                        move || {
-                            if st_w_lbl.omni_warroom().get() {
-                                "✓ 同时提示 Tern 作战室命令".to_string()
-                            } else {
-                                "＋ 同时提示 Tern 作战室命令".to_string()
-                            }
-                        },
-                        move || st_w_bg.omni_warroom().get(),
-                        "toggle-omni-warroom",
-                        move || {
-                            st_w_set.dispatch(DesktopIntent::ToggleOmniWarroom);
-                        },
-                    )))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(k::btn_small(
-                                "← 返回命令面板",
-                                k::BtnKind::Secondary,
-                                "btn-omni-back-palette",
-                                move || {
-                                    st_back.exit_omni_dispatch_mode();
-                                },
-                            ))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .gap(px(8.0))
-                                    .child(k::btn_small(
-                                        "取消",
-                                        k::BtnKind::Secondary,
-                                        "btn-cancel-omni",
-                                        move || {
-                                            st_cancel.dispatch(DesktopIntent::CloseOmni);
-                                        },
-                                    ))
-                                    .child(k::btn_loading(
-                                        "立即派发 (⌘↵)",
-                                        "派发中…",
-                                        st.launch_busy(),
-                                        k::BtnKind::Primary,
-                                        "btn-launch-omni",
-                                        move || {
-                                            st_go.launch_omni();
-                                        },
-                                    )),
-                            ),
-                    ),
-            ),
-        )
 }
 
 pub(super) fn shortcuts_cheatsheet_modal(st: Store) -> AnyElement {
@@ -445,21 +328,24 @@ pub(super) fn shortcuts_cheatsheet_modal(st: Store) -> AnyElement {
                 ),
             ];
 
-            let mut body = view().flex_col().gap(px(14.0)).p(px(20.0));
+            let mut body = view()
+                .flex_col()
+                .gap(Metric::InsetSection.points())
+                .p(k::Space::Xxl.to_points());
             for (group_title, rows) in groups {
                 let mut sec = view()
                     .flex_col()
-                    .gap(px(6.0))
-                    .p(px(12.0))
-                    .rounded(px(10.0))
-                    .bg(t::card_alt())
-                    .border(px(1.0))
-                    .border_color(t::border())
+                    .gap(k::Space::Sm.to_points())
+                    .p(k::Space::Lg.to_points())
+                    .rounded(Metric::CornerPanel.points())
+                    .bg(Paint::AlternatePanel.color())
+                    .border(Metric::StrokeOutline.points())
+                    .border_color(Paint::Outline.color())
                     .child(
                         text(*group_title)
-                            .text_size(px(12.0))
+                            .text_size(Metric::TypeLabel.points())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t::text()),
+                            .text_color(Paint::Body.color()),
                     );
                 for (keys, desc) in *rows {
                     sec = sec.child(
@@ -467,12 +353,12 @@ pub(super) fn shortcuts_cheatsheet_modal(st: Store) -> AnyElement {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.0))
-                            .py(px(3.0))
+                            .gap(k::Space::Lg.to_points())
+                            .py(Metric::InsetCompact.points())
                             .child(
                                 text(*desc)
-                                    .text_size(px(11.8))
-                                    .text_color(t::text_sec())
+                                    .text_size(Metric::TypeDetail.points())
+                                    .text_color(Paint::Secondary.color())
                                     .flex_1(),
                             )
                             .child(k::kbd_hint(keys)),
@@ -483,7 +369,7 @@ pub(super) fn shortcuts_cheatsheet_modal(st: Store) -> AnyElement {
 
             view()
                 .flex_col()
-                .h(px(500.0))
+                .h(Metric::HeightCompactDialog.points())
                 .child(k::modal_header(
                     "键盘快捷键速查表",
                     "按 Esc 或再次按 ⌘/ 关闭",
@@ -495,10 +381,10 @@ pub(super) fn shortcuts_cheatsheet_modal(st: Store) -> AnyElement {
                     view()
                         .flex_row()
                         .justify_end()
-                        .px(px(20.0))
-                        .py(px(12.0))
-                        .border_t(px(1.0))
-                        .border_color(t::border())
+                        .px(k::Space::Xxl.to_points())
+                        .py(k::Space::Lg.to_points())
+                        .border_t(Metric::StrokeOutline.points())
+                        .border_color(Paint::Outline.color())
                         .child(k::btn_small(
                             "完成",
                             k::BtnKind::Primary,

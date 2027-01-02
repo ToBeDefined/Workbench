@@ -1,5 +1,7 @@
+use crate::ui_kit::{Metric, Paint};
+mod toolbar;
 use crate::state::{DesktopIntent, DiffTarget, Store};
-use crate::theme as t;
+
 use crate::types::DiffFileEntry;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
@@ -55,339 +57,35 @@ pub fn diff_panel(
     interactive: bool,
 ) -> View {
     let cref = component_ref::<DiffView>();
-    let cref_exp = cref;
-    let cref_col = cref;
     let on_refresh = std::rc::Rc::new(on_refresh);
     let file_list_open = k::DisclosureState::new(true);
 
     let prefix = id_prefix.to_string();
-    let mut right_tools: Vec<AnyElement> = Vec::new();
-
-    right_tools.push(
-        k::toggle_btn(
-            move || {
-                if file_list_open.is_open() {
-                    "隐藏文件"
-                } else {
-                    "显示文件"
-                }
-            },
-            move || file_list_open.is_open(),
-            &format!("{prefix}btn-toggle-diff-files"),
-            move || file_list_open.toggle(),
-        )
-        .into_element(),
-    );
-
-    if interactive {
-        let st_stage = st.clone();
-        let st_stage_op = st.clone();
-        let p_stage = prefix.clone();
-        right_tools.push(
-            when(
-                move || {
-                    selected_diff_file(files_sig, sel_sig)
-                        .map(|f| !f.staged || f.unstaged)
-                        .unwrap_or(false)
-                },
-                move || {
-                    let st_c = st_stage.clone();
-                    let st_op = st_stage_op.clone();
-                    k::async_action_button_small(
-                        "暂存",
-                        Some("暂存中…"),
-                        move || st_op.diff_mutating().get(),
-                        k::BtnKind::Ok,
-                        &format!("{p_stage}btn-stage-file"),
-                        move || {
-                            if let Some(f) = selected_diff_file(files_sig, sel_sig) {
-                                st_c.stage_diff_file(&f.path);
-                            }
-                        },
-                    )
-                    .into_element()
-                },
-            )
-            .into_element(),
-        );
-
-        let st_unstage = st.clone();
-        let st_unstage_op = st.clone();
-        let p_unstage = prefix.clone();
-        right_tools.push(
-            when(
-                move || {
-                    selected_diff_file(files_sig, sel_sig)
-                        .map(|f| f.staged)
-                        .unwrap_or(false)
-                },
-                move || {
-                    let st_c = st_unstage.clone();
-                    let st_op = st_unstage_op.clone();
-                    k::async_action_button_small(
-                        "取消暂存",
-                        Some("处理中…"),
-                        move || st_op.diff_mutating().get(),
-                        k::BtnKind::Secondary,
-                        &format!("{p_unstage}btn-unstage-file"),
-                        move || {
-                            if let Some(f) = selected_diff_file(files_sig, sel_sig) {
-                                st_c.unstage_diff_file(&f.path);
-                            }
-                        },
-                    )
-                    .into_element()
-                },
-            )
-            .into_element(),
-        );
-
-        let st_disc = st.clone();
-        let st_disc_op = st.clone();
-        let p_disc = prefix.clone();
-        right_tools.push(
-            when(
-                move || selected_diff_file(files_sig, sel_sig).is_some(),
-                move || {
-                    let st_c = st_disc.clone();
-                    let st_op = st_disc_op.clone();
-                    k::async_action_button_small(
-                        "丢弃",
-                        Some("处理中…"),
-                        move || st_op.diff_mutating().get(),
-                        k::BtnKind::Danger,
-                        &format!("{p_disc}btn-discard-file"),
-                        move || {
-                            if let Some(f) = selected_diff_file(files_sig, sel_sig) {
-                                let untracked = f.status == "added" && !f.staged;
-                                st_c.request_discard_diff_file(&f.path, untracked);
-                            }
-                        },
-                    )
-                    .into_element()
-                },
-            )
-            .into_element(),
-        );
-
-        let st_rev_lbl = st.clone();
-        let st_rev_act = st.clone();
-        let st_rev_tog = st.clone();
-        right_tools.push(
-            k::toggle_btn(
-                move || {
-                    let n = st_rev_lbl.diff_review_queue().get().len();
-                    if n == 0 {
-                        k::sh("评审批注")
-                    } else {
-                        k::sh(format!("评审批注 ({n})"))
-                    }
-                },
-                move || st_rev_act.diff_review_open().get(),
-                &format!("{prefix}btn-toggle-review"),
-                move || st_rev_tog.toggle_diff_review(),
-            )
-            .into_element(),
-        );
-
-        let st_apply_vis = st.clone();
-        let st_apply_act = st.clone();
-        let p_apply = prefix.clone();
-        right_tools.push(
-            when(
-                move || st_apply_vis.is_active_task_worktree(),
-                move || {
-                    let st_c = st_apply_act.clone();
-                    k::btn_small_loading(
-                        "Apply to Local",
-                        "Applying…",
-                        st_c.diff_apply_busy(),
-                        k::BtnKind::Secondary,
-                        &format!("{p_apply}btn-apply-to-local"),
-                        move || st_c.apply_worktree_to_base(),
-                    )
-                    .into_element()
-                },
-            )
-            .into_element(),
-        );
-
-        let st_deliver_cond = st.clone();
-        let st_deliver = st.clone();
-        let p_deliver = prefix.clone();
-        right_tools.push(
-            when(
-                move || {
-                    st_deliver_cond
-                        .supports_feature(workstation_desktop_core::DesktopFeature::GitopsDeliver)
-                },
-                move || {
-                    let st_d = st_deliver.clone();
-                    k::btn_small(
-                        "提交 & Draft PR/MR",
-                        k::BtnKind::Primary,
-                        &format!("{p_deliver}btn-open-deliver-modal"),
-                        move || st_d.open_draft_pr_modal_from_local(),
-                    )
-                    .into_element()
-                },
-            )
-            .into_element(),
-        );
+    let toolbar = toolbar::Toolbar {
+        files_sig,
+        summary_sig,
+        sel_sig,
+        all_sig,
+        layout_sig,
+        loading_sig,
+        target,
+        on_refresh: on_refresh.clone(),
+        on_open_window,
+        st: st.clone(),
+        prefix: prefix.clone(),
+        interactive,
+        cref,
+        file_list_open,
     }
-
-    let st_single = st.clone();
-    let st_all = st.clone();
-    let st_split = st.clone();
-    let st_uni = st.clone();
-    right_tools.extend([
-        k::toggle_btn(
-            "单文件",
-            move || !all_sig.get(),
-            &format!("{prefix}diff-single"),
-            move || {
-                st_single.dispatch(DesktopIntent::SetDiffShowAll {
-                    target,
-                    show_all: false,
-                });
-            },
-        )
-        .into_element(),
-        k::toggle_btn(
-            "全量 Patch",
-            move || all_sig.get(),
-            &format!("{prefix}diff-all"),
-            move || {
-                st_all.dispatch(DesktopIntent::SetDiffShowAll {
-                    target,
-                    show_all: true,
-                });
-            },
-        )
-        .into_element(),
-        k::toggle_btn(
-            "Split",
-            move || layout_sig.get() == "split",
-            &format!("{prefix}diff-split"),
-            move || {
-                st_split.dispatch(DesktopIntent::SetDiffLayout {
-                    target,
-                    layout: "split".to_string(),
-                });
-            },
-        )
-        .into_element(),
-        k::toggle_btn(
-            "Unified",
-            move || layout_sig.get() == "unified",
-            &format!("{prefix}diff-unified"),
-            move || {
-                st_uni.dispatch(DesktopIntent::SetDiffLayout {
-                    target,
-                    layout: "unified".to_string(),
-                });
-            },
-        )
-        .into_element(),
-        k::btn_small(
-            "展开全部",
-            k::BtnKind::Ghost,
-            &format!("{prefix}diff-expand-all"),
-            move || {
-                if let Some(api) = cref_exp.api::<DiffViewApi>() {
-                    api.expand_all();
-                }
-            },
-        )
-        .into_element(),
-        k::btn_small(
-            "折叠全部",
-            k::BtnKind::Ghost,
-            &format!("{prefix}diff-collapse-all"),
-            move || {
-                if let Some(api) = cref_col.api::<DiffViewApi>() {
-                    api.collapse_all();
-                }
-            },
-        )
-        .into_element(),
-    ]);
-
-    {
-        let cb = on_refresh.clone();
-        right_tools.push(
-            k::btn_small_loading(
-                "刷新",
-                "刷新中…",
-                loading_sig,
-                k::BtnKind::Secondary,
-                &format!("{prefix}btn-refresh-diff"),
-                move || {
-                    cb();
-                },
-            )
-            .into_element(),
-        );
-    }
-    if let Some(win_fn) = on_open_window {
-        let st_w = st.clone();
-        right_tools.push(
-            k::btn_small(
-                "独立窗口 ↗",
-                k::BtnKind::Secondary,
-                &format!("{prefix}btn-diff-window"),
-                move || {
-                    win_fn(st_w.clone());
-                },
-            )
-            .into_element(),
-        );
-    }
-
-    let toolbar = card()
-        .rounded(px(12.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .flex_shrink(1.0)
-                .child(
-                    text(move || k::sh(format!("{} 个文件", files_sig.get().len())))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t::text())
-                        .flex_none(),
-                )
-                .child(
-                    text(move || k::sh(summary_sig.get()))
-                        .text_size(px(11.0))
-                        .text_color(t::text_muted())
-                        .number_of_lines(1),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(5.0))
-                .children(right_tools),
-        );
-
+    .render();
     let st_rows = st.clone();
     let st_all_row = st.clone();
     let prefix_rows = prefix.clone();
     let file_list = scroll().w_full().h_full().child(
         view()
             .flex_col()
-            .gap(px(3.0))
-            .p(px(6.0))
+            .gap(Metric::InsetCompact.points())
+            .p(k::Space::Sm.to_points())
             .child(
                 k::interactive_row("", move || {
                     st_all_row.dispatch(DesktopIntent::SetDiffShowAll {
@@ -396,18 +94,22 @@ pub fn diff_panel(
                     });
                 })
                 .w_full()
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
+                .px(k::Space::Md.to_points())
+                .py(k::Space::Sm.to_points())
+                .rounded(Metric::CornerControl.points())
                 .selected(move || all_sig.get())
                 .bg(move || {
                     if all_sig.get() {
-                        t::seg_active()
+                        Paint::ActiveSegment.color()
                     } else {
-                        t::hover_tint(0.0)
+                        Paint::Transparent.color()
                     }
                 })
-                .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
+                .child(k::text_label(
+                    "全部改动 (Patch)",
+                    11.8,
+                    Paint::Secondary.color(),
+                )),
             )
             .child(each(
                 move || files_sig.get().as_ref().clone(),
@@ -428,7 +130,11 @@ pub fn diff_panel(
             )),
     );
 
-    let list_width = if interactive { 256.0 } else { 228.0 };
+    let list_width = if interactive {
+        Metric::WidthInteractiveRail
+    } else {
+        Metric::WidthReadOnlyRail
+    };
     let st_hunk_outer = st.clone();
     let prefix_hunk_outer = prefix.clone();
     let st_drawer_open = st.clone();
@@ -564,7 +270,13 @@ pub fn diff_panel(
                     .flex_1()
                     .w_full()
                     .h_full()
-                    .child(view().min_w(px(640.0)).w_full().h_full().child(dv))
+                    .child(
+                        view()
+                            .min_w(Metric::WidthWorkspace.points())
+                            .w_full()
+                            .h_full()
+                            .child(dv),
+                    )
                     .into_element()
             },
         ));
@@ -578,7 +290,7 @@ pub fn diff_panel(
         .flex_1()
         .h_full()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Metric::InsetField.points())
         .child(toolbar)
         .child(when(
             move || interactive && st_fb_cond.diff_apply_feedback().get().is_some(),
@@ -589,7 +301,7 @@ pub fn diff_panel(
                 .flex_1()
                 .h_full()
                 .flex_row()
-                .gap(px(10.0))
+                .gap(Metric::InsetField.points())
                 .child(when(
                     move || file_list_open.is_open(),
                     move || {
@@ -600,8 +312,8 @@ pub fn diff_panel(
                             scroll().w_full().h_full().child(
                                 view()
                                     .flex_col()
-                                    .gap(px(3.0))
-                                    .p(px(6.0))
+                                    .gap(Metric::InsetCompact.points())
+                                    .p(k::Space::Sm.to_points())
                                     .child(
                                         k::interactive_row("", move || {
                                             st_all_row2.dispatch(DesktopIntent::SetDiffShowAll {
@@ -610,21 +322,21 @@ pub fn diff_panel(
                                             });
                                         })
                                             .w_full()
-                                            .px(px(8.0))
-                                            .py(px(6.0))
-                                            .rounded(px(8.0))
+                                            .px(k::Space::Md.to_points())
+                                            .py(k::Space::Sm.to_points())
+                                            .rounded(Metric::CornerControl.points())
                                             .selected(move || all_sig.get())
                                             .bg(move || {
                                                 if all_sig.get() {
-                                                    t::seg_active()
+                                                    Paint::ActiveSegment.color()
                                                 } else {
-                                                    t::hover_tint(0.0)
+                                                    Paint::Transparent.color()
                                                 }
                                             })
                                             .child(k::text_label(
                                                 "全部改动 (Patch)",
                                                 11.8,
-                                                t::text_sec(),
+                                                Paint::Secondary.color(),
                                             )),
                                     )
                                     .child(each(
@@ -649,8 +361,8 @@ pub fn diff_panel(
                             )
                         });
                         card()
-                            .w(px(list_width))
-                            .min_w(px(list_width))
+                            .w(list_width.points())
+                            .min_w(list_width.points())
                             .h_full()
                             .overflow_hidden()
                             .test_id(&format!("{prefix_list}diff-file-list"))
@@ -661,7 +373,7 @@ pub fn diff_panel(
                 .child(
                     card()
                         .flex_1()
-                        .min_w(px(0.0))
+                        .min_w(k::Space::None.to_points())
                         .h_full()
                         .overflow_hidden()
                         .child(diff_card_body),
