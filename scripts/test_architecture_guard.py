@@ -451,6 +451,26 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_application_ports_forbid_bare_value_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            ports = root / "native/crates/workstation-application/src/ports"
+            _write(ports / "gitops.rs", "pub trait Port { fn run(&self) -> FooDto; }\n")
+            ag.check_application_ports_typed(root)
+
+            _write(ports / "bad.rs", "use serde_json::Value;\npub trait Bad { fn run(&self) -> Value; }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_application_ports_typed(root)
+            self.assertIn("bare Value", str(ctx.exception))
+
+            _write(ports / "bad.rs", "pub trait Bad { fn run(&self) -> Value; }\n")
+            with self.assertRaises(SystemExit):
+                ag.check_application_ports_typed(root)
+
+            _write(ports / "sub" / "typed.rs", "pub struct BoxedValueDto;\n")
+            (ports / "bad.rs").unlink()
+            ag.check_application_ports_typed(root)
+
     def test_budget01_enforces_500_production_lines_and_exempts_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

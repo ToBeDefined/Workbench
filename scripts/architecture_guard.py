@@ -750,6 +750,20 @@ def _without_test_modules(source: str) -> str:
     return re.sub(r"(?ms)^#\[cfg\(test\)\]\s*mod \w+ \{\n.*?^\}$", "", source)
 
 
+def check_application_ports_typed(repo: pathlib.Path) -> None:
+    """Phase 3 exit gate: internal application ports never expose bare serde_json::Value contracts."""
+    ports_dir = repo / "native/crates/workstation-application/src/ports"
+    if not ports_dir.is_dir():
+        return
+    for f in sorted(ports_dir.rglob("*.rs")):
+        txt = f.read_text(encoding="utf-8")
+        if "serde_json" in txt or re.search(r"\bValue\b", txt):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {f.relative_to(repo)} references bare Value/serde_json in application port "
+                "(use concrete protocol/domain DTOs; wrap dynamic JSON payloads in typed protocol envelopes)"
+            )
+
+
 FILE_BUDGET_MAX_LINES = 500
 
 
@@ -1008,6 +1022,8 @@ def check_guard4_server(
     )
     check_file_budgets(repo)
     print("  OK: BUDGET-01 all src/ production .rs files <= 500 non-test lines")
+    check_application_ports_typed(repo)
+    print("  OK: application ports are typed (zero bare Value/serde_json contracts)")
 
 
 def main(argv: list[str] | None = None) -> int:
