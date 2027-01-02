@@ -7,6 +7,7 @@ local uiPrimitives = require("../views/ui/ui-primitives")
 local uiReconciler = require("../views/ui/ui-reconciler")
 local uiContract = require("../views/ui/ui-contract")
 local shared = require("../views/shared")
+local fakeUi = require("./helpers/fake-ui")
 
 local function eq(actual, expected, label)
 	if actual ~= expected then
@@ -24,7 +25,7 @@ end
 do
 	local expectedFormatFns = {
 		"statusLabel", "statusClass", "taskGroup", "riskLabel",
-		"truncateBytes", "isBlockModel", "isStatusbarModel", "toneForStatus", "statusTextCn",
+		"truncateBytes", "isBlockModel", "isStatusbarModel", "toneForStatus", "statusTextCn", "mrStatusTextCn",
 	}
 	for _, fn in ipairs(expectedFormatFns) do
 		eq(shared[fn], uiFormat[fn], "shared." .. fn .. " re-exports uiFormat." .. fn)
@@ -39,10 +40,12 @@ do
 		eq(shared[fn], uiPrimitives[fn], "shared." .. fn .. " re-exports uiPrimitives." .. fn)
 	end
 
-	local expectedRecFns = { "createFakeUi", "beginTree", "applyTree" }
+	local expectedRecFns = { "beginTree", "applyTree" }
 	for _, fn in ipairs(expectedRecFns) do
 		eq(shared[fn], uiReconciler[fn], "shared." .. fn .. " re-exports uiReconciler." .. fn)
 	end
+	eq(uiReconciler.createFakeUi, nil, "ui-reconciler does not export test-only createFakeUi")
+	eq(shared.createFakeUi, nil, "views/shared does not export test-only createFakeUi")
 
 	eq(shared.contract, uiContract, "shared.contract re-exports ui-contract")
 	truthy(string.find(uiContract.CWD_PLACEHOLDER, "/path/to/repo", 1, true) ~= nil, "uiContract.CWD_PLACEHOLDER uses generic path")
@@ -64,7 +67,7 @@ end
 
 -- 3. Test encapsulated UI primitives (card, emptyState, banner, badge, button, kvRow, toggleButton, busyButton).
 do
-	local fake = uiReconciler.createFakeUi()
+	local fake = fakeUi.createFakeUi()
 	local rec, ctx = uiReconciler.beginTree()
 
 	uiPrimitives.card(rec, "demo-card", "", {

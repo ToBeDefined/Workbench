@@ -256,6 +256,11 @@ pub struct Store {
     pub diff_review_input: Signal<String>,
     diff_review_queue: Signal<Vec<DiffReviewComment>>,
     diff_review_sending: Signal<bool>,
+    diff_apply_busy: Signal<bool>,
+    diff_apply_feedback: Signal<Option<ApplyToBaseFeedback>>,
+    workspace_path_menu_open: Signal<bool>,
+    code_path_menu_open: Signal<bool>,
+    detected_editors: Signal<Vec<crate::editor::DetectedEditor>>,
 
     resources: Signal<Resources>,
     resources_state: Signal<LoadState<()>>,
@@ -668,6 +673,11 @@ readonly_signal_getters! {
     diff_window_open: bool,
     board_window_open: bool,
     term_window_open: bool,
+    diff_apply_busy: bool,
+    diff_apply_feedback: Option<ApplyToBaseFeedback>,
+    workspace_path_menu_open: bool,
+    code_path_menu_open: bool,
+    detected_editors: Vec<crate::editor::DetectedEditor>,
 }
 
 impl Store {
@@ -768,5 +778,25 @@ impl Store {
     #[doc(hidden)]
     pub fn set_selected_id_for_test(&self, id: &str) {
         self.selected_id.set(id.to_string());
+    }
+
+    #[doc(hidden)]
+    pub fn set_diff_mutating_for_test(&self, mutating: bool) {
+        self.diff_mutating.set(mutating);
+    }
+
+    #[doc(hidden)]
+    pub fn set_ledger_state_for_test(&self, state: LoadState<()>) {
+        self.ledger_state.set(state);
+    }
+
+    #[doc(hidden)]
+    pub fn set_step_up_error_for_test(&self, err: &str) {
+        self.step_up_error.set(err.to_string());
+    }
+
+    #[doc(hidden)]
+    pub fn set_policy_rule_status_for_test(&self, status: &str) {
+        self.policy_rule_status.set(status.to_string());
     }
 }

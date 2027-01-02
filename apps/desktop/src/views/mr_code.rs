@@ -829,6 +829,9 @@ fn mr_detail_diff(st: Store) -> View {
 pub fn code_view(st: Store) -> View {
     let st_open = st.clone();
     let st_default = st.clone();
+    let st_path = st.clone();
+    let st_path_toggle = st.clone();
+    let st_path_target = st.clone();
 
     view()
         .flex_1()
@@ -840,20 +843,35 @@ pub fn code_view(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(k::heading(
                     "代码浏览（语法高亮编辑器 · LSP 只读视图）",
                     15.0,
                 ))
-                .child(k::btn_small_loading(
-                    "打开当前任务目录",
-                    "加载中…",
-                    st.code_loading(),
-                    k::BtnKind::Secondary,
-                    "btn-code-task-cwd",
-                    move || {
-                        st_default.open_code_root("");
-                    },
-                )),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(super::task_workspace::path_launcher_control(
+                            st_path,
+                            st.code_path_menu_open(),
+                            move || st_path_toggle.toggle_code_path_menu(),
+                            move || st_path_target.active_code_target_path(),
+                            "code-",
+                            44,
+                        ))
+                        .child(k::btn_small_loading(
+                            "打开当前任务目录",
+                            "加载中…",
+                            st.code_loading(),
+                            k::BtnKind::Secondary,
+                            "btn-code-task-cwd",
+                            move || {
+                                st_default.open_code_root("");
+                            },
+                        )),
+                ),
         )
         .child(
             view()

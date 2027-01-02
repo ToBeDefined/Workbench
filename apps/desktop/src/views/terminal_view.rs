@@ -249,49 +249,59 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         build_pty_view(term_svc, cwd)
                     },
                 )))
-                .child(when(
-                    move || {
-                        matches!(
-                            term_svc.resolve_cwd_state(&st_banner_cond, cwd_for_banner.as_deref()),
-                            TerminalCwdState::Ready(_)
-                        ) && !term_status.get().is_running()
-                    },
-                    move || {
-                        view()
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .mt(px(4.0))
-                            .rounded(px(8.0))
-                            .bg(move || t::tone_bg(term_status.get().tone()))
-                            .border(px(1.0))
-                            .border_color(move || {
-                                t::tone_color(term_status.get().tone()).opacity(0.28)
-                            })
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .test_id("term-exit-banner")
-                            .child(
-                                text(move || k::sh(term_status.get().banner_message()))
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || t::tone_color(term_status.get().tone()))
-                                    .flex_1()
-                                    .number_of_lines(2),
-                            )
-                            .child(k::btn_small(
-                                "重启 Shell",
-                                k::BtnKind::Primary,
-                                "btn-term-banner-restart",
-                                move || {
-                                    term_svc.restart();
-                                },
-                            ))
-                            .into_element()
-                    },
-                )),
+                .child(
+                    k::live_region_for_tone(move || k::is_assertive_tone(term_status.get().tone()))
+                        .w_full()
+                        .test_id("term-exit-live")
+                        .child(when(
+                            move || {
+                                matches!(
+                                    term_svc.resolve_cwd_state(
+                                        &st_banner_cond,
+                                        cwd_for_banner.as_deref()
+                                    ),
+                                    TerminalCwdState::Ready(_)
+                                ) && !term_status.get().is_running()
+                            },
+                            move || {
+                                view()
+                                    .w_full()
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .mt(px(4.0))
+                                    .rounded(px(8.0))
+                                    .bg(move || t::tone_bg(term_status.get().tone()))
+                                    .border(px(1.0))
+                                    .border_color(move || {
+                                        t::tone_color(term_status.get().tone()).opacity(0.28)
+                                    })
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .test_id("term-exit-banner")
+                                    .child(
+                                        text(move || k::sh(term_status.get().banner_message()))
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                t::tone_color(term_status.get().tone())
+                                            })
+                                            .flex_1()
+                                            .number_of_lines(2),
+                                    )
+                                    .child(k::btn_small(
+                                        "重启 Shell",
+                                        k::BtnKind::Primary,
+                                        "btn-term-banner-restart",
+                                        move || {
+                                            term_svc.restart();
+                                        },
+                                    ))
+                                    .into_element()
+                            },
+                        )),
+                ),
         )
 }
 
