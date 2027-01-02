@@ -4,7 +4,7 @@ use super::{
 };
 
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use workstation_application::{
@@ -45,17 +45,15 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
         limit: i64,
     ) -> BoxFuture<'_, MobileRunListResponse> {
         Box::pin(async move {
+            // list_mobile_runs 已返回 MobileRunEvidence；直接装配 typed 响应。
             let runs = self
                 .store
                 .repos
                 .workflows
                 .list_mobile_runs(task_id, limit)
                 .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|run| serde_json::to_value(run).ok())
-                .collect::<Vec<_>>();
-            decode_dto(json!({ "runs": runs }))
+                .unwrap_or_default();
+            Ok(MobileRunListResponse { runs })
         })
     }
 

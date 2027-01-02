@@ -204,10 +204,8 @@ impl super::SqliteTaskRepo {
             db.read(move |conn| -> anyhow::Result<WorkflowNodesSnapshot> {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
                 let graph_version = get_workflow_graph_version_conn(&tx, &tid)?;
-                let nodes = list_wfn_conn(&tx, &tid)
-                    .into_iter()
-                    .filter_map(|row| serde_json::to_value(row).ok())
-                    .collect();
+                // 直接保留 typed 行，避免 Port 层再 Value→DTO decode。
+                let nodes = list_wfn_conn(&tx, &tid);
                 let spec = get_workflow_spec_conn(&tx, &tid)?;
                 tx.commit()?;
                 Ok(WorkflowNodesSnapshot {

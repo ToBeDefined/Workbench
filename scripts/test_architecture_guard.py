@@ -603,6 +603,143 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("WorkflowMutationResponse", str(ctx.exception))
 
+    def test_guard4_batch49_typed_port_decode_ratchets(self) -> None:
+        """Batch49：task_gate/supervisor/auth/doctor/nodes snapshot 禁止 Value 回流。"""
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
+            )
+            _write(
+                srv / "gates_ops.rs",
+                "impl Store {\n"
+                "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            _write(
+                root / "native/crates/workstation-application/src/services.rs",
+                "pub struct ApplyGraphOutcome { pub result: WorkflowMutationResponse, }\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
+            )
+            # typed Batch49 表面：应通过
+            _write(srv / "app_runtime/task_gate_port.rs", "pub struct ServerTaskGatePort;\n")
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<RewindTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/fork.rs",
+                "fn fork_task() -> RpcResult<ForkTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/worktree.rs",
+                "fn archive_task() -> RpcResult<ArchiveTaskResponse> { todo!() }\n"
+                "fn delete_task() -> RpcResult<DeleteTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/turn.rs",
+                "fn submit_prompt() -> RpcResult<PromptSubmitResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/driver_registry/switch.rs",
+                "fn switch_driver() -> RpcResult<SwitchDriverResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<CreateTokenResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            _write(srv / "app_runtime/launch_ops.rs", "fn launch() {}\n")
+            _write(
+                root / "native/crates/workstation-protocol/src/dto/launch.rs",
+                "pub struct WorkflowNodesSnapshot { pub nodes: Vec<WorkflowNodeRowData>, }\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # decode_dto 回流 task_gate_port：应失败
+            _write(
+                srv / "app_runtime/task_gate_port.rs",
+                "fn decode_dto<T>(value: Value) -> Result<T, AppError> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("decode_dto", str(ctx.exception))
+            _write(srv / "app_runtime/task_gate_port.rs", "pub struct ServerTaskGatePort;\n")
+
+            # supervisor rewind 回流 Value：应失败
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("RewindTaskResponse", str(ctx.exception))
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<RewindTaskResponse> { todo!() }\n",
+            )
+
+            # auth.create_token 回流 Value：应失败
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("CreateTokenResponse", str(ctx.exception))
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<CreateTokenResponse> { todo!() }\n",
+            )
+
+            # doctor_payload / nodes snapshot 回流 Value：应失败
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> Value { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("DoctorResponse", str(ctx.exception))
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            _write(
+                srv / "app_runtime/launch_ops.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("system_port/meta.rs", str(ctx.exception))
+            _write(srv / "app_runtime/launch_ops.rs", "fn launch() {}\n")
+            _write(
+                root / "native/crates/workstation-protocol/src/dto/launch.rs",
+                "pub struct WorkflowNodesSnapshot { pub nodes: Vec<Value>, }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowNodeRowData", str(ctx.exception))
+
     def test_guard4_store_patch_apis_require_task_patch(self) -> None:
         baseline = {
             "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},

@@ -2,12 +2,27 @@ use super::*;
 use crate::supervisor::LoopCtx;
 use workstation_application::ports::TaskPatch;
 
+/// 构造 typed prompt.submit 响应，避免 Value 中转后再 decode。
+fn prompt_submit_ok(
+    local_prompt_id: String,
+    status: &str,
+    task_id: String,
+    forwarded_count: Option<i64>,
+) -> PromptSubmitResponse {
+    PromptSubmitResponse {
+        local_prompt_id,
+        status: status.to_string(),
+        task_id,
+        forwarded_count,
+    }
+}
+
 impl Supervisor {
     pub(crate) async fn submit_prompt(
         self: &Arc<Self>,
         state: &LoopCtx,
         req: &PromptSubmitRequest,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<PromptSubmitResponse> {
         if req.text.trim().is_empty() && req.attachments.is_empty() {
             return Err(RpcError::invalid(
                 "prompt text or attachments must not be empty",
@@ -81,9 +96,12 @@ impl Supervisor {
                 .await
                 .ok();
             if forwarded > 0 {
-                return Ok(
-                    json!({ "localPromptId": new_id("lp"), "status": "forwarded", "taskId": task_id, "forwardedCount": forwarded }),
-                );
+                return Ok(prompt_submit_ok(
+                    new_id("lp"),
+                    "forwarded",
+                    task_id,
+                    Some(forwarded as i64),
+                ));
             }
             if loop_running_now {
                 state
@@ -99,9 +117,12 @@ impl Supervisor {
                     .await
                     .ok();
                 rt.wf_notify.notify_waiters();
-                return Ok(
-                    json!({ "localPromptId": new_id("lp"), "status": "queued_for_next_node", "taskId": task_id }),
-                );
+                return Ok(prompt_submit_ok(
+                    new_id("lp"),
+                    "queued_for_next_node",
+                    task_id,
+                    None,
+                ));
             }
             return Err(RpcError::invalid(
                 "工作流当前未在运行且没有正在执行的子任务可接收插话。文本已记录在任务时间线（未丢弃、未触发全量重跑）；请在 DAG 面板使用「重跑」或「添加节点」恢复执行。",
@@ -146,9 +167,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    return Ok(
-                        json!({ "localPromptId": sid, "status": "interrupting", "taskId": task_id }),
-                    );
+                    return Ok(prompt_submit_ok(sid, "interrupting", task_id, None));
                 }
                 "steer" => {
                     if in_flight {
@@ -185,9 +204,7 @@ impl Supervisor {
                                 .record_prompt_sent(&task_id, true, &req.text, att_summary.clone())
                                 .await
                                 .ok();
-                            return Ok(
-                                json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
-                            );
+                            return Ok(prompt_submit_ok(new_id("lp"), "steered", task_id, None));
                         }
                     }
                     let sid = state
@@ -213,9 +230,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    return Ok(
-                        json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
-                    );
+                    return Ok(prompt_submit_ok(sid, "queued", task_id, None));
                 }
                 _ => {
                     let sid = state
@@ -241,9 +256,7 @@ impl Supervisor {
                         )
                         .await
                         .ok();
-                    return Ok(
-                        json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }),
-                    );
+                    return Ok(prompt_submit_ok(sid, "queued", task_id, None));
                 }
             }
         }
@@ -277,7 +290,7 @@ impl Supervisor {
             req.attachments.clone(),
         )
         .await?;
-        Ok(json!({ "localPromptId": new_id("lp"), "status": "accepted", "taskId": task_id }))
+        Ok(prompt_submit_ok(new_id("lp"), "accepted", task_id, None))
     }
 
     async fn stop_loop_for_pause(&self, rt: &Arc<crate::supervisor::TaskRuntime>) {

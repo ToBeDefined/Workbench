@@ -61,34 +61,6 @@ pub(super) fn list_drivers_payload(
     }
 }
 
-pub(crate) fn doctor_payload(
-    omp_path: Option<String>,
-    git_ok: bool,
-    socket_path: &Path,
-    include_paths: bool,
-) -> Value {
-    let omp_ok = omp_path.is_some();
-    let mut omp_check = json!({ "name": "omp_binary", "ok": omp_ok });
-    let mut socket_check = json!({ "name": "socket", "ok": true });
-    if include_paths {
-        if let Some(map) = omp_check.as_object_mut() {
-            map.insert("path".into(), json!(omp_path.unwrap_or_default()));
-        }
-        if let Some(map) = socket_check.as_object_mut() {
-            map.insert("path".into(), json!(socket_path));
-        }
-    }
-    json!({
-        "ok": omp_ok && git_ok,
-        "checks": [
-            { "name": "sqlite_wal", "ok": true },
-            { "name": "git", "ok": git_ok },
-            omp_check,
-            socket_check,
-        ]
-    })
-}
-
 pub(super) async fn resolve_pool_import_paths(
     roots: &crate::workspace::WorkspaceRootsCache,
     store: &crate::store::Store,

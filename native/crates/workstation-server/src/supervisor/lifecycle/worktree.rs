@@ -150,7 +150,7 @@ impl Supervisor {
         task_id: &str,
         archived: bool,
         opts: WorktreeCleanupOptions,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<ArchiveTaskResponse> {
         // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let task = self.store_task(store, task_id).await?;
         let mut worktree_cleanup = json!({ "skipped": true });
@@ -177,15 +177,19 @@ impl Supervisor {
             "overview",
             json!({ "reason": reason, "taskId": task_id, "archived": archived }),
         );
-        Ok(json!({
-            "ok": true,
-            "taskId": task_id,
-            "archived": archived,
-            "archivedAt": updated.archived_at,
-            "status": if archived { "archived" } else { updated.status.as_str() },
-            "task": updated,
-            "worktreeCleanup": worktree_cleanup,
-        }))
+        Ok(ArchiveTaskResponse {
+            ok: true,
+            task_id: task_id.to_string(),
+            archived,
+            archived_at: updated.archived_at,
+            status: if archived {
+                "archived".into()
+            } else {
+                updated.status.as_str().to_string()
+            },
+            task: updated,
+            worktree_cleanup,
+        })
     }
 
     pub(crate) async fn delete_task(
@@ -194,7 +198,7 @@ impl Supervisor {
         hub: &crate::hub::Hub,
         task_id: &str,
         opts: WorktreeCleanupOptions,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<DeleteTaskResponse> {
         // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let task = store
             .repos
@@ -220,11 +224,11 @@ impl Supervisor {
             "overview",
             json!({ "reason": "task_deleted", "taskId": task_id }),
         );
-        Ok(json!({
-            "ok": true,
-            "taskId": task_id,
-            "deleted": true,
-            "worktreeCleanup": worktree_cleanup,
-        }))
+        Ok(DeleteTaskResponse {
+            ok: true,
+            task_id: task_id.to_string(),
+            deleted: true,
+            worktree_cleanup,
+        })
     }
 }

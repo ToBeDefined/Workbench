@@ -11,34 +11,36 @@ fn doctor_payload_gates_host_paths_on_include_paths() {
     let omp = Some("/Users/alice/bin/omp".to_string());
 
     let local = doctor_payload(omp.clone(), true, sock, true);
-    assert_eq!(local["ok"], true);
-    let local_checks = local["checks"].as_array().unwrap();
-    assert_eq!(local_checks[2]["name"], "omp_binary");
-    assert_eq!(local_checks[2]["ok"], true);
-    assert_eq!(local_checks[2]["path"], "/Users/alice/bin/omp");
-    assert_eq!(local_checks[3]["name"], "socket");
-    assert_eq!(local_checks[3]["ok"], true);
+    assert!(local.ok);
+    assert_eq!(local.checks[2].name, "omp_binary");
+    assert!(local.checks[2].ok);
     assert_eq!(
-        local_checks[3]["path"],
-        "/Users/alice/.workstation/daemon.sock"
+        local.checks[2].path.as_deref(),
+        Some("/Users/alice/bin/omp")
+    );
+    assert_eq!(local.checks[3].name, "socket");
+    assert!(local.checks[3].ok);
+    assert_eq!(
+        local.checks[3].path.as_deref(),
+        Some("/Users/alice/.workstation/daemon.sock")
     );
 
     let remote = doctor_payload(omp, true, sock, false);
-    assert_eq!(remote["ok"], true);
-    let remote_checks = remote["checks"].as_array().unwrap();
-    assert_eq!(remote_checks[2]["name"], "omp_binary");
-    assert_eq!(remote_checks[2]["ok"], true);
-    assert!(remote_checks[2].get("path").is_none());
-    assert_eq!(remote_checks[3]["name"], "socket");
-    assert_eq!(remote_checks[3]["ok"], true);
-    assert!(remote_checks[3].get("path").is_none());
-    assert!(!remote.to_string().contains("/Users/alice"));
+    assert!(remote.ok);
+    assert_eq!(remote.checks[2].name, "omp_binary");
+    assert!(remote.checks[2].ok);
+    assert!(remote.checks[2].path.is_none());
+    assert_eq!(remote.checks[3].name, "socket");
+    assert!(remote.checks[3].ok);
+    assert!(remote.checks[3].path.is_none());
+    let remote_json = serde_json::to_string(&remote).unwrap();
+    assert!(!remote_json.contains("/Users/alice"));
 
     let remote_missing = doctor_payload(None, true, sock, false);
-    assert_eq!(remote_missing["ok"], false);
-    assert_eq!(remote_missing["checks"][2]["ok"], false);
-    assert!(remote_missing["checks"][2].get("path").is_none());
-    assert!(remote_missing["checks"][3].get("path").is_none());
+    assert!(!remote_missing.ok);
+    assert!(!remote_missing.checks[2].ok);
+    assert!(remote_missing.checks[2].path.is_none());
+    assert!(remote_missing.checks[3].path.is_none());
 }
 
 #[tokio::test]

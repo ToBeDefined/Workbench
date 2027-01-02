@@ -1,7 +1,6 @@
 use super::handles::AppHandles;
-use serde_json::Value;
 use workstation_application::{
-    AppError, ArchiveTaskResponse, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
+    ArchiveTaskResponse, BoxFuture, ContextCommandsResponse, ContextInstructionsResponse,
     ContextPreviewResponse, DeleteTaskResponse, ForkTaskInput, ForkTaskResponse, GateInfo,
     GateListResponse, GateResolveInput, InterruptTurnResponse, ListCheckpointsResponse,
     MissionResponse, OverviewPushPayload, PromptSubmitParams, PromptSubmitResponse,
@@ -15,10 +14,6 @@ mod events;
 mod gates;
 mod lifecycle;
 mod queries;
-
-pub(super) fn decode_dto<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, AppError> {
-    serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))
-}
 
 /// Task/Gate 端口适配器：显式注入 store/hub/supervisor 等依赖。
 pub(crate) struct ServerTaskGatePort {

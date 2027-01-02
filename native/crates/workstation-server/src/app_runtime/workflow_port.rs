@@ -43,15 +43,15 @@ impl WorkflowPort for ServerWorkflowPort {
         let tid = task_id.to_string();
         Box::pin(async move {
             let snap = store.repos.tasks.get_workflow_nodes_snapshot(&tid).await?;
+            // Snapshot 行已是 typed WorkflowNodeRowData，映射为 RPC item 即可。
             let nodes = snap
                 .nodes
                 .into_iter()
-                .map(decode_port_dto::<WorkflowNodeSnapshotItem>)
-                .collect::<Result<Vec<_>, _>>()?;
-            let spec = snap.spec;
+                .map(WorkflowNodeSnapshotItem::from)
+                .collect();
             Ok(WorkflowNodesSnapshotResponse {
                 nodes,
-                spec,
+                spec: snap.spec,
                 graph_version: snap.graph_version,
             })
         })

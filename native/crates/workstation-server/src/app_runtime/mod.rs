@@ -37,7 +37,7 @@ pub(crate) use task_gate_port::ServerTaskGatePort;
 pub(crate) use workflow_port::ServerWorkflowPort;
 
 #[cfg(test)]
-pub(crate) use launch_ops::doctor_payload;
+pub(crate) use system_port::doctor_payload;
 
 pub struct TokioBackgroundJobPort;
 

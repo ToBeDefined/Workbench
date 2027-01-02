@@ -9,6 +9,10 @@ use workstation_application::supervisor_policy::{
     self, SupervisorLifecycleError, pause_target_task_status,
 };
 use workstation_domain::TaskStatus;
+use workstation_protocol::{
+    ArchiveTaskResponse, DeleteTaskResponse, ForkTaskResponse, PromptSubmitResponse,
+    RewindTaskResponse,
+};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WorktreeCleanupOptions {

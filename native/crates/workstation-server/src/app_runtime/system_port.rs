@@ -1,6 +1,6 @@
 use super::handles::ServerSystemOpsPort;
 use super::launch_ops::{
-    build_capability_manifest, doctor_payload, execute_workstation_launch, list_drivers_payload,
+    build_capability_manifest, execute_workstation_launch, list_drivers_payload,
 };
 use super::worktree_ops::{execute_worktree_prune, execute_worktree_remove};
 use super::{app_err_from_rpc, check_remote_verify_commands_app};
@@ -15,6 +15,7 @@ mod leases;
 mod mcp;
 mod meta;
 mod policy;
+pub(crate) use meta::doctor_payload;
 use workstation_protocol::{
     AddPolicyRuleInput, AnalyzeCommandResponse, ArchiveFilter, CapabilityManifest,
     CreateTokenResponse, DeviceLease, DeviceListResponse, DoctorResponse, DriverListResponse,
@@ -37,22 +38,28 @@ impl SystemOpsPort for ServerSystemOpsPort {
         let config = self.handles.config.clone();
         let started_at = self.handles.started_at;
         Box::pin(async move {
+            // 直接构造 typed SystemHealthResponse，跳过 Value→DTO decode。
             let db_stats = meta::db_stats_value(&store).await;
-            let mut resp = json!({
-                "ok": true,
-                "engine": "rust-workstation-server",
-                "version": env!("CARGO_PKG_VERSION"),
-                "pid": std::process::id(),
-                "protocolVersion": 1,
-                "uptimeMs": now_ms() - started_at,
-                "connectedClients": hub.client_count(),
-                "db": db_stats,
-            });
-            if include_paths && let Some(obj) = resp.as_object_mut() {
-                obj.insert("socketPath".into(), json!(config.socket_path));
-                obj.insert("home".into(), json!(config.home));
-            }
-            decode_dto(resp)
+            Ok(SystemHealthResponse {
+                ok: true,
+                engine: "rust-workstation-server".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                pid: std::process::id(),
+                protocol_version: 1,
+                uptime_ms: now_ms() - started_at,
+                connected_clients: hub.client_count(),
+                db: db_stats,
+                socket_path: if include_paths {
+                    Some(config.socket_path.display().to_string())
+                } else {
+                    None
+                },
+                home: if include_paths {
+                    Some(config.home.display().to_string())
+                } else {
+                    None
+                },
+            })
         })
     }
 
@@ -327,7 +334,8 @@ impl SystemOpsPort for ServerSystemOpsPort {
                     .map(|s| s.success())
                     .unwrap_or(false)
             };
-            decode_dto(doctor_payload(
+            // doctor_payload 已返回 typed DoctorResponse。
+            Ok(doctor_payload(
                 omp.ok(),
                 git_ok,
                 &config.socket_path,
@@ -348,17 +356,15 @@ impl SystemOpsPort for ServerSystemOpsPort {
         let pid = principal_id.to_string();
         let kind = kind.to_string();
         Box::pin(async move {
-            let value = auth
-                .create_token(
-                    &pid,
-                    scopes,
-                    ttl_ms,
-                    jwk.as_ref().map(JwkParams::to_rpc_value),
-                    &kind,
-                )
-                .await
-                .map_err(app_err_from_rpc)?;
-            decode_dto(value)
+            auth.create_token(
+                &pid,
+                scopes,
+                ttl_ms,
+                jwk.as_ref().map(JwkParams::to_rpc_value),
+                &kind,
+            )
+            .await
+            .map_err(app_err_from_rpc)
         })
     }
 
@@ -375,7 +381,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         Box::pin(async move {
             let jwk_value = input.jwk.as_ref().map(JwkParams::to_rpc_value);
             if peer == "uds" {
-                let value = auth
+                return auth
                     .create_token(
                         "stepup",
                         vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
@@ -384,8 +390,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
                         "step_up",
                     )
                     .await
-                    .map_err(app_err_from_rpc)?;
-                return decode_dto(value);
+                    .map_err(app_err_from_rpc);
             }
             let ip_key = peer.strip_prefix("ws:").unwrap_or(&peer);
             let principal_key = format!("stepup:{}", actor.actor_id);
@@ -410,17 +415,15 @@ impl SystemOpsPort for ServerSystemOpsPort {
             }
             auth.record_auth_success(ip_key);
             auth.record_auth_success(&principal_key);
-            let value = auth
-                .create_token(
-                    &format!("stepup:{}", actor.actor_id),
-                    vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
-                    Some(5 * 60_000),
-                    jwk_value,
-                    "step_up",
-                )
-                .await
-                .map_err(app_err_from_rpc)?;
-            decode_dto(value)
+            auth.create_token(
+                &format!("stepup:{}", actor.actor_id),
+                vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+                Some(5 * 60_000),
+                jwk_value,
+                "step_up",
+            )
+            .await
+            .map_err(app_err_from_rpc)
         })
     }
 
