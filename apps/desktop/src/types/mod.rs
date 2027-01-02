@@ -36,6 +36,7 @@ pub use resources::{
     DeviceLease, DoctorCheck, DoctorReport, InstructionFileItem, McpServerEntry, McpServerListResp,
     McpServerSummaryItem, MobileDevice, MobileDevicesResponse, MobileRun, MobileRunsResponse,
     MobileStepResult, PoolSlot, Resources, SystemHealth, TaskCommandsResp, TaskInstructionsResp,
+    WorktreeEntry,
 };
 pub use status::{status_label_zh, status_tone};
 pub use workflow::{

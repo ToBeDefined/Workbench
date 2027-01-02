@@ -50,6 +50,14 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
+                .child(super::attachments::composer_attachment_chips(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
+                .child(super::attachments::composer_mention_picker(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
                 .child(k::labeled_text_field_with(
                     "任务目标 Goal *",
                     st_m.launch_goal,
@@ -58,6 +66,10 @@ fn new_task_composer(st: Store) -> AnyElement {
                     true,
                     90.0,
                     |i| i.auto_focus(true),
+                ))
+                .child(super::attachments::composer_attachment_toolbar(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
                 ))
                 .child(k::labeled_text_field(
                     "工程目录 CWD（留空默认当前目录）",
@@ -439,7 +451,7 @@ fn omni_modal(st: Store) -> AnyElement {
         st.omni_open,
         "modal-omni",
         640.0,
-        560.0,
+        590.0,
         move || st_dismiss.close_omni_palette(),
         move || {
             let st_mode_cond = st.clone();
@@ -448,7 +460,7 @@ fn omni_modal(st: Store) -> AnyElement {
             let st_disp_body = st.clone();
             view()
                 .flex_col()
-                .h(px(540.0))
+                .h(px(570.0))
                 .child(when(
                     move || !st_mode_cond.omni_dispatch_mode.get(),
                     move || omni_command_palette_body(st_search_body.clone()).into_element(),
@@ -724,6 +736,14 @@ fn omni_quick_dispatch_body(st: Store) -> View {
                     .flex_col()
                     .gap(px(12.0))
                     .p(px(20.0))
+                    .child(super::attachments::composer_attachment_chips(
+                        st.clone(),
+                        workstation_desktop_core::ComposerTarget::Omni,
+                    ))
+                    .child(super::attachments::composer_mention_picker(
+                        st.clone(),
+                        workstation_desktop_core::ComposerTarget::Omni,
+                    ))
                     .child(k::labeled_text_field_with(
                         "任务目标",
                         st.omni_goal,
@@ -732,6 +752,10 @@ fn omni_quick_dispatch_body(st: Store) -> View {
                         true,
                         74.0,
                         |i| i.auto_focus(true),
+                    ))
+                    .child(super::attachments::composer_attachment_toolbar(
+                        st.clone(),
+                        workstation_desktop_core::ComposerTarget::Omni,
                     ))
                     .child(
                         view()

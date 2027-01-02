@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod attachments;
 mod builder;
 mod connection;
 mod diff_code;
@@ -137,6 +138,7 @@ pub struct StoreInfra {
     pub diff_patch_loaded: AtomicBool,
     pub diff_req_seq: AtomicU64,
     pub diff_file_req_seq: AtomicU64,
+    pub mention_loaded_key: Mutex<String>,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_autosave_due_ms: AtomicU64,
@@ -200,6 +202,11 @@ pub struct Store {
     pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
+    pub steer_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub steer_mention_open: Signal<bool>,
+    pub mention_files: Signal<Vec<String>>,
+    pub mention_diffs: Signal<Vec<String>>,
+    pub mention_loading: Signal<bool>,
 
     pub busy_gate: Signal<String>,
     pub focused_gate_id: Signal<String>,
@@ -289,6 +296,8 @@ pub struct Store {
     pub composer_advanced_open: Signal<bool>,
     pub launch_goal: Signal<String>,
     pub launch_cwd: Signal<String>,
+    pub launch_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub launch_mention_open: Signal<bool>,
     pub recent_repos: Signal<Vec<String>>,
     pub launch_verify: Signal<String>,
     pub launch_protected: Signal<String>,
@@ -315,6 +324,8 @@ pub struct Store {
     pub omni_remote_tasks: Signal<Vec<TaskSearchTaskHit>>,
     pub omni_remote_events: Signal<Vec<TaskSearchEventHit>>,
     pub omni_searching: Signal<bool>,
+    pub omni_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    pub omni_mention_open: Signal<bool>,
 
     pub mr_provider: Signal<String>,
     pub mr_gh_repo: Signal<String>,

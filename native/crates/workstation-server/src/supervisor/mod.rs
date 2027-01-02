@@ -8,6 +8,7 @@ mod workflow_ops;
 
 pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
+pub use lifecycle::WorktreeCleanupOptions;
 
 use crate::drivers::DriverHandle;
 use crate::store::Store;
@@ -32,7 +33,7 @@ pub struct RuntimeFlags {
 #[derive(Default)]
 pub struct LoopLifecycle {
     pub running: bool,
-    pub pending_restart: Option<Option<String>>,
+    pub pending_restart: Option<(Option<String>, Vec<PromptAttachment>)>,
 }
 
 pub struct TaskRuntime {
@@ -40,6 +41,8 @@ pub struct TaskRuntime {
     pub flags: Arc<RuntimeFlags>,
     pub loop_lifecycle: parking_lot::Mutex<LoopLifecycle>,
     pub driver: Mutex<Option<DriverHandle>>,
+    pub active_driver_tx:
+        parking_lot::Mutex<Option<tokio::sync::mpsc::UnboundedSender<crate::drivers::DriverCmd>>>,
     pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
     pub cancel_signal: Arc<AtomicBool>,
@@ -244,6 +247,7 @@ impl Supervisor {
             }),
             loop_lifecycle: parking_lot::Mutex::new(LoopLifecycle::default()),
             driver: Mutex::new(None),
+            active_driver_tx: parking_lot::Mutex::new(None),
             workspace: parking_lot::Mutex::new(None),
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
