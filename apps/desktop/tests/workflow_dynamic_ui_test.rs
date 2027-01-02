@@ -1,12 +1,14 @@
+mod common;
+
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
 
@@ -28,13 +30,15 @@ impl Default for WfMock {
             nodes: vec![
                 json!({
                     "nodeId": "impl", "id": "impl", "title": "实现模块", "kind": "command", "kindLabel": "命令验证",
-                    "status": "done", "childTaskId": null, "attempt": 1, "summary": "实现文件已生成",
-                    "dependsOn": [], "command": "echo impl > impl.txt", "goal": null, "locked": false, "origin": "builtin"
+                    "status": "done", "childTaskId": null, "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": 1, "summary": "实现文件已生成", "updatedAt": 1000,
+                    "dependsOn": [], "command": "echo impl > impl.txt", "goal": null, "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "builtin"
                 }),
                 json!({
                     "nodeId": "verify", "id": "verify", "title": "独立复验", "kind": "command", "kindLabel": "命令验证",
-                    "status": "pending", "childTaskId": null, "attempt": 0, "summary": "",
-                    "dependsOn": ["impl"], "command": "test -f impl.txt", "goal": null, "locked": false, "origin": "builtin"
+                    "status": "pending", "childTaskId": null, "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": 0, "summary": "", "updatedAt": 1000,
+                    "dependsOn": ["impl"], "command": "test -f impl.txt", "goal": null, "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "builtin"
                 }),
             ],
             mutations: Vec::new(),
@@ -45,11 +49,6 @@ impl Default for WfMock {
             trace: Vec::new(),
         }
     }
-}
-
-fn shared_state() -> &'static Arc<Mutex<WfMock>> {
-    static S: OnceLock<Arc<Mutex<WfMock>>> = OnceLock::new();
-    S.get_or_init(|| Arc::new(Mutex::new(WfMock::default())))
 }
 
 struct WfMockTransport {
@@ -103,15 +102,17 @@ impl RpcTransport for WfMockTransport {
                 let wf_nodes: Vec<Value> = st.nodes.iter().map(|n| json!({
                     "nodeId": n["nodeId"], "id": n["id"], "title": n["title"], "kind": n["kind"],
                     "kindLabel": n["kindLabel"], "status": n["status"], "childTaskId": n["childTaskId"],
-                    "attempt": n["attempt"], "summary": n["summary"], "updatedAt": 1000
+                    "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": n["attempt"], "summary": n["summary"], "updatedAt": 1000,
+                    "dependsOn": n["dependsOn"], "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": []
                 })).collect();
                 Ok(json!({
                     "task": {
                         "id": "task_wf_ui", "title": "动态工作流演示任务", "objective": "演示动态 DAG",
                         "status": "running", "mode": "workflow", "driverKind": "omp-rpc",
-                        "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "isolationMode": "in-place",
+                        "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "workspaceMode": "git", "isolationMode": "in-place",
                         "verifyCommands": [], "protectedPaths": [], "spentUsd": 0.0, "attempt": 0, "maxAttempts": 4,
-                        "createdAt": 900, "updatedAt": 1000
+                        "lastSeq": 0, "createdAt": 900, "updatedAt": 1000, "failureSig": "", "repeatFailCount": 0
                     },
                     "mode": "workflow", "phaseText": "实现中",
                     "openGates": open_gates, "childOpenGates": child_open_gates,
@@ -132,7 +133,9 @@ impl RpcTransport for WfMockTransport {
                 Ok(json!({
                     "taskId": "task_wf_ui", "mode": "workflow", "supported": true,
                     "graphVersion": st.version, "maxParallel": mp,
+                    "name": "mock-wf", "verifyCommands": [], "cwd": "/tmp", "hasParentMobile": false,
                     "spec": { "name": "mock-wf", "maxParallel": mp, "graphVersion": st.version, "nodes": st.nodes },
+                    "layout": {}, "sourceTemplateId": null, "sourceTemplateVersion": null,
                     "nodes": st.nodes, "layers": layers
                 }))
             }
@@ -170,8 +173,9 @@ impl RpcTransport for WfMockTransport {
                             st.nodes.push(json!({
                                 "nodeId": id, "id": id, "title": n["title"], "kind": n["kind"],
                                 "kindLabel": "命令验证", "status": "pending", "childTaskId": Value::Null,
-                                "attempt": 0, "summary": "", "dependsOn": deps, "command": n["command"],
-                                "goal": n["goal"], "locked": false, "origin": "human"
+                                "childStatus": Value::Null, "childOpenGates": 0, "blockedByChildGate": false,
+                                "attempt": 0, "summary": "", "updatedAt": 1000, "dependsOn": deps, "command": n["command"],
+                                "goal": n["goal"], "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "human"
                             }));
                         }
                         "removeNode" => {
@@ -222,10 +226,9 @@ impl RpcTransport for WfMockTransport {
 #[component]
 fn WfMockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let tr = Arc::new(WfMockTransport {
-        state: shared_state().clone(),
-    });
-    let st = Store::with_transport(tr);
+    let (state, paths): (Arc<Mutex<WfMock>>, DesktopPaths) = common::take_fixture();
+    let tr = Arc::new(WfMockTransport { state });
+    let st = Store::with_transport_and_paths(tr, paths);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     app_shell(st)
@@ -262,22 +265,13 @@ fn pump_until_screen(app: &mut Headless, needle: &str) -> bool {
 
 #[test]
 fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
-    unsafe {
-        std::env::set_var(
-            "WORKSTATION_CORE_SOCKET",
-            format!(
-                "/tmp/workstation-wf-headless-nonexistent-{}.sock",
-                std::process::id()
-            ),
-        );
-    }
-    *shared_state().lock().unwrap() = WfMock::default();
+    let guard = common::TestPathsGuard::new("wf-dynamic");
+    let state = Arc::new(Mutex::new(WfMock::default()));
 
     let mut config = EngineConfig::new(Root::of::<WfMockRoot>());
     config.viewport = Size::new(px(1440.0), px(980.0));
     config.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).expect("start Headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(config, (state.clone(), guard.paths()));
 
     // 1. Session tab: parent verify_required gate + childOpenGates both rendered and directly actionable.
     assert!(
@@ -292,7 +286,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         .expect("press provide_and_retry button");
     for _ in 0..50 {
         advance(&mut app, 80);
-        if shared_state()
+        if state
             .lock()
             .unwrap()
             .gate_resolves
@@ -303,7 +297,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         }
     }
     {
-        let st = shared_state().lock().unwrap();
+        let st = state.lock().unwrap();
         let g = st
             .gate_resolves
             .iter()
@@ -328,7 +322,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     assert!(pressed_child, "child gate button clickable by test id");
     for _ in 0..50 {
         advance(&mut app, 80);
-        if shared_state()
+        if state
             .lock()
             .unwrap()
             .gate_resolves
@@ -339,7 +333,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         }
     }
     assert!(
-        shared_state()
+        state
             .lock()
             .unwrap()
             .gate_resolves
@@ -390,10 +384,10 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     assert!(
         saved,
         "added node appears in DAG with bumped version v2; trace={:?}",
-        shared_state().lock().unwrap().trace
+        state.lock().unwrap().trace
     );
     {
-        let st = shared_state().lock().unwrap();
+        let st = state.lock().unwrap();
         assert_eq!(st.mutations.len(), 1);
         assert_eq!(st.mutations[0]["expectedGraphVersion"], 1);
         assert_eq!(st.mutations[0]["ops"][0]["op"], "addNode");
@@ -405,7 +399,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     }
 
     // 4. Version conflict on save -> modal stays open with draft; second save succeeds.
-    shared_state().lock().unwrap().fail_next_version_conflict = true;
+    state.lock().unwrap().fail_next_version_conflict = true;
     app.press("id:btn-wf-add-node")
         .expect("open add node modal for conflict test");
     assert!(pump_until(&mut app, "动态工作流节点编辑"));
@@ -436,7 +430,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     }
     assert!(retry_ok, "second save after refresh succeeds");
     {
-        let st = shared_state().lock().unwrap();
+        let st = state.lock().unwrap();
         let last_save = st.mutations.last().unwrap();
         assert_eq!(last_save["ops"][0]["op"], "addNode");
         assert_eq!(
@@ -465,7 +459,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         }
     }
     assert!(removed, "removed node disappears from DAG after confirm");
-    let st = shared_state().lock().unwrap();
+    let st = state.lock().unwrap();
     let last_mut = st.mutations.last().unwrap();
     assert_eq!(last_mut["ops"][0]["op"], "removeNode");
     assert_eq!(last_mut["ops"][0]["nodeId"], "dyn_test");

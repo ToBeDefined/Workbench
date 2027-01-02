@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::state::{DesktopIntent, DraftMrResult, DraftStepStatus, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
@@ -14,6 +14,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         wf_node_modal(st.clone()),
         wf_remove_modal(st.clone()),
         rewind_confirm_modal(st.clone()),
+        fork_confirm_modal(st.clone()),
         cancel_confirm_modal(st.clone()),
     ];
     out.extend(super::studio_modals::studio_modals_for_window(
@@ -26,7 +27,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
 fn new_task_composer(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.composer_open,
+        st.composer_open(),
         "modal-new-task",
         720.0,
         620.0,
@@ -39,6 +40,9 @@ fn new_task_composer(st: Store) -> AnyElement {
             let st_m = st.clone();
             let st_i = st.clone();
             let st_mode = st.clone();
+            let st_model_opts = st.clone();
+            let st_model_set = st.clone();
+            let st_reason_set = st.clone();
             let st_adv_lbl = st.clone();
             let st_adv_bg = st.clone();
             let st_adv_set = st.clone();
@@ -49,18 +53,30 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
+                .child(super::attachments::composer_attachment_chips(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
+                .child(super::attachments::composer_mention_picker(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
                 .child(k::labeled_text_field_with(
                     "任务目标 Goal *",
-                    st_m.launch_goal,
+                    st_m.launch.launch_goal,
                     crate::ui_copy::TASK_GOAL_PLACEHOLDER,
                     "input-goal",
                     true,
                     90.0,
                     |i| i.auto_focus(true),
                 ))
+                .child(super::attachments::composer_attachment_toolbar(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::NewTask,
+                ))
                 .child(k::labeled_text_field(
                     "工程目录 CWD（留空默认当前目录）",
-                    st_i.launch_cwd,
+                    st_i.launch.launch_cwd,
                     "/Users/you/Git/project",
                     "input-cwd",
                     false,
@@ -75,14 +91,14 @@ fn new_task_composer(st: Store) -> AnyElement {
                             ("workflow", "工作流 DAG"),
                             ("session", "会话"),
                         ],
-                        st.launch_mode,
-                        move |v| st_mode.launch_mode.set(v),
+                        st.launch_mode(),
+                        move |v| st_mode.dispatch(DesktopIntent::SetLaunchMode(v)),
                         "launch-mode-",
                     ),
                 ))
                 .child(when(
                     {
-                        let sig = st.launch_mode;
+                        let sig = st.launch_mode();
                         move || sig.get() == "workflow"
                     },
                     {
@@ -93,24 +109,62 @@ fn new_task_composer(st: Store) -> AnyElement {
                         }
                     },
                 ))
-                .child(view().flex_row().pt(px(2.0)).child(k::toggle_btn(
+                .child(option_row(
+                    "模型预设",
+                    k::select_pills_dynamic(
+                        move || {
+                            let acp = st_model_opts.launch.launch_acp_cmd.get();
+                            let drv = if !acp.trim().is_empty() {
+                                acp
+                            } else {
+                                st_model_opts.launch_driver().get()
+                            };
+                            workstation_desktop_core::model_presets_for_driver(&drv)
+                        },
+                        st.launch.launch_model.read_only(),
+                        move |v| st_model_set.set_launch_model(v),
+                        "launch-model-",
+                    ),
+                ))
+                .child(k::labeled_text_field(
+                    "自定义模型 ID（留空沿用驱动默认）",
+                    st.launch.launch_model,
+                    "例如 anthropic/claude-opus-4-1 或 gpt-5.3-codex",
+                    "input-launch-model",
+                    false,
+                    34.0,
+                ))
+                .child(option_row(
+                    "推理强度",
+                    k::select_pills(
+                        &[
+                            ("", "默认"),
+                            ("low", "Low"),
+                            ("medium", "Medium"),
+                            ("high", "High"),
+                        ],
+                        st.launch_reasoning_effort(),
+                        move |v| st_reason_set.set_launch_reasoning_effort(v),
+                        "launch-reasoning-",
+                    ),
+                ))
+                .child(view().flex_row().pt(px(2.0)).child(k::disclosure_btn(
                     move || {
-                        if st_adv_lbl.composer_advanced_open.get() {
+                        if st_adv_lbl.composer_advanced_open().get() {
                             "▾ 收起高级选项（验收命令、保护路径、隔离、自主级别、驱动、移动端）"
                                 .to_string()
                         } else {
                             "▸ 高级选项（验收命令、隔离、自主级别、驱动、移动端）".to_string()
                         }
                     },
-                    move || st_adv_bg.composer_advanced_open.get(),
+                    move || st_adv_bg.composer_advanced_open().get(),
                     "btn-composer-advanced",
                     move || {
-                        let cur = st_adv_set.composer_advanced_open.get();
-                        st_adv_set.composer_advanced_open.set(!cur);
+                        st_adv_set.dispatch(DesktopIntent::ToggleComposerAdvanced);
                     },
                 )))
                 .child(when(
-                    move || st_adv_cond.composer_advanced_open.get(),
+                    move || st_adv_cond.composer_advanced_open().get(),
                     move || {
                         let st_a = st_adv_body.clone();
                         let st_iso = st_adv_body.clone();
@@ -127,7 +181,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             .border_color(t::border())
                             .child(k::labeled_text_field(
                                 "独立验证命令 Verify Commands（每行或 ; 分隔）",
-                                st_adv_body.launch_verify,
+                                st_adv_body.launch.launch_verify,
                                 "./verify.sh\ncargo test --workspace",
                                 "input-verify",
                                 true,
@@ -135,7 +189,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                             ))
                             .child(k::labeled_text_field(
                                 "保护路径 Protected Paths（防篡改测试脚本）",
-                                st_adv_body.launch_protected,
+                                st_adv_body.launch.launch_protected,
                                 "verify.sh, guard.spec",
                                 "input-protected",
                                 false,
@@ -150,8 +204,8 @@ fn new_task_composer(st: Store) -> AnyElement {
                                         ("worktree", "Worktree"),
                                         ("pool", "并行目录池"),
                                     ],
-                                    st_adv_body.launch_iso,
-                                    move |v| st_iso.launch_iso.set(v),
+                                    st_adv_body.launch_iso(),
+                                    move |v| st_iso.dispatch(DesktopIntent::SetLaunchIso(v)),
                                     "launch-iso-",
                                 ),
                             ))
@@ -159,29 +213,41 @@ fn new_task_composer(st: Store) -> AnyElement {
                                 "自主级别",
                                 k::select_pills(
                                     &[("A1", "A1 保守"), ("A2", "A2 标准"), ("A3", "A3 高度自主")],
-                                    st_adv_body.launch_auto,
-                                    move |v| st_auto.launch_auto.set(v),
+                                    st_adv_body.launch_auto(),
+                                    move |v| st_auto.dispatch(DesktopIntent::SetLaunchAuto(v)),
                                     "launch-auto-",
                                 ),
                             ))
                             .child(option_row("Harness 驱动", {
                                 let st_drv_opts = st_drv.clone();
-                                k::select_pills_dynamic(
+                                let st_drv_p = st_drv.clone();
+                                super::shell::driver_picker(
+                                    st_drv_p,
                                     move || st_drv_opts.driver_options(false),
-                                    st_adv_body.launch_driver,
-                                    move |v| st_drv.launch_driver.set(v),
+                                    st_adv_body.launch_driver(),
+                                    move |v| st_drv.dispatch(DesktopIntent::SetLaunchDriver(v)),
                                     "launch-driver-",
                                 )
                             }))
                             .child(k::labeled_text_field(
                                 "自定义 ACP 命令（可选）",
-                                st_a.launch_acp_cmd,
+                                st_a.launch.launch_acp_cmd,
                                 "例如 codex-acp（填写后走 acp:<cmd>）",
                                 "input-acp-cmd",
                                 false,
                                 34.0,
                             ))
-                            .child(mobile_launch_section(st_ml))
+                            .child(when(
+                                {
+                                    let st_ml_c = st_ml.clone();
+                                    move || {
+                                        st_ml_c.supports_feature(
+                                            workstation_desktop_core::DesktopFeature::MobileLaunch,
+                                        )
+                                    }
+                                },
+                                move || mobile_launch_section(st_ml.clone()).into_element(),
+                            ))
                             .into_element()
                     },
                 ));
@@ -210,8 +276,8 @@ fn new_task_composer(st: Store) -> AnyElement {
                         .py(px(14.0))
                         .border_t(px(1.0))
                         .border_color(t::border())
-                        .child(view().flex_1().child(when(
-                            move || st_busy.launch_busy.get(),
+                        .child(k::live_status().flex_1().child(when(
+                            move || st_busy.launch_busy().get(),
                             || {
                                 k::text_label(
                                     "正在派发任务并启动 Super-agent 循环…",
@@ -237,7 +303,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                                 .child(k::btn_loading(
                                     "启动 Super-agent",
                                     "正在启动…",
-                                    st.launch_busy,
+                                    st.launch_busy(),
                                     k::BtnKind::Primary,
                                     "btn-launch-submit",
                                     move || {
@@ -260,23 +326,22 @@ fn mobile_launch_section(st: Store) -> View {
     view()
         .flex_col()
         .gap(px(8.0))
-        .child(view().flex_row().child(k::toggle_btn(
+        .child(view().flex_row().child(k::disclosure_btn(
             move || {
-                if st_on_lbl.launch_mobile_on.get() {
+                if st_on_lbl.launch_mobile_on().get() {
                     "✓ 已附带移动端构建与 UI 验证".to_string()
                 } else {
                     "＋ 附带移动端构建安装与 UI 验证".to_string()
                 }
             },
-            move || st_on_bg.launch_mobile_on.get(),
+            move || st_on_bg.launch_mobile_on().get(),
             "toggle-launch-mobile",
             move || {
-                let cur = st_on_set.launch_mobile_on.get();
-                st_on_set.launch_mobile_on.set(!cur);
+                st_on_set.dispatch(DesktopIntent::ToggleLaunchMobile);
             },
         )))
         .child(when(
-            move || st_cond.launch_mobile_on.get(),
+            move || st_cond.launch_mobile_on().get(),
             move || {
                 let st_p_set = st_body.clone();
                 let st_p_sel = st_body.clone();
@@ -285,16 +350,26 @@ fn mobile_launch_section(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
-                    .child(k::select_pills(
-                        &[("ios", "iOS"), ("android", "Android")],
-                        st_p_sel.launch_mobile_plat,
-                        move |v| st_p_set.launch_mobile_plat.set(v),
-                        "launch-mplat-",
-                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(k::field_label("目标平台").flex_none())
+                            .child(k::select_pills_labeled(
+                                "目标平台",
+                                &[("ios", "iOS"), ("android", "Android")],
+                                st_p_sel.launch_mobile_plat(),
+                                move |v| {
+                                    st_p_set.dispatch(DesktopIntent::SetLaunchMobilePlatform(v))
+                                },
+                                "launch-mplat-",
+                            )),
+                    )
                     .child(
                         k::labeled_text_field_inline(
                             "断言文本",
-                            st_a.launch_mobile_assert,
+                            st_a.launch.launch_mobile_assert,
                             "留空仅启动并截图",
                             "input-launch-mobile-assert",
                             32.0,
@@ -313,7 +388,13 @@ fn option_row(label: &str, control: View) -> View {
         .justify_between()
         .gap(px(12.0))
         .child(k::field_label(label.to_string()).w(px(86.0)).flex_none())
-        .child(view().flex_1().flex_row().justify_end().child(control))
+        .child(
+            view()
+                .flex_1()
+                .flex_row()
+                .justify_end()
+                .child(control.label(label.to_string())),
+        )
 }
 
 fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
@@ -368,16 +449,18 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                     .py(px(4.0))
                                     .rounded(px(7.0))
                                     .border(px(1.0))
-                                    .selected(move || st_sel.launch_cwd.get().trim() == p_sel)
+                                    .selected(move || {
+                                        st_sel.launch.launch_cwd.get().trim() == p_sel
+                                    })
                                     .bg(move || {
-                                        if st_bg.launch_cwd.get().trim() == p_bg {
+                                        if st_bg.launch.launch_cwd.get().trim() == p_bg {
                                             t::accent().opacity(0.18)
                                         } else {
                                             t::card_alt()
                                         }
                                     })
                                     .border_color(move || {
-                                        if st_bd.launch_cwd.get().trim() == p_bd {
+                                        if st_bd.launch.launch_cwd.get().trim() == p_bd {
                                             t::accent()
                                         } else {
                                             t::border()
@@ -388,7 +471,7 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
                                             .text_size(px(11.0))
                                             .font_family("SF Mono, Menlo, monospace")
                                             .text_color(move || {
-                                                if st_tx.launch_cwd.get().trim() == p_tx {
+                                                if st_tx.launch.launch_cwd.get().trim() == p_tx {
                                                     t::accent_soft()
                                                 } else {
                                                     t::text_sec()
@@ -409,11 +492,11 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
 fn omni_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.omni_open,
+        st.omni_open(),
         "modal-omni",
-        580.0,
-        540.0,
-        move || st_dismiss.omni_open.set(false),
+        600.0,
+        590.0,
+        move || st_dismiss.dispatch(DesktopIntent::CloseOmni),
         move || {
             let st_c = st.clone();
             let st_cancel = st.clone();
@@ -423,96 +506,116 @@ fn omni_modal(st: Store) -> AnyElement {
             let st_w_set = st.clone();
             let st_m = st.clone();
             let st_repos = st.clone();
+            let body = view()
+                .flex_col()
+                .gap(px(12.0))
+                .p(px(20.0))
+                .child(super::attachments::composer_attachment_chips(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(super::attachments::composer_mention_picker(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(k::labeled_text_field_with(
+                    "任务目标",
+                    st.omni.omni_goal,
+                    "例如：把结算模块超时重试逻辑修好并通过所有测试…",
+                    "input-omni-goal",
+                    true,
+                    74.0,
+                    |i| i.auto_focus(true),
+                ))
+                .child(super::attachments::composer_attachment_toolbar(
+                    st.clone(),
+                    workstation_desktop_core::ComposerTarget::Omni,
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::field_label("模式"))
+                        .child(k::select_pills(
+                            &[
+                                ("autonomy", "自主闭环"),
+                                ("workflow", "工作流"),
+                                ("session", "会话"),
+                            ],
+                            st.omni_mode(),
+                            move |v| st_m.dispatch(DesktopIntent::SetOmniMode(v)),
+                            "omni-mode-",
+                        )),
+                )
+                .child(k::labeled_text_field(
+                    "工程目录（可选）",
+                    st.launch.launch_cwd,
+                    "留空继承当前任务或默认目录",
+                    "input-omni-cwd",
+                    false,
+                    34.0,
+                ))
+                .child(recent_repo_picker(st_repos, "omni-repo-"))
+                .child(view().flex_row().child(k::toggle_btn(
+                    move || {
+                        if st_w_lbl.omni_warroom().get() {
+                            "✓ 同时提示 Tern 作战室命令".to_string()
+                        } else {
+                            "＋ 同时提示 Tern 作战室命令".to_string()
+                        }
+                    },
+                    move || st_w_bg.omni_warroom().get(),
+                    "toggle-omni-warroom",
+                    move || {
+                        st_w_set.dispatch(DesktopIntent::ToggleOmniWarroom);
+                    },
+                )));
+
             view()
                 .flex_col()
-                .h(px(480.0))
+                .h(px(550.0))
                 .child(k::modal_header(
                     "⌘K 快速派发",
                     "一句话交给 Super-agent，自动进入自主验收闭环",
                     move || {
-                        st_c.omni_open.set(false);
+                        st_c.dispatch(DesktopIntent::CloseOmni);
                     },
                     "btn-close-omni",
                 ))
                 .child(
                     view()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .p(px(20.0))
-                        .child(k::labeled_text_field_with(
-                            "任务目标",
-                            st.omni_goal,
-                            "例如：把结算模块超时重试逻辑修好并通过所有测试…",
-                            "input-omni-goal",
-                            true,
-                            74.0,
-                            |i| i.auto_focus(true),
-                        ))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .child(k::field_label("模式"))
-                                .child(k::select_pills(
-                                    &[
-                                        ("autonomy", "自主闭环"),
-                                        ("workflow", "工作流"),
-                                        ("session", "会话"),
-                                    ],
-                                    st.omni_mode,
-                                    move |v| st_m.omni_mode.set(v),
-                                    "omni-mode-",
-                                )),
-                        )
-                        .child(k::labeled_text_field(
-                            "工程目录（可选）",
-                            st.launch_cwd,
-                            "留空继承当前任务或默认目录",
-                            "input-omni-cwd",
-                            false,
-                            34.0,
-                        ))
-                        .child(recent_repo_picker(st_repos, "omni-repo-"))
-                        .child(view().flex_row().child(k::toggle_btn(
+                        .flex_1()
+                        .h_full()
+                        .child(scroll().w_full().h_full().child(body)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(k::btn_small(
+                            "取消",
+                            k::BtnKind::Secondary,
+                            "btn-cancel-omni",
                             move || {
-                                if st_w_lbl.omni_warroom.get() {
-                                    "✓ 同时提示 Tern 作战室命令".to_string()
-                                } else {
-                                    "＋ 同时提示 Tern 作战室命令".to_string()
-                                }
+                                st_cancel.dispatch(DesktopIntent::CloseOmni);
                             },
-                            move || st_w_bg.omni_warroom.get(),
-                            "toggle-omni-warroom",
+                        ))
+                        .child(k::btn_loading(
+                            "立即派发",
+                            "派发中…",
+                            st.launch_busy(),
+                            k::BtnKind::Primary,
+                            "btn-launch-omni",
                             move || {
-                                let v = st_w_set.omni_warroom.get();
-                                st_w_set.omni_warroom.set(!v);
+                                st_go.launch_omni();
                             },
-                        )))
-                        .child(
-                            view()
-                                .flex_row()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(k::btn_small(
-                                    "取消",
-                                    k::BtnKind::Secondary,
-                                    "btn-cancel-omni",
-                                    move || {
-                                        st_cancel.omni_open.set(false);
-                                    },
-                                ))
-                                .child(k::btn_loading(
-                                    "立即派发",
-                                    "派发中…",
-                                    st.launch_busy,
-                                    k::BtnKind::Primary,
-                                    "btn-launch-omni",
-                                    move || {
-                                        st_go.launch_omni();
-                                    },
-                                )),
-                        ),
+                        )),
                 )
                 .into_element()
         },
@@ -522,21 +625,30 @@ fn omni_modal(st: Store) -> AnyElement {
 fn draft_mr_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.mr_draft_open,
+        st.mr_draft_open(),
         "modal-draft-mr",
         620.0,
         620.0,
-        move || st_dismiss.mr_draft_open.set(false),
+        move || st_dismiss.dispatch(DesktopIntent::CloseMrDraft),
         move || {
             let st_c = st.clone();
             let st_cancel = st.clone();
+            let st_cancel_dis = st.clone();
+            let st_cancel_op = st.clone();
             let st_go = st.clone();
             let st_go_lbl = st.clone();
-            let st_go_op = st.clone();
+            let st_go_busy = st.clone();
             let st_res = st.clone();
+            let st_res_cond = st.clone();
             let st_col = st.clone();
             let st_step = st.clone();
+            let st_step_cond = st.clone();
             let st_step_col = st.clone();
+            let st_url_cond = st.clone();
+            let st_url_step = st.clone();
+            let st_url_txt = st.clone();
+            let st_url_open = st.clone();
+            let st_url_copy = st.clone();
             let st_prov = st.clone();
             let st_prov_gl = st.clone();
             let st_gl_pid = st.clone();
@@ -563,14 +675,14 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .py(px(9.0))
                         .child(
                             text(move || {
-                                if st_info.mr_draft_branch_loading.get() {
+                                if st_info.mr_draft_branch_loading().get() {
                                     return k::sh("正在检测本地 Git 分支与远端仓库…");
                                 }
-                                let det = st_info.mr_draft_detached.get();
-                                let dirty = st_info.mr_draft_dirty_count.get();
-                                let ahead = st_info.mr_draft_ahead.get();
-                                let behind = st_info.mr_draft_behind.get();
-                                let rem = st_info.mr_draft_remote_url.get();
+                                let det = st_info.mr_draft_detached().get();
+                                let dirty = st_info.mr_draft_dirty_count().get();
+                                let ahead = st_info.mr_draft_ahead().get();
+                                let behind = st_info.mr_draft_behind().get();
+                                let rem = st_info.mr_draft_remote_url().get();
                                 let head_txt = if det {
                                     "Detached HEAD（提交时自动切新分支）"
                                 } else {
@@ -598,7 +710,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .child(
                             view().flex_1().child(k::labeled_text_field_with(
                                 "源分支 Source Branch",
-                                st.mr_draft_source,
+                                st.mr.mr_draft_source,
                                 "workstation/my-feature",
                                 "input-mr-source",
                                 false,
@@ -609,7 +721,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .child(
                             view().flex_1().child(k::labeled_text_field(
                                 "目标分支 Target Branch",
-                                st.mr_draft_target,
+                                st.mr.mr_draft_target,
                                 "main",
                                 "input-mr-target",
                                 false,
@@ -618,7 +730,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         ),
                 )
                 .child(when(
-                    move || st_det_hint.mr_draft_detached.get(),
+                    move || st_det_hint.mr_draft_detached().get(),
                     || {
                         k::text_label(
                             "当前处于 Detached Worktree，提交时将基于上方源分支名自动创建分支（绝不污染 worktree）",
@@ -637,8 +749,8 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .gap(px(8.0))
                         .child(k::select_pills(
                             &[("github", "GitHub (gh CLI)"), ("gitlab", "GitLab")],
-                            st.mr_draft_provider,
-                            move |v| st_prov.mr_draft_provider.set(v),
+                            st.mr_draft_provider(),
+                            move |v| st_prov.dispatch(DesktopIntent::SetMrDraftProvider(v)),
                             "draft-provider-",
                         ))
                         .child(k::btn_small(
@@ -649,11 +761,11 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         )),
                 ))
                 .child(when(
-                    move || st_prov_gl.mr_draft_provider.get() == "gitlab",
+                    move || st_prov_gl.mr_draft_provider().get() == "gitlab",
                     move || {
                         k::labeled_text_field(
                             "GitLab 项目 ID 或路径 (group/repo)",
-                            st_gl_pid.mr_project_id,
+                            st_gl_pid.mr.mr_project_id,
                             "例如 12345 或 org/project",
                             "input-mr-project-modal",
                             false,
@@ -669,46 +781,44 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .gap(px(8.0))
                         .child(k::toggle_btn(
                             move || {
-                                let dirty = st_cmt_lbl.mr_draft_dirty_count.get();
-                                if st_cmt_lbl.mr_draft_do_commit.get() {
+                                let dirty = st_cmt_lbl.mr_draft_dirty_count().get();
+                                if st_cmt_lbl.mr_draft_do_commit().get() {
                                     k::sh(format!("✓ 先提交改动 ({dirty})"))
                                 } else {
                                     k::sh(format!("先提交改动 ({dirty})"))
                                 }
                             },
-                            move || st_cmt_bg.mr_draft_do_commit.get(),
+                            move || st_cmt_bg.mr_draft_do_commit().get(),
                             "toggle-draft-commit",
                             move || {
-                                let v = st_cmt_set.mr_draft_do_commit.get();
-                                st_cmt_set.mr_draft_do_commit.set(!v);
+                                st_cmt_set.dispatch(DesktopIntent::ToggleMrDraftDoCommit);
                             },
                         ))
                         .child(k::toggle_btn(
                             move || {
-                                if st_push_lbl.mr_draft_do_push.get() {
+                                if st_push_lbl.mr_draft_do_push().get() {
                                     k::sh("✓ 推送到 origin (禁止 force)")
                                 } else {
                                     k::sh("推送到 origin (禁止 force)")
                                 }
                             },
-                            move || st_push_bg.mr_draft_do_push.get(),
+                            move || st_push_bg.mr_draft_do_push().get(),
                             "toggle-draft-push",
                             move || {
-                                let v = st_push_set.mr_draft_do_push.get();
-                                st_push_set.mr_draft_do_push.set(!v);
+                                st_push_set.dispatch(DesktopIntent::ToggleMrDraftDoPush);
                             },
                         )),
                 )
                 .child(when(
                     move || {
-                        st_cmt_cond.mr_draft_do_commit.get()
-                            && (st_cmt_cond.mr_draft_dirty_count.get() > 0
-                                || st_cmt_cond.mr_draft_detached.get())
+                        st_cmt_cond.mr_draft_do_commit().get()
+                            && (st_cmt_cond.mr_draft_dirty_count().get() > 0
+                                || st_cmt_cond.mr_draft_detached().get())
                     },
                     move || {
                         k::labeled_text_field(
                             "提交信息 Commit Message",
-                            st_cmt_msg.mr_draft_commit_msg,
+                            st_cmt_msg.mr.mr_draft_commit_msg,
                             "feat: describe your changes",
                             "input-mr-commit-msg",
                             false,
@@ -719,7 +829,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "Draft PR / MR 标题",
-                    st.mr_draft_title,
+                    st.mr.mr_draft_title,
                     "Draft: 优化结算重试逻辑",
                     "input-mr-title",
                     false,
@@ -727,39 +837,146 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "描述",
-                    st.mr_draft_desc,
+                    st.mr.mr_draft_desc,
                     "变更说明、验证证据与影响面…",
                     "input-mr-desc",
                     true,
                     82.0,
                 ))
-                .child(
-                    text(move || k::sh(st_step.mr_draft_step_status.get()))
-                        .text_size(px(11.2))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            let s = st_step_col.mr_draft_step_status.get();
-                            if s.contains("失败") {
-                                t::bad()
-                            } else if s.starts_with('✓') {
-                                t::ok()
-                            } else {
-                                t::accent_soft()
-                            }
-                        }),
-                )
-                .child(
-                    text(move || k::sh(st_res.mr_draft_result.get()))
-                        .text_size(px(11.5))
-                        .text_color(move || {
-                            if st_col.mr_draft_result.get().starts_with("创建失败") {
-                                t::bad()
-                            } else {
-                                t::ok()
-                            }
-                        })
-                        .select_text(),
-                );
+                .child(when(
+                    move || {
+                        st_step_cond.mr_draft_url().get().trim().is_empty()
+                            && !matches!(
+                                st_step_cond.mr_draft_step_status().get(),
+                                DraftStepStatus::Idle
+                            )
+                    },
+                    move || {
+                        let st_s = st_step.clone();
+                        let st_sc = st_step_col.clone();
+                        text(move || k::sh(st_s.mr_draft_step_status().get().message()))
+                            .text_size(px(11.2))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || match st_sc.mr_draft_step_status().get() {
+                                DraftStepStatus::Failed(_) => t::bad(),
+                                DraftStepStatus::Succeeded(_) => t::ok(),
+                                DraftStepStatus::Idle | DraftStepStatus::InProgress(_) => {
+                                    t::accent_soft()
+                                }
+                            })
+                            .into_element()
+                    },
+                ))
+                .child(when(
+                    move || {
+                        st_res_cond.mr_draft_url().get().trim().is_empty()
+                            && !matches!(st_res_cond.mr_draft_result().get(), DraftMrResult::Idle)
+                    },
+                    move || {
+                        let st_r = st_res.clone();
+                        let st_c2 = st_col.clone();
+                        text(move || k::sh(st_r.mr_draft_result().get().message()))
+                            .text_size(px(11.5))
+                            .text_color(move || match st_c2.mr_draft_result().get() {
+                                DraftMrResult::Failed(_) => t::bad(),
+                                DraftMrResult::Idle | DraftMrResult::Succeeded(_) => t::ok(),
+                            })
+                            .select_text()
+                            .into_element()
+                    },
+                ));
+
+            let success_banner = when(
+                move || !st_url_cond.mr_draft_url().get().trim().is_empty(),
+                move || {
+                    let st_s = st_url_step.clone();
+                    let st_u = st_url_txt.clone();
+                    let st_o = st_url_open.clone();
+                    let st_cp = st_url_copy.clone();
+                    view()
+                        .px(px(20.0))
+                        .pb(px(10.0))
+                        .child(
+                            view()
+                                .w_full()
+                                .px(px(12.0))
+                                .py(px(10.0))
+                                .rounded(px(10.0))
+                                .bg(t::ok().opacity(0.10))
+                                .border(px(1.0))
+                                .border_color(t::ok().opacity(0.45))
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .test_id("draft-pr-success-banner")
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .child(
+                                            text(move || {
+                                                let s = st_s.mr_draft_step_status().get();
+                                                if s.message().is_empty() {
+                                                    k::sh(st_s.mr_draft_result().get().message())
+                                                } else {
+                                                    k::sh(s.message())
+                                                }
+                                            })
+                                            .text_size(px(11.8))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t::ok())
+                                            .number_of_lines(1),
+                                        )
+                                        .child(
+                                            text(move || k::sh(st_u.mr_draft_url().get()))
+                                                .text_size(px(11.0))
+                                                .font_family("SF Mono, Menlo, monospace")
+                                                .text_color(t::text_sec())
+                                                .number_of_lines(1)
+                                                .select_text(),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_none()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(k::btn_small(
+                                            "在浏览器打开",
+                                            k::BtnKind::Secondary,
+                                            "btn-draft-open-url",
+                                            move || {
+                                                let u = st_o.mr_draft_url().get();
+                                                if !u.trim().is_empty() {
+                                                    spawn(async move {
+                                                        let _ = open_url(u).await;
+                                                    });
+                                                }
+                                            },
+                                        ))
+                                        .child(k::btn_small(
+                                            "复制链接",
+                                            k::BtnKind::Secondary,
+                                            "btn-draft-copy-url",
+                                            move || {
+                                                let u = st_cp.mr_draft_url().get();
+                                                if !u.trim().is_empty() {
+                                                    spawn(async move {
+                                                        let _ = set_clipboard_text(u).await;
+                                                    });
+                                                    st_cp.set_notice("已复制链接到剪贴板", "ok");
+                                                }
+                                            },
+                                        )),
+                                ),
+                        )
+                        .into_element()
+                },
+            );
 
             view()
                 .flex_col()
@@ -768,7 +985,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                     "交付变更 · 创建 Draft PR / MR",
                     "安全提交、无强推推送分支，并仅创建 Draft PR/MR（绝不自动合并）",
                     move || {
-                        st_c.mr_draft_open.set(false);
+                        st_c.dispatch(DesktopIntent::CloseMrDraft);
                     },
                     "btn-close-draft-mr",
                 ))
@@ -778,6 +995,7 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .h_full()
                         .child(scroll().w_full().h_full().child(fields)),
                 )
+                .child(success_banner)
                 .child(
                     view()
                         .flex_row()
@@ -788,64 +1006,64 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .py(px(14.0))
                         .border_t(px(1.0))
                         .border_color(t::border())
-                        .child(k::btn_small(
-                            "关闭",
-                            k::BtnKind::Secondary,
-                            "btn-close-draft-mr-2",
-                            move || {
-                                st_cancel.mr_draft_open.set(false);
-                            },
-                        ))
+                        .child(
+                            k::btn_small(
+                                "关闭",
+                                k::BtnKind::Secondary,
+                                "btn-close-draft-mr-2",
+                                move || {
+                                    st_cancel.dispatch(DesktopIntent::CloseMrDraft);
+                                },
+                            )
+                            .disabled(move || st_cancel_dis.mr_draft_busy().get())
+                            .opacity(move || {
+                                if st_cancel_op.mr_draft_busy().get() {
+                                    0.50_f32
+                                } else {
+                                    1.0_f32
+                                }
+                            }),
+                        )
                         .child(when(
                             {
                                 let st_p = st_go_lbl.clone();
-                                move || st_p.mr_draft_provider.get() == "github"
+                                move || st_p.mr_draft_provider().get() == "github"
                             },
                             {
                                 let st_click = st_go.clone();
-                                let st_op = st_go_op.clone();
+                                let st_busy = st_go_busy.clone();
                                 move || {
                                     let st_click2 = st_click.clone();
-                                    let st_op2 = st_op.clone();
-                                    k::btn(
+                                    let st_busy2 = st_busy.clone();
+                                    k::async_action_button(
                                         "创建 GitHub Draft PR",
+                                        Some("创建中…"),
+                                        move || st_busy2.mr_draft_busy().get(),
                                         k::BtnKind::Primary,
                                         "btn-create-draft-mr",
                                         move || {
                                             st_click2.create_draft_mr();
                                         },
                                     )
-                                    .opacity(move || {
-                                        if st_op2.mr_draft_busy.get() {
-                                            0.55_f32
-                                        } else {
-                                            1.0_f32
-                                        }
-                                    })
                                     .into_element()
                                 }
                             },
                         ))
                         .child(when(
-                            move || st_go_lbl.mr_draft_provider.get() != "github",
+                            move || st_go_lbl.mr_draft_provider().get() != "github",
                             move || {
                                 let st_click = st_go.clone();
-                                let st_op = st_go_op.clone();
-                                k::btn(
+                                let st_busy = st_go_busy.clone();
+                                k::async_action_button(
                                     "创建 Draft MR",
+                                    Some("创建中…"),
+                                    move || st_busy.mr_draft_busy().get(),
                                     k::BtnKind::Primary,
                                     "btn-create-draft-mr",
                                     move || {
                                         st_click.create_draft_mr();
                                     },
                                 )
-                                .opacity(move || {
-                                    if st_op.mr_draft_busy.get() {
-                                        0.55_f32
-                                    } else {
-                                        1.0_f32
-                                    }
-                                })
                                 .into_element()
                             },
                         )),
@@ -858,11 +1076,11 @@ fn draft_mr_modal(st: Store) -> AnyElement {
 fn wf_node_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.wf_node_modal_open,
+        st.wf_node_modal_open(),
         "modal-wf-node",
         640.0,
         620.0,
-        move || st_dismiss.wf_node_modal_open.set(false),
+        move || st_dismiss.dispatch(DesktopIntent::CloseWfNodeModal),
         move || {
             let st_title_f = st.clone();
             let st_cmd_f = st.clone();
@@ -879,9 +1097,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
             let st_dep_root = st.clone();
             let st_rerun_cond = st.clone();
             let st_rerun_bg = st.clone();
-            let st_rerun_bd = st.clone();
             let st_rerun_press = st.clone();
-            let st_rerun_txt = st.clone();
             let st_close_hdr = st.clone();
             let st_busy_ind = st.clone();
             let st_cancel_btn = st.clone();
@@ -889,69 +1105,34 @@ fn wf_node_modal(st: Store) -> AnyElement {
 
             let dep_chips = each(
                 move || {
-                    let exclude = st_dep_items.wf_edit_target_id.get();
+                    let exclude = st_dep_items.wf_edit_target_id().get();
                     st_dep_items
                         .wf_active_nodes()
                         .into_iter()
                         .filter(move |n| n.node_id != exclude)
                         .collect::<Vec<_>>()
                 },
-                |n: &crate::types::WorkflowNode| n.node_id.clone(),
-                move |item: nsh_core::prelude::ReadSignal<crate::types::WorkflowNode>,
+                |n: &crate::types::NodeViewDto| n.node_id.clone(),
+                move |item: nsh_core::prelude::ReadSignal<crate::types::NodeViewDto>,
                       _|
                       -> AnyElement {
-                    let st_bg = st_dep_render.clone();
-                    let st_bd = st_dep_render.clone();
-                    let st_tx = st_dep_render.clone();
+                    let st_sel = st_dep_render.clone();
                     let st_press = st_dep_render.clone();
                     let info = item.get();
                     let dep_id = info.node_id;
                     let dep_label = format!("{} ({})", info.title, dep_id);
-                    let dep_for_bg = dep_id.clone();
-                    let dep_for_bd = dep_id.clone();
-                    let dep_for_tx = dep_id.clone();
                     let tid = format!("wf-dep-chip-{}", dep_id);
-                    let st_sel = st_bg.clone();
                     let dep_for_sel = dep_id.clone();
-                    k::interactive_row(&tid, move || st_press.toggle_wf_draft_dep(&dep_id))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(8.0))
-                        .border(px(1.0))
-                        .selected(move || {
-                            let cur = st_sel.wf_node_deps.get();
+                    k::toggle_chip(
+                        dep_label,
+                        move || {
+                            let cur = st_sel.wf_node_deps().get();
                             cur.split(',').any(|x| x.trim() == dep_for_sel)
-                        })
-                        .bg(move || {
-                            let cur = st_bg.wf_node_deps.get();
-                            if cur.split(',').any(|x| x.trim() == dep_for_bg) {
-                                t::accent().opacity(0.2)
-                            } else {
-                                t::card_alt()
-                            }
-                        })
-                        .border_color(move || {
-                            let cur = st_bd.wf_node_deps.get();
-                            if cur.split(',').any(|x| x.trim() == dep_for_bd) {
-                                t::accent()
-                            } else {
-                                t::border()
-                            }
-                        })
-                        .child(
-                            text(dep_label)
-                                .text_size(px(11.2))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || {
-                                    let cur = st_tx.wf_node_deps.get();
-                                    if cur.split(',').any(|x| x.trim() == dep_for_tx) {
-                                        t::accent_soft()
-                                    } else {
-                                        t::text_sec()
-                                    }
-                                }),
-                        )
-                        .into_element()
+                        },
+                        &tid,
+                        move || st_press.toggle_wf_draft_dep(&dep_id),
+                    )
+                    .into_element()
                 },
             );
 
@@ -960,11 +1141,11 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 .gap(px(10.0))
                 .p(px(20.0))
                 .child(when(
-                    move || st_add_id_cond.wf_edit_target_id.get().is_empty(),
+                    move || st_add_id_cond.wf_edit_target_id().get().is_empty(),
                     move || {
                         k::labeled_text_field(
                             "节点 ID（留空由 Core 自动生成）",
-                            st_id_f.wf_node_id,
+                            st_id_f.wf.wf_node_id,
                             "例如 sec_scan 或 mobile_verify",
                             "input-wf-node-id",
                             false,
@@ -974,25 +1155,21 @@ fn wf_node_modal(st: Store) -> AnyElement {
                     },
                 ))
                 .child(when(
-                    move || !st_edit_id_cond.wf_edit_target_id.get().is_empty(),
+                    move || !st_edit_id_cond.wf_edit_target_id().get().is_empty(),
                     move || {
+                        let target_id = st_edit_id_txt.wf_edit_target_id();
                         view()
                             .child(
-                                text(move || {
-                                    k::sh(format!(
-                                        "正在编辑节点：{}",
-                                        st_edit_id_txt.wf_edit_target_id.get()
-                                    ))
-                                })
-                                .text_size(px(11.5))
-                                .text_color(t::accent_soft()),
+                                text(move || k::sh(format!("正在编辑节点：{}", target_id.get())))
+                                    .text_size(px(11.5))
+                                    .text_color(t::accent_soft()),
                             )
                             .into_element()
                     },
                 ))
                 .child(k::labeled_text_field(
                     "节点标题 *",
-                    st_title_f.wf_node_title,
+                    st_title_f.wf.wf_node_title,
                     "例如 安全扫描 / 单元复验 / 移动端回归",
                     "input-wf-node-title",
                     false,
@@ -1001,13 +1178,13 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 .child(k::field_label("节点类型"))
                 .child(k::select_pills(
                     &[("command", "命令验证"), ("agent", "智能体实现")],
-                    st_kind_sel.wf_node_kind,
-                    move |v| st_kind_cb.wf_node_kind.set(v),
+                    st_kind_sel.wf_node_kind(),
+                    move |v| st_kind_cb.dispatch(DesktopIntent::SetWfNodeKind(v)),
                     "wf-kind-",
                 ))
                 .child(k::labeled_text_field(
                     "执行命令（command 类型；留空继承父级验收命令）",
-                    st_cmd_f.wf_node_command,
+                    st_cmd_f.wf.wf_node_command,
                     "例如 cargo test 或 ./verify.sh",
                     "input-wf-node-command",
                     false,
@@ -1015,7 +1192,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 ))
                 .child(k::labeled_text_field(
                     "节点目标 Goal（agent 类型职责说明）",
-                    st_goal_f.wf_node_goal,
+                    st_goal_f.wf.wf_node_goal,
                     "说明此节点要完成什么、交付什么证据",
                     "input-wf-node-goal",
                     true,
@@ -1051,11 +1228,12 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 )
                 .child(dep_chips)
                 .child(when(
-                    move || !st_rerun_cond.wf_edit_target_id.get().is_empty(),
+                    move || !st_rerun_cond.wf_edit_target_id().get().is_empty(),
                     move || {
+                        let st_press = st_rerun_press.clone();
+                        let rerun_sig = st_rerun_bg.wf_node_reset_rerun();
                         k::interactive_row("wf-toggle-rerun", move || {
-                            let cur = st_rerun_press.wf_node_reset_rerun.get();
-                            st_rerun_press.wf_node_reset_rerun.set(!cur);
+                            st_press.dispatch(DesktopIntent::ToggleWfNodeResetRerun);
                         })
                         .w_full()
                         .flex_row()
@@ -1065,7 +1243,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         .py(px(8.0))
                         .rounded(px(8.0))
                         .bg(move || {
-                            if st_rerun_bg.wf_node_reset_rerun.get() {
+                            if rerun_sig.get() {
                                 t::accent().opacity(0.16)
                             } else {
                                 t::card_alt()
@@ -1073,7 +1251,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         })
                         .border(px(1.0))
                         .border_color(move || {
-                            if st_rerun_bd.wf_node_reset_rerun.get() {
+                            if rerun_sig.get() {
                                 t::accent().opacity(0.5)
                             } else {
                                 t::border()
@@ -1081,7 +1259,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         })
                         .child(
                             text(move || {
-                                if st_rerun_txt.wf_node_reset_rerun.get() {
+                                if rerun_sig.get() {
                                     k::sh(
                                         "✓ 保存后立即重跑此节点（已完成的下游默认保留不重跑）"
                                             .to_string(),
@@ -1103,7 +1281,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 .child(k::modal_header(
                     "动态工作流节点编辑",
                     "版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留",
-                    move || st_close_hdr.wf_node_modal_open.set(false),
+                    move || st_close_hdr.dispatch(DesktopIntent::CloseWfNodeModal),
                     "btn-close-wf-node",
                 ))
                 .child(
@@ -1122,7 +1300,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         .border_t(px(1.0))
                         .border_color(t::border())
                         .child(when(
-                            move || st_busy_ind.wf_busy.get(),
+                            move || st_busy_ind.wf_busy().get(),
                             || {
                                 k::text_label("正在提交事务并唤醒调度器…", 11.5, t::accent_soft())
                                     .into_element()
@@ -1137,7 +1315,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
                                     k::BtnKind::Secondary,
                                     "btn-cancel-wf-node",
                                     move || {
-                                        st_cancel_btn.wf_node_modal_open.set(false);
+                                        st_cancel_btn.dispatch(DesktopIntent::CloseWfNodeModal);
                                     },
                                 ))
                                 .child(k::btn(
@@ -1158,7 +1336,7 @@ fn wf_node_modal(st: Store) -> AnyElement {
 fn wf_remove_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.wf_remove_open,
+        st.wf_remove_open(),
         "modal-wf-remove",
         560.0,
         520.0,
@@ -1184,7 +1362,7 @@ fn wf_remove_modal(st: Store) -> AnyElement {
                         .p(px(20.0))
                         .child(
                             text(move || {
-                                k::sh(format!("目标节点：{}", st_t1.wf_remove_target_id.get()))
+                                k::sh(format!("目标节点：{}", st_t1.wf_remove_target_id().get()))
                             })
                             .text_size(px(13.5))
                             .font_weight(FontWeight::BOLD)
@@ -1199,7 +1377,7 @@ fn wf_remove_modal(st: Store) -> AnyElement {
                             view().w_full().h(px(170.0)).child(
                                 scroll().w_full().h_full().child(
                                     k::well().w_full().p(px(12.0)).child(
-                                        text(move || k::sh(st_p.wf_remove_preview.get()))
+                                        text(move || k::sh(st_p.wf_remove_preview().get()))
                                             .text_size(px(12.0))
                                             .text_color(t::text())
                                             .select_text(),
@@ -1253,7 +1431,7 @@ fn wf_remove_modal(st: Store) -> AnyElement {
 fn rewind_confirm_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.rewind_modal_open,
+        st.rewind_modal_open(),
         "modal-rewind-confirm",
         520.0,
         380.0,
@@ -1279,7 +1457,7 @@ fn rewind_confirm_modal(st: Store) -> AnyElement {
                     .p(px(20.0))
                     .child(
                         text(move || {
-                            let Some(cp) = st_info.rewind_target_checkpoint.get() else {
+                            let Some(cp) = st_info.rewind_target_checkpoint().get() else {
                                 return k::sh("未选择快照");
                             };
                             let short_th: String = cp.tree_hash.chars().take(12).collect();
@@ -1315,7 +1493,7 @@ fn rewind_confirm_modal(st: Store) -> AnyElement {
                     .border_t(px(1.0))
                     .border_color(t::border())
                     .child(when(
-                        move || st_busy.rewind_busy.get(),
+                        move || st_busy.rewind_busy().get(),
                         || k::text_label("正在中断活跃轮次并还原工作区…", 11.5, t::accent_soft()).into_element(),
                     ))
                     .child(
@@ -1335,10 +1513,125 @@ fn rewind_confirm_modal(st: Store) -> AnyElement {
     )
 }
 
+fn fork_confirm_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.fork_modal_open(),
+        "modal-fork-confirm",
+        560.0,
+        480.0,
+        move || st_dismiss.cancel_fork(),
+        move || {
+            let st_x = st.clone();
+            let st_cancel = st.clone();
+            let st_confirm = st.clone();
+            let st_info = st.clone();
+            let st_busy = st.clone();
+            let st_fields = st.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "从快照创建分叉任务",
+                    "非破坏性分叉 · 在独立 Git Worktree 还原快照并注入上下文胶囊",
+                    move || st_x.cancel_fork(),
+                    "btn-cancel-fork-x",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .p(px(20.0))
+                        .child(
+                            text(move || {
+                                let Some(cp) = st_info.fork_target_checkpoint().get() else {
+                                    return k::sh("未选择快照");
+                                };
+                                let short_th: String = cp.tree_hash.chars().take(12).collect();
+                                k::sh(format!(
+                                    "源快照：第 {} 轮前快照（{} · treeHash {}）",
+                                    cp.attempt,
+                                    cp.id,
+                                    if short_th.is_empty() { "—" } else { &short_th }
+                                ))
+                            })
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t::text()),
+                        )
+                        .child(k::text_label(
+                            "将在隔离的 Git Worktree 目录中还原该快照并附带截至该轮次的上下文胶囊；原任务的文件、状态与运行中的轮次均不会被中断或修改。",
+                            12.0,
+                            t::text_sec(),
+                        ))
+                        .child(k::labeled_text_field(
+                            "新任务标题（可选）",
+                            st_fields.gates.fork_title,
+                            "留空则使用默认分叉标题",
+                            "input-fork-title",
+                            false,
+                            34.0,
+                        ))
+                        .child(k::labeled_text_field_with(
+                            "新指令（可选，填写后将立即启动分叉轮次）",
+                            st_fields.gates.fork_prompt,
+                            "输入新的修复方向或探索思路；留空则仅创建就绪分叉任务",
+                            "input-fork-prompt",
+                            true,
+                            84.0,
+                            |i| i.auto_focus(true),
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(when(
+                            move || st_busy.fork_busy().get(),
+                            || {
+                                k::text_label(
+                                    "正在创建隔离 Worktree 与上下文胶囊…",
+                                    11.5,
+                                    t::accent_soft(),
+                                )
+                                .into_element()
+                            },
+                        ))
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(8.0))
+                                .child(k::btn(
+                                    "取消",
+                                    k::BtnKind::Secondary,
+                                    "btn-cancel-fork",
+                                    move || {
+                                        st_cancel.cancel_fork();
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "确认分叉",
+                                    k::BtnKind::Primary,
+                                    "btn-confirm-fork",
+                                    move || {
+                                        st_confirm.confirm_fork();
+                                    },
+                                )),
+                        ),
+                )
+                .into_element()
+        },
+    )
+}
+
 fn cancel_confirm_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     k::modal_card(
-        st.cancel_modal_open,
+        st.cancel_modal_open(),
         "modal-cancel-confirm",
         480.0,
         320.0,
@@ -1363,7 +1656,7 @@ fn cancel_confirm_modal(st: Store) -> AnyElement {
                         .p(px(20.0))
                         .child(
                             text(move || {
-                                let title = st_title.cancel_target_title.get();
+                                let title = st_title.cancel_target_title().get();
                                 k::sh(format!("目标任务：{}", if title.is_empty() { "当前任务" } else { &title }))
                             })
                             .text_size(px(13.0))

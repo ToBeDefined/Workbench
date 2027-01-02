@@ -11,10 +11,11 @@ pub enum AppError {
     Wire {
         code: String,
         domain_code: Option<String>,
+        reason_code: Option<String>,
         message: String,
         retryable: bool,
         http_status: u16,
-        details: Option<serde_json::Value>,
+        details: Option<Box<serde_json::Value>>,
     },
 }
 
@@ -24,6 +25,77 @@ impl AppError {
             code: code.to_string(),
             message: message.into(),
             retryable,
+        }
+    }
+
+    pub fn wire(code: &str, message: impl Into<String>, http_status: u16) -> Self {
+        Self::Wire {
+            code: code.to_string(),
+            domain_code: None,
+            reason_code: None,
+            message: message.into(),
+            retryable: false,
+            http_status,
+            details: None,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::wire("INVALID_INPUT", message, 400)
+    }
+
+    pub fn invalid_with_reason(message: impl Into<String>, reason: &str) -> Self {
+        Self::Wire {
+            code: "INVALID_INPUT".to_string(),
+            domain_code: None,
+            reason_code: Some(reason.to_string()),
+            message: message.into(),
+            retryable: false,
+            http_status: 400,
+            details: None,
+        }
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::wire("NOT_FOUND", message, 404)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::wire("POLICY_DENIED", message, 403)
+    }
+
+    pub fn forbidden_with_reason(message: impl Into<String>, reason: &str) -> Self {
+        Self::Wire {
+            code: "POLICY_DENIED".to_string(),
+            domain_code: None,
+            reason_code: Some(reason.to_string()),
+            message: message.into(),
+            retryable: false,
+            http_status: 403,
+            details: None,
+        }
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::wire("INTERNAL_ERROR", message, 500)
+    }
+
+    pub fn rate_limited(message: impl Into<String>, reason: &str) -> Self {
+        Self::Wire {
+            code: "RATE_LIMITED".to_string(),
+            domain_code: None,
+            reason_code: Some(reason.to_string()),
+            message: message.into(),
+            retryable: false,
+            http_status: 400,
+            details: None,
+        }
+    }
+
+    pub fn reason_code(&self) -> Option<&str> {
+        match self {
+            Self::Wire { reason_code, .. } => reason_code.as_deref(),
+            _ => None,
         }
     }
 
@@ -56,7 +128,7 @@ impl AppError {
         match self {
             Self::Domain(d) => Some(d.details_value()),
             Self::Infra { .. } => None,
-            Self::Wire { details, .. } => details.clone(),
+            Self::Wire { details, .. } => details.as_deref().cloned(),
         }
     }
 }
@@ -128,12 +200,14 @@ mod tests {
         let with_details = AppError::Wire {
             code: "RATE_LIMITED".to_string(),
             domain_code: Some("STORAGE_BUSY".to_string()),
+            reason_code: Some("locked".to_string()),
             message: "slow down".to_string(),
             retryable: true,
             http_status: 429,
-            details: Some(json!({ "retryAfterMs": 500 })),
+            details: Some(Box::new(json!({ "retryAfterMs": 500 }))),
         };
         assert_eq!(with_details.rpc_code(), "RATE_LIMITED");
+        assert_eq!(with_details.reason_code(), Some("locked"));
         assert!(with_details.retryable());
         assert_eq!(with_details.safe_message(), "slow down");
         assert_eq!(
@@ -145,6 +219,7 @@ mod tests {
         let without_details = AppError::Wire {
             code: "BAD_REQUEST".to_string(),
             domain_code: None,
+            reason_code: None,
             message: "malformed".to_string(),
             retryable: false,
             http_status: 400,

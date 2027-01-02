@@ -210,6 +210,60 @@ pub fn task_mode_label_zh(mode: &str) -> &str {
     }
 }
 
+pub fn format_model_reasoning_badge(
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
+) -> Option<String> {
+    let model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let effort = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    match (model, effort) {
+        (Some(m), Some(e)) => Some(format!("{m} · {e}")),
+        (Some(m), None) => Some(m.to_string()),
+        (None, Some(e)) => Some(format!("thinking:{e}")),
+        (None, None) => None,
+    }
+}
+
+pub fn model_presets_for_driver(driver: &str) -> Vec<(String, String)> {
+    let d = driver.trim();
+    if d == "codex-acp" || d.contains("codex") {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("o3".into(), "o3".into()),
+            ("gpt-4.1".into(), "gpt-4.1".into()),
+        ]
+    } else if d == "claude-code-acp" || d.contains("claude") {
+        vec![
+            ("".into(), "默认".into()),
+            ("sonnet".into(), "sonnet".into()),
+            ("opus".into(), "opus".into()),
+            ("haiku".into(), "haiku".into()),
+        ]
+    } else if d == "omp-rpc" || d.is_empty() || d.contains("omp") {
+        vec![
+            ("".into(), "默认".into()),
+            (
+                "anthropic/claude-sonnet-4-5".into(),
+                "claude-sonnet-4-5".into(),
+            ),
+            ("anthropic/claude-opus-4-1".into(), "claude-opus-4-1".into()),
+            ("openai/gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+        ]
+    } else {
+        vec![
+            ("".into(), "默认".into()),
+            ("gpt-5.3-codex".into(), "gpt-5.3-codex".into()),
+            ("claude-sonnet-4-5".into(), "claude-sonnet-4-5".into()),
+            ("opus".into(), "opus".into()),
+        ]
+    }
+}
+
 pub fn format_task_header_meta(
     attempt: i64,
     max_attempts: i64,
@@ -223,6 +277,90 @@ pub fn format_task_header_meta(
         .unwrap_or_default();
     format!(
         "尝试 {attempt}/{max_attempts} · ${spent_usd:.3}{budget} · 隔离 {isolation_mode} · 队列 {queued_count}"
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextMeterDisplay {
+    pub label: String,
+    pub percent: u8,
+    pub is_warning: bool,
+}
+
+fn format_compact_count(count: i64) -> String {
+    let n = count.max(0);
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+pub fn format_tokens(tokens: i64) -> String {
+    format!("{} tok", format_compact_count(tokens))
+}
+
+pub fn format_spend_workspace(spent_usd: f64, budget_usd: Option<f64>, cost_known: bool) -> String {
+    let budget = budget_usd
+        .map(|b| format!(" / ${b:.2}"))
+        .unwrap_or_default();
+    if cost_known || spent_usd > 0.0 {
+        format!("${spent_usd:.3}{budget}")
+    } else {
+        format!("N/A{budget}")
+    }
+}
+
+pub fn format_spend_compact(spent_usd: f64, cost_known: bool, decimals: usize) -> String {
+    if cost_known || spent_usd > 0.0 {
+        format!("${spent_usd:.decimals$}")
+    } else {
+        "—".to_string()
+    }
+}
+
+pub fn format_context_meter(
+    context_used: Option<i64>,
+    context_size: Option<i64>,
+) -> Option<ContextMeterDisplay> {
+    let used = context_used?.max(0);
+    let size = context_size?;
+    if size <= 0 {
+        return None;
+    }
+    let ratio = used as f64 / size as f64;
+    let percent = (ratio * 100.0).round().clamp(0.0, 100.0) as u8;
+    let is_warning = ratio >= 0.80;
+    let label = format!(
+        "上下文 {} / {} ({}%)",
+        format_compact_count(used),
+        format_compact_count(size),
+        percent
+    );
+    Some(ContextMeterDisplay {
+        label,
+        percent,
+        is_warning,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn format_task_header_usage_meta(
+    attempt: i64,
+    max_attempts: i64,
+    spent_usd: f64,
+    budget_usd: Option<f64>,
+    cost_known: bool,
+    total_tokens: i64,
+    isolation_mode: &str,
+    queued_count: i64,
+) -> String {
+    let spend = format_spend_workspace(spent_usd, budget_usd, cost_known);
+    let tokens = format_tokens(total_tokens);
+    format!(
+        "尝试 {attempt}/{max_attempts} · {spend} · {tokens} · 隔离 {isolation_mode} · 队列 {queued_count}"
     )
 }
 
@@ -697,6 +835,54 @@ mod tests {
     }
 
     #[test]
+    fn usage_spend_tokens_and_context_meter_formatters() {
+        assert_eq!(format_tokens(0), "0 tok");
+        assert_eq!(format_tokens(850), "850 tok");
+        assert_eq!(format_tokens(12_340), "12.3k tok");
+        assert_eq!(format_tokens(1_250_000), "1.25M tok");
+
+        assert_eq!(
+            format_spend_workspace(0.125, Some(5.0), true),
+            "$0.125 / $5.00"
+        );
+        assert_eq!(format_spend_workspace(0.0, None, true), "$0.000");
+        assert_eq!(format_spend_workspace(0.0, None, false), "N/A");
+        assert_eq!(format_spend_workspace(0.0, Some(2.5), false), "N/A / $2.50");
+
+        assert_eq!(format_spend_compact(0.125, true, 2), "$0.12");
+        assert_eq!(format_spend_compact(0.125, true, 3), "$0.125");
+        assert_eq!(format_spend_compact(0.0, false, 2), "—");
+        assert_eq!(format_spend_compact(0.0, false, 3), "—");
+
+        assert_eq!(
+            format_task_header_usage_meta(2, 4, 0.125, Some(5.0), true, 12_500, "worktree", 1),
+            "尝试 2/4 · $0.125 / $5.00 · 12.5k tok · 隔离 worktree · 队列 1"
+        );
+        assert_eq!(
+            format_task_header_usage_meta(1, 3, 0.0, None, false, 420, "in-place", 0),
+            "尝试 1/3 · N/A · 420 tok · 隔离 in-place · 队列 0"
+        );
+
+        assert_eq!(format_context_meter(None, Some(200_000)), None);
+        assert_eq!(format_context_meter(Some(1000), None), None);
+        assert_eq!(format_context_meter(Some(1000), Some(0)), None);
+
+        let normal = format_context_meter(Some(53_000), Some(200_000)).unwrap();
+        assert_eq!(normal.label, "上下文 53.0k / 200.0k (27%)");
+        assert_eq!(normal.percent, 27);
+        assert!(!normal.is_warning);
+
+        let warn_exact = format_context_meter(Some(160_000), Some(200_000)).unwrap();
+        assert_eq!(warn_exact.label, "上下文 160.0k / 200.0k (80%)");
+        assert_eq!(warn_exact.percent, 80);
+        assert!(warn_exact.is_warning);
+
+        let warn_high = format_context_meter(Some(184_000), Some(200_000)).unwrap();
+        assert_eq!(warn_high.percent, 92);
+        assert!(warn_high.is_warning);
+    }
+
+    #[test]
     fn derive_gate_input_spec_handles_verify_secret_multiline_and_prefill() {
         let vr = derive_gate_input_spec("verify_required", None, None, None);
         assert!(vr.is_multiline);
@@ -762,5 +948,37 @@ mod tests {
         assert_eq!(v_pass.title, "第 2 次验收 · 通过");
         assert_eq!(v_pass.summary, "passed");
         assert_eq!(v_pass.commands_joined, "cargo fmt && cargo test");
+    }
+
+    #[test]
+    fn model_reasoning_badge_and_presets() {
+        assert_eq!(format_model_reasoning_badge(None, None), None);
+        assert_eq!(
+            format_model_reasoning_badge(Some(""), Some("default")),
+            None
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("gpt-5.3-codex"), Some("high")),
+            Some("gpt-5.3-codex · high".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(Some("sonnet"), Some("default")),
+            Some("sonnet".to_string())
+        );
+        assert_eq!(
+            format_model_reasoning_badge(None, Some("medium")),
+            Some("thinking:medium".to_string())
+        );
+
+        let codex = model_presets_for_driver("codex-acp");
+        assert_eq!(codex[0].0, "");
+        assert!(codex.iter().any(|(id, _)| id == "gpt-5.3-codex"));
+        let claude = model_presets_for_driver("claude-code-acp");
+        assert!(claude.iter().any(|(id, _)| id == "sonnet"));
+        let omp = model_presets_for_driver("omp-rpc");
+        assert!(
+            omp.iter()
+                .any(|(id, _)| id == "anthropic/claude-sonnet-4-5")
+        );
     }
 }

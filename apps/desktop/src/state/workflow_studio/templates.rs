@@ -84,6 +84,7 @@ impl Store {
         s.current_tpl_head_version.set(t.head_version);
         s.current_tpl_updated_at.set(t.updated_at);
         s.published_spec.set(t.published_spec.clone());
+        let loaded_versions_len = d.versions.len() as i64;
         s.versions.set(d.versions);
 
         let draft_v = t.draft.clone().filter(|dv| dv.get("spec").is_some());
@@ -120,7 +121,7 @@ impl Store {
                 String::new()
             });
         }
-        if t.head_version > 0 {
+        if t.head_version > loaded_versions_len {
             self.studio_refresh_versions();
         }
     }
@@ -138,47 +139,18 @@ impl Store {
 
     pub(super) fn build_studio_spec_value(&self) -> Value {
         let s = &self.wf_studio;
-        let mp = s
-            .max_parallel
-            .get()
-            .trim()
-            .parse::<i64>()
-            .unwrap_or(3)
-            .clamp(1, 16);
-        let name = {
-            let n = s.graph_name.get();
-            if n.trim().is_empty() {
-                s.current_tpl_name.get()
-            } else {
-                n
-            }
-        };
-        let mut clean_nodes: Vec<m::StudioNodeSpec> = s
-            .nodes
-            .get()
-            .into_iter()
-            .map(|mut n| {
-                n.id = n.id.trim().to_string();
-                n.depends_on = m::dedup_strings(&n.depends_on);
-                if n.kind == "gate" {
-                    n.auto_retry = Some(0);
-                }
-                n
-            })
-            .collect();
-        clean_nodes.shrink_to_fit();
-        json!({
-            "name": name,
-            "maxParallel": mp,
-            "graphVersion": 1,
-            "nodes": clean_nodes,
-        })
+        workstation_desktop_core::build_studio_spec_value(
+            &s.nodes.get(),
+            &s.graph_name.get(),
+            &s.current_tpl_name.get(),
+            &s.max_parallel.get(),
+        )
     }
 
     pub(super) fn build_studio_layout_value(&self) -> Value {
         let s = &self.wf_studio;
         let vp = s.viewport.get();
-        m::layout_value(
+        workstation_desktop_core::build_studio_layout_value(
             &s.positions.get(),
             &s.nodes.get(),
             vp.pan_x,
@@ -209,6 +181,7 @@ impl Store {
     }
 
     pub(super) fn save_studio_draft_with_force_and_silent(&self, force: bool, silent: bool) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         let id = s.current_tpl_id.get();
         if id.is_empty() || s.current_tpl_builtin.get() {
@@ -280,6 +253,7 @@ impl Store {
     }
 
     pub fn studio_confirm_save_as(&self) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         if s.busy.get() {
             return;
@@ -294,7 +268,7 @@ impl Store {
             let local_v = s.validation.get();
             if !local_v.ok {
                 self.studio_close_modal_core(ModalKind::SaveAs);
-                s.right_tab.set("check".into());
+                self.studio_select_right_tab("check");
                 self.set_notice(
                     "画布存在预检错误，请先修复后再发布模板（或取消勾选「立即发布 v1」先存草稿）",
                     "warn",
@@ -392,6 +366,7 @@ impl Store {
     }
 
     pub fn studio_request_publish(&self) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         if s.current_tpl_id.get().is_empty() || s.current_tpl_builtin.get() {
             self.studio_open_save_as_modal();
@@ -399,7 +374,7 @@ impl Store {
         }
         let v = s.validation.get();
         if !v.ok {
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice(
                 format!("预检发现 {} 个错误，请先修复后再发布版本", v.errors.len()),
                 "warn",
@@ -423,6 +398,7 @@ impl Store {
     }
 
     pub fn studio_confirm_publish(&self) {
+        self.flush_studio_local_validation_if_pending();
         let s = &self.wf_studio;
         let id = s.current_tpl_id.get();
         if id.is_empty() || s.busy.get() {
@@ -430,7 +406,7 @@ impl Store {
         }
         if !s.validation.get().ok {
             self.studio_close_modal_core(ModalKind::Publish);
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice("预检未通过，请修复错误后重试", "warn");
             return;
         }
@@ -502,6 +478,8 @@ impl Store {
                         .current_tpl_updated_at
                         .set(d.template.updated_at);
                     st.wf_studio.published_spec.set(d.template.published_spec);
+                    let loaded_versions_len = d.versions.len() as i64;
+                    st.wf_studio.versions.set(d.versions);
                     st.studio_clear_core_banner_only();
                     st.set_notice(
                         format!(
@@ -510,7 +488,9 @@ impl Store {
                         ),
                         "ok",
                     );
-                    st.studio_refresh_versions();
+                    if d.template.head_version > loaded_versions_len {
+                        st.studio_refresh_versions();
+                    }
                 }
             },
         );

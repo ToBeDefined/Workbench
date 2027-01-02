@@ -778,3 +778,395 @@ echo \"https://github.com/ToBeDefined/Workstation/pull/88\"\n",
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test]
+async fn repo_hunk_stage_unstage_discard_and_security_guards() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+
+    // Create a multi-hunk file with 20 lines so two edits produce two distinct hunks.
+    let mut base_lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+    std::fs::write(
+        repo.join("multi.rs"),
+        format!("{}\n", base_lines.join("\n")),
+    )
+    .unwrap();
+    git(&repo, &["add", "multi.rs"]);
+    git(&repo, &["commit", "-m", "add multi.rs"]);
+
+    // Edit line 2 (hunk 1) and line 19 (hunk 2) in working tree.
+    base_lines[1] = "line 2 modified".to_string();
+    base_lines[18] = "line 19 modified".to_string();
+    std::fs::write(
+        repo.join("multi.rs"),
+        format!("{}\n", base_lines.join("\n")),
+    )
+    .unwrap();
+
+    // Also modify protected.sh for protected-path hunk discard test.
+    std::fs::write(repo.join("protected.sh"), "#!/bin/sh\necho changed\n").unwrap();
+
+    let sock =
+        std::env::temp_dir().join(format!("workstation-hunk-ops-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let cwd_s = repo.to_string_lossy().to_string();
+
+    let hunk1_patch = "\
+diff --git a/multi.rs b/multi.rs
+--- a/multi.rs
++++ b/multi.rs
+@@ -1,3 +1,3 @@
+ line 1
+-line 2
++line 2 modified
+ line 3
+";
+
+    let hunk2_patch = "\
+diff --git a/multi.rs b/multi.rs
+--- a/multi.rs
++++ b/multi.rs
+@@ -18,3 +18,3 @@
+ line 18
+-line 19
++line 19 modified
+ line 20
+";
+
+    // 1. Stage only hunk 1 -> staged=true, unstaged=true; index has hunk 1 only.
+    let stage_res = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stage_res["ok"], true);
+    assert_eq!(stage_res["action"], "stageHunk");
+
+    let diff_after_stage = rpc
+        .request("repo.diff", json!({ "cwd": cwd_s }), 10_000)
+        .await
+        .unwrap();
+    let multi_entry = diff_after_stage["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "multi.rs")
+        .unwrap();
+    assert_eq!(multi_entry["staged"], true);
+    assert_eq!(multi_entry["unstaged"], true);
+
+    let staged_diff = Command::new("git")
+        .args(["-C", &cwd_s, "diff", "--cached", "--", "multi.rs"])
+        .output()
+        .unwrap();
+    let staged_txt = String::from_utf8_lossy(&staged_diff.stdout);
+    assert!(staged_txt.contains("+line 2 modified"));
+    assert!(!staged_txt.contains("+line 19 modified"));
+
+    // 2. Unstage hunk 1 -> staged=false, unstaged=true; working tree keeps both edits.
+    let unstage_res = rpc
+        .request(
+            "repo.unstageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unstage_res["ok"], true);
+    assert_eq!(unstage_res["action"], "unstageHunk");
+
+    let diff_after_unstage = rpc
+        .request("repo.diff", json!({ "cwd": cwd_s }), 10_000)
+        .await
+        .unwrap();
+    let multi_entry2 = diff_after_unstage["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "multi.rs")
+        .unwrap();
+    assert_eq!(multi_entry2["staged"], false);
+    assert_eq!(multi_entry2["unstaged"], true);
+    let wt_after_unstage = std::fs::read_to_string(repo.join("multi.rs")).unwrap();
+    assert!(wt_after_unstage.contains("line 2 modified"));
+    assert!(wt_after_unstage.contains("line 19 modified"));
+
+    // 3. Stage hunk 1 again, then discard hunk 2 -> working tree keeps hunk 1 and reverts hunk 2.
+    rpc.request(
+        "repo.stageHunk",
+        json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk1_patch }),
+        10_000,
+    )
+    .await
+    .unwrap();
+    let discard_res = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk2_patch }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(discard_res["ok"], true);
+    assert_eq!(discard_res["action"], "discardHunk");
+
+    let wt_after_discard = std::fs::read_to_string(repo.join("multi.rs")).unwrap();
+    assert!(wt_after_discard.contains("line 2 modified"));
+    assert!(wt_after_discard.contains("line 19\n"));
+    assert!(!wt_after_discard.contains("line 19 modified"));
+
+    // 4. Stale patch rejection -> WORKSPACE_ERROR from git apply --check.
+    let stale_err = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": hunk2_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("applying already-reverted hunk must fail as stale");
+    assert_eq!(stale_err.code, "WORKSPACE_ERROR");
+
+    // 5. Protected-path denial on repo.discardHunk -> POLICY_DENIED / protected_path.
+    let launched = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "test protected hunk discard",
+                "cwd": cwd_s,
+                "isolationMode": "in-place",
+                "protectedPaths": ["protected.sh"],
+                "autoStart": false
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    let tid = launched["taskId"].as_str().unwrap().to_string();
+    let protected_patch = "\
+diff --git a/protected.sh b/protected.sh
+--- a/protected.sh
++++ b/protected.sh
+@@ -1,2 +1,2 @@
+ #!/bin/sh
+-exit 0
++echo changed
+";
+    let err_prot = rpc
+        .request(
+            "repo.discardHunk",
+            json!({ "taskId": tid, "path": "protected.sh", "patch": protected_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("discarding hunk in protected.sh must be forbidden");
+    assert_eq!(err_prot.code, "POLICY_DENIED");
+    assert_eq!(err_prot.reason_code.as_deref(), Some("protected_path"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("protected.sh")).unwrap(),
+        "#!/bin/sh\necho changed\n"
+    );
+
+    // 6. Reject multi-file patch, path traversal header, and binary patch.
+    let multi_file_patch = format!("{hunk1_patch}{protected_patch}");
+    let err_multi = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": multi_file_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("multi-file patch must be rejected");
+    assert_eq!(err_multi.code, "INVALID_INPUT");
+
+    let traversal_patch = "\
+diff --git a/../escape.rs b/../escape.rs
+--- a/../escape.rs
++++ b/../escape.rs
+@@ -1 +1 @@
+-a
++b
+";
+    let err_trav = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": traversal_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("path traversal patch header must be rejected");
+    assert_eq!(err_trav.code, "POLICY_DENIED");
+    assert_eq!(err_trav.reason_code.as_deref(), Some("path_traversal"));
+
+    let binary_patch = "\
+diff --git a/multi.rs b/multi.rs
+GIT binary patch
+literal 4
+LcmZQzU|<0R00031
+";
+    let err_bin = rpc
+        .request(
+            "repo.stageHunk",
+            json!({ "cwd": cwd_s, "path": "multi.rs", "patch": binary_patch }),
+            10_000,
+        )
+        .await
+        .expect_err("binary patch must be rejected");
+    assert_eq!(err_bin.code, "INVALID_INPUT");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test]
+async fn repo_diff_summary_and_patch_modes_and_diff_file_rpc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+
+    // 1) Modified tracked file (+2 -1)
+    std::fs::write(
+        repo.join("tracked.rs"),
+        "fn main() {\n    println!(\"v2\");\n    println!(\"extra\");\n}\n",
+    )
+    .unwrap();
+    // 2) Renamed tracked file (+1 -0)
+    git(&repo, &["mv", "protected.sh", "renamed.sh"]);
+    std::fs::write(repo.join("renamed.sh"), "#!/bin/sh\necho ok\nexit 0\n").unwrap();
+    // 3) Deleted tracked file (+0 -1)
+    std::fs::remove_file(repo.join("guard_dir/check.txt")).unwrap();
+    // 4) Untracked file (+3 -0)
+    std::fs::write(repo.join("new_notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+
+    let sock = std::env::temp_dir().join(format!(
+        "workstation-diff-modes-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let cwd_s = repo.to_string_lossy().to_string();
+
+    // Summary mode with selectedPath = tracked.rs:
+    // - patch must be empty
+    // - tracked.rs has full oldContent and newContent
+    // - non-selected files omit oldContent and newContent
+    // - numstat & untracked line counts are exact
+    let summary_resp = rpc
+        .request(
+            "repo.diff",
+            json!({ "cwd": cwd_s, "mode": "summary", "selectedPath": "tracked.rs" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        summary_resp["patch"].as_str().unwrap(),
+        "",
+        "summary mode must omit unified patch"
+    );
+    let files = summary_resp["files"].as_array().unwrap();
+    let tracked = files.iter().find(|f| f["path"] == "tracked.rs").unwrap();
+    assert!(tracked["oldContent"].as_str().unwrap().contains("v1"));
+    assert!(tracked["newContent"].as_str().unwrap().contains("extra"));
+    assert_eq!(tracked["additions"], 2);
+    assert_eq!(tracked["deletions"], 1);
+
+    let renamed = files.iter().find(|f| f["path"] == "renamed.sh").unwrap();
+    assert_eq!(renamed["status"], "renamed");
+    assert_eq!(renamed["oldContent"], "");
+    assert_eq!(renamed["newContent"], "");
+    assert_eq!(renamed["additions"], 1);
+    assert_eq!(renamed["deletions"], 0);
+
+    let deleted = files
+        .iter()
+        .find(|f| f["path"] == "guard_dir/check.txt")
+        .unwrap();
+    assert_eq!(deleted["status"], "deleted");
+    assert_eq!(deleted["oldContent"], "");
+    assert_eq!(deleted["newContent"], "");
+    assert_eq!(deleted["additions"], 0);
+    assert_eq!(deleted["deletions"], 1);
+
+    let untracked = files.iter().find(|f| f["path"] == "new_notes.txt").unwrap();
+    assert_eq!(untracked["status"], "added");
+    assert_eq!(untracked["oldContent"], "");
+    assert_eq!(untracked["newContent"], "");
+    assert_eq!(untracked["additions"], 3);
+    assert_eq!(untracked["deletions"], 0);
+
+    // Patch mode: omits all file contents, returns full unified patch including untracked.
+    let patch_resp = rpc
+        .request(
+            "repo.diff",
+            json!({ "cwd": cwd_s, "mode": "patch" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    let patch_str = patch_resp["patch"].as_str().unwrap();
+    assert!(patch_str.contains("diff --git a/tracked.rs b/tracked.rs"));
+    assert!(patch_str.contains("diff --git a/new_notes.txt b/new_notes.txt"));
+    for f in patch_resp["files"].as_array().unwrap() {
+        assert_eq!(f["oldContent"], "", "patch mode must omit oldContent");
+        assert_eq!(f["newContent"], "", "patch mode must omit newContent");
+    }
+
+    // repo.diffFile fetches single file contents on demand.
+    let single = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": "new_notes.txt" }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(single["path"], "new_notes.txt");
+    assert_eq!(single["status"], "added");
+    assert_eq!(single["oldContent"], "");
+    assert_eq!(single["newContent"], "alpha\nbeta\ngamma\n");
+    assert_eq!(single["additions"], 3);
+    assert_eq!(single["deletions"], 0);
+
+    // repo.diffFile enforces validate_repo_rel_path and sensitive directory rejection.
+    let trav_err = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": "../outside.txt" }),
+            10_000,
+        )
+        .await
+        .expect_err("path traversal must be rejected");
+    assert_eq!(trav_err.code, "POLICY_DENIED");
+
+    let git_err = rpc
+        .request(
+            "repo.diffFile",
+            json!({ "cwd": cwd_s, "path": ".git/config" }),
+            10_000,
+        )
+        .await
+        .expect_err(".git path must be rejected");
+    assert_eq!(git_err.code, "POLICY_DENIED");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

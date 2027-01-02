@@ -12,8 +12,8 @@ impl Store {
         self.reset_push_health();
         self.close_active_transports();
         self.infra.transport.lock().unwrap().replace(transport);
-        self.connected.set(true);
-        self.last_conn_error.set(String::new());
+        self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
+        self.conn.last_conn_error.set(String::new());
         self.infra
             .last_dirty_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
@@ -24,7 +24,7 @@ impl Store {
 
     pub fn refresh_capabilities(&self) {
         let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
-        self.capabilities.update(|cap| {
+        self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
                 workstation_desktop_core::CapabilityEvent::FetchStarted { epoch },
@@ -35,8 +35,10 @@ impl Store {
             json!({}),
             8,
             move |st, res| {
-                st.capabilities.update(|cap| match res {
+                let mut succeeded = false;
+                st.conn.capabilities.update(|cap| match res {
                     Ok(manifest) => {
+                        succeeded = true;
                         workstation_desktop_core::reduce_capabilities(
                             cap,
                             workstation_desktop_core::CapabilityEvent::FetchSucceeded {
@@ -56,20 +58,63 @@ impl Store {
                         );
                     }
                 });
+                if succeeded {
+                    st.reconcile_driver_selections();
+                }
             },
         );
     }
 
+    pub fn reconcile_driver_selections(&self) {
+        let cap = self.conn.capabilities.get_untracked();
+        let launch_opts = cap.driver_options(false);
+        let next_launch =
+            cap.resolve_selected_driver(&self.launch.launch_driver.get_untracked(), &launch_opts);
+        if self.launch.launch_driver.get_untracked() != next_launch {
+            self.launch.launch_driver.set(next_launch);
+        }
+        let capsule_opts = cap.driver_options(true);
+        let next_capsule = cap
+            .resolve_selected_driver(&self.capsule.capsule_driver.get_untracked(), &capsule_opts);
+        if self.capsule.capsule_driver.get_untracked() != next_capsule {
+            self.capsule.capsule_driver.set(next_capsule);
+        }
+        let studio_launch_opts = cap.studio_driver_options(false);
+        let next_studio_launch = cap.resolve_selected_driver(
+            &self.wf_studio.launch_driver.get_untracked(),
+            &studio_launch_opts,
+        );
+        if self.wf_studio.launch_driver.get_untracked() != next_studio_launch {
+            self.wf_studio.launch_driver.set(next_studio_launch);
+        }
+        let studio_node_opts = cap.studio_driver_options(true);
+        let next_studio_node = cap.resolve_selected_driver(
+            &self.wf_studio.sel_driver_kind.get_untracked(),
+            &studio_node_opts,
+        );
+        if self.wf_studio.sel_driver_kind.get_untracked() != next_studio_node {
+            self.wf_studio.sel_driver_kind.set(next_studio_node);
+        }
+    }
+
     pub fn has_capability(&self, capability_id: &str) -> bool {
-        self.capabilities.get().has_capability(capability_id)
+        self.conn.capabilities.get().has_capability(capability_id)
     }
 
-    pub fn driver_options(&self, compact: bool) -> Vec<(String, String)> {
-        self.capabilities.get().driver_options(compact)
+    pub fn supports_feature(&self, feature: workstation_desktop_core::DesktopFeature) -> bool {
+        self.conn.capabilities.get().supports_feature(feature)
     }
 
-    pub fn studio_driver_options(&self, include_inherit: bool) -> Vec<(String, String)> {
-        self.capabilities
+    pub fn driver_options(&self, compact: bool) -> Vec<workstation_desktop_core::DriverOption> {
+        self.conn.capabilities.get().driver_options(compact)
+    }
+
+    pub fn studio_driver_options(
+        &self,
+        include_inherit: bool,
+    ) -> Vec<workstation_desktop_core::DriverOption> {
+        self.conn
+            .capabilities
             .get()
             .studio_driver_options(include_inherit)
     }
@@ -89,6 +134,7 @@ impl Store {
         self.tick_refresh_coalescer();
         self.tick_poll_fallback();
         self.tick_workflow_studio();
+        self.tick_mr_poll();
     }
 
     pub fn tick_pushes(&self) {
@@ -109,7 +155,7 @@ impl Store {
         if events.is_empty() {
             return;
         }
-        let sel = self.selected_id.get();
+        let sel = self.nav.selected_id.get();
         let out = {
             let mut seq_guard = self.infra.last_seen_seq.lock().unwrap();
             crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
@@ -118,23 +164,32 @@ impl Store {
         for lc in out.lifecycle_events {
             match lc {
                 ConnectionEvent::Connecting => {
-                    if self.conn_mode.get() == "wss" && !self.connected.get() {
-                        self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+                    if !self.conn.connected.get() {
+                        self.set_connection_state(
+                            workstation_desktop_core::ConnectionState::Connecting,
+                        );
+                    }
+                    if self.conn.conn_mode.get() == "wss" && !self.conn.connected.get() {
+                        self.conn
+                            .active_scopes
+                            .set("正在完成 DPoP 鉴权…".to_string());
                     }
                 }
                 ConnectionEvent::Connected { scopes } => {
-                    let was_connected = self.connected.get();
-                    self.connected.set(true);
-                    self.last_conn_error.set(String::new());
-                    let mode = self.conn_mode.get();
+                    let was_connected = self.conn.connected.get();
+                    self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
+                    self.conn.last_conn_error.set(String::new());
+                    let mode = self.conn.conn_mode.get();
                     if mode == "wss" {
-                        self.active_scopes.set(if scopes.is_empty() {
+                        self.conn.active_scopes.set(if scopes.is_empty() {
                             "已鉴权（服务器未返回 scope 列表）".to_string()
                         } else {
                             scopes.join(", ")
                         });
                     } else {
-                        self.active_scopes.set("本机全权 (local UDS)".to_string());
+                        self.conn
+                            .active_scopes
+                            .set("本机全权 (local UDS)".to_string());
                     }
                     let should_notify = self
                         .infra
@@ -150,11 +205,15 @@ impl Store {
                 }
                 ConnectionEvent::Failed { error } => {
                     self.reset_push_health();
-                    let prev_err = self.last_conn_error.get();
-                    self.last_conn_error.set(error.clone());
-                    let mode = self.conn_mode.get();
+                    self.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
+                    let error = crate::ui_copy::format_connection_error(&error);
+                    let prev_err = self.conn.last_conn_error.get();
+                    self.conn.last_conn_error.set(error.clone());
+                    let mode = self.conn.conn_mode.get();
                     if mode == "wss" {
-                        self.active_scopes.set(format!("连接失败: {error}"));
+                        self.conn.active_scopes.set(format!("连接失败: {error}"));
                     }
                     let had_pending = self
                         .infra
@@ -170,32 +229,50 @@ impl Store {
                 }
                 ConnectionEvent::Disconnected { reason } => {
                     self.reset_push_health();
-                    self.connected.set(false);
+                    self.set_connection_state(
+                        workstation_desktop_core::ConnectionState::Disconnected,
+                    );
                     self.set_dock_badge(0);
                     if let Some(r) = reason
                         && !r.is_empty()
-                        && self.last_conn_error.get().is_empty()
+                        && self.conn.last_conn_error.get().is_empty()
                     {
-                        self.last_conn_error.set(r);
+                        self.conn
+                            .last_conn_error
+                            .set(crate::ui_copy::format_connection_error(&r));
                     }
                 }
             }
         }
 
         if let Some(err) = out.conn_error {
-            self.last_conn_error.set(err);
+            self.conn
+                .last_conn_error
+                .set(crate::ui_copy::format_connection_error(&err));
         }
-        if let Some(conn) = out.status_conn {
-            self.connected.set(conn);
+        if let Some(next_state) = out.conn_state {
+            self.set_connection_state(next_state);
+            if next_state == workstation_desktop_core::ConnectionState::Connected {
+                self.conn.last_conn_error.set(String::new());
+            } else if next_state == workstation_desktop_core::ConnectionState::Disconnected {
+                self.reset_push_health();
+                self.set_dock_badge(0);
+            }
+        } else if let Some(conn) = out.status_conn {
+            self.set_connection_state(if conn {
+                workstation_desktop_core::ConnectionState::Connected
+            } else {
+                workstation_desktop_core::ConnectionState::Disconnected
+            });
             if conn {
-                self.last_conn_error.set(String::new());
+                self.conn.last_conn_error.set(String::new());
             } else {
                 self.reset_push_health();
                 self.set_dock_badge(0);
             }
         }
         if !out.notifications.is_empty() {
-            let ov = self.overview.get();
+            let ov = self.nav.overview.get();
             for ev in out.notifications {
                 let should_send = self
                     .infra
@@ -212,16 +289,49 @@ impl Store {
             }
         }
         if out.clear_stream {
-            self.stream_text.set(String::new());
+            self.mission.stream_text.set(String::new());
+            self.mission.stream_thought.set(String::new());
         }
         if !out.text_delta.is_empty() {
-            self.stream_text.update(|s| s.push_str(&out.text_delta));
+            self.mission
+                .stream_text
+                .update(|s| s.push_str(&out.text_delta));
+        }
+        if !out.thought_delta.is_empty() {
+            self.mission.stream_thought.update(|s| {
+                crate::store_logic::append_bounded_thought(
+                    s,
+                    &out.thought_delta,
+                    crate::store_logic::STREAM_THOUGHT_MAX_BYTES,
+                );
+            });
+        }
+        if let Some(usage) = out.live_usage {
+            self.mission.ledger.update(|m_arc| {
+                let m = Arc::make_mut(m_arc);
+                if let Some(toks) = usage.total_tokens {
+                    m.budget.total_tokens = toks.max(0);
+                }
+                if usage.cost_known {
+                    m.budget.cost_known = true;
+                    if let Some(spent) = usage.spent_usd {
+                        m.budget.spent_usd = spent;
+                        m.task.spent_usd = m.task.spent_usd.max(spent);
+                    }
+                }
+                if usage.context_used.is_some() {
+                    m.budget.context_used = usage.context_used;
+                }
+                if usage.context_size.is_some() {
+                    m.budget.context_size = usage.context_size;
+                }
+            });
         }
         if out.opened {
-            self.connected.set(true);
+            self.set_connection_state(workstation_desktop_core::ConnectionState::Connected);
             let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
             self.reset_push_health();
-            self.capabilities.update(|cap| {
+            self.conn.capabilities.update(|cap| {
                 workstation_desktop_core::reduce_capabilities(
                     cap,
                     workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
@@ -248,9 +358,10 @@ impl Store {
     }
 
     pub fn tick_refresh_coalescer(&self) {
-        if self.toast_visible.get() && now_ms() >= self.infra.toast_expire_ms.load(Ordering::SeqCst)
+        if self.conn.toast_visible.get()
+            && now_ms() >= self.infra.toast_expire_ms.load(Ordering::SeqCst)
         {
-            self.toast_visible.set(false);
+            self.conn.toast_visible.set(false);
         }
         let dirty_o = self.infra.dirty_overview.load(Ordering::SeqCst);
         let dirty_m = self.infra.dirty_mission.load(Ordering::SeqCst);
@@ -270,7 +381,7 @@ impl Store {
             self.infra.dirty_overview.store(false, Ordering::SeqCst);
             self.refresh_overview();
         }
-        let has_sel = !self.selected_id.get().is_empty();
+        let has_sel = !self.nav.selected_id.get().is_empty();
         if dirty_m {
             self.infra.dirty_mission.store(false, Ordering::SeqCst);
             if has_sel {
@@ -285,9 +396,11 @@ impl Store {
         }
         if dirty_r {
             self.infra.dirty_resources.store(false, Ordering::SeqCst);
-            if self.active_tab.get() == "pool" {
+            if self.nav.active_tab.get() == "pool" {
                 self.refresh_resources();
-                self.load_mobile_devices();
+                if self.supports_feature(workstation_desktop_core::DesktopFeature::MobileVerify) {
+                    self.load_mobile_devices();
+                }
             }
         }
     }
@@ -311,7 +424,7 @@ impl Store {
     }
 
     pub fn should_skip_fallback_ledger_poll(&self, selected_id: &str) -> bool {
-        let ledger = self.ledger.get_untracked();
+        let ledger = self.mission.ledger.get_untracked();
         workstation_desktop_core::should_skip_fallback_ledger_poll(
             selected_id,
             &ledger.task.id,
@@ -321,7 +434,7 @@ impl Store {
     }
 
     pub fn tick_poll_fallback(&self) {
-        if !self.connected.get_untracked() {
+        if !self.conn.connected.get_untracked() {
             return;
         }
         let now = now_ms();
@@ -337,8 +450,8 @@ impl Store {
         }
         self.infra.last_poll_ms.store(now, Ordering::SeqCst);
         self.refresh_overview();
-        let sel = self.selected_id.get_untracked();
-        if self.active_tab.get_untracked() == "task"
+        let sel = self.nav.selected_id.get_untracked();
+        if self.nav.active_tab.get_untracked() == "task"
             && !sel.is_empty()
             && !self.should_skip_fallback_ledger_poll(&sel)
         {
@@ -348,7 +461,7 @@ impl Store {
 
     pub fn subscribe_streams_if_needed(&self) {
         let Some(_tr) = self.transport() else { return };
-        if !self.connected.get() {
+        if !self.conn.connected.get() {
             return;
         }
         let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
@@ -357,11 +470,12 @@ impl Store {
             self.infra.domain_sub_epoch.store(epoch, Ordering::SeqCst);
             let after_seq = *self.infra.last_seen_seq.lock().unwrap();
             let seed_tid = {
-                let s = self.selected_id.get();
+                let s = self.nav.selected_id.get();
                 if !s.is_empty() {
                     s
                 } else {
-                    self.overview
+                    self.nav
+                        .overview
                         .get()
                         .missions
                         .first()
@@ -470,7 +584,7 @@ impl Store {
             );
         }
 
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }

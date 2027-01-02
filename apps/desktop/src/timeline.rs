@@ -97,6 +97,8 @@ impl TimelineSink for Vec<Arc<TimelineItem>> {
     }
 }
 
+const TOOL_OUTPUT_MAX_CHARS: usize = 4000;
+
 pub fn truncate_chars(s: &str, max: usize) -> String {
     let mut chars = s.chars();
     let mut out: String = chars.by_ref().take(max).collect();
@@ -238,6 +240,7 @@ where
                     kind: $kind_s.to_string(),
                     title: $title,
                     text: $text,
+                    output: String::new(),
                     tone: $tone.to_string(),
                     icon: $icon.to_string(),
                     ts,
@@ -331,7 +334,7 @@ where
                     pl.get("preview")
                         .or_else(|| pl.get("result"))
                         .unwrap_or(&Value::Null),
-                    220,
+                    TOOL_OUTPUT_MAX_CHARS,
                 );
                 if !id.is_empty()
                     && let Some(idx) = tool_pos.remove(id)
@@ -342,8 +345,8 @@ where
                         } else {
                             "done".into()
                         };
-                        if is_err && !preview.is_empty() {
-                            item.text = format!("{}\n{}", item.text, preview);
+                        if !preview.is_empty() {
+                            item.output = preview.clone();
                         }
                     });
                     continue;
@@ -354,14 +357,20 @@ where
                     } else {
                         str_of("toolName")
                     };
-                    emit!(
-                        "tool_err",
-                        format!("{tn} 报错"),
-                        truncate_chars(&preview, 200),
-                        "bad",
-                        "alert",
-                        "failed"
-                    );
+                    items.push_item(TimelineItem {
+                        kind: "tool_err".to_string(),
+                        title: format!("{tn} 报错"),
+                        text: String::new(),
+                        output: preview,
+                        tone: "bad".to_string(),
+                        icon: "alert".to_string(),
+                        ts,
+                        seq,
+                        state: "failed".to_string(),
+                        checkpoint_id: String::new(),
+                        attempt: 0,
+                        tree_hash: String::new(),
+                    });
                 }
             }
             "verification_completed" => {
@@ -476,6 +485,7 @@ where
                     } else {
                         format!("treeHash {} · {}", short_th, cp_id)
                     },
+                    output: String::new(),
                     tone: "accent".to_string(),
                     icon: "history".to_string(),
                     ts,
@@ -508,6 +518,31 @@ where
                     format!("工作区已回退（第 {} 轮）", attempt),
                     summary,
                     "ok",
+                    "history",
+                    "done",
+                );
+            }
+            "task_forked" => {
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let src_task = str_of("forkedFromTaskId");
+                let src_cp = str_of("forkedFromCheckpointId");
+                let wt = str_of("worktreePath");
+                let summary = if wt.is_empty() {
+                    format!(
+                        "从任务 {} 的第 {} 轮快照（{}）创建隔离分叉",
+                        src_task, attempt, src_cp
+                    )
+                } else {
+                    format!(
+                        "从任务 {} 的第 {} 轮快照（{}）创建隔离分叉 · worktree {}",
+                        src_task, attempt, src_cp, wt
+                    )
+                };
+                emit!(
+                    "rewind",
+                    format!("已从第 {} 轮快照分叉", attempt),
+                    summary,
+                    "accent",
                     "history",
                     "done",
                 );
@@ -696,10 +731,37 @@ mod tests {
         assert_eq!(items[0].kind, "user");
         assert_eq!(items[1].kind, "tool");
         assert_eq!(items[1].state, "failed");
-        assert!(items[1].text.contains("cargo test"));
-        assert!(items[1].text.contains("assertion failed"));
+        assert_eq!(items[1].text, "cargo test");
+        assert!(items[1].output.contains("assertion failed"));
         assert_eq!(items[2].title, "Agent");
         assert_eq!(items[3].tone, "ok");
+    }
+
+    #[test]
+    fn tool_finished_populates_output_for_success_and_error_while_preserving_args() {
+        let long_ok_output = "a".repeat(3900);
+        let over_limit_err = "e".repeat(4200);
+        let evs = vec![
+            json!({"type": "tool_started", "seq": 1, "ts": 1000, "payload": {"id": "t_ok", "toolName": "read", "args": {"path": "src/main.rs"}}}),
+            json!({"type": "tool_finished", "seq": 2, "ts": 1100, "payload": {"id": "t_ok", "toolName": "read", "isError": false, "preview": long_ok_output}}),
+            json!({"type": "tool_started", "seq": 3, "ts": 1200, "payload": {"id": "t_err", "toolName": "bash", "args": {"command": "cargo check"}}}),
+            json!({"type": "tool_finished", "seq": 4, "ts": 1300, "payload": {"id": "t_err", "toolName": "bash", "isError": true, "preview": over_limit_err}}),
+        ];
+        let items = build_timeline(&evs);
+        assert_eq!(items.len(), 2);
+
+        // Non-error tool preserves args in text and stores full 3,900-char preview in output
+        assert_eq!(items[0].kind, "tool");
+        assert_eq!(items[0].state, "done");
+        assert_eq!(items[0].text, "src/main.rs");
+        assert_eq!(items[0].output.len(), 3900);
+
+        // Error tool preserves args in text and stores truncated 4,000-char preview + ellipsis in output
+        assert_eq!(items[1].kind, "tool");
+        assert_eq!(items[1].state, "failed");
+        assert_eq!(items[1].text, "cargo check");
+        assert_eq!(items[1].output.chars().count(), 4001);
+        assert!(items[1].output.ends_with('…'));
     }
 
     #[test]

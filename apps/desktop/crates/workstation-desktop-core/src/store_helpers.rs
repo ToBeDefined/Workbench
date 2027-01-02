@@ -206,10 +206,10 @@ pub fn enrich_notification_body(
     mission_title: Option<&str>,
     default_body: &str,
 ) -> String {
-    if reason == "gate_opened" {
-        if let Some(title) = gate_title.filter(|t| !t.trim().is_empty()) {
-            return title.to_string();
-        }
+    if reason == "gate_opened"
+        && let Some(title) = gate_title.filter(|t| !t.trim().is_empty())
+    {
+        return title.to_string();
     }
     if let Some(title) = mission_title.filter(|t| !t.trim().is_empty()) {
         return format!("{title} · {default_body}");

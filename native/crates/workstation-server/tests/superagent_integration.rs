@@ -924,6 +924,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             vec![workstation_server::types::GateChoice {
                 id: "allow_once".into(),
                 label: "允许".into(),
+                rule_prefixes: Vec::new(),
             }],
             Some("allow_once".into()),
             json!({}),
@@ -1026,11 +1027,15 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             parent_task_id: None,
             pool_slot_id: None,
             driver_command: None,
+            model: None,
+            reasoning_effort: None,
             mobile: None,
             workflow_spec: None,
             template_id: None,
+            mcp_servers: vec![],
             template_version: None,
             workflow_layout: None,
+            attachments: vec![],
         };
         let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
         if i < 5 {
@@ -1246,6 +1251,7 @@ fn spawn_fake_omp_fixture(
         session_dir: home.join("omp-sessions").to_string_lossy().into_owned(),
         resume_thread_id: None,
         model: None,
+        thinking_level: None,
         autonomy_profile: "A2".into(),
         budget_usd: None,
         max_time: None,
@@ -1253,6 +1259,7 @@ fn spawn_fake_omp_fixture(
         env_extra: std::collections::HashMap::new(),
         allow_custom_binary: true,
         server_default_omp: None,
+        mcp_servers: vec![],
     };
     (tmp, spec, home)
 }

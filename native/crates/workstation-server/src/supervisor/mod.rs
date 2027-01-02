@@ -8,9 +8,9 @@ mod workflow_ops;
 
 pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
+pub use lifecycle::{ForkTaskOptions, WorktreeCleanupOptions};
 
 use crate::drivers::DriverHandle;
-use crate::policy;
 use crate::store::Store;
 use crate::types::*;
 use crate::workspace::PreparedWorkspace;
@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, broadcast, watch};
+use workstation_application::policy;
 
 pub struct RuntimeFlags {
     pub turn_in_flight: AtomicBool,
@@ -32,7 +33,7 @@ pub struct RuntimeFlags {
 #[derive(Default)]
 pub struct LoopLifecycle {
     pub running: bool,
-    pub pending_restart: Option<Option<String>>,
+    pub pending_restart: Option<(Option<String>, Vec<PromptAttachment>)>,
 }
 
 pub struct TaskRuntime {
@@ -40,6 +41,8 @@ pub struct TaskRuntime {
     pub flags: Arc<RuntimeFlags>,
     pub loop_lifecycle: parking_lot::Mutex<LoopLifecycle>,
     pub driver: Mutex<Option<DriverHandle>>,
+    pub active_driver_tx:
+        parking_lot::Mutex<Option<tokio::sync::mpsc::UnboundedSender<crate::drivers::DriverCmd>>>,
     pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
     pub cancel_signal: Arc<AtomicBool>,
@@ -244,6 +247,7 @@ impl Supervisor {
             }),
             loop_lifecycle: parking_lot::Mutex::new(LoopLifecycle::default()),
             driver: Mutex::new(None),
+            active_driver_tx: parking_lot::Mutex::new(None),
             workspace: parking_lot::Mutex::new(None),
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
@@ -278,7 +282,7 @@ pub(crate) mod test_support {
     use crate::drivers::{AgentEvent, DriverCmd, DriverHandle, SpawnDriverSpec};
     use crate::gitlab::GitlabClient;
     use crate::hub::Hub;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::path::Path;
     use tokio::sync::mpsc;
 
@@ -367,13 +371,20 @@ pub(crate) mod test_support {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        Arc::new(AppState {
+        let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
+        Arc::new_cyclic(|weak| AppState {
             config: cfg,
+            app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
+                weak.clone(),
+                store.clone(),
+                hub.clone(),
+            )),
             store,
             hub,
             supervisor,
             gitlab: GitlabClient::from_env(),
             auth,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         })
@@ -385,18 +396,104 @@ pub(crate) mod test_support {
         cwd: &Path,
         driver_kind: &str,
     ) -> TaskRecord {
-        let req: LaunchRequest = serde_json::from_value(json!({
+        create_test_task_with(
+            state,
+            json!({
+                "mode": mode,
+                "cwd": cwd.to_string_lossy(),
+                "driverKind": driver_kind,
+            }),
+        )
+        .await
+    }
+
+    pub(crate) async fn create_test_task_with(state: &AppState, overrides: Value) -> TaskRecord {
+        let mut base = json!({
             "goal": "unit test goal",
-            "mode": mode,
-            "cwd": cwd.to_string_lossy(),
-            "driverKind": driver_kind,
+            "mode": "task",
+            "cwd": ".",
+            "driverKind": "omp-rpc",
             "isolationMode": "in_place",
             "autonomyProfile": "A2",
             "maxAttempts": 3,
             "autoStart": false
-        }))
-        .unwrap();
-        let (task, _) = state.store.create_task(&req, mode).await.unwrap();
+        });
+        if let (Some(dst), Some(src)) = (base.as_object_mut(), overrides.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+        let mode = base
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("task")
+            .to_string();
+        let req: LaunchRequest = serde_json::from_value(base).unwrap();
+        let (task, _) = state.store.create_task(&req, &mode).await.unwrap();
         task
+    }
+
+    pub(crate) async fn create_open_gate(
+        state: &AppState,
+        task_id: Option<&str>,
+        kind: &str,
+        risk_class: &str,
+        choices: Vec<GateChoice>,
+        context: Value,
+    ) -> GateRecord {
+        let (gate, _) = state
+            .store
+            .create_gate(
+                task_id.map(str::to_string),
+                kind,
+                &format!("test gate {}", kind),
+                "unit test gate summary",
+                risk_class,
+                &json!({ "kind": kind }),
+                choices,
+                None,
+                context,
+                None,
+            )
+            .await
+            .unwrap();
+        gate
+    }
+
+    pub(crate) fn make_ui_responder() -> (
+        crate::drivers::UiResponder,
+        mpsc::UnboundedReceiver<DriverCmd>,
+    ) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (crate::drivers::UiResponder { tx }, rx)
+    }
+
+    pub(crate) fn make_supervisor_with_driver_and_clock(
+        dir: &Path,
+        driver: Arc<FakeAgentDriver>,
+        clock: Arc<dyn Clock>,
+    ) -> Arc<Supervisor> {
+        let reg = Arc::new(AgentDriverRegistry::new(driver));
+        Arc::new(Supervisor::with_registry_and_clock(
+            dir.to_path_buf(),
+            None,
+            reg,
+            clock,
+        ))
+    }
+
+    pub(crate) async fn wait_for_open_gate(state: &AppState, task_id: &str) -> GateRecord {
+        for _ in 0..400 {
+            let gates = state
+                .store
+                .list_gates(Some("open".into()), Some(task_id.to_string()), 10)
+                .await
+                .unwrap();
+            if let Some(g) = gates.into_iter().next() {
+                return g;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("timed out waiting for open gate for task {}", task_id);
     }
 }

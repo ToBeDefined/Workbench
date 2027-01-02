@@ -1,7 +1,7 @@
-use super::{dyn_btn, section_title, studio_input};
 use crate::state::Store;
 use crate::theme as t;
 use crate::types::WorkflowTemplateSummary;
+use crate::ui_copy;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
@@ -20,7 +20,7 @@ fn category_zh(cat: &str) -> &'static str {
 pub(super) fn left_panel(st: Store, window_id: &str) -> View {
     let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> nsh_base::ButtonElement {
         let k_s = kind.to_string();
-        dyn_btn(label.to_string(), k::BtnKind::Secondary, tid, move || {
+        k::btn_small(label.to_string(), k::BtnKind::Secondary, tid, move || {
             stc.studio_add_node_of_kind(&k_s)
         })
     };
@@ -68,12 +68,30 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
                     view()
                         .flex_row()
                         .gap(px(6.0))
-                        .child(view().flex_1().child(quick_btn(
-                            "+ 移动端",
-                            "mobile",
-                            "studio-add-mobile",
-                            st.clone(),
-                        )))
+                        .child(when(
+                            {
+                                let st_mob_c = st.clone();
+                                move || {
+                                    st_mob_c.supports_feature(
+                                        workstation_desktop_core::DesktopFeature::MobileNode,
+                                    )
+                                }
+                            },
+                            {
+                                let st_mob = st.clone();
+                                move || {
+                                    view()
+                                        .flex_1()
+                                        .child(quick_btn(
+                                            "+ 移动端",
+                                            "mobile",
+                                            "studio-add-mobile",
+                                            st_mob.clone(),
+                                        ))
+                                        .into_element()
+                                }
+                            },
+                        ))
                         .child(view().flex_1().child(quick_btn(
                             "+ 审批门禁",
                             "gate",
@@ -84,7 +102,7 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
         )
         .child(view().px(px(10.0)).pb(px(8.0)).child(k::select_pills(
             &[("templates", "模板库"), ("patterns", "积木片段")],
-            st.wf_studio.left_tab,
+            st.wf_studio.left_tab.read_only(),
             {
                 let c = st.clone();
                 move |val| c.studio_set_left_tab(&val.to_string())
@@ -124,45 +142,13 @@ pub(super) fn left_panel(st: Store, window_id: &str) -> View {
 
 fn cat_chip(val: &str, label: &str, st: Store) -> nsh_base::ButtonElement {
     let v = val.to_string();
-    let v_bg = val.to_string();
-    let v_bd = val.to_string();
-    let v_tx = val.to_string();
     let v_sel = val.to_string();
     let cat = st.wf_studio.tpl_category;
-    k::interactive_row(&format!("studio-cat-filter-{}", val), move || {
-        st.studio_set_tpl_category(&v)
-    })
-    .px(px(8.0))
-    .py(px(3.5))
-    .rounded(px(7.0))
-    .selected(move || cat.get() == v_sel)
-    .bg(move || {
-        if cat.get() == v_bg {
-            t::seg_active()
-        } else {
-            t::hover_tint(0.0)
-        }
-    })
-    .border(px(1.0))
-    .border_color(move || {
-        if cat.get() == v_bd {
-            t::accent().opacity(0.5)
-        } else {
-            t::hairline()
-        }
-    })
-    .child(
-        text(label.to_string())
-            .text_size(px(10.8))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(move || {
-                if cat.get() == v_tx {
-                    t::accent_soft()
-                } else {
-                    t::text_muted()
-                }
-            })
-            .number_of_lines(1),
+    k::chip_button(
+        label.to_string(),
+        move || cat.get() == v_sel,
+        &format!("studio-cat-filter-{}", val),
+        move || st.studio_set_tpl_category(&v),
     )
 }
 
@@ -197,19 +183,22 @@ fn tpl_library_view(st: Store, window_id: &str) -> View {
                     view()
                         .flex_row()
                         .gap(px(6.0))
-                        .items_center()
-                        .child(view().flex_1().child(studio_input(
-                            st.wf_studio.tpl_search,
-                            "搜索模板名称或标签…",
-                            "input-studio-tpl-search",
-                            false,
-                            30.0,
-                            {
-                                let c = st.clone();
-                                move |q| c.studio_set_tpl_search(q)
-                            },
-                        )))
-                        .child(dyn_btn(
+                        .items_end()
+                        .child(view().flex_1().min_w(px(0.0)).child(
+                            k::labeled_text_field_on_change(
+                                ui_copy::STUDIO_FIELD_TPL_SEARCH,
+                                st.wf_studio.tpl_search,
+                                "搜索模板名称或标签…",
+                                "input-studio-tpl-search",
+                                false,
+                                30.0,
+                                {
+                                    let c = st.clone();
+                                    move |q| c.studio_set_tpl_search(q)
+                                },
+                            ),
+                        ))
+                        .child(k::btn_small(
                             "+ 新建",
                             k::BtnKind::Primary,
                             "studio-new-template-btn",
@@ -478,7 +467,7 @@ fn pattern_library_view(st: Store) -> View {
             .child(k::text_label(title.to_string(), 12.0, t::text()))
             .child(k::text_label(desc.to_string(), 10.5, t::text_muted()))
             .child(
-                dyn_btn("插入到画布", k::BtnKind::Secondary, tid, move || {
+                k::btn_small("插入到画布", k::BtnKind::Secondary, tid, move || {
                     stc.studio_insert_pattern(&ps)
                 })
                 .self_start(),
@@ -495,12 +484,12 @@ fn pattern_library_view(st: Store) -> View {
                     .p(px(11.0))
                     .flex_col()
                     .gap(px(8.0))
-                    .child(section_title("节点组件（点击添加，拖拽入画布）"))
+                    .child(k::heading("节点组件（点击添加，拖拽入画布）", t::typography::SIZE_MD))
                     .child(comp_card("智能体实现 Agent", "自主闭环子任务：写码 + 自修复 + 验收", "agent", "accent", st.clone()))
                     .child(comp_card("命令验证 Command", "独立 shell 验收，支持自动重试与失败策略", "command", "ok", st.clone()))
                     .child(comp_card("移动端验收 Mobile", "iOS / Android 构建安装与 UI 断言", "mobile", "ok", st.clone()))
                     .child(comp_card("审批门禁 Gate", "显式人工卡点：批准 / 知情跳过 / 驳回", "gate", "warn", st.clone()))
-                    .child(view().pt(px(6.0)).child(section_title("快捷编排积木（整组预连线）")))
+                    .child(view().pt(px(6.0)).child(k::heading("快捷编排积木（整组预连线）", t::typography::SIZE_MD)))
                     .child(pat_card("故障修复闭环组", "根因诊断 → 根因修复 → 独立回归复验，自动接在选中节点后。", "repair", "studio-pattern-repair", st.clone()))
                     .child(pat_card("并行双路验证扇出", "并行单测 + 只读代码审查 → 汇合总验收，共享父集成目录。", "fanout", "studio-pattern-fanout", st.clone()))
                     .child(pat_card("交付确认与放行组", "交付摘要 Agent → 人工确认 Gate → 放行后最终复验。", "release", "studio-pattern-release", st.clone()))

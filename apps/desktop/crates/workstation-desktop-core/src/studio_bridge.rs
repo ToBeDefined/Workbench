@@ -1,6 +1,6 @@
 use crate::model::DocSnapshot;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 pub use workstation_domain::dedup_strings;
 use workstation_domain::{DagNode, DagNodeMut, MobileVerifySpec, WorkflowNodeSpec};
 
@@ -96,7 +96,7 @@ impl StudioNodeSpec {
 
     pub fn effective_timeout_sec(&self) -> u64 {
         self.timeout_sec
-            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+            .unwrap_or(workstation_domain::DEFAULT_NODE_TIMEOUT_SEC)
     }
 }
 
@@ -213,6 +213,22 @@ pub fn from_domain_node(n: &WorkflowNodeSpec) -> StudioNodeSpec {
 
 pub fn studio_nodes_vec(snap: &DocSnapshot) -> Vec<StudioNodeSpec> {
     snap.nodes.iter().map(from_domain_node).collect()
+}
+
+pub fn snapshot_from_parts(
+    nodes: &[StudioNodeSpec],
+    name: &str,
+    positions: &std::collections::HashMap<String, (f64, f64)>,
+    mp_str: &str,
+) -> DocSnapshot {
+    DocSnapshot {
+        nodes: nodes.iter().map(to_domain_node).collect(),
+        positions: positions.clone(),
+        name: name.to_string(),
+        max_parallel: mp_str.trim().parse::<usize>().ok().or(Some(3)),
+        graph_version: 1,
+        updated_at: 0,
+    }
 }
 
 pub fn spec_value_from_snapshot(snap: &DocSnapshot, fallback_name: &str) -> Value {
@@ -369,5 +385,50 @@ mod tests {
         assert_eq!(val["name"], "Release Flow");
         assert_eq!(val["maxParallel"], 1);
         assert_eq!(val["graphVersion"], 5);
+    }
+
+    #[test]
+    fn snapshot_from_parts_parses_max_parallel_and_defaults_invalid_input() {
+        let nodes = vec![StudioNodeSpec {
+            id: "n1".into(),
+            title: "Build".into(),
+            kind: "command".into(),
+            ..Default::default()
+        }];
+        let mut positions = HashMap::new();
+        positions.insert("n1".into(), (120.0, 64.0));
+
+        let snap = snapshot_from_parts(&nodes, "CI Flow", &positions, " 6 ");
+        assert_eq!(snap.nodes.len(), 1);
+        assert_eq!(snap.nodes[0].id, "n1");
+        assert_eq!(snap.positions.get("n1"), Some(&(120.0, 64.0)));
+        assert_eq!(snap.name, "CI Flow");
+        assert_eq!(snap.max_parallel, Some(6));
+        assert_eq!(snap.graph_version, 1);
+        assert_eq!(snap.updated_at, 0);
+
+        let fallback = snapshot_from_parts(&nodes, "Fallback", &positions, "invalid");
+        assert_eq!(fallback.max_parallel, Some(3));
+    }
+
+    #[test]
+    fn effective_timeout_sec_matches_domain_default_for_all_node_kinds() {
+        for kind in ["agent", "command", "mobile", "gate"] {
+            let studio = StudioNodeSpec {
+                id: format!("n_{kind}"),
+                title: kind.into(),
+                kind: kind.into(),
+                timeout_sec: None,
+                ..Default::default()
+            };
+            assert_eq!(
+                studio.effective_timeout_sec(),
+                workstation_domain::DEFAULT_NODE_TIMEOUT_SEC
+            );
+            assert_eq!(
+                studio.effective_timeout_sec(),
+                studio.to_domain().effective_timeout_sec()
+            );
+        }
     }
 }

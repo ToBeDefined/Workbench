@@ -5,6 +5,7 @@
 local hostStore = require("../src/host-store")
 local vm = require("../src/view-model")
 local shared = require("../views/shared")
+local fakeUi = require("./helpers/fake-ui")
 local overview = require("../views/overview")
 
 local function eq(a, b, msg)
@@ -410,7 +411,7 @@ do
 		offline = state.offline,
 		bridgeConnected = state.bridgeConnected,
 	}
-	local rec = shared.createFakeUi()
+	local rec = fakeUi.createFakeUi()
 	overview.render(rec.ui, modelOffline, { shared = shared })
 	truthy(rec.nodes["ov-offline"] ~= nil, "offline banner rendered in ui view on Core disconnect")
 	rec.ui.assertUniqueKeys()
@@ -490,7 +491,7 @@ end
 -- Declarative tree reconciler (shared.beginTree / shared.applyTree) regression coverage.
 do
 	local gatesView = require("../views/gates")
-	local fake = shared.createFakeUi()
+	local fake = fakeUi.createFakeUi()
 	local deps = { shared = shared }
 	local prev = nil
 
@@ -868,7 +869,7 @@ do
 	truthy(#evState.evidence >= 3, "screenshot + run records populated state.evidence")
 
 	-- Render views/evidence.luau with populated state.
-	local recEv = shared.createFakeUi()
+	local recEv = fakeUi.createFakeUi()
 	evidenceView.render(recEv.ui, evState, { shared = shared })
 	recEv.ui.assertUniqueKeys()
 	eq(recEv.nodes["ev-empty"], nil, "evidence empty state hidden when items present")
@@ -1104,7 +1105,7 @@ do
 	local omniController = require("../window/omni-controller")
 	local omniUi = require("../omni")
 
-	local ovOffline = shared.createFakeUi()
+	local ovOffline = fakeUi.createFakeUi()
 	overview.render(ovOffline.ui, {
 		activeTab = "overview",
 		tasks = {},
@@ -1120,7 +1121,7 @@ do
 	eq(ovOffline.nodes["ov-empty-cta"], nil, "overview offline empty state hides new-task CTA")
 	eq(ovOffline.nodes["ov-stat-4-v"].text, "离线", "overview telemetry strip shows 离线")
 
-	local attOffline = shared.createFakeUi()
+	local attOffline = fakeUi.createFakeUi()
 	attentionView.render(attOffline.ui, {
 		activeTab = "attention",
 		attentionItems = {},
@@ -1153,7 +1154,7 @@ do
 	eq(omniAct, "update", "omni submit blocked while offline")
 	truthy(omniNext.error ~= nil and string.find(omniNext.error, "未连接", 1, true) ~= nil, "omni offline submit sets offline error")
 
-	local omniFake = shared.createFakeUi()
+	local omniFake = fakeUi.createFakeUi()
 	omniUi.mount(omniFake.ui, omniOffModel)
 	truthy(string.find(omniFake.nodes["omni-conn"].text or "", "未连接", 1, true) ~= nil, "omni header renders offline copy when disconnected")
 	truthy(string.find(omniFake.nodes["omni-conn"].classes or "", "is-offline", 1, true) ~= nil, "omni header has is-offline class when disconnected")
@@ -1167,10 +1168,124 @@ do
 		offline = false,
 	})
 	omniUi.update(omniFake.ui, omniOnModel)
-	eq(omniFake.nodes["omni-conn"].text, "Core 在线 · 自主闭环", "omni header renders online copy when connected")
+	eq(omniFake.nodes["omni-conn"].text, "工作台在线 · 自主闭环", "omni header renders online copy when connected")
 	truthy(omniFake.nodes["omni-submit"].attrs.disabled ~= "true", "omni submit button enabled when online")
 	truthy(string.find(omniFake.nodes["omni-submit"].classes or "", "is-disabled", 1, true) == nil, "omni submit button clears is-disabled when online")
 	eq(omniFake.nodes["omni-submit"].binds.click, true, "omni submit button binds click when online")
+end
+
+-- Multi-pane throttle isolation: two mounted panes fetch different taskId mission ledgers,
+-- evidence, overview aggregates, and capabilities within the throttle window without blocking each other.
+do
+	local nowMs = 50_000
+	local rpcLog = {}
+	local pendingCapCbs = {}
+	local mockBridge = {
+		connected = true,
+		request = function(_self, method, params, cb)
+			table.insert(rpcLog, { method = method, params = params })
+			if method == "system.capabilities" then
+				table.insert(pendingCapCbs, cb)
+				return
+			end
+			if method == "workstation.mission" then
+				cb({ taskId = params.taskId, openGates = {} }, nil)
+			elseif method == "mobile.runs" then
+				cb({ runs = {} }, nil)
+			elseif method == "mobile.devices" then
+				cb({ devices = {} }, nil)
+			elseif method == "workstation.overview" then
+				cb({ attention = { items = {} }, missions = {} }, nil)
+			else
+				cb({ ok = true }, nil)
+			end
+		end,
+	}
+	local store = hostStore.create({
+		bridge = mockBridge,
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		now = function() return nowMs end,
+		setTimer = function(_ms, _fn) return { cancel = function() end } end,
+		cancelTimer = function() end,
+	})
+	store:setBridgeConnected(true)
+
+	local paneA = { pane = 1001, render = function() end }
+	local paneB = { pane = 1002, render = function() end }
+	local stateA = { activeTab = "detail", selectedTab = "detail", selectedTaskId = "task-A", tasks = {}, gates = {} }
+	local stateB = { activeTab = "detail", selectedTab = "detail", selectedTaskId = "task-B", tasks = {}, gates = {} }
+
+	store:initBlock(stateA, paneA, {}, nil)
+	store:initBlock(stateB, paneB, {}, nil)
+	-- Flush initial capability requests from initBlock so we start clean.
+	for _, cb in ipairs(pendingCapCbs) do
+		cb({ capabilities = {}, drivers = {} }, nil)
+	end
+	pendingCapCbs = {}
+	rpcLog = {}
+
+	-- Advance past initial throttle window, then fire pane A and pane B within 100ms (< 800ms / 1000ms / 1500ms).
+	nowMs += 5000
+
+	store:refreshMissionLedger(stateA, false)
+	nowMs += 50
+	store:refreshMissionLedger(stateB, false)
+	-- Same pane + same task within 800ms is throttled, but same pane switching to another task is not.
+	nowMs += 50
+	store:refreshMissionLedger(stateA, false)
+	stateA.selectedTaskId = "task-C"
+	nowMs += 50
+	store:refreshMissionLedger(stateA, false)
+
+	local missionTasks = {}
+	for _, entry in ipairs(rpcLog) do
+		if entry.method == "workstation.mission" then
+			table.insert(missionTasks, entry.params.taskId)
+		end
+	end
+	eq(#missionTasks, 3, "two panes and different taskIds fetch mission ledgers without dropping requests")
+	eq(missionTasks[1], "task-A", "pane A fetched task-A ledger")
+	eq(missionTasks[2], "task-B", "pane B fetched task-B ledger within throttle window")
+	eq(missionTasks[3], "task-C", "pane A fetched task-C ledger after switching task within throttle window")
+
+	-- Evidence throttle isolation across panes within 1000ms window.
+	rpcLog = {}
+	store:refreshEvidenceData(stateA, false)
+	nowMs += 50
+	store:refreshEvidenceData(stateB, false)
+	nowMs += 50
+	store:refreshEvidenceData(stateA, false) -- same pane within 1000ms should throttle
+
+	local evidenceRunsCalls = 0
+	for _, entry in ipairs(rpcLog) do
+		if entry.method == "mobile.runs" then
+			evidenceRunsCalls += 1
+		end
+	end
+	eq(evidenceRunsCalls, 2, "pane A and pane B each fetch evidence independently within throttle window")
+
+	-- Capabilities in-flight + throttle isolation across panes within 1500ms window.
+	rpcLog = {}
+	store:refreshCapabilities(stateA, false)
+	nowMs += 50
+	store:refreshCapabilities(stateB, false)
+	nowMs += 50
+	store:refreshCapabilities(stateA, false) -- pane A still inFlight -> suppressed
+
+	local capCalls = 0
+	for _, entry in ipairs(rpcLog) do
+		if entry.method == "system.capabilities" then
+			capCalls += 1
+		end
+	end
+	eq(capCalls, 2, "pane B capabilities fetch is not blocked by pane A inFlight/throttle state")
+	for _, cb in ipairs(pendingCapCbs) do
+		cb({ capabilities = {}, drivers = {} }, nil)
+	end
+
+	store:unmountBlock(stateA, paneA)
+	store:unmountBlock(stateB, paneB)
 end
 
 -- Multi-pane reconnect (K = 4 panes across C = 3 channels) & multi-pane mount deduplication.

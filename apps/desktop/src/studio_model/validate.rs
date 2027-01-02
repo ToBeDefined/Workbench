@@ -12,23 +12,46 @@ fn map_issue(i: PreflightIssue) -> ValidationIssue {
     }
 }
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+const MAX_CWD_CACHE_ENTRIES: usize = 256;
+
+fn cwd_canon_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn node_exec_cwd_local(node_cwd: Option<&str>, base_cwd: &str) -> String {
     let raw = node_cwd.map(str::trim).filter(|s| !s.is_empty());
     let p = match raw {
         Some(c) => {
-            let pb = std::path::PathBuf::from(c);
+            let pb = PathBuf::from(c);
             if pb.is_absolute() {
                 pb
             } else {
-                std::path::PathBuf::from(base_cwd).join(pb)
+                PathBuf::from(base_cwd).join(pb)
             }
         }
-        None => std::path::PathBuf::from(base_cwd),
+        None => PathBuf::from(base_cwd),
     };
-    std::fs::canonicalize(&p)
-        .unwrap_or(p)
+    if let Ok(cache) = cwd_canon_cache().lock()
+        && let Some(hit) = cache.get(&p)
+    {
+        return hit.clone();
+    }
+    let resolved = std::fs::canonicalize(&p)
+        .unwrap_or_else(|_| p.clone())
         .to_string_lossy()
-        .into_owned()
+        .into_owned();
+    if let Ok(mut cache) = cwd_canon_cache().lock() {
+        if cache.len() >= MAX_CWD_CACHE_ENTRIES && !cache.contains_key(&p) {
+            cache.clear();
+        }
+        cache.insert(p, resolved.clone());
+    }
+    resolved
 }
 
 /// Local instant preflight mirroring server rules (same codes & severities).
@@ -39,7 +62,7 @@ pub fn local_validate(
     base_cwd: &str,
     parent_verify: &[String],
     detected_cmds: &[String],
-    _parent_has_mobile: bool,
+    parent_has_mobile: bool,
     mode: &str,
 ) -> WorkflowValidation {
     let domain_nodes: Vec<_> = nodes.iter().map(StudioNodeSpec::to_domain).collect();
@@ -48,6 +71,7 @@ pub fn local_validate(
         base_cwd,
         parent_verify,
         detected_cmds,
+        has_parent_mobile: parent_has_mobile,
         mode,
     };
     let report = preflight_validate_nodes(&domain_nodes, &ctx, node_exec_cwd_local);
