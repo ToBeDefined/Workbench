@@ -1145,8 +1145,8 @@ fn allowlist_rules_card(st: Store) -> View {
                 .test_id("policy-rules-list")
                 .child(each(
                     move || st_list.settings.policy_rules.get(),
-                    |r: &crate::types::PolicyRule| r.id.clone(),
-                    move |item: ReadSignal<crate::types::PolicyRule>, _| -> AnyElement {
+                    |r: &crate::types::PolicyRuleRecord| r.id.clone(),
+                    move |item: ReadSignal<crate::types::PolicyRuleRecord>, _| -> AnyElement {
                         let r = item.get();
                         let rid = r.id.clone();
                         let st_d = st_del.clone();

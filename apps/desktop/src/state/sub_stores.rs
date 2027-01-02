@@ -77,7 +77,7 @@ pub struct GatesRewindStore {
 
 #[derive(Clone)]
 pub struct WorkflowGraphStore {
-    pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
+    pub wf_graph_nodes: Signal<Vec<NodeViewDto>>,
     pub wf_graph_version: Signal<i64>,
     pub wf_max_parallel: Signal<String>,
     pub wf_graph_supported: Signal<bool>,
@@ -99,7 +99,7 @@ pub struct WorkflowGraphStore {
 
 #[derive(Clone)]
 pub struct DiffReviewStore {
-    pub diff_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub diff_files: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     pub diff_patch: Signal<Arc<String>>,
     pub diff_summary: Signal<String>,
     pub diff_sel: Signal<usize>,
@@ -218,7 +218,7 @@ pub struct GitLabMrStore {
     pub mr_projects: Signal<Vec<GitLabProject>>,
     pub mr_sel: Signal<i64>,
     pub mr_detail: Signal<MRItem>,
-    pub mr_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub mr_files: Signal<Arc<Vec<Arc<DiffFileEntry>>>>,
     pub mr_patch: Signal<Arc<String>>,
     pub mr_summary: Signal<String>,
     pub mr_all_files: Signal<bool>,
@@ -283,7 +283,7 @@ pub struct SettingsAuthStore {
     pub gl_token: Signal<String>,
     pub gl_status: Signal<String>,
     pub gl_busy: Signal<bool>,
-    pub policy_rules: Signal<Vec<PolicyRule>>,
+    pub policy_rules: Signal<Vec<PolicyRuleRecord>>,
     pub policy_rule_scope: Signal<String>,
     pub policy_rule_workspace: Signal<String>,
     pub policy_rule_command: Signal<String>,

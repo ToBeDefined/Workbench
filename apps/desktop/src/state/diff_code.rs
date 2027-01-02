@@ -76,7 +76,7 @@ impl Store {
                     let prev_path = prev_files
                         .get(st.diff.diff_sel.get())
                         .map(|f| f.path.clone());
-                    let prev_by_path: std::collections::HashMap<String, Arc<DiffFile>> =
+                    let prev_by_path: std::collections::HashMap<String, Arc<DiffFileEntry>> =
                         if keep_cache {
                             prev_files
                                 .iter()
@@ -122,7 +122,7 @@ impl Store {
                         None
                     };
 
-                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                    let arc_files: Arc<Vec<Arc<DiffFileEntry>>> =
                         Arc::new(files.into_iter().map(Arc::new).collect());
                     st.diff.diff_sel.set(next_sel);
                     st.diff.diff_files.set(arc_files);
@@ -176,7 +176,7 @@ impl Store {
         let requested_tid = self.nav.selected_id.get();
         let requested_path = path.to_string();
         let req_seq = self.infra.diff_file_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.rpc_silent::<DiffFile, _>("repo.diffFile", params, 20, move |st, res| {
+        self.rpc_silent::<DiffFileEntry, _>("repo.diffFile", params, 20, move |st, res| {
             if !requested_tid.is_empty() && st.nav.selected_id.get() != requested_tid {
                 return;
             }

@@ -188,18 +188,20 @@ impl RpcTransport for AllowlistAndGateTransport {
                         "scope": "workspace",
                         "workspaceRoot": "/tmp/repo",
                         "program": "cargo",
-                        "argsPrefix": ["test"],
+                        "prefixTokens": ["test"],
                         "maxRiskClass": "medium",
-                        "createdAt": 1000
+                        "createdAt": 1000,
+                        "createdBy": "user"
                     },
                     {
                         "id": "rule_legacy_1",
                         "scope": "workspace",
                         "workspaceRoot": "/tmp/repo",
                         "program": "git",
-                        "argsPrefix": [],
+                        "prefixTokens": [],
                         "maxRiskClass": "low",
-                        "createdAt": 900
+                        "createdAt": 900,
+                        "createdBy": "user"
                     }
                 ]
             })),
@@ -233,13 +235,18 @@ impl RpcTransport for AllowlistAndGateTransport {
                     "mode": "interactive",
                     "driverKind": "omp-rpc",
                     "autonomyProfile": "A2",
+                    "workspaceMode": "git",
                     "isolationMode": "in-place",
                     "verifyCommands": [],
+                    "protectedPaths": [],
                     "spentUsd": 0.0,
                     "attempt": 1,
                     "maxAttempts": 2,
+                    "lastSeq": 0,
                     "createdAt": 900,
                     "updatedAt": 1000,
+                    "failureSig": "",
+                    "repeatFailCount": 0,
                     "cwd": "/tmp/repo",
                     "effectiveCwd": "/tmp/repo"
                 },

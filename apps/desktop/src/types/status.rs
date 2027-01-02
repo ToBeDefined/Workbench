@@ -38,8 +38,8 @@ pub fn status_tone(status: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::types::{
-        MRListResponse, Mission, PolicyRule, WorkflowNode, is_terminal_task_status,
-        task_matches_filter,
+        DiffFileEntry, MRListResponse, Mission, NodeViewDto, PolicyRuleRecord, VerificationRecord,
+        is_terminal_task_status, task_matches_filter,
     };
 
     #[test]
@@ -64,16 +64,79 @@ mod tests {
     }
 
     #[test]
-    fn dto_deserialization_handles_nulls_defaults_and_aliases() {
-        let node: WorkflowNode = serde_json::from_value(serde_json::json!({
+    fn dto_deserialization_enforces_required_fields_and_preserves_optional_nulls() {
+        // Shared protocol DTOs reject missing/null required fields instead of coercing them.
+        assert!(
+            serde_json::from_value::<NodeViewDto>(serde_json::json!({
+                "nodeId": "n1",
+                "title": null,
+                "childStatus": null
+            }))
+            .is_err(),
+            "NodeViewDto must reject null required fields"
+        );
+
+        let full_node: NodeViewDto = serde_json::from_value(serde_json::json!({
             "nodeId": "n1",
-            "title": null,
-            "childStatus": null
+            "id": "n1",
+            "title": "Build",
+            "kind": "command",
+            "kindLabel": "Command",
+            "status": "pending",
+            "childTaskId": null,
+            "childStatus": null,
+            "childOpenGates": 0,
+            "blockedByChildGate": false,
+            "attempt": 0,
+            "summary": "",
+            "updatedAt": 100,
+            "dependsOn": [],
+            "verifyCommands": [],
+            "optional": false,
+            "locked": false,
+            "protectedPaths": []
         }))
-        .expect("WorkflowNode should coerce null strings via null_to_default");
-        assert_eq!(node.node_id, "n1");
-        assert_eq!(node.title, "");
-        assert_eq!(node.child_status, "");
+        .expect("complete NodeViewDto payload should deserialize");
+        assert_eq!(full_node.node_id, "n1");
+        assert_eq!(full_node.child_status, None);
+
+        let diff: DiffFileEntry = serde_json::from_value(serde_json::json!({
+            "path": "src/new.rs",
+            "oldPath": null,
+            "status": "added",
+            "oldContent": "",
+            "newContent": "fn main() {}",
+            "additions": 1,
+            "deletions": 0
+        }))
+        .expect("DiffFileEntry should preserve null oldPath as None");
+        assert_eq!(diff.old_path, None);
+        assert!(
+            serde_json::from_value::<DiffFileEntry>(serde_json::json!({
+                "oldPath": null,
+                "status": "modified"
+            }))
+            .is_err(),
+            "DiffFileEntry must reject missing required fields"
+        );
+
+        let ver: VerificationRecord = serde_json::from_value(serde_json::json!({
+            "id": "ver_1",
+            "taskId": "task_1",
+            "runId": null,
+            "attempt": 1,
+            "status": "passed",
+            "commands": ["cargo test"],
+            "treeHash": "abc",
+            "baselineTreeHash": "def",
+            "protectedViolations": [],
+            "logDigest": { "summary": "all passed" },
+            "logArtifactId": null,
+            "createdAt": 1234
+        }))
+        .expect("VerificationRecord should decode flat server fields");
+        assert_eq!(ver.status, "passed");
+        assert_eq!(ver.run_id, None);
 
         let mission_default = Mission::default();
         assert!(mission_default.is_git_repo);
@@ -92,12 +155,12 @@ mod tests {
         assert_eq!(from_items.mrs.len(), 1);
         assert_eq!(from_items.mrs[0].iid, 9);
 
-        let rule_bare = PolicyRule {
+        let rule_bare = PolicyRuleRecord {
             program: "cargo".into(),
             ..Default::default()
         };
         assert_eq!(rule_bare.command_prefix_display(), "cargo");
-        let rule_with_prefix = PolicyRule {
+        let rule_with_prefix = PolicyRuleRecord {
             program: "cargo".into(),
             prefix_tokens: vec!["test".into(), "--workspace".into()],
             ..Default::default()
