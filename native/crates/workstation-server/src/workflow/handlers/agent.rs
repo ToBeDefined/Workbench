@@ -7,6 +7,10 @@ impl NodeHandler for AgentNodeHandler {
         "agent"
     }
 
+    fn accepts_queued_steer(&self) -> bool {
+        true
+    }
+
     fn execute(&self, ctx: NodeExecContext) -> NodeExecutionFuture {
         Box::pin(async move {
             let NodeExecContext {

@@ -146,8 +146,12 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
         let n_clone = n.clone();
         let bcwd = base_cwd.to_string();
         let pctx_c = pctx.clone();
+        // 经 NodeHandler 注册表判断是否消费 steer，避免调度器硬编码节点 kind。
+        let accepts_steer = crate::workflow::handlers::NodeHandlerRegistry::default_registry()
+            .get(&n.kind)
+            .is_some_and(|h| h.accepts_queued_steer());
         let (dirs_c, atts_c) =
-            if n.kind == "agent" && (!directives_md.is_empty() || !queued_attachments.is_empty()) {
+            if accepts_steer && (!directives_md.is_empty() || !queued_attachments.is_empty()) {
                 if delivered_steer_ids.is_empty() {
                     *delivered_steer_ids = queued_steer_ids.to_vec();
                 }
