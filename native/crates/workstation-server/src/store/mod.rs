@@ -1,8 +1,3 @@
-mod pool_reset;
-
-pub use pool_reset::{
-    PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,
-};
 pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
     OverviewSnapshot, RestartRecoverySummary, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
@@ -10,6 +5,7 @@ pub use workstation_protocol::{
 
 use crate::db::Db;
 use crate::hub::{Hub, HubEventBroadcaster};
+use crate::pool_reset::{SharedPoolResetRunner, noop_pool_reset_runner};
 use crate::types::*;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -89,6 +85,7 @@ pub struct Store {
     status_publisher: Arc<dyn TaskStatusPublisher>,
     pool_roots_generation: Arc<AtomicU64>,
     /// 池槽位 reset 命令执行器（生产为 verify；测试默认 noop）。
+    /// 导入/释放编排见 `crate::pool_reset::{import_pool_slots, release_pool_slot}`。
     pub(crate) pool_reset: SharedPoolResetRunner,
 }
 
@@ -126,7 +123,7 @@ impl Store {
         self.pool_roots_generation.load(Ordering::Acquire)
     }
 
-    pub(super) fn bump_pool_roots_generation(&self) {
+    pub(crate) fn bump_pool_roots_generation(&self) {
         self.pool_roots_generation.fetch_add(1, Ordering::Release);
     }
 

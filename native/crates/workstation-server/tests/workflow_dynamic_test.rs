@@ -1999,8 +1999,7 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         .await
         .unwrap();
     std::fs::write(Path::new(&leased.root_path).join("dirty.txt"), "x").unwrap();
-    store
-        .release_pool_slot(&leased.id, "manual_task_x", false)
+    workstation_server::pool_reset::release_pool_slot(store, &leased.id, "manual_task_x", false)
         .await
         .unwrap();
     let after = store

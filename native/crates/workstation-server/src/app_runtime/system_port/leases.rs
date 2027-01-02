@@ -1,8 +1,9 @@
-//! SystemOps 池槽位 / 设备租约：经 store.repos.leases，释放编排仍走 Store::release_pool_slot。
+//! SystemOps 池槽位 / 设备租约：经 store.repos.leases；导入/释放编排走 crate::pool_reset。
 
 use super::super::launch_ops::resolve_pool_import_paths;
 use super::super::{app_err_from_rpc, auth_from_actor};
 use crate::hub::Hub;
+use crate::pool_reset;
 use crate::server::ConnAuth;
 use crate::store::Store;
 use crate::workspace::WorkspaceRootsCache;
@@ -43,8 +44,7 @@ pub(super) fn import_pool_slots(
                 |reason| AppError::forbidden_with_reason(reason, "command_policy_denied"),
             )?;
         }
-        let slots = store
-            .import_pool_slots(paths, labels, reset_cmd)
+        let slots = pool_reset::import_pool_slots(&store, paths, labels, reset_cmd)
             .await
             .map_err(app_err_from_rpc)?;
         hub.publish_push("overview", json!({ "reason": "pool_changed" }));
@@ -61,8 +61,7 @@ pub(super) fn release_pool_slot(
     let sid = slot_id.to_string();
     let tid = task_id.to_string();
     Box::pin(async move {
-        store
-            .release_pool_slot(&sid, &tid, quarantine)
+        pool_reset::release_pool_slot(&store, &sid, &tid, quarantine)
             .await
             .map_err(app_err_from_rpc)
     })

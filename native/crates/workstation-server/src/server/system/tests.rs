@@ -221,9 +221,7 @@ async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
         .acquire_pool_slot("task_preserve_reset", Some(slot_id.clone()), 60_000)
         .await
         .unwrap();
-    state
-        .store
-        .release_pool_slot(&slot_id, "task_preserve_reset", false)
+    crate::pool_reset::release_pool_slot(&state.store, &slot_id, "task_preserve_reset", false)
         .await
         .unwrap();
     assert!(
@@ -320,9 +318,7 @@ async fn pool_import_reuses_existing_slot_through_symlinked_root() {
         .acquire_pool_slot("task_symlink_preserve", Some(slot_id.clone()), 60_000)
         .await
         .unwrap();
-    state
-        .store
-        .release_pool_slot(&slot_id, "task_symlink_preserve", false)
+    crate::pool_reset::release_pool_slot(&state.store, &slot_id, "task_symlink_preserve", false)
         .await
         .unwrap();
     assert!(

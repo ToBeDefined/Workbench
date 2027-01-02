@@ -156,7 +156,8 @@ pub(crate) async fn release_workspace(
     match ws.workspace_mode.as_str() {
         "pool" => {
             if let Some(sid) = &ws.pool_slot_id {
-                let _ = store.release_pool_slot(sid, &ws.lease_holder, false).await;
+                let _ =
+                    crate::pool_reset::release_pool_slot(store, sid, &ws.lease_holder, false).await;
             }
         }
         "in-place" => {
