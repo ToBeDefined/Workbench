@@ -1,5 +1,4 @@
 use super::params::{encode_dto, parse_create_token, parse_pool_import, req_str};
-use crate::app_runtime::RequestPorts;
 use crate::server::need_scope;
 use crate::types::*;
 use serde_json::Value;
@@ -13,24 +12,24 @@ pub(super) async fn dispatch_method(
     method: &str,
     params: Value,
 ) -> RpcResult<Value> {
-    let app_runtime = RequestPorts::new(state);
+    let system_ports = state.app_runtime.system_port(state);
     match method {
         "system.health" | "server.info" => {
             need_scope(auth, "local:read")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .health(actor)
                     .await
                     .map_err(RpcError::from)?,
             )
         }
 
-        "system.schemas" => encode_dto(app_runtime.system().schemas()),
+        "system.schemas" => encode_dto(system_ports.service().schemas()),
 
         "system.capabilities" => encode_dto(
-            app_runtime
-                .system()
+            system_ports
+                .service()
                 .capabilities(actor)
                 .await
                 .map_err(RpcError::from)?,
@@ -41,8 +40,8 @@ pub(super) async fn dispatch_method(
             let req: workstation_protocol::LaunchRequest = serde_json::from_value(params)
                 .map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .launch(req, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -54,8 +53,8 @@ pub(super) async fn dispatch_method(
             let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
             let archive = workstation_protocol::ArchiveFilter::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .overview(limit, archive, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -66,8 +65,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "task:read")?;
             let tid = req_str(&params, "taskId", "taskId required")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .mission(tid, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -77,8 +76,8 @@ pub(super) async fn dispatch_method(
         "workstation.resources" => {
             need_scope(auth, "local:read")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .resources()
                     .await
                     .map_err(RpcError::from)?,
@@ -87,14 +86,14 @@ pub(super) async fn dispatch_method(
 
         "events.subscribe" => {
             need_scope(auth, "task:read")?;
-            encode_dto(app_runtime.system().events_subscribe())
+            encode_dto(system_ports.service().events_subscribe())
         }
 
         "pool.list" => {
             need_scope(auth, "local:read")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .pool_list()
                     .await
                     .map_err(RpcError::from)?,
@@ -105,8 +104,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "local:control")?;
             let (paths, labels, reset_cmd) = parse_pool_import(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .pool_import(paths, labels, reset_cmd, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -122,8 +121,8 @@ pub(super) async fn dispatch_method(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .pool_release(sid, tid, quarantine)
                     .await
                     .map_err(RpcError::from)?,
@@ -134,8 +133,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "local:control")?;
             let input = workstation_application::WorktreeRemoveInput::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .worktree_remove(input)
                     .await
                     .map_err(RpcError::from)?,
@@ -146,8 +145,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "local:control")?;
             let input = workstation_application::WorktreePruneInput::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .worktree_prune(input)
                     .await
                     .map_err(RpcError::from)?,
@@ -157,8 +156,8 @@ pub(super) async fn dispatch_method(
         "device.list" => {
             need_scope(auth, "local:read")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .device_list()
                     .await
                     .map_err(RpcError::from)?,
@@ -174,8 +173,8 @@ pub(super) async fn dispatch_method(
                 .and_then(Value::as_i64)
                 .unwrap_or(30 * 60_000);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .device_acquire(did, tid, ttl)
                     .await
                     .map_err(RpcError::from)?,
@@ -187,8 +186,8 @@ pub(super) async fn dispatch_method(
             let did = req_str(&params, "deviceId", "deviceId required")?;
             let tid = req_str(&params, "taskId", "taskId required")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .device_release(did, tid)
                     .await
                     .map_err(RpcError::from)?,
@@ -199,8 +198,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "task:submit")?;
             let tid = req_str(&params, "taskId", "taskId required")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .verify_run(tid, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -216,8 +215,8 @@ pub(super) async fn dispatch_method(
                 .and_then(Value::as_str)
                 .unwrap_or("A2");
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .analyze_command(cmd, cwd, prof)
                     .await
                     .map_err(RpcError::from)?,
@@ -235,8 +234,8 @@ pub(super) async fn dispatch_method(
                 .and_then(Value::as_str)
                 .map(str::to_string);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .policy_list_rules(scope, root)
                     .await
                     .map_err(RpcError::from)?,
@@ -249,8 +248,8 @@ pub(super) async fn dispatch_method(
             }
             let input = workstation_application::AddPolicyRuleInput::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .policy_add_rule(input, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -266,8 +265,8 @@ pub(super) async fn dispatch_method(
                 .or_else(|| params.get("ruleId"))
                 .and_then(Value::as_str);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .policy_delete_rule(id, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -276,14 +275,14 @@ pub(super) async fn dispatch_method(
 
         "driver.list" => {
             need_scope(auth, "local:read")?;
-            encode_dto(app_runtime.system().driver_list(actor))
+            encode_dto(system_ports.service().driver_list(actor))
         }
 
         "doctor" => {
             need_scope(auth, "local:read")?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .doctor(actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -293,8 +292,8 @@ pub(super) async fn dispatch_method(
         "auth.createToken" | "auth.createInvite" => {
             let (pid, scopes, ttl, jwk) = parse_create_token(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .auth_create_token(&pid, scopes, ttl, jwk, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -307,8 +306,8 @@ pub(super) async fn dispatch_method(
             }
             let input = workstation_application::StepUpInput::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .auth_step_up(input, actor, &auth.peer)
                     .await
                     .map_err(RpcError::from)?,
@@ -319,8 +318,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "settings:read")?;
             let key = params.get("key").and_then(Value::as_str).unwrap_or("");
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .settings_get(key)
                     .await
                     .map_err(RpcError::from)?,
@@ -332,8 +331,8 @@ pub(super) async fn dispatch_method(
             let key = params.get("key").and_then(Value::as_str).unwrap_or("");
             let val = params.get("value").and_then(Value::as_str).unwrap_or("");
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .settings_set(key, val, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -344,8 +343,8 @@ pub(super) async fn dispatch_method(
             need_scope(auth, "settings:read")?;
             let input = workstation_application::McpListInput::from_rpc_params(&params);
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .mcp_list(input)
                     .await
                     .map_err(RpcError::from)?,
@@ -358,8 +357,8 @@ pub(super) async fn dispatch_method(
                 serde_json::from_value(raw.clone())
                     .map_err(|e| RpcError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .mcp_upsert(input, actor)
                     .await
                     .map_err(RpcError::from)?,
@@ -370,8 +369,8 @@ pub(super) async fn dispatch_method(
             let input = workstation_application::McpDeleteInput::from_rpc_params(&params)
                 .ok_or_else(|| RpcError::invalid("id or name is required"))?;
             encode_dto(
-                app_runtime
-                    .system()
+                system_ports
+                    .service()
                     .mcp_delete(input, actor)
                     .await
                     .map_err(RpcError::from)?,

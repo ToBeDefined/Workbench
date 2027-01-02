@@ -25,7 +25,7 @@ pub(super) fn parse_gitdir_file(dot_git_file: &Path, parent_dir: &Path) -> Optio
     }
 }
 
-pub(crate) fn is_git_repo_in_process(cwd: &Path) -> bool {
+pub fn is_git_repo_in_process(cwd: &Path) -> bool {
     let Ok(canon) = std::fs::canonicalize(cwd) else {
         return false;
     };
@@ -58,7 +58,7 @@ pub(crate) fn is_git_repo_in_process(cwd: &Path) -> bool {
     false
 }
 
-pub(super) async fn is_git_repo_with_runner(runner: &impl CommandRunner, cwd: &Path) -> bool {
+pub async fn is_git_repo_with_runner(runner: &impl CommandRunner, cwd: &Path) -> bool {
     runner.is_git_repo(cwd).await
 }
 

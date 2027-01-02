@@ -43,7 +43,7 @@ pub fn validate_branch_name_syntax(raw: &str) -> RpcResult<String> {
     Ok(name.to_string())
 }
 
-pub(super) async fn validate_branch_name_with_runner(
+pub async fn validate_branch_name_with_runner(
     runner: &impl CommandRunner,
     cwd: &Path,
     raw: &str,
@@ -87,7 +87,7 @@ pub fn parse_remote_provider(raw_url: &str) -> (String, Option<String>, String) 
         return ("unknown".into(), None, String::new());
     }
 
-    let (host, path_part, sanitized) = if let Ok(mut parsed) = reqwest::Url::parse(trimmed) {
+    let (host, path_part, sanitized) = if let Ok(mut parsed) = url::Url::parse(trimmed) {
         let host = parsed.host_str().unwrap_or("").to_lowercase();
         let path = parsed.path().trim_start_matches('/').to_string();
         if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -143,18 +143,18 @@ pub fn parse_remote_provider(raw_url: &str) -> (String, Option<String>, String) 
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct PorcelainV2Status {
-    pub(super) oid: Option<String>,
-    pub(super) branch: Option<String>,
-    pub(super) detached: bool,
-    pub(super) ahead_behind: Option<(i64, i64)>,
-    pub(super) dirty_count: i64,
-    pub(super) untracked_count: i64,
-    pub(super) staged_count: i64,
-    pub(super) unstaged_count: i64,
+pub struct PorcelainV2Status {
+    pub oid: Option<String>,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub ahead_behind: Option<(i64, i64)>,
+    pub dirty_count: i64,
+    pub untracked_count: i64,
+    pub staged_count: i64,
+    pub unstaged_count: i64,
 }
 
-pub(super) fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
+pub fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
     let parts: Vec<&str> = status_out.split('\0').collect();
     let mut i = 0usize;
     let mut oid: Option<String> = None;
@@ -247,7 +247,7 @@ pub(super) fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
     }
 }
 
-pub(super) fn parse_remote_v(out: &str) -> (Option<String>, Option<String>) {
+pub fn parse_remote_v(out: &str) -> (Option<String>, Option<String>) {
     let mut first: Option<(String, Option<String>)> = None;
     let mut origin: Option<(String, Option<String>)> = None;
 
@@ -294,7 +294,7 @@ pub(super) fn parse_remote_v(out: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-pub(super) fn resolve_default_target_branch(for_each_ref_out: &str, remote: &str) -> String {
+pub fn resolve_default_target_branch(for_each_ref_out: &str, remote: &str) -> String {
     let mut refs: Vec<(&str, &str)> = Vec::new();
     for raw_line in for_each_ref_out.lines() {
         let line = raw_line.trim_end_matches(['\r', '\n']);

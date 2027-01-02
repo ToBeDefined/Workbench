@@ -51,10 +51,10 @@ pub(super) fn repo_tree_blocking(
 ) -> RpcResult<Value> {
     let root = std::fs::canonicalize(root)
         .map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
-    if crate::workspace::is_inside_server_home(&root, server_home) {
+    if is_inside_server_home(&root, server_home) {
         return Err(RpcError::forbidden("不允许访问服务端数据目录"));
     }
-    if crate::drivers::has_sensitive_dir_component(&root) {
+    if has_sensitive_dir_component(&root) {
         return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
     }
     let raw_sub = subdir.trim();
@@ -69,7 +69,7 @@ pub(super) fn repo_tree_blocking(
                         | std::path::Component::Prefix(_)
                 )
             })
-            || crate::drivers::has_sensitive_dir_component(sub_path)
+            || has_sensitive_dir_component(sub_path)
         {
             return Err(RpcError::forbidden("路径越界不允许"));
         }
@@ -85,10 +85,10 @@ pub(super) fn repo_tree_blocking(
     if !canon.starts_with(&root) {
         return Err(RpcError::forbidden("目录越界"));
     }
-    if crate::workspace::is_inside_server_home(&canon, server_home) {
+    if is_inside_server_home(&canon, server_home) {
         return Err(RpcError::forbidden("不允许访问服务端数据目录"));
     }
-    if crate::drivers::has_sensitive_dir_component(&canon) {
+    if has_sensitive_dir_component(&canon) {
         return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
     }
     let lim = limit.clamp(1, 500) as usize;
@@ -119,7 +119,7 @@ pub(super) fn repo_tree_blocking(
             Err(_) => continue,
         };
         let p = e.path();
-        if crate::workspace::is_inside_server_home(&p, server_home) {
+        if is_inside_server_home(&p, server_home) {
             continue;
         }
         let rel_p = p
@@ -168,10 +168,10 @@ pub(super) fn repo_read_file_blocking(
 ) -> RpcResult<Value> {
     let root = std::fs::canonicalize(root)
         .map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
-    if crate::workspace::is_inside_server_home(&root, server_home) {
+    if is_inside_server_home(&root, server_home) {
         return Err(RpcError::forbidden("不允许读取服务端数据目录"));
     }
-    if crate::drivers::has_sensitive_dir_component(&root) {
+    if has_sensitive_dir_component(&root) {
         return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
     }
     let r = rel.trim();
@@ -195,15 +195,14 @@ pub(super) fn repo_read_file_blocking(
     if !canon.starts_with(&root) {
         return Err(RpcError::forbidden("路径越界不允许"));
     }
-    if crate::workspace::is_inside_server_home(&canon, server_home) {
+    if is_inside_server_home(&canon, server_home) {
         return Err(RpcError::forbidden("不允许读取服务端数据目录"));
     }
-    if crate::drivers::has_sensitive_dir_component(&canon) {
+    if has_sensitive_dir_component(&canon) {
         return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
     }
-    let content =
-        crate::drivers::read_workspace_file(&root.to_string_lossy(), &canon.to_string_lossy())
-            .map_err(RpcError::forbidden)?;
+    let content = read_workspace_file(&root.to_string_lossy(), &canon.to_string_lossy())
+        .map_err(RpcError::forbidden)?;
     let total_bytes = content.len();
     let max_chars = 512 * 1024;
     let (text, truncated) = if content.len() > max_chars {

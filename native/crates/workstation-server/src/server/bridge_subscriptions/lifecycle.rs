@@ -227,8 +227,10 @@ impl BridgeSubscriptionCoordinator {
             );
             if topic == "overview" {
                 let actor = actor_from_auth(auth);
-                let snap = crate::app_runtime::RequestPorts::new(state)
-                    .system()
+                let snap = state
+                    .app_runtime
+                    .system_port(state)
+                    .service()
                     .overview(100, workstation_protocol::ArchiveFilter::ActiveOnly, &actor)
                     .await
                     .map_err(RpcError::from)?;

@@ -45,23 +45,7 @@ pub struct WorktreeEntry {
     pub detached: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoCommitRequest {
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub repo_path: Option<String>,
-    pub message: String,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub paths: Vec<String>,
-    #[serde(default)]
-    pub stage_all: Option<bool>,
-}
+pub use workstation_infrastructure::git::RepoCommitRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -75,24 +59,7 @@ pub struct RepoCommitResponse {
     pub committed_files: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoPushRequest {
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub repo_path: Option<String>,
-    #[serde(default)]
-    pub remote: Option<String>,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub force: Option<bool>,
-    #[serde(default)]
-    pub force_with_lease: Option<bool>,
-}
+pub use workstation_infrastructure::git::RepoPushRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -371,6 +338,20 @@ impl std::error::Error for RpcError {}
 impl From<workstation_domain::DomainError> for RpcError {
     fn from(d: workstation_domain::DomainError) -> Self {
         Self::from_domain(&d)
+    }
+}
+
+impl From<workstation_infrastructure::git::GitError> for RpcError {
+    fn from(e: workstation_infrastructure::git::GitError) -> Self {
+        Self {
+            code: e.code,
+            message: e.message,
+            domain_code: e.domain_code,
+            reason_code: e.reason_code,
+            retryable: e.retryable,
+            http_status: e.http_status,
+            details: e.details,
+        }
     }
 }
 

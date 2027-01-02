@@ -4,6 +4,7 @@ pub mod clock;
 pub mod db;
 pub mod events;
 pub mod gates;
+pub mod git;
 pub mod idempotency;
 pub mod leases;
 pub mod maintenance;

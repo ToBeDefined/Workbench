@@ -4,7 +4,7 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
     repo_branch_info_with_runner(&TokioCommandRunner, cwd, task_hint).await
 }
 
-pub(super) async fn repo_branch_info_with_runner(
+pub async fn repo_branch_info_with_runner(
     runner: &impl CommandRunner,
     cwd: &Path,
     task_hint: Option<&str>,
@@ -166,8 +166,7 @@ pub async fn repo_commit_with_options(
     repo_commit_with_runner_and_options(&TokioCommandRunner, cwd, req, trust).await
 }
 
-#[cfg(test)]
-pub(super) async fn repo_commit_with_runner(
+pub async fn repo_commit_with_runner(
     runner: &impl CommandRunner,
     cwd: &Path,
     req: &RepoCommitRequest,
@@ -175,7 +174,7 @@ pub(super) async fn repo_commit_with_runner(
     repo_commit_with_runner_and_options(runner, cwd, req, GitTrustOptions::default()).await
 }
 
-pub(super) async fn repo_commit_with_runner_and_options(
+pub async fn repo_commit_with_runner_and_options(
     runner: &impl CommandRunner,
     cwd: &Path,
     req: &RepoCommitRequest,
@@ -373,8 +372,7 @@ pub async fn repo_push_with_options(
     repo_push_with_runner_and_options(&TokioCommandRunner, cwd, req, trust).await
 }
 
-#[cfg(test)]
-pub(super) async fn repo_push_with_runner(
+pub async fn repo_push_with_runner(
     runner: &impl CommandRunner,
     cwd: &Path,
     req: &RepoPushRequest,
@@ -382,7 +380,7 @@ pub(super) async fn repo_push_with_runner(
     repo_push_with_runner_and_options(runner, cwd, req, GitTrustOptions::default()).await
 }
 
-pub(super) async fn repo_push_with_runner_and_options(
+pub async fn repo_push_with_runner_and_options(
     runner: &impl CommandRunner,
     cwd: &Path,
     req: &RepoPushRequest,

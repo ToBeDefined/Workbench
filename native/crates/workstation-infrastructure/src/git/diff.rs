@@ -205,7 +205,7 @@ pub async fn repo_diff_file(cwd: &Path, rel_path: &str) -> RpcResult<DiffFileEnt
         return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
     }
     let norm = validate_repo_rel_path(cwd, rel_path)?;
-    if crate::drivers::has_sensitive_dir_component(Path::new(&norm)) {
+    if has_sensitive_dir_component(Path::new(&norm)) {
         return Err(RpcError::forbidden("sensitive path rejected").with_reason("sensitive_path"));
     }
 

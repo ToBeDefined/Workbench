@@ -110,7 +110,8 @@ impl Supervisor {
                     .store
                     .archive_or_delete_task(&created_task.id, true)
                     .await;
-                return Err(err);
+                // create_worktree_from_tree 现返回 GitError，转换为 RpcError。
+                return Err(err.into());
             }
         };
 

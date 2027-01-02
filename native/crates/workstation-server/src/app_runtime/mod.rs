@@ -10,8 +10,7 @@ use std::sync::Arc;
 use workstation_application::MobileToolBins;
 use workstation_application::{
     ActorContext, AppError, BackgroundJob, BackgroundJobPort, EventBroadcaster, GitOpsAppService,
-    InstanceGraphAppService, MobileVerifyAppService, SystemOpsAppService, TaskGateAppService,
-    TemplateAppService, WorkflowAppService,
+    InstanceGraphAppService, MobileVerifyAppService, TemplateAppService,
 };
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
@@ -20,6 +19,7 @@ use workstation_protocol::EventEnvelope;
 use workstation_protocol::MobileRunResult;
 
 mod gitops_port;
+mod handles;
 mod launch_ops;
 mod mobile_adapters;
 mod mobile_port;
@@ -32,6 +32,10 @@ pub use mobile_adapters::*;
 pub use workstation_infrastructure::mobile::{
     run_tool as mobile_run_tool, to_value as mobile_to_value,
 };
+
+pub(crate) use handles::ServerSystemOpsPort;
+pub(crate) use task_gate_port::ServerTaskGatePort;
+pub(crate) use workflow_port::ServerWorkflowPort;
 
 #[cfg(test)]
 pub(crate) use launch_ops::doctor_payload;
@@ -97,29 +101,23 @@ impl AppRuntime {
             gitops,
         }
     }
-}
 
-/// These adapters borrow the request's server handle. They cannot be retained
-/// by the long-lived runtime or outlive the dispatch that created them.
-pub(crate) struct RequestPorts<'a> {
-    state: &'a Arc<AppState>,
-}
-
-impl<'a> RequestPorts<'a> {
-    pub(crate) fn new(state: &'a Arc<AppState>) -> Self {
-        Self { state }
+    /// 组装请求期 TaskGate 端口（细粒度依赖，不再整体借用 AppState）。
+    pub(crate) fn task_gate_port(&self, state: &Arc<AppState>) -> ServerTaskGatePort {
+        let _ = self;
+        ServerTaskGatePort::from_state(state)
     }
 
-    pub(crate) fn system(&self) -> SystemOpsAppService<'_> {
-        SystemOpsAppService::new(self)
+    /// 组装请求期 System 端口。
+    pub(crate) fn system_port(&self, state: &Arc<AppState>) -> ServerSystemOpsPort {
+        let _ = self;
+        ServerSystemOpsPort::from_state(state)
     }
 
-    pub(crate) fn task_gate(&self) -> TaskGateAppService<'_> {
-        TaskGateAppService::new(self)
-    }
-
-    pub(crate) fn workflow(&self) -> WorkflowAppService<'_> {
-        WorkflowAppService::new(self, self.state.app_runtime.templates.clone())
+    /// 组装请求期 Workflow 端口。
+    pub(crate) fn workflow_port(&self, state: &Arc<AppState>) -> ServerWorkflowPort {
+        let _ = self;
+        ServerWorkflowPort::from_state(state)
     }
 }
 
@@ -132,7 +130,8 @@ pub(super) fn auth_from_actor(actor: &ActorContext) -> ConnAuth {
     }
 }
 
-pub(crate) fn app_err_from_rpc(e: RpcError) -> AppError {
+pub(crate) fn app_err_from_rpc(e: impl Into<RpcError>) -> AppError {
+    let e = e.into();
     AppError::Wire {
         code: e.code,
         domain_code: e.domain_code,

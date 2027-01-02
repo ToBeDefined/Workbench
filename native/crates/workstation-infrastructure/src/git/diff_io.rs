@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
+pub const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,7 +55,7 @@ pub(super) fn parse_porcelain_z_entries(
             old_path = Some(parts[i].to_string());
             i += 1;
         }
-        if crate::drivers::has_sensitive_dir_component(Path::new(&path)) {
+        if has_sensitive_dir_component(Path::new(&path)) {
             continue;
         }
         let xy_bytes = xy.as_bytes();
@@ -90,7 +90,7 @@ pub(super) fn parse_porcelain_z_entries(
     (parsed_entries, status_truncated)
 }
 
-pub(super) fn parse_numstat_z(raw: &str) -> std::collections::HashMap<String, (i64, i64)> {
+pub fn parse_numstat_z(raw: &str) -> std::collections::HashMap<String, (i64, i64)> {
     let mut map = std::collections::HashMap::new();
     let parts: Vec<&str> = raw.split('\0').collect();
     let mut i = 0usize;
@@ -175,7 +175,7 @@ pub(super) fn read_working_tree_file_sync(cwd: &Path, canon_cwd: &Path, rel_path
     let full = cwd.join(rel_path);
     if let Ok(canon_full) = std::fs::canonicalize(&full)
         && canon_full.starts_with(canon_cwd)
-        && !crate::drivers::has_sensitive_dir_component(&canon_full)
+        && !has_sensitive_dir_component(&canon_full)
         && std::fs::metadata(&canon_full)
             .map(|m| m.is_file())
             .unwrap_or(false)
@@ -198,7 +198,7 @@ pub(super) fn count_lines_capped_sync(
         return 0;
     };
     if !canon_full.starts_with(canon_cwd)
-        || crate::drivers::has_sensitive_dir_component(&canon_full)
+        || has_sensitive_dir_component(&canon_full)
         || !std::fs::metadata(&canon_full)
             .map(|m| m.is_file())
             .unwrap_or(false)

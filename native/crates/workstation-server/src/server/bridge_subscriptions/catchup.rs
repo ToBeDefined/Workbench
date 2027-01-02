@@ -80,8 +80,10 @@ impl BridgeSubscriptionCoordinator {
                 return Err(RpcError::internal("subscription removed during replay"));
             }
             let from_seq = ev_state.lock().last_seq;
-            let batch = crate::app_runtime::RequestPorts::new(state)
-                .task_gate()
+            let batch = state
+                .app_runtime
+                .task_gate_port(state)
+                .service()
                 .events_after(task_filter.clone(), from_seq, 500)
                 .await
                 .map_err(RpcError::from)?;

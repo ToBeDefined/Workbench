@@ -825,7 +825,14 @@ def check_guard4_server(
                 "(RPC transport must delegate to Store/AppService)"
             )
 
-    allowed_infra_files = {"app_runtime/mod.rs", "db.rs", "store/mod.rs"}
+    # gitops/mod.rs：本地 Git 引擎薄再导出；types.rs：GitError/请求 DTO 与 infra 对齐。
+    allowed_infra_files = {
+        "app_runtime/mod.rs",
+        "db.rs",
+        "gitops/mod.rs",
+        "store/mod.rs",
+        "types.rs",
+    }
     non_server_append_event: dict[str, int] = {}
     server_dir = srv / "server"
     for f in sorted(srv.rglob("*.rs")):
@@ -940,8 +947,12 @@ def check_guard4_server(
                 f"ARCH_GUARD_FAIL: expected exactly 1 RPC arm for '{delegated_arm}' under server/, found {len(matches)}"
             )
         arm = matches[0]
+        # RequestPorts 拆除后，RPC arm 可能经 task_ports/system_ports/workflow_ports.service() 委托。
         if (
             "app_runtime" not in arm.body
+            and "workflow_ports" not in arm.body
+            and "task_ports" not in arm.body
+            and "system_ports" not in arm.body
             and "state.supervisor." not in arm.body
             and "handle_workstation_launch" not in arm.body
         ):

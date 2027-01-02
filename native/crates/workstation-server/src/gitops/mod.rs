@@ -1,205 +1,42 @@
-mod hunk_validation;
-pub use hunk_validation::*;
+//! GitOps 薄适配层：本地引擎再导出自 `workstation_infrastructure::git`；
+//! GitHub 远端（gh CLI）解析与编排仍留在本模块。
+
 mod github_comments;
 pub use github_comments::*;
-mod apply_base;
-mod branch_metadata;
-mod branch_push;
-mod checkpoints;
-mod diff;
-mod diff_io;
 mod github_pr;
 mod github_response;
-mod index_hunk;
 #[cfg(test)]
 mod tests;
-mod tree_files;
-mod worktree;
 
-pub use apply_base::*;
-pub use branch_metadata::*;
-pub use branch_push::*;
-pub use checkpoints::*;
-pub use diff::*;
-pub use diff_io::*;
 pub use github_pr::*;
 use github_response::*;
-pub use index_hunk::*;
-pub use tree_files::*;
-pub use worktree::*;
+
+// 本地 Git 引擎（worktree/diff/index/commit/push/checkpoint）下沉到 infrastructure。
+pub use workstation_infrastructure::git::{
+    CommandRunner, GhCommandOutcome, GitCommandProfile, GitError, GitResult, GitTrustOptions,
+    MAX_DIFF_FILE_BYTES, RepoDiffMode, TEST_GIT_SPAWN_COUNT, TokioCommandRunner,
+    WorktreeInspection, WorktreeRemovalResult, checkpoint_ref_name, cleanup_checkpoint_dir,
+    create_checkpoint_snapshot, create_worktree, create_worktree_from_tree, delete_checkpoint_ref,
+    delete_checkpoint_refs, inspect_worktree, is_git_repo, is_git_repo_in_process,
+    is_git_repo_with_runner, is_protected_branch_name, is_protected_path, parse_numstat_z,
+    parse_porcelain_v2_status, parse_remote_provider, parse_remote_v, prune_worktrees,
+    remove_worktree, remove_worktree_safe, repo_apply_to_base_with_options, repo_branch_info,
+    repo_branch_info_with_runner, repo_commit, repo_commit_with_options, repo_commit_with_runner,
+    repo_commit_with_runner_and_options, repo_diff, repo_diff_file, repo_diff_with_options,
+    repo_discard, repo_discard_hunk, repo_push, repo_push_with_options, repo_push_with_runner,
+    repo_push_with_runner_and_options, repo_read_file, repo_stage, repo_stage_hunk, repo_tree,
+    repo_unstage, repo_unstage_hunk, resolve_default_target_branch, resolve_worktree_repo_root,
+    restore_checkpoint_snapshot, run_git, run_git_with_env, run_git_with_profile,
+    validate_branch_name_syntax, validate_branch_name_with_runner, validate_remote_name,
+    validate_repo_rel_path, validate_single_file_hunk_patch,
+};
 
 use crate::types::*;
 use serde_json::{Value, json};
+// 测试经 `use super::*` 复用；GitHub 适配也可能用到 Path。
+#[allow(unused_imports)]
 use std::path::{Path, PathBuf};
+#[allow(unused_imports)]
 use std::process::Stdio;
+#[allow(unused_imports)]
 use tokio::process::Command;
-use workstation_git_cmd::{GitCommandProfile, HardenedGitCommand};
-
-/// Local trust opt-ins for write Git operations (`repo.commit` and `repo.push`).
-/// Both default to `false` (strict hardening).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GitTrustOptions {
-    pub allow_hooks: bool,
-    pub allow_custom_ssh_command: bool,
-}
-
-pub(super) fn build_tokio_git_command(
-    cwd: &Path,
-    args: &[&str],
-    envs: &[(&str, &str)],
-    profile: GitCommandProfile,
-) -> Command {
-    let std_cmd = HardenedGitCommand::new(cwd, profile)
-        .args(args)
-        .envs(envs.iter().copied())
-        .build_std();
-    Command::from(std_cmd)
-}
-
-pub(super) enum GhCommandOutcome {
-    Output {
-        success: bool,
-        stdout: String,
-        stderr: String,
-    },
-    NotFound,
-    SpawnError(String),
-    TimedOut,
-}
-
-pub(super) trait CommandRunner {
-    async fn run_git_with_profile(
-        &self,
-        cwd: &Path,
-        args: &[&str],
-        envs: &[(&str, &str)],
-        profile: GitCommandProfile,
-        timeout_ms: u64,
-    ) -> (i64, String, String);
-
-    async fn run_git_with_env(
-        &self,
-        cwd: &Path,
-        args: &[&str],
-        envs: &[(&str, &str)],
-        timeout_ms: u64,
-    ) -> (i64, String, String) {
-        self.run_git_with_profile(cwd, args, envs, GitCommandProfile::read_only(), timeout_ms)
-            .await
-    }
-
-    async fn run_git(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
-        self.run_git_with_env(cwd, args, &[], timeout_ms).await
-    }
-
-    async fn run_gh(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> GhCommandOutcome;
-
-    async fn is_git_repo(&self, cwd: &Path) -> bool {
-        let (code, _, _) = self
-            .run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000)
-            .await;
-        code == 0
-    }
-}
-
-pub(super) struct TokioCommandRunner;
-
-impl CommandRunner for TokioCommandRunner {
-    async fn run_git_with_profile(
-        &self,
-        cwd: &Path,
-        args: &[&str],
-        envs: &[(&str, &str)],
-        profile: GitCommandProfile,
-        timeout_ms: u64,
-    ) -> (i64, String, String) {
-        #[cfg(test)]
-        let _ = TEST_GIT_SPAWN_COUNT.try_with(|c| {
-            c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        });
-        let mut cmd = build_tokio_git_command(cwd, args, envs, profile);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let res =
-            tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
-        match res {
-            Ok(Ok(out)) => (
-                out.status.code().unwrap_or(-1) as i64,
-                String::from_utf8_lossy(&out.stdout).into_owned(),
-                String::from_utf8_lossy(&out.stderr).into_owned(),
-            ),
-            Ok(Err(e)) => (127, String::new(), e.to_string()),
-            Err(_) => (-9, String::new(), "git command timed out".into()),
-        }
-    }
-
-    async fn run_gh(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> GhCommandOutcome {
-        let gh_bin = std::env::var("WORKSTATION_GH_BIN")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "gh".to_string());
-
-        let mut cmd = Command::new(&gh_bin);
-        cmd.current_dir(cwd)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GH_PROMPT_DISABLED", "1");
-
-        match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await
-        {
-            Ok(Ok(out)) => GhCommandOutcome::Output {
-                success: out.status.success(),
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            },
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => GhCommandOutcome::NotFound,
-            Ok(Err(e)) => GhCommandOutcome::SpawnError(e.to_string()),
-            Err(_) => GhCommandOutcome::TimedOut,
-        }
-    }
-
-    async fn is_git_repo(&self, cwd: &Path) -> bool {
-        let cwd = cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || is_git_repo_in_process(&cwd))
-            .await
-            .unwrap_or(false)
-    }
-}
-
-pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
-    run_git_with_env(cwd, args, &[], timeout_ms).await
-}
-
-#[cfg(test)]
-tokio::task_local! {
-    static TEST_GIT_SPAWN_COUNT: std::sync::atomic::AtomicUsize;
-}
-
-pub async fn run_git_with_env(
-    cwd: &Path,
-    args: &[&str],
-    envs: &[(&str, &str)],
-    timeout_ms: u64,
-) -> (i64, String, String) {
-    TokioCommandRunner
-        .run_git_with_env(cwd, args, envs, timeout_ms)
-        .await
-}
-
-pub async fn run_git_with_profile(
-    cwd: &Path,
-    args: &[&str],
-    envs: &[(&str, &str)],
-    profile: GitCommandProfile,
-    timeout_ms: u64,
-) -> (i64, String, String) {
-    TokioCommandRunner
-        .run_git_with_profile(cwd, args, envs, profile, timeout_ms)
-        .await
-}

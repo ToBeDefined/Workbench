@@ -953,7 +953,8 @@ async fn repo_diff_truncates_oversized_files_on_utf8_boundary() {
 #[test]
 fn repo_diff_regression_no_per_file_tokio_fs_and_no_runtime_starvation() {
     // Guard against reintroducing per-file tokio::fs calls in repo_diff.
-    let src = include_str!("diff.rs");
+    // 引擎已下沉到 infrastructure；回归守卫改为扫描迁出后的源文件。
+    let src = include_str!("../../../workstation-infrastructure/src/git/diff.rs");
     let start = src
         .find("pub async fn repo_diff(")
         .expect("repo_diff function present");

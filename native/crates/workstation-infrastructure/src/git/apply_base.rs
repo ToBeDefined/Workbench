@@ -116,7 +116,7 @@ pub(super) fn is_unsafe_relative_patch_path(rel: &str) -> bool {
     norm.is_empty()
         || norm.starts_with('/')
         || norm.split('/').any(|s| s == ".." || s == ".git")
-        || crate::drivers::has_sensitive_dir_component(Path::new(rel))
+        || has_sensitive_dir_component(Path::new(rel))
 }
 
 pub(super) fn parse_apply_conflict_files(stderr: &str) -> Vec<String> {
