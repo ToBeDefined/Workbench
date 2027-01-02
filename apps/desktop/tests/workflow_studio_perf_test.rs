@@ -1,4 +1,6 @@
 use nsh_core::MountItem;
+mod common;
+
 use nsh_core::canvas::CanvasOp;
 use nsh_core::element::Size;
 use nsh_core::prelude::*;
@@ -7,11 +9,11 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
-use workstation_desktop::state::Store;
 use workstation_desktop::state::workflow_studio::StudioViewport;
+use workstation_desktop::state::{DesktopPaths, Store};
 use workstation_desktop::studio_model as sm;
 use workstation_desktop::theme;
 use workstation_desktop::views::shell::app_shell;
@@ -59,48 +61,62 @@ struct PerfHarnessGlobals {
     save_layout_calls: Arc<AtomicUsize>,
 }
 
-fn serial_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+impl PerfHarnessGlobals {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            hook: Mutex::new(None),
+            pos_notifications: Arc::new(AtomicUsize::new(0)),
+            vp_notifications: Arc::new(AtomicUsize::new(0)),
+            save_draft_calls: Arc::new(AtomicUsize::new(0)),
+            save_layout_calls: Arc::new(AtomicUsize::new(0)),
+        })
+    }
 }
 
-static HARNESS: OnceLock<PerfHarnessGlobals> = OnceLock::new();
+struct PerfApp {
+    app: Headless,
+    harness: Arc<PerfHarnessGlobals>,
+    _guard: common::TestPathsGuard,
+}
 
-fn harness() -> &'static PerfHarnessGlobals {
-    HARNESS.get_or_init(|| PerfHarnessGlobals {
-        hook: Mutex::new(None),
-        pos_notifications: Arc::new(AtomicUsize::new(0)),
-        vp_notifications: Arc::new(AtomicUsize::new(0)),
-        save_draft_calls: Arc::new(AtomicUsize::new(0)),
-        save_layout_calls: Arc::new(AtomicUsize::new(0)),
-    })
+impl std::ops::Deref for PerfApp {
+    type Target = Headless;
+    fn deref(&self) -> &Headless {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for PerfApp {
+    fn deref_mut(&mut self) -> &mut Headless {
+        &mut self.app
+    }
 }
 
 fn on_engine<R: Send + 'static>(
-    app: &mut Headless,
+    app: &mut PerfApp,
     f: impl FnOnce(&Store) -> R + Send + 'static,
 ) -> R {
     let out: Arc<Mutex<Option<R>>> = Arc::new(Mutex::new(None));
     let out_c = out.clone();
-    *harness().hook.lock().unwrap() = Some(Box::new(move |st: &Store| {
+    *app.harness.hook.lock().unwrap() = Some(Box::new(move |st: &Store| {
         *out_c.lock().unwrap() = Some(f(st));
     }));
-    app.press("id:perf-engine-hook").expect("press hook");
-    app.settle();
+    app.app.press("id:perf-engine-hook").expect("press hook");
+    app.app.settle();
     out.lock().unwrap().take().expect("hook ran")
 }
 
 #[component]
 fn PerfStudioRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let h = harness();
+    let (h, paths): (Arc<PerfHarnessGlobals>, DesktopPaths) = common::take_fixture();
     let tr = Arc::new(CountingTransport {
         save_draft_calls: h.save_draft_calls.clone(),
         save_layout_calls: h.save_layout_calls.clone(),
     });
-    let st = Store::with_transport(tr);
+    let st = Store::with_transport_and_paths(tr, paths);
     st.wf_studio.window_open.set(false);
-    st.active_tab.set("workflow_studio".into());
+    st.set_tab("workflow_studio");
     st.wf_studio.mode.set("template".into());
     st.wf_studio.current_tpl_id.set("tpl-perf".into());
     st.wf_studio.current_tpl_builtin.set(false);
@@ -157,6 +173,7 @@ fn PerfStudioRoot() -> impl IntoElement {
     });
 
     let st_hook = st.clone();
+    let h_hook = h.clone();
     view()
         .w_full()
         .h_full()
@@ -167,7 +184,7 @@ fn PerfStudioRoot() -> impl IntoElement {
                 .h(px(2.0))
                 .test_id("perf-engine-hook")
                 .on_press(move || {
-                    if let Some(f) = harness().hook.lock().unwrap().take() {
+                    if let Some(f) = h_hook.hook.lock().unwrap().take() {
                         f(&st_hook);
                     }
                 }),
@@ -175,14 +192,19 @@ fn PerfStudioRoot() -> impl IntoElement {
         .into_element()
 }
 
-fn start_perf_app() -> Headless {
+fn start_perf_app(tag: &str) -> PerfApp {
+    let guard = common::TestPathsGuard::new(tag);
+    let harness = PerfHarnessGlobals::new();
     let mut cfg = EngineConfig::new(Root::of::<PerfStudioRoot>());
     cfg.viewport = Size::new(px(1920.0), px(1080.0));
     cfg.clock = Clock::manual(SystemTime::now());
-    let mut app = Headless::start(cfg).expect("start headless");
-    app.first_render().expect("first render");
+    let mut app = common::start_with_fixture(cfg, (harness.clone(), guard.paths()));
     app.settle();
-    app
+    PerfApp {
+        app,
+        harness,
+        _guard: guard,
+    }
 }
 
 fn percentile_ms(samples: &mut [u128], pct: f64) -> f64 {
@@ -201,9 +223,8 @@ fn is_grid_drawing(ops: &[CanvasOp]) -> bool {
 
 #[test]
 fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-drag");
+    let h = app.harness.clone();
 
     // Reset node n00 to exact grid-aligned origin (48.0, 48.0) (multiple of GRID_SNAP=12.0).
     let (orig_pos, rev_start, modal_epoch_start) = on_engine(&mut app, |st| {
@@ -338,9 +359,8 @@ fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
 
 #[test]
 fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-pan-zoom");
+    let h = app.harness.clone();
 
     let created_or_styled_cards = Arc::new(AtomicUsize::new(0));
     let text_updates = Arc::new(AtomicUsize::new(0));
@@ -435,9 +455,8 @@ fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds(
 
 #[test]
 fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
-    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = start_perf_app();
-    let h = harness();
+    let mut app = start_perf_app("perf-benchmark");
+    let h = app.harness.clone();
 
     let grid_paints = Arc::new(AtomicUsize::new(0));
     let edges_paints = Arc::new(AtomicUsize::new(0));
@@ -621,5 +640,162 @@ fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
         h.vp_notifications.load(Ordering::SeqCst),
         120,
         "120 pan/zoom events must emit exactly 120 viewport notifications"
+    );
+}
+
+#[test]
+fn studio_inspector_typing_50_nodes_decouples_canvas_and_debounces_validation() {
+    let mut app = start_perf_app("perf-inspector-typing");
+
+    let edges_paints = Arc::new(AtomicUsize::new(0));
+    let minimap_paints = Arc::new(AtomicUsize::new(0));
+    let grid_paints = Arc::new(AtomicUsize::new(0));
+
+    let ep = edges_paints.clone();
+    let mp = minimap_paints.clone();
+    let gp = grid_paints.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::Canvas { drawing, .. } = item {
+                if is_grid_drawing(&drawing.ops) {
+                    gp.fetch_add(1, Ordering::SeqCst);
+                } else if drawing.ops.iter().any(|op| matches!(op, CanvasOp::Save)) {
+                    ep.fetch_add(1, Ordering::SeqCst);
+                } else if drawing
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, CanvasOp::FillRect { .. }))
+                {
+                    mp.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+
+    // Select node n00 and settle before measuring keystrokes.
+    on_engine(&mut app, |st| {
+        st.studio_select_node_silent("n00");
+        st.studio_recompute_local_validation();
+    });
+    edges_paints.store(0, Ordering::SeqCst);
+    minimap_paints.store(0, Ordering::SeqCst);
+    grid_paints.store(0, Ordering::SeqCst);
+    let wc_before = app.work_counts().unwrap();
+
+    // 1. 50 consecutive inspector-only keystrokes across notes, cwd, driver, autonomy, protected_paths.
+    let mut key_times = Vec::with_capacity(50);
+    let mut buf = String::new();
+    for i in 0..50 {
+        buf.push((b'a' + (i % 26) as u8) as char);
+        let text = buf.clone();
+        let t0 = Instant::now();
+        on_engine(&mut app, move |st| match i % 5 {
+            0 => st.studio_set_sel_notes(&text),
+            1 => st.studio_set_sel_cwd(&format!("/tmp/work/{text}")),
+            2 => st.studio_set_sel_driver(&text),
+            3 => st.studio_set_sel_autonomy(&text),
+            _ => st.studio_set_sel_protected(&format!("src/{text}.rs")),
+        });
+        key_times.push(t0.elapsed().as_micros());
+    }
+    let wc_after_insp = app.work_counts().unwrap();
+    let insp_edges = edges_paints.load(Ordering::SeqCst);
+    let insp_minimap = minimap_paints.load(Ordering::SeqCst);
+    let insp_grid = grid_paints.load(Ordering::SeqCst);
+    let insp_list_binds = wc_after_insp.list_binds - wc_before.list_binds;
+
+    let (dirty_after_insp, val_due_after_insp) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.graph_dirty.get_untracked(),
+            st.infra.studio_local_val_due_ms.load(Ordering::SeqCst),
+        )
+    });
+
+    println!(
+        "AFTER INSPECTOR-ONLY TYPING (50 keys on 50 nodes): p50={:.2}ms p95={:.2}ms edges_paints={} minimap_paints={} grid_paints={} list_binds={} val_due_pending={}",
+        percentile_ms(&mut key_times, 0.50),
+        percentile_ms(&mut key_times, 0.95),
+        insp_edges,
+        insp_minimap,
+        insp_grid,
+        insp_list_binds,
+        val_due_after_insp > 0,
+    );
+
+    assert_eq!(
+        insp_edges, 0,
+        "inspector-only typing must trigger 0 studio_edges_painter repaints"
+    );
+    assert_eq!(
+        insp_minimap, 0,
+        "inspector-only typing must trigger 0 minimap_painter repaints"
+    );
+    assert_eq!(
+        insp_list_binds, 0,
+        "inspector-only typing must trigger 0 items_src card rebuilds"
+    );
+    assert!(
+        dirty_after_insp,
+        "graph_dirty must remain accurate after inspector-only edits"
+    );
+    assert!(
+        val_due_after_insp > 0,
+        "local validation must be debounced (pending) immediately after inspector typing"
+    );
+
+    // 2. Canvas-visible field edits (title, goal, command) update card display without repainting edges or minimap.
+    edges_paints.store(0, Ordering::SeqCst);
+    minimap_paints.store(0, Ordering::SeqCst);
+    let (card_epoch_before, topo_epoch_before) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.card_render_epoch.get_untracked(),
+            st.wf_studio.topology_epoch.get_untracked(),
+        )
+    });
+    on_engine(&mut app, |st| {
+        st.studio_set_sel_title("Updated Title");
+        st.studio_set_sel_goal("Updated Goal");
+        st.studio_set_sel_command("cargo test");
+    });
+    let (card_epoch_after, topo_epoch_after) = on_engine(&mut app, |st| {
+        (
+            st.wf_studio.card_render_epoch.get_untracked(),
+            st.wf_studio.topology_epoch.get_untracked(),
+        )
+    });
+    assert_eq!(
+        edges_paints.load(Ordering::SeqCst),
+        0,
+        "canvas-visible field typing must trigger 0 studio_edges_painter repaints"
+    );
+    assert_eq!(
+        minimap_paints.load(Ordering::SeqCst),
+        0,
+        "canvas-visible field typing must trigger 0 minimap_painter repaints"
+    );
+    assert_eq!(
+        topo_epoch_after, topo_epoch_before,
+        "canvas-visible field typing must not bump topology_epoch"
+    );
+    assert!(
+        card_epoch_after > card_epoch_before,
+        "canvas-visible field typing must bump card_render_epoch"
+    );
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Updated Title")),
+        "canvas-visible title edit must appear on rendered canvas card"
+    );
+
+    // 3. Flushing pending debounced validation on node switch runs validation synchronously.
+    let val_due_after_switch = on_engine(&mut app, |st| {
+        st.studio_select_node_silent("n01");
+        st.infra.studio_local_val_due_ms.load(Ordering::SeqCst)
+    });
+    assert_eq!(
+        val_due_after_switch, 0,
+        "node switch must flush pending debounced local validation synchronously"
     );
 }

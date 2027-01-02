@@ -3,18 +3,24 @@
 
 local M = {}
 
-local MODE_DESC = {
-	autonomy = "Super-agent 自主闭环（默认推荐）：Core 独立运行验收命令、校验 treeHash、检测测试篡改、失败分诊并自动修复，已证伪假设记入账本避免重走死路。",
-	workflow = "端到端自动工作流：理解需求 → 方案规格 → 计划评审 → 准备隔离工作区 → 编码实现 → 构建/设备验证 → 评审与修复。",
-	session = "单会话直接执行：立即创建 Core 托管的 agent 会话并投递目标，适合小步修改与交互式调试。",
+local FALLBACK_CWD_PLACEHOLDER = "/path/to/repo 或子仓路径"
+local FALLBACK_SECTION_LABELS = {
+	mode = "执行方式",
+	isolation = "工作区隔离策略",
+	autonomy = "自治级别",
 }
-local ISO_DESC = {
+local FALLBACK_MODE_DESC = {
+	autonomy = "自主闭环（默认推荐）：工作台独立运行验收命令、校验代码快照、检测测试篡改、失败分诊并自动修复，已证伪假设记入账本避免重走死路。",
+	workflow = "端到端自动工作流：理解需求 → 方案规格 → 计划评审 → 准备隔离工作区 → 编码实现 → 构建/设备验证 → 评审与修复。",
+	session = "单会话直接执行：立即创建托管的 agent 会话并投递目标，适合小步修改与交互式调试。",
+}
+local FALLBACK_ISO_DESC = {
 	["auto"] = "由系统按工程特征决定隔离策略（默认）。",
 	["worktree"] = "为任务分配独立 Git worktree，不污染当前检出分支。",
-	["pool"] = "从本地多目录槽位池申请目录并加互斥锁（适合 FutuClient1..N 这类多工程并行）。",
+	["pool"] = "从本地多目录槽位池申请目录并加互斥锁（适合多工作区并行开发）。",
 	["in-place"] = "在当前目录原地执行，并持有写者互斥锁防止多任务踩踏。",
 }
-local AUTO_DESC = {
+local FALLBACK_AUTO_DESC = {
 	["A2"] = "A2：常规读写自动放行，涉及风险命令或越权操作时向你请求批准。",
 	["A3"] = "A3：较高自主度，更多本地构建与验证步骤自动执行，关键门禁仍需确认。",
 	["A4"] = "A4：高自主度闭环，推送/合并/高风险外部动作仍需人工裁决。",
@@ -123,13 +129,17 @@ local function pillBtn(ui, key, parent, text, active, sh, extraOpts)
 end
 
 local function contractSection(ui, key, parent, label, hint)
+	local labelId = key .. "-label"
 	ui.el(key, parent, "div")
 	ui.classes(key, "workstation-contract-row")
-	ui.el(key .. "-label", key, "div")
-	ui.classes(key .. "-label", "workstation-field-label")
-	ui.text(key .. "-label", label)
+	ui.el(labelId, key, "div")
+	ui.attr(labelId, "id", labelId)
+	ui.classes(labelId, "workstation-field-label")
+	ui.text(labelId, label)
 	ui.el(key .. "-row", key, "div")
 	ui.classes(key .. "-row", "workstation-seg-group")
+	ui.attr(key .. "-row", "role", "group")
+	ui.attr(key .. "-row", "aria-labelledby", labelId)
 	if hint ~= nil and hint ~= "" then
 		ui.el(key .. "-hint", key, "p")
 		ui.classes(key .. "-hint", "workstation-field-hint")
@@ -141,6 +151,12 @@ end
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
 	local sh = type(deps) == "table" and deps.shared or nil
+	local contract = (sh and type(sh.contract) == "table") and sh.contract or nil
+	local cwdPlaceholder = (contract and contract.CWD_PLACEHOLDER) or FALLBACK_CWD_PLACEHOLDER
+	local sectionLabels = (contract and type(contract.SECTION_LABELS) == "table") and contract.SECTION_LABELS or FALLBACK_SECTION_LABELS
+	local modeDescMap = (contract and type(contract.MODE_DESC) == "table") and contract.MODE_DESC or FALLBACK_MODE_DESC
+	local isoDescMap = (contract and type(contract.ISO_DESC) == "table") and contract.ISO_DESC or FALLBACK_ISO_DESC
+	local autoDescMap = (contract and type(contract.AUTO_DESC) == "table") and contract.AUTO_DESC or FALLBACK_AUTO_DESC
 	local vm = type(deps) == "table" and deps.viewModel or nil
 	local form = if type(m.launchForm) == "table" then m.launchForm else {}
 	local mode = tostring(form.mode or "autonomy")
@@ -205,7 +221,7 @@ function M.render(ui: any, model: any, deps: any)
 			attrs = {
 				type = "text",
 				value = tostring(form.cwd or ""),
-				placeholder = "/Users/tbd/Git/FutuClient1 或子仓路径",
+				placeholder = cwdPlaceholder,
 			},
 		})
 	else
@@ -218,7 +234,7 @@ function M.render(ui: any, model: any, deps: any)
 		ui.attr("launch-cwd", "id", "launch-cwd")
 		ui.attr("launch-cwd", "type", "text")
 		ui.attr("launch-cwd", "value", tostring(form.cwd or ""))
-		ui.attr("launch-cwd", "placeholder", "/Users/tbd/Git/FutuClient1 或子仓路径")
+		ui.attr("launch-cwd", "placeholder", cwdPlaceholder)
 		ui.bind("launch-cwd", "input")
 	end
 
@@ -333,18 +349,18 @@ function M.render(ui: any, model: any, deps: any)
 	ui.classes("ln-config-title", "workstation-card-title")
 	ui.text("ln-config-title", "执行契约")
 
-	local rMode = contractSection(ui, "ln-c-mode", "ln-config-card", "执行方式", MODE_DESC[mode])
+	local rMode = contractSection(ui, "ln-c-mode", "ln-config-card", sectionLabels.mode or "执行方式", modeDescMap[mode])
 	pillBtn(ui, "launch-mode:autonomy", rMode, "自主闭环 (默认)", mode == "autonomy", sh)
 	pillBtn(ui, "launch-mode:workflow", rMode, "阶段流水线", mode == "workflow", sh)
 	pillBtn(ui, "launch-mode:session", rMode, "交互直跑(无验收)", mode == "session", sh)
 
-	local rIso = contractSection(ui, "ln-c-iso", "ln-config-card", "工作区隔离策略", ISO_DESC[iso])
+	local rIso = contractSection(ui, "ln-c-iso", "ln-config-card", sectionLabels.isolation or "工作区隔离策略", isoDescMap[iso])
 	pillBtn(ui, "launch-iso:auto", rIso, "auto", iso == "auto", sh)
 	pillBtn(ui, "launch-iso:worktree", rIso, "worktree", iso == "worktree", sh)
 	pillBtn(ui, "launch-iso:pool", rIso, "pool 多目录池", iso == "pool", sh)
 	pillBtn(ui, "launch-iso:in-place", rIso, "in-place 原地锁", iso == "in-place", sh)
 
-	local rAuto = contractSection(ui, "ln-c-auto", "ln-config-card", "自治级别", AUTO_DESC[autonomy])
+	local rAuto = contractSection(ui, "ln-c-auto", "ln-config-card", sectionLabels.autonomy or "自治级别", autoDescMap[autonomy])
 	pillBtn(ui, "launch-auto:A2", rAuto, "A2", autonomy == "A2", sh)
 	pillBtn(ui, "launch-auto:A3", rAuto, "A3", autonomy == "A3", sh)
 	pillBtn(ui, "launch-auto:A4", rAuto, "A4", autonomy == "A4", sh)

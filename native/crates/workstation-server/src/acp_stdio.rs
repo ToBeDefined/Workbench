@@ -109,8 +109,8 @@ where
                             "protocolVersion": 1,
                             "agentCapabilities": {
                                 "loadSession": true,
-                                "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
-                                "mcpCapabilities": { "http": false, "sse": false }
+                                "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
+                                "mcpCapabilities": { "http": true, "sse": true }
                             },
                             "agentInfo": { "name": "workstation-omp", "title": "Workstation omp (Rust Server)", "version": "1.0.0" }
                         } }),
@@ -128,10 +128,16 @@ where
                         .and_then(Value::as_str)
                         .unwrap_or(&cwd_default)
                         .to_string();
+                    let mcp_servers = params
+                        .get("mcpServers")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
                     let res = rpc_c.request("workstation.launch", json!({
                         "goal": format!("Tern native chat session ({})", cwd), "title": "Tern 原生会话 (workstation-omp)",
                         "mode": "session", "autoStart": false, "cwd": cwd, "driverKind": "omp-rpc",
-                        "driverCommand": Value::Null
+                        "driverCommand": Value::Null,
+                        "mcpServers": mcp_servers
                     }), 15_000).await;
                     let _ = drv;
                     match res {
@@ -225,16 +231,8 @@ where
                         }
                         return;
                     };
-                    let text: String = params
-                        .get("prompt")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        })
-                        .unwrap_or_default();
+                    let (text, attachments) =
+                        parse_acp_prompt_blocks(params.get("prompt").and_then(Value::as_array));
 
                     // Open dedicated UDS watch connection BEFORE submitting prompt so no settle event is missed.
                     let (watch_ready_tx, watch_ready_rx) = tokio::sync::oneshot::channel();
@@ -258,13 +256,12 @@ where
                     }
                     let _ = watch_ready_rx.await;
 
-                    let sub_res = rpc_c
-                        .request(
-                            "prompt.submit",
-                            json!({ "taskId": tid, "text": text, "mode": "auto" }),
-                            15_000,
-                        )
-                        .await;
+                    let mut submit_params = json!({ "taskId": tid, "text": text, "mode": "auto" });
+                    if !attachments.is_empty() {
+                        submit_params["attachments"] =
+                            serde_json::to_value(&attachments).unwrap_or_else(|_| json!([]));
+                    }
+                    let sub_res = rpc_c.request("prompt.submit", submit_params, 15_000).await;
                     if let Err(e) = sub_res
                         && let Some(idv) = id
                     {
@@ -303,6 +300,102 @@ where
 
 fn acp_sid_clone(s: &str) -> String {
     s.to_string()
+}
+
+fn parse_acp_prompt_blocks(
+    blocks: Option<&Vec<Value>>,
+) -> (String, Vec<crate::types::PromptAttachment>) {
+    let Some(arr) = blocks else {
+        return (String::new(), Vec::new());
+    };
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut attachments: Vec<crate::types::PromptAttachment> = Vec::new();
+    for b in arr {
+        let btype = b.get("type").and_then(Value::as_str).unwrap_or("");
+        match btype {
+            "image" => {
+                let data = b
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let mime_type = b
+                    .get("mimeType")
+                    .or_else(|| b.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("image/png")
+                    .to_string();
+                let name = b.get("name").and_then(Value::as_str).map(str::to_string);
+                if !data.is_empty() {
+                    attachments.push(crate::types::PromptAttachment::Image {
+                        data,
+                        mime_type,
+                        name,
+                        byte_size: None,
+                    });
+                }
+            }
+            "resource" => {
+                let res = b.get("resource").unwrap_or(b);
+                let uri = res.get("uri").and_then(Value::as_str).map(str::to_string);
+                let mime_type = res
+                    .get("mimeType")
+                    .or_else(|| res.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let content = res.get("text").and_then(Value::as_str).map(str::to_string);
+                let name = res
+                    .get("name")
+                    .or_else(|| b.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let path = uri
+                    .as_deref()
+                    .and_then(|u| u.strip_prefix("file://"))
+                    .or(uri.as_deref())
+                    .or(name.as_deref())
+                    .unwrap_or("embedded-resource")
+                    .to_string();
+                attachments.push(crate::types::PromptAttachment::File {
+                    path,
+                    name,
+                    uri,
+                    mime_type,
+                    content,
+                });
+            }
+            "resource_link" => {
+                let uri = b.get("uri").and_then(Value::as_str).map(str::to_string);
+                let name = b.get("name").and_then(Value::as_str).map(str::to_string);
+                let mime_type = b
+                    .get("mimeType")
+                    .or_else(|| b.get("mime_type"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let path = uri
+                    .as_deref()
+                    .and_then(|u| u.strip_prefix("file://"))
+                    .or(name.as_deref())
+                    .unwrap_or("")
+                    .to_string();
+                if !path.is_empty() || uri.is_some() {
+                    attachments.push(crate::types::PromptAttachment::File {
+                        path,
+                        name,
+                        uri,
+                        mime_type,
+                        content: None,
+                    });
+                }
+            }
+            _ => {
+                if let Some(txt) = b.get("text").and_then(Value::as_str) {
+                    text_parts.push(txt.to_string());
+                }
+            }
+        }
+    }
+    (text_parts.join("\n"), attachments)
 }
 
 async fn watch_prompt_stream<C: PipeConnector>(
@@ -574,6 +667,14 @@ mod tests {
             init_resp["result"]["agentCapabilities"]["loadSession"],
             true
         );
+        assert_eq!(
+            init_resp["result"]["agentCapabilities"]["mcpCapabilities"]["http"],
+            true
+        );
+        assert_eq!(
+            init_resp["result"]["agentCapabilities"]["mcpCapabilities"]["sse"],
+            true
+        );
         assert_eq!(init_resp["result"]["agentInfo"]["name"], "workstation-omp");
 
         write_json_line(
@@ -615,10 +716,14 @@ mod tests {
         let (sr, mut sw) = tokio::io::split(control_server);
         let mut srv_reader = NdjsonReader::new(sr);
         let server_task = tokio::spawn(async move {
-            // 1. Success with explicit cwd
+            // 1. Success with explicit cwd and mcpServers
             let r1 = srv_reader.next_value().await.unwrap().unwrap();
             assert_eq!(r1["method"], "workstation.launch");
             assert_eq!(r1["params"]["cwd"], "/custom/dir");
+            assert_eq!(
+                r1["params"]["mcpServers"],
+                json!([{ "type": "http", "name": "docs", "url": "https://mcp.example.com", "headers": [] }])
+            );
             write_json_line(
                 &mut sw,
                 &json!({ "id": r1["id"], "result": { "taskId": "task-1" } }),
@@ -659,7 +764,15 @@ mod tests {
 
         write_json_line(
             &mut in_tx,
-            &json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": { "cwd": "/custom/dir" } }),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {
+                    "cwd": "/custom/dir",
+                    "mcpServers": [{ "type": "http", "name": "docs", "url": "https://mcp.example.com", "headers": [] }]
+                }
+            }),
         )
         .await
         .unwrap();

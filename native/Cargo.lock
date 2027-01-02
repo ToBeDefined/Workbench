@@ -2080,7 +2080,10 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 name = "workstation-application"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "serde_json",
+ "sha2",
+ "workstation-cmd-guard",
  "workstation-domain",
  "workstation-protocol",
 ]
@@ -2105,17 +2108,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "workstation-git-cmd"
+version = "0.1.0"
+
+[[package]]
 name = "workstation-infrastructure"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hex",
+ "libc",
  "parking_lot",
  "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "uuid",
  "workstation-application",
  "workstation-domain",
+ "workstation-log-digest",
  "workstation-protocol",
 ]
 
@@ -2157,7 +2169,6 @@ dependencies = [
  "parking_lot",
  "rand_core 0.6.4",
  "reqwest",
- "rusqlite",
  "rustls",
  "schemars",
  "serde",
@@ -2172,6 +2183,7 @@ dependencies = [
  "workstation-application",
  "workstation-cmd-guard",
  "workstation-domain",
+ "workstation-git-cmd",
  "workstation-infrastructure",
  "workstation-log-digest",
  "workstation-protocol",
@@ -2188,6 +2200,7 @@ dependencies = [
  "serde_json",
  "sha1 0.10.7",
  "sha2",
+ "workstation-git-cmd",
 ]
 
 [[package]]

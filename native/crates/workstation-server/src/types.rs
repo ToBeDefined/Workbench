@@ -13,202 +13,35 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, uuid::Uuid::new_v4().simple())
 }
 
-pub(crate) fn sha256_hex(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(data);
-    hex::encode(h.finalize())
-}
-
-pub(crate) fn canonical_json(v: &Value) -> String {
-    fn canon(v: &Value) -> String {
-        match v {
-            Value::Object(map) => {
-                let mut keys: Vec<&String> = map.keys().collect();
-                keys.sort();
-                let inner: Vec<String> = keys
-                    .into_iter()
-                    .map(|k| {
-                        format!(
-                            "{}:{}",
-                            serde_json::to_string(k).unwrap_or_default(),
-                            canon(&map[k])
-                        )
-                    })
-                    .collect();
-                format!("{{{}}}", inner.join(","))
-            }
-            Value::Array(arr) => {
-                let items: Vec<String> = arr.iter().map(canon).collect();
-                format!("[{}]", items.join(","))
-            }
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
-    }
-    canon(v)
-}
-
-pub fn action_digest(action: &Value) -> String {
-    format!("sha256:{}", sha256_hex(canonical_json(action).as_bytes()))
-}
+pub use workstation_application::policy::{action_digest, canonical_json, sha256_hex};
 
 pub use workstation_domain::model::truncate_chars;
 
-pub use workstation_protocol::{CheckpointRecord, GateChoice, PolicyRuleRecord, TaskRecord};
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RunRecord {
-    pub id: String,
-    pub task_id: String,
-    pub attempt: i64,
-    pub kind: String,
-    pub status: String,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub exit_code: Option<i64>,
-    pub failure_sig: String,
-    pub verify_status: Option<String>,
-    pub tree_hash: String,
-    pub cost_usd: f64,
-    pub tokens: i64,
-    pub summary: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification: Option<Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct HypothesisRecord {
-    pub id: String,
-    pub task_id: String,
-    pub statement: String,
-    pub status: String,
-    pub evidence: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DecisionRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub rationale: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkUnitRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub status: String,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VerificationRecord {
-    pub id: String,
-    pub task_id: String,
-    pub run_id: Option<String>,
-    pub attempt: i64,
-    pub status: String,
-    pub commands: Vec<String>,
-    pub tree_hash: String,
-    pub baseline_tree_hash: String,
-    pub protected_violations: Vec<String>,
-    pub log_digest: Value,
-    pub log_artifact_id: Option<String>,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateRecord {
-    pub id: String,
-    pub task_id: Option<String>,
-    pub kind: String,
-    pub status: String,
-    pub title: String,
-    pub summary: String,
-    pub risk_class: String,
-    pub action_digest: String,
-    pub choices: Vec<GateChoice>,
-    pub recommended: Option<String>,
-    pub revision: i64,
-    pub choice: Option<String>,
-    pub created_at: i64,
-    pub resolved_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_secret: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefill: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multiline: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PoolSlot {
-    pub id: String,
-    pub root_path: String,
-    pub label: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-    pub project_mode: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceLease {
-    pub device_id: String,
-    pub platform: String,
-    pub name: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-}
-
 pub use workstation_protocol::event::EventEnvelope;
+pub use workstation_protocol::{
+    ArchiveFilter, CapsuleInputs, CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry,
+    GateChoice, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest, MissionSnapshot,
+    MobileRunResult, MobileStepResult, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
+    PromptAttachment, QueuedSteerItem, RepoBranchInfo, RunRecord, TaskRecord, VerificationRecord,
+    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct DiffFileEntry {
+pub struct WorktreeEntry {
     pub path: String,
-    pub old_path: Option<String>,
-    pub status: String,
-    pub old_content: String,
-    pub new_content: String,
-    pub additions: i64,
-    pub deletions: i64,
-    #[serde(default)]
-    pub staged: bool,
-    #[serde(default)]
-    pub unstaged: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoBranchInfo {
-    pub is_git_repo: bool,
+    pub repo_root: Option<String>,
+    pub task_id: Option<String>,
+    pub task_title: Option<String>,
+    pub task_status: Option<String>,
+    pub orphan: bool,
+    pub exists: bool,
+    pub dirty_count: i64,
+    pub untracked_count: i64,
+    pub ahead_of_repo_head: i64,
+    pub clean: bool,
     pub branch: Option<String>,
     pub detached: bool,
-    pub default_target_branch: String,
-    pub dirty_count: i64,
-    pub staged_count: i64,
-    pub unstaged_count: i64,
-    pub ahead: i64,
-    pub behind: i64,
-    pub remote_name: Option<String>,
-    pub remote_url: Option<String>,
-    pub provider: String,
-    pub repo_slug: Option<String>,
-    pub suggested_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -272,6 +105,27 @@ pub struct RepoPushResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseRequest {
+    #[serde(alias = "id")]
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoApplyToBaseResponse {
+    pub ok: bool,
+    pub task_id: String,
+    pub worktree_path: String,
+    pub base_path: String,
+    pub applied_files: Vec<String>,
+    pub untracked_files: Vec<String>,
+    pub additions: i64,
+    pub deletions: i64,
+    pub worktree_kept: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GithubCreateDraftPrRequest {
     #[serde(default)]
     pub task_id: Option<String>,
@@ -303,6 +157,86 @@ pub struct GithubCreateDraftPrResponse {
     pub policy_note: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrItem {
+    pub iid: i64,
+    pub number: i64,
+    pub title: String,
+    pub state: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub web_url: String,
+    pub author: String,
+    pub draft: bool,
+    pub description: String,
+    pub head_sha: String,
+    pub updated_at: String,
+    pub ci_status: String,
+    pub checks_passed: i64,
+    pub checks_failed: i64,
+    pub checks_pending: i64,
+    pub checks_total: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubListPrsResponse {
+    pub prs: Vec<GithubPrItem>,
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCheckItem {
+    pub name: String,
+    pub status: String,
+    pub raw_state: String,
+    pub workflow: String,
+    pub description: String,
+    pub link: String,
+    pub started_at: String,
+    pub completed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrChecksSummary {
+    pub total: i64,
+    pub passed: i64,
+    pub failed: i64,
+    pub pending: i64,
+    pub ci_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrChecksResponse {
+    pub number: i64,
+    pub checks: Vec<GithubPrCheckItem>,
+    pub summary: GithubPrChecksSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCommentItem {
+    pub id: String,
+    pub kind: String,
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<i64>,
+    pub created_at: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubPrCommentsResponse {
+    pub number: i64,
+    pub comments: Vec<GithubPrCommentItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CapsulePreview {
@@ -317,58 +251,6 @@ pub struct CapsulePreview {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct LaunchRequest {
-    pub goal: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub driver_kind: Option<String>,
-    #[serde(default)]
-    pub isolation_mode: Option<String>,
-    #[serde(default)]
-    pub autonomy_profile: Option<String>,
-    #[serde(default)]
-    pub verify_commands: Vec<String>,
-    #[serde(default)]
-    pub protected_paths: Vec<String>,
-    #[serde(default)]
-    pub acceptance_contract: Option<Value>,
-    #[serde(default)]
-    pub budget_usd: Option<f64>,
-    #[serde(default)]
-    pub max_attempts: Option<i64>,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-    #[serde(default = "default_true")]
-    pub auto_start: bool,
-    #[serde(default)]
-    pub parent_task_id: Option<String>,
-    #[serde(default)]
-    pub pool_slot_id: Option<String>,
-    #[serde(default)]
-    pub driver_command: Option<String>,
-    #[serde(default)]
-    pub mobile: Option<crate::mobile::MobileVerifySpec>,
-    #[serde(default)]
-    pub workflow_spec: Option<serde_json::Value>,
-    #[serde(default)]
-    pub template_id: Option<String>,
-    #[serde(default)]
-    pub template_version: Option<i64>,
-    #[serde(default)]
-    pub workflow_layout: Option<serde_json::Value>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct PromptSubmitRequest {
     #[serde(default)]
     pub task_id: Option<String>,
@@ -379,25 +261,12 @@ pub struct PromptSubmitRequest {
     pub text: String,
     #[serde(default = "default_auto")]
     pub mode: String,
+    #[serde(default)]
+    pub attachments: Vec<PromptAttachment>,
 }
 
 fn default_auto() -> String {
     "auto".into()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateResolveRequest {
-    pub gate_id: String,
-    pub choice: String,
-    #[serde(default, alias = "inputText", alias = "value", alias = "text")]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub expected_revision: Option<i64>,
-    #[serde(default)]
-    pub action_digest: Option<String>,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -470,6 +339,10 @@ impl RpcError {
         self.reason_code = Some(r.to_string());
         self
     }
+    pub(crate) fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(Box::new(details));
+        self
+    }
     pub fn to_value(&self) -> Value {
         workstation_protocol::WireErrorPayload {
             code: self.code.clone(),
@@ -508,26 +381,31 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 message,
                 retryable,
-            } => {
-                let mut e = Self::new(&code, message);
-                e.retryable = retryable;
-                e.http_status = if code == "NOT_FOUND" {
-                    404
-                } else if code == "VERSION_CONFLICT" {
-                    409
-                } else if retryable {
-                    503
-                } else if code == "INTERNAL_ERROR" {
-                    500
-                } else {
-                    400
-                };
-                e
-            }
+            } => match code.as_str() {
+                "GATE_NOT_FOUND" => Self::not_found(message).with_reason("gate_not_found"),
+                "POOL_EXHAUSTED" => {
+                    Self::conflict("WORKSPACE_BUSY", message).with_reason("pool_exhausted")
+                }
+                "WORKSPACE_BUSY"
+                | "GATE_ALREADY_RESOLVED"
+                | "VERSION_CONFLICT"
+                | "SLOT_NOT_LEASED" => Self::conflict(&code, message),
+                "NOT_FOUND" => Self::not_found(message),
+                "POLICY_DENIED" => Self::forbidden(message),
+                "INVALID_INPUT" => Self::invalid(message),
+                "INTERNAL_ERROR" => Self::internal(message),
+                _ => {
+                    let mut e = Self::new(&code, message);
+                    e.retryable = retryable;
+                    e.http_status = if retryable { 503 } else { 400 };
+                    e
+                }
+            },
             workstation_application::AppError::Wire {
                 code,
                 domain_code,
                 message,
+                reason_code,
                 retryable,
                 http_status,
                 details,
@@ -535,10 +413,10 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 domain_code,
                 message,
-                reason_code: None,
+                reason_code,
                 retryable,
                 http_status,
-                details: details.map(Box::new),
+                details,
             },
         }
     }
@@ -569,8 +447,25 @@ pub fn export_json_schemas() -> Value {
     );
     add("gateRecord", schemars::schema_for!(GateRecord));
     add("policyRuleRecord", schemars::schema_for!(PolicyRuleRecord));
+    add(
+        "mcpServerView",
+        schemars::schema_for!(crate::mcp::McpServerView),
+    );
+    add(
+        "mcpServerSummary",
+        schemars::schema_for!(crate::mcp::McpServerSummary),
+    );
+    add(
+        "instructionFileEntry",
+        schemars::schema_for!(crate::mcp::InstructionFileEntry),
+    );
+    add(
+        "slashCommandEntry",
+        schemars::schema_for!(crate::mcp::SlashCommandEntry),
+    );
     add("poolSlot", schemars::schema_for!(PoolSlot));
     add("deviceLease", schemars::schema_for!(DeviceLease));
+    add("worktreeEntry", schemars::schema_for!(WorktreeEntry));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
     add("diffFileEntry", schemars::schema_for!(DiffFileEntry));
     add("repoBranchInfo", schemars::schema_for!(RepoBranchInfo));
@@ -584,6 +479,14 @@ pub fn export_json_schemas() -> Value {
     );
     add("repoPushRequest", schemars::schema_for!(RepoPushRequest));
     add("repoPushResponse", schemars::schema_for!(RepoPushResponse));
+    add(
+        "repoApplyToBaseRequest",
+        schemars::schema_for!(RepoApplyToBaseRequest),
+    );
+    add(
+        "repoApplyToBaseResponse",
+        schemars::schema_for!(RepoApplyToBaseResponse),
+    );
     add(
         "githubCreateDraftPrRequest",
         schemars::schema_for!(GithubCreateDraftPrRequest),
@@ -604,15 +507,15 @@ pub fn export_json_schemas() -> Value {
     );
     add(
         "mobileStep",
-        schemars::schema_for!(crate::mobile::MobileStep),
+        schemars::schema_for!(workstation_domain::MobileStep),
     );
     add(
         "mobileVerifySpec",
-        schemars::schema_for!(crate::mobile::MobileVerifySpec),
+        schemars::schema_for!(workstation_domain::MobileVerifySpec),
     );
     add(
         "mobileRunResult",
-        schemars::schema_for!(crate::mobile::MobileRunResult),
+        schemars::schema_for!(workstation_protocol::MobileRunResult),
     );
     add(
         "workflowNodeSpec",

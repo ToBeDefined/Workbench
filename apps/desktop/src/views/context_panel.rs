@@ -1,6 +1,9 @@
-use crate::state::{Store, node_status_zh};
+use crate::state::{DesktopIntent, Store, node_status_zh};
 use crate::theme as t;
-use crate::types::{Hypothesis, PlanStep, WorkUnit, WorkflowNode, status_label_zh, status_tone};
+use crate::types::{
+    DecisionRecord, HypothesisRecord, NodeViewDto, PlanStep, VerificationRecord, WorkUnitRecord,
+    status_label_zh, status_tone,
+};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -20,13 +23,11 @@ pub fn context_tab(st: Store) -> View {
                 ("dag", "工作流 DAG"),
                 ("verify", "独立验收记录"),
                 ("capsule", "跨 Harness 胶囊"),
+                ("rules", "规则与 MCP"),
             ],
-            st.ctx_subtab,
+            st.ctx_subtab(),
             move |v| {
-                st_sub.ctx_subtab.set(v.clone());
-                if v == "dag" {
-                    st_sub.refresh_workflow_graph();
-                }
+                st_sub.dispatch(DesktopIntent::SetCtxSubtab(v));
             },
             "ctx-sub-",
         )))
@@ -34,40 +35,389 @@ pub fn context_tab(st: Store) -> View {
 }
 
 fn context_router(st: Store) -> AnyElement {
+    let tab = st.ctx_subtab();
     let s1 = st.clone();
     let s2 = st.clone();
     let s3 = st.clone();
     let s4 = st.clone();
     let s5 = st.clone();
+    let s6 = st.clone();
     view()
         .flex_1()
         .h_full()
         .child(when(
-            move || s1.ctx_subtab.get() == "plan",
+            move || tab.get() == "plan",
             move || plan_view(s1.clone()).into_element(),
         ))
         .child(when(
-            move || s2.ctx_subtab.get() == "hypotheses",
+            move || tab.get() == "hypotheses",
             move || hypotheses_view(s2.clone()).into_element(),
         ))
         .child(when(
-            move || s3.ctx_subtab.get() == "dag",
+            move || tab.get() == "dag",
             move || dag_view(s3.clone()).into_element(),
         ))
         .child(when(
-            move || s4.ctx_subtab.get() == "verify",
+            move || tab.get() == "verify",
             move || verifications_view(s4.clone()).into_element(),
         ))
         .child(when(
-            move || s5.ctx_subtab.get() == "capsule",
+            move || tab.get() == "capsule",
             move || capsule_view(s5.clone()).into_element(),
         ))
+        .child(when(
+            move || tab.get() == "rules",
+            move || rules_view(s6.clone()).into_element(),
+        ))
         .into_element()
+}
+
+fn plan_approval_bar(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    when(
+        move || {
+            st_cond
+                .ledger()
+                .get()
+                .open_gates
+                .iter()
+                .any(|g| g.kind == "plan_approval")
+        },
+        move || {
+            let st_approve = st.clone();
+            let st_revise = st.clone();
+            let st_submit_rev = st.clone();
+            let st_note = st.clone();
+            let st_busy_rev = st.clone();
+            let st_busy_app = st.clone();
+            let st_rev_cond = st.clone();
+
+            view()
+                .flex_col()
+                .gap(px(10.0))
+                .px(px(14.0))
+                .py(px(12.0))
+                .rounded(px(10.0))
+                .bg(t::warn().opacity(0.12))
+                .border(px(1.0))
+                .border_color(t::warn().opacity(0.45))
+                .test_id("plan-approval-banner")
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            view()
+                                .flex_1()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    text("只读计划已生成 · 等待确认后开始修改文件")
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t::warn()),
+                                )
+                                .child(
+                                    text(
+                                        "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。",
+                                    )
+                                    .text_size(px(11.8))
+                                    .text_color(t::text_sec()),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(k::btn(
+                                    "修改计划",
+                                    k::BtnKind::Secondary,
+                                    "btn-plan-revise",
+                                    move || {
+                                        if let Some(g) = st_revise
+                                            .ledger()
+                                            .get()
+                                            .open_gates
+                                            .iter()
+                                            .find(|g| g.kind == "plan_approval")
+                                            .cloned()
+                                        {
+                                            let note = st_revise.gate_note_signal(&g.id).get();
+                                            if !st_revise.plan_revise_open().get() {
+                                                st_revise.dispatch(
+                                                    DesktopIntent::SetPlanReviseOpen(true),
+                                                );
+                                            } else if !note.trim().is_empty()
+                                                && st_busy_rev.busy_gate().get() != g.id
+                                            {
+                                                st_revise.dispatch(
+                                                    DesktopIntent::SetPlanReviseOpen(false),
+                                                );
+                                                st_revise.resolve_gate_with_note(
+                                                    &g.id,
+                                                    "revise_plan",
+                                                    &g.action_digest,
+                                                    g.revision,
+                                                    &note,
+                                                );
+                                            } else {
+                                                st_revise.dispatch(
+                                                    DesktopIntent::SetPlanReviseOpen(false),
+                                                );
+                                            }
+                                        }
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "批准并开始实现",
+                                    k::BtnKind::Primary,
+                                    "btn-plan-approve-implement",
+                                    move || {
+                                        if let Some(g) = st_approve
+                                            .ledger()
+                                            .get()
+                                            .open_gates
+                                            .iter()
+                                            .find(|g| g.kind == "plan_approval")
+                                            .cloned()
+                                        {
+                                            if st_busy_app.busy_gate().get() == g.id {
+                                                return;
+                                            }
+                                            st_approve.resolve_gate_with_note(
+                                                &g.id,
+                                                "approve_implement",
+                                                &g.action_digest,
+                                                g.revision,
+                                                "",
+                                            );
+                                        }
+                                    },
+                                )),
+                        ),
+                )
+                .child(when(
+                    move || st_rev_cond.plan_revise_open().get(),
+                    move || {
+                        let gid = st_note
+                            .ledger()
+                            .get()
+                            .open_gates
+                            .iter()
+                            .find(|g| g.kind == "plan_approval")
+                            .map(|g| g.id.clone())
+                            .unwrap_or_default();
+                        let note_sig = st_note.gate_note_signal(&gid);
+                        let st_sub = st_submit_rev.clone();
+                        view()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .pt(px(4.0))
+                            .child(k::labeled_text_field(
+                                "修改计划反馈（Agent 将保持只读重新规划）",
+                                note_sig,
+                                "输入遗漏的边界条件、目标模块或约束…",
+                                "input-plan-revise-feedback",
+                                true,
+                                56.0,
+                            ))
+                            .child(view().flex_row().justify_end().gap(px(8.0)).child(k::btn(
+                                "提交修改意见",
+                                k::BtnKind::Primary,
+                                "btn-plan-revise-submit",
+                                move || {
+                                    if let Some(g) = st_sub
+                                        .ledger()
+                                        .get()
+                                        .open_gates
+                                        .iter()
+                                        .find(|g| g.kind == "plan_approval")
+                                        .cloned()
+                                    {
+                                        if st_sub.busy_gate().get() == g.id {
+                                            return;
+                                        }
+                                        let note = st_sub.gate_note_signal(&g.id).get();
+                                        st_sub.dispatch(DesktopIntent::SetPlanReviseOpen(false));
+                                        st_sub.resolve_gate_with_note(
+                                            &g.id,
+                                            "revise_plan",
+                                            &g.action_digest,
+                                            g.revision,
+                                            &note,
+                                        );
+                                    }
+                                },
+                            )))
+                            .into_element()
+                    },
+                ))
+                .into_element()
+        },
+    )
+    .into_element()
+}
+
+fn rules_view(st: Store) -> View {
+    let st_ref = st.clone();
+    let st_loading = st.clone();
+    let st_err_c = st.clone();
+    let st_err_b = st.clone();
+    let st_files_empty = st.clone();
+    let st_files = st.clone();
+    let st_mcp_empty = st.clone();
+    let st_mcp = st.clone();
+
+    card().flex_1().h_full().test_id("ctx-rules-view").child(
+        scroll().w_full().h_full().child(
+            view()
+                .flex_col()
+                .gap(px(12.0))
+                .p(px(16.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::heading("项目指令文件 (AGENTS.md / CLAUDE.md)", 13.5))
+                        .child(k::btn_small(
+                            "刷新",
+                            k::BtnKind::Ghost,
+                            "btn-refresh-rules",
+                            move || st_ref.load_task_instructions(),
+                        )),
+                )
+                .child(when(
+                    move || st_loading.task_instructions_loading().get(),
+                    || k::text_label("正在扫描工作区指令文件与活跃 MCP…", 11.5, t::accent_soft()).into_element(),
+                ))
+                .child(when(
+                    move || !st_err_c.task_instructions_error().get().is_empty(),
+                    move || {
+                        let s = st_err_b.clone();
+                        text(move || k::sh(s.task_instructions_error().get()))
+                            .text_size(px(11.5))
+                            .text_color(t::bad())
+                            .into_element()
+                    },
+                ))
+                .child(when(
+                    move || st_files_empty.task_instructions().get().files.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "未发现工作区指令文件",
+                            "在仓库根目录添加 AGENTS.md、CLAUDE.md、.claude/commands/*.md 或 .omp/mcp.json 后将显示在此处",
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
+                    move || st_files.task_instructions().get().files.clone(),
+                    |f: &crate::types::InstructionFileItem| f.relative_path.clone(),
+                    move |item: ReadSignal<crate::types::InstructionFileItem>, _| -> AnyElement {
+                        let f = item.get();
+                        let size_label = if f.truncated {
+                            format!("{} bytes · 已截断预览", f.size_bytes)
+                        } else {
+                            format!("{} bytes", f.size_bytes)
+                        };
+                        k::well()
+                            .w_full()
+                            .p(px(10.0))
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        text(f.relative_path.clone())
+                                            .text_size(px(12.2))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t::text()),
+                                    )
+                                    .child(k::text_label(
+                                        format!("{} · {}", f.kind, size_label),
+                                        10.8,
+                                        t::text_muted(),
+                                    )),
+                            )
+                            .child(
+                                text(f.preview)
+                                    .text_size(px(11.2))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_sec())
+                                    .select_text(),
+                            )
+                            .into_element()
+                    },
+                ))
+                .child(k::heading("当前任务生效的 MCP Servers", 13.5))
+                .child(when(
+                    move || st_mcp_empty.task_instructions().get().mcp_servers.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "当前任务无活跃 MCP 服务器",
+                            "可在「设置 → MCP Servers 工具注册表」中配置全局或工作区级 MCP 服务",
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
+                    move || st_mcp.task_instructions().get().mcp_servers.clone(),
+                    |s: &crate::types::McpServerSummaryItem| format!("{}:{}", s.source, s.name),
+                    move |item: ReadSignal<crate::types::McpServerSummaryItem>, _| -> AnyElement {
+                        let s = item.get();
+                        let badge = format!("{} · {}", s.transport.to_uppercase(), s.source);
+                        let meta = if s.secret_count > 0 {
+                            format!("{} 项密钥已脱敏", s.secret_count)
+                        } else {
+                            "无密钥".to_string()
+                        };
+                        k::well()
+                            .w_full()
+                            .p(px(10.0))
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        text(s.name)
+                                            .text_size(px(12.2))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t::text()),
+                                    )
+                                    .child(k::text_label(badge, 10.8, t::accent())),
+                            )
+                            .child(
+                                text(s.target)
+                                    .text_size(px(11.2))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_sec()),
+                            )
+                            .child(k::text_label(meta, 10.5, t::text_muted()))
+                            .into_element()
+                    },
+                )),
+        ),
+    )
 }
 
 fn plan_view(st: Store) -> View {
     let st_plan_items = st.clone();
     let st_plan_empty = st.clone();
+    let st_plan_badge = st.clone();
     let st_wu_items = st.clone();
     let st_wu_empty = st.clone();
     card().flex_1().h_full().child(
@@ -76,16 +426,42 @@ fn plan_view(st: Store) -> View {
                 .flex_col()
                 .gap(px(12.0))
                 .p(px(16.0))
-                .child(k::heading("执行计划 Plan", 13.5))
+                .child(plan_approval_bar(st.clone()))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(k::heading("执行计划 Plan", 13.5))
+                        .child(
+                            text(move || {
+                                let l = st_plan_badge.ledger().get();
+                                let n = l.plan.len();
+                                let ro = l.task.plan_mode
+                                    && matches!(
+                                        l.task.plan_phase.as_deref(),
+                                        Some("planning" | "awaiting_plan_approval")
+                                    );
+                                if ro {
+                                    k::sh(format!("{n} STEPS · READ-ONLY"))
+                                } else {
+                                    k::sh(String::new())
+                                }
+                            })
+                            .text_size(px(10.8))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted()),
+                        ),
+                )
                 .child(when(
-                    move || st_plan_empty.ledger.get().plan.is_empty(),
+                    move || st_plan_empty.ledger().get().plan.is_empty(),
                     || {
                         k::empty_state("", "暂无执行计划", "Agent 拆解任务步骤后将自动同步到这里")
                             .into_element()
                     },
                 ))
                 .child(each(
-                    move || st_plan_items.ledger.get().plan.clone(),
+                    move || st_plan_items.ledger().get().plan.clone(),
                     |s: &PlanStep| s.id.clone(),
                     move |item: ReadSignal<PlanStep>, idx: ReadSignal<usize>| -> AnyElement {
                         let title_sig = item;
@@ -114,7 +490,7 @@ fn plan_view(st: Store) -> View {
                 ))
                 .child(k::heading("工作单元 Work Units", 13.5))
                 .child(when(
-                    move || st_wu_empty.ledger.get().work_units.is_empty(),
+                    move || st_wu_empty.ledger().get().work_units.is_empty(),
                     || {
                         k::empty_state(
                             "",
@@ -125,9 +501,9 @@ fn plan_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_wu_items.ledger.get().work_units.clone(),
-                    |w: &WorkUnit| w.id.clone(),
-                    move |item: ReadSignal<WorkUnit>, _| -> AnyElement {
+                    move || st_wu_items.ledger().get().work_units.clone(),
+                    |w: &WorkUnitRecord| w.id.clone(),
+                    move |item: ReadSignal<WorkUnitRecord>, _| -> AnyElement {
                         view()
                             .flex_row()
                             .items_center()
@@ -163,7 +539,7 @@ fn hypotheses_view(st: Store) -> View {
                 .p(px(16.0))
                 .child(k::heading("假设 Hypotheses（Super-agent 自我建模）", 13.5))
                 .child(when(
-                    move || s_h_empty.ledger.get().hypotheses.is_empty(),
+                    move || s_h_empty.ledger().get().hypotheses.is_empty(),
                     || {
                         k::empty_state(
                             "",
@@ -174,9 +550,9 @@ fn hypotheses_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || s_h.ledger.get().hypotheses.clone(),
-                    |h: &Hypothesis| h.id.clone(),
-                    |item: ReadSignal<Hypothesis>, _| -> AnyElement {
+                    move || s_h.ledger().get().hypotheses.clone(),
+                    |h: &HypothesisRecord| h.id.clone(),
+                    |item: ReadSignal<HypothesisRecord>, _| -> AnyElement {
                         let it = item.get();
                         let statement = it.statement.clone();
                         let evidence = it.evidence.clone();
@@ -208,16 +584,16 @@ fn hypotheses_view(st: Store) -> View {
                 ))
                 .child(k::heading("关键决策 Decisions", 13.5))
                 .child(when(
-                    move || s_d_empty.ledger.get().decisions.is_empty(),
+                    move || s_d_empty.ledger().get().decisions.is_empty(),
                     || {
                         k::empty_state("", "暂无关键决策", "Agent 形成架构或实现取舍后会在此沉淀")
                             .into_element()
                     },
                 ))
                 .child(each(
-                    move || s_d.ledger.get().decisions.clone(),
-                    |d: &crate::types::Decision| d.id.clone(),
-                    |item: ReadSignal<crate::types::Decision>, _| -> AnyElement {
+                    move || s_d.ledger().get().decisions.clone(),
+                    |d: &DecisionRecord| d.id.clone(),
+                    |item: ReadSignal<DecisionRecord>, _| -> AnyElement {
                         let it = item.get();
                         view()
                             .p(px(12.0))
@@ -269,7 +645,7 @@ fn dag_view(st: Store) -> View {
                                 .gap(px(8.0))
                                 .child(
                                     text(move || {
-                                        let v = st_ver.wf_graph_version.get();
+                                        let v = st_ver.wf_graph_version().get();
                                         if v > 0 { k::sh(format!("图 v{}", v)) } else { k::sh("只读视图") }
                                     })
                                     .text_size(px(11.5))
@@ -279,7 +655,7 @@ fn dag_view(st: Store) -> View {
                                 .child(when(
                                     {
                                         let sc = st.clone();
-                                        move || sc.wf_graph_supported.get() || sc.ledger.get().mode == "workflow"
+                                        move || sc.wf_graph_supported().get() || sc.ledger().get().mode == "workflow"
                                     },
                                     {
                                         let cb = st.clone();
@@ -294,7 +670,7 @@ fn dag_view(st: Store) -> View {
                                     },
                                 ))
                                 .child(when(
-                                    move || st_add_cond.wf_graph_supported.get(),
+                                    move || st_add_cond.wf_graph_supported().get(),
                                     move || {
                                         let st_ap = st_add_press.clone();
                                         k::btn_small("+ 添加节点", k::BtnKind::Secondary, "btn-wf-add-node", move || {
@@ -309,7 +685,7 @@ fn dag_view(st: Store) -> View {
                         ),
                 )
                 .child(when(
-                    move || st_hint_cond.wf_graph_supported.get(),
+                    move || st_hint_cond.wf_graph_supported().get(),
                     || {
                         k::text_label(
                             "支持可视化画布拖拽编排、连线与自动防环、节点级自动重试与失败策略、模板保存与版本回滚；点击「打开编排画布」进入完整编辑面板。",
@@ -320,7 +696,7 @@ fn dag_view(st: Store) -> View {
                     },
                 ))
                 .child(when(
-                    move || !st_err_cond.wf_graph_error.get().is_empty(),
+                    move || !st_err_cond.wf_graph_error().get().is_empty(),
                     move || {
                         view()
                             .w_full()
@@ -329,12 +705,12 @@ fn dag_view(st: Store) -> View {
                             .bg(t::warn().opacity(0.12))
                             .border(px(1.0))
                             .border_color(t::warn().opacity(0.4))
-                            .child(k::text_label(st_err_txt.wf_graph_error.get(), 11.5, t::text_sec()))
+                            .child(k::text_label(st_err_txt.wf_graph_error().get(), 11.5, t::text_sec()))
                             .into_element()
                     },
                 ))
                 .child(when(
-                    move || st_mp_cond.wf_graph_supported.get(),
+                    move || st_mp_cond.wf_graph_supported().get(),
                     move || {
                         let st_mpcb = st_mp_cb.clone();
                         view()
@@ -351,7 +727,7 @@ fn dag_view(st: Store) -> View {
                                     ("6", "6 路"),
                                     ("8", "8 路"),
                                 ],
-                                st_mp_sel.wf_max_parallel,
+                                st_mp_sel.wf_max_parallel(),
                                 move |v| st_mpcb.set_wf_max_parallel(&v),
                                 "wf-mp-",
                             ))
@@ -360,7 +736,7 @@ fn dag_view(st: Store) -> View {
                 ))
                 .child(when(
                     move || {
-                        let l = st_empty_cond.ledger.get();
+                        let l = st_empty_cond.ledger().get();
                         l.mode != "workflow" && l.workflow_nodes.is_empty()
                     },
                     move || {
@@ -387,8 +763,8 @@ fn dag_view(st: Store) -> View {
                 ))
                 .child(each(
                     move || st_items.wf_active_nodes(),
-                    |n: &WorkflowNode| format!("{}|{}|{}|{}", n.node_id, n.status, n.attempt, n.depends_on.join(",")),
-                    move |item: ReadSignal<WorkflowNode>, _| -> AnyElement {
+                    |n: &NodeViewDto| format!("{}|{}|{}|{}", n.node_id, n.status, n.attempt, n.depends_on.join(",")),
+                    move |item: ReadSignal<NodeViewDto>, _| -> AnyElement {
                         dag_node_card(st_cards.clone(), item.get()).into_element()
                     },
                 )),
@@ -396,7 +772,7 @@ fn dag_view(st: Store) -> View {
     )
 }
 
-fn dag_node_card(st: Store, n: WorkflowNode) -> View {
+fn dag_node_card(st: Store, n: NodeViewDto) -> View {
     let kind_lbl = if n.kind_label.is_empty() {
         n.kind.clone()
     } else {
@@ -420,7 +796,7 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
     let has_goal = !has_cmd && !goal.trim().is_empty();
     let actions = workstation_desktop_core::derive_dag_node_actions(
         &status,
-        st.wf_graph_supported.get(),
+        st.wf_graph_supported().get(),
         has_child,
     );
 
@@ -606,7 +982,7 @@ fn verifications_view(st: Store) -> View {
                 .child(k::heading("独立验收记录（不信自报，只看证据）", 13.5))
                 .child(when(
                     move || {
-                        let l = st_ng.ledger.get();
+                        let l = st_ng.ledger().get();
                         !l.task.id.is_empty() && !l.is_git_repo
                     },
                     || {
@@ -628,15 +1004,20 @@ fn verifications_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_v.ledger.get().verifications.clone(),
-                    |v: &crate::types::Verification| v.id.clone(),
-                    move |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
+                    move || st_v.ledger().get().verifications.clone(),
+                    |v: &VerificationRecord| v.id.clone(),
+                    move |item: ReadSignal<VerificationRecord>, _| -> AnyElement {
                         let v = item.get();
+                        let log_summary = v
+                            .log_digest
+                            .get("summary")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
                         let vm = workstation_desktop_core::derive_verification_card_vm(
                             v.attempt,
                             &v.status,
-                            &v.verification.status,
-                            &v.verification.summary,
+                            &v.status,
+                            log_summary,
                             &v.commands,
                         );
                         let passed = vm.passed;
@@ -645,7 +1026,7 @@ fn verifications_view(st: Store) -> View {
                         let has_cmds = !cmds.is_empty();
                         let title = vm.title;
                         let time = crate::timeline::format_time_hms(v.created_at);
-                        let is_git = st_card.ledger.get().is_git_repo;
+                        let is_git = st_card.ledger().get().is_git_repo;
                         let matched_cp = st_card.checkpoint_for_verification(&v);
                         let st_rw = st_card.clone();
                         let vid = v.id.clone();
@@ -683,13 +1064,21 @@ fn verifications_view(st: Store) -> View {
                                             .gap(px(8.0))
                                             .child(k::mono_label(time, 10.5, t::text_muted()))
                                             .when(is_git && matched_cp.is_some(), move |row| {
-                                                let cp = matched_cp.clone().unwrap();
+                                                let cp_fk = matched_cp.clone().unwrap();
+                                                let cp_rw = cp_fk.clone();
+                                                let st_fk = st_rw.clone();
                                                 let st_btn = st_rw.clone();
                                                 row.child(k::btn_small(
+                                                    "从快照分叉",
+                                                    k::BtnKind::Secondary,
+                                                    &format!("btn-verify-fork-{vid}"),
+                                                    move || st_fk.request_fork(cp_fk.clone()),
+                                                ))
+                                                .child(k::btn_small(
                                                     "回退到此轮前",
                                                     k::BtnKind::Secondary,
                                                     &format!("btn-verify-rewind-{vid}"),
-                                                    move || st_btn.request_rewind(cp.clone()),
+                                                    move || st_btn.request_rewind(cp_rw.clone()),
                                                 ))
                                             }),
                                     ),
@@ -740,17 +1129,19 @@ fn capsule_view(st: Store) -> View {
                             .gap(px(8.0))
                             .child({
                                 let st_cap_opts = st_cap.clone();
-                                k::select_pills_dynamic(
+                                let st_cap_p = st_cap.clone();
+                                super::shell::driver_picker(
+                                    st_cap_p,
                                     move || st_cap_opts.driver_options(true),
-                                    st.capsule_driver,
-                                    move |v| st_cap.capsule_driver.set(v),
+                                    st.capsule_driver(),
+                                    move |v| st_cap.dispatch(DesktopIntent::SetCapsuleDriver(v)),
                                     "capsule-driver-",
                                 )
                             })
                             .child(k::btn_loading(
                                 "生成胶囊预览",
                                 "生成中…",
-                                st.capsule_loading,
+                                st.capsule_loading(),
                                 k::BtnKind::Primary,
                                 "btn-preview-capsule",
                                 move || st_run.preview_capsule(),
@@ -759,7 +1150,7 @@ fn capsule_view(st: Store) -> View {
             )
             .child(
                 text(move || {
-                    let m = st_meta.capsule_meta.get();
+                    let m = st_meta.capsule_meta().get();
                     if m.is_empty() {
                         k::sh("选择目标 Harness 后点击「生成胶囊预览」")
                     } else {
@@ -780,7 +1171,7 @@ fn capsule_view(st: Store) -> View {
                         scroll().w_full().h_full().child(
                             text_view()
                                 .w_full()
-                                .markdown(move || k::some_sh(st_md.capsule_md.get()))
+                                .markdown(move || k::some_sh(st_md.capsule_md().get()))
                                 .options(MarkdownOptions {
                                     streaming: false,
                                     math: false,

@@ -4,122 +4,41 @@ use super::build::{
 use super::devices::{DeviceSession, acquire_session_with, cleanup_session};
 use super::ports::{MobileContext, run_tool_with};
 use super::tools::{
-    MobileToolBins, format_adb_input_text, i_str, safe_name, shell_quote, svec,
-    validate_android_activity, validate_android_avd, validate_android_keyevent,
-    validate_android_package_name, validate_android_serial, validate_bundle_id,
-    validate_no_leading_dash,
+    MobileToolBinsExt, format_adb_input_text, i_str, safe_name, shell_quote, svec,
+    validate_android_activity, validate_android_keyevent, validate_android_package_name,
+    validate_bundle_id, validate_no_leading_dash,
 };
 use super::ui::{
     android_ui_nodes, ios_find_label_point, ios_tap_point, poll_text, step_result_error_screenshot,
     take_screenshot, text_label, ui_text_haystack,
 };
 use super::{MobileRunResult, MobileStep, MobileStepResult, MobileVerifySpec, to_value};
-use crate::store::Store;
-use crate::types::{new_id, truncate_chars};
+use std::sync::Arc;
+use workstation_application::mobile_policy::resolve_android_keyevent;
+use workstation_application::ports::{MobileShellRunner, MobileStore, MobileToolBins};
+use workstation_domain::model::truncate_chars;
+
+fn new_mob_id() -> String {
+    format!("mob_{}", uuid::Uuid::new_v4().simple())
+}
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
 
-fn resolve_android_keyevent(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    match trimmed.to_ascii_lowercase().as_str() {
-        "back" | "escape" | "esc" => "4",
-        "home" => "3",
-        "enter" | "return" => "66",
-        "backspace" | "delete" => "67",
-        "power" => "26",
-        "menu" => "82",
-        _ => trimmed,
-    }
-}
-
-pub fn validate_mobile_spec(spec: &MobileVerifySpec) -> Result<(), String> {
-    let is_android = spec.platform.to_lowercase().starts_with("android");
-
-    if let Some(ap) = spec.app_path.as_deref().filter(|s| !s.is_empty()) {
-        validate_no_leading_dash("appPath", ap)?;
-    }
-    if let Some(ap) = spec.apk_path.as_deref().filter(|s| !s.is_empty()) {
-        validate_no_leading_dash("apkPath", ap)?;
-    }
-    if let Some(bid) = spec.bundle_id.as_deref().filter(|s| !s.is_empty()) {
-        validate_bundle_id(bid)?;
-    }
-
-    if is_android {
-        if let Some(raw_dev) = spec
-            .device_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Some(s) = raw_dev.strip_prefix("android:") {
-                validate_android_serial(s)?;
-            } else if let Some(a) = raw_dev.strip_prefix("avd:") {
-                validate_android_avd(a)?;
-            } else {
-                validate_android_serial(raw_dev)?;
-            }
-        }
-        if let Some(raw_avd) = spec
-            .avd_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let a = raw_avd.strip_prefix("avd:").unwrap_or(raw_avd);
-            validate_android_avd(a)?;
-        }
-        if let Some(pkg) = spec.package_name.as_deref().filter(|s| !s.is_empty()) {
-            validate_android_package_name(pkg)?;
-        }
-        if let Some(act) = spec.activity.as_deref().filter(|s| !s.is_empty()) {
-            validate_android_activity(act)?;
-        }
-        for st in &spec.steps {
-            match st.action.as_str() {
-                "type_text" | "fill" => {
-                    if let Some(t) = st.text.as_deref() {
-                        format_adb_input_text(t)?;
-                    }
-                }
-                "key" | "press_button" => {
-                    let k = st
-                        .text
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or(st.label.as_deref())
-                        .unwrap_or("back");
-                    let code = resolve_android_keyevent(k);
-                    validate_android_keyevent(code)?;
-                }
-                _ => {}
-            }
-        }
-    } else if let Some(raw_dev) = spec
-        .device_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        validate_no_leading_dash("deviceId", raw_dev)?;
-    }
-
-    Ok(())
-}
-
 pub async fn run_mobile_verify(
-    store: &Store,
+    store: &dyn MobileStore,
+    shell_runner: Arc<dyn MobileShellRunner>,
     task_id: &str,
     cwd: &Path,
     spec: &MobileVerifySpec,
     tools: &MobileToolBins,
 ) -> MobileRunResult {
-    run_mobile_verify_with_policy(store, task_id, cwd, spec, tools, "A2").await
+    run_mobile_verify_with_policy(store, shell_runner, task_id, cwd, spec, tools, "A2").await
 }
 
 pub async fn run_mobile_verify_with_policy(
-    store: &Store,
+    store: &dyn MobileStore,
+    shell_runner: Arc<dyn MobileShellRunner>,
     task_id: &str,
     cwd: &Path,
     spec: &MobileVerifySpec,
@@ -133,7 +52,7 @@ pub async fn run_mobile_verify_with_policy(
         spec,
         tools,
         autonomy_profile,
-        &MobileContext::system(),
+        &MobileContext::system(Some(shell_runner)),
     )
     .await
 }
@@ -582,7 +501,7 @@ async fn run_steps_phase(
 }
 
 pub(super) async fn run_mobile_verify_with_ctx(
-    store: &Store,
+    store: &dyn MobileStore,
     task_id: &str,
     cwd: &Path,
     spec: &MobileVerifySpec,
@@ -591,7 +510,7 @@ pub(super) async fn run_mobile_verify_with_ctx(
     ctx: &MobileContext,
 ) -> MobileRunResult {
     let started_ms = ctx.clock.now_monotonic_ms();
-    let run_id = new_id("mob");
+    let run_id = new_mob_id();
     let platform = if spec.platform.to_lowercase().starts_with("android") {
         "android".to_string()
     } else {
@@ -701,7 +620,7 @@ pub(super) async fn run_mobile_verify_with_ctx(
     };
     persist_run(store, &res).await;
     store
-        .append_event(
+        .append_mobile_event(
             Some(task_id.to_string()),
             None,
             "mobile_verify_completed",
@@ -721,20 +640,9 @@ pub(super) async fn run_mobile_verify_with_ctx(
     res
 }
 
-async fn persist_run(store: &Store, r: &MobileRunResult) {
+async fn persist_run(store: &dyn MobileStore, r: &MobileRunResult) {
     let v = to_value(r);
-    store
-        .insert_mobile_run(
-            &r.id,
-            &r.task_id,
-            &r.platform,
-            &r.device_id,
-            &r.status,
-            &r.summary,
-            &v,
-        )
-        .await
-        .ok();
+    store.insert_mobile_run(r, &v).await.ok();
 }
 
 async fn exec_tap_text_step(
@@ -1226,6 +1134,8 @@ pub(super) async fn exec_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mobile::tests::{FakeMobileStore, NoopShellRunner};
+    use workstation_application::mobile_policy::validate_mobile_spec;
 
     fn android_spec() -> MobileVerifySpec {
         MobileVerifySpec {
@@ -1384,10 +1294,8 @@ else:
         std::fs::write(&adb_path, adb_script).unwrap();
         std::fs::set_permissions(&adb_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let db = crate::db::Db::open(&tmp.path().join("test.db"))
-            .await
-            .unwrap();
-        let store = Store::new(db, std::sync::Arc::new(crate::hub::Hub::new()));
+        let store = FakeMobileStore::with_artifacts_dir(tmp.path().join("artifacts"));
+        let shell_runner = std::sync::Arc::new(NoopShellRunner);
         let tools = MobileToolBins {
             adb: Some(adb_path.to_string_lossy().into_owned()),
             ..Default::default()
@@ -1410,8 +1318,16 @@ else:
             ],
             ..Default::default()
         };
-        let res =
-            run_mobile_verify_with_policy(&store, "t1", tmp.path(), &spec, &tools, "A2").await;
+        let res = run_mobile_verify_with_policy(
+            &store,
+            shell_runner.clone(),
+            "t1",
+            tmp.path(),
+            &spec,
+            &tools,
+            "A2",
+        )
+        .await;
         assert!(res.passed, "expected valid android run to pass: {:?}", res);
 
         let ops: Vec<Vec<String>> = std::fs::read_to_string(&ops_log)
@@ -1493,9 +1409,16 @@ else:
             skip_launch: Some(true),
             ..Default::default()
         };
-        let r_unknown =
-            run_mobile_verify_with_policy(&store, "t2", tmp.path(), &unknown_spec, &tools, "A2")
-                .await;
+        let r_unknown = run_mobile_verify_with_policy(
+            &store,
+            shell_runner.clone(),
+            "t2",
+            tmp.path(),
+            &unknown_spec,
+            &tools,
+            "A2",
+        )
+        .await;
         assert!(!r_unknown.passed);
         assert!(
             r_unknown.summary.contains("找不到指定的 Android 设备"),
@@ -1512,8 +1435,16 @@ else:
             skip_launch: Some(true),
             ..Default::default()
         };
-        let r_dash =
-            run_mobile_verify_with_policy(&store, "t3", tmp.path(), &dash_spec, &tools, "A2").await;
+        let r_dash = run_mobile_verify_with_policy(
+            &store,
+            shell_runner.clone(),
+            "t3",
+            tmp.path(),
+            &dash_spec,
+            &tools,
+            "A2",
+        )
+        .await;
         assert!(!r_dash.passed);
 
         // 4. Reject malicious package_name, activity, and keyevent inside runner directly
@@ -1526,9 +1457,16 @@ else:
             shutdown_after: Some(false),
             ..Default::default()
         };
-        let r_pkg =
-            run_mobile_verify_with_policy(&store, "t4", tmp.path(), &bad_pkg_spec, &tools, "A2")
-                .await;
+        let r_pkg = run_mobile_verify_with_policy(
+            &store,
+            shell_runner.clone(),
+            "t4",
+            tmp.path(),
+            &bad_pkg_spec,
+            &tools,
+            "A2",
+        )
+        .await;
         assert!(!r_pkg.passed);
 
         let bad_key_spec = MobileVerifySpec {
@@ -1541,9 +1479,16 @@ else:
             steps: vec![step("key", Some("4;id"), None)],
             ..Default::default()
         };
-        let r_key =
-            run_mobile_verify_with_policy(&store, "t5", tmp.path(), &bad_key_spec, &tools, "A2")
-                .await;
+        let r_key = run_mobile_verify_with_policy(
+            &store,
+            shell_runner.clone(),
+            "t5",
+            tmp.path(),
+            &bad_key_spec,
+            &tools,
+            "A2",
+        )
+        .await;
         assert!(!r_key.passed);
 
         // Ensure no poisoned args ever reached adb

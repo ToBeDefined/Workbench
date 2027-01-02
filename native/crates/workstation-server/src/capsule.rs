@@ -14,7 +14,17 @@ pub async fn build_capsule(
     task: &TaskRecord,
     target_driver_kind: &str,
 ) -> CapsuleBuild {
-    let inputs = store
+    build_capsule_at_attempt(store, task, target_driver_kind, None, None).await
+}
+
+pub async fn build_capsule_at_attempt(
+    store: &Store,
+    task: &TaskRecord,
+    target_driver_kind: &str,
+    max_attempt: Option<i64>,
+    diff_cwd: Option<&std::path::Path>,
+) -> CapsuleBuild {
+    let mut inputs = store
         .get_capsule_inputs(&task.id)
         .await
         .unwrap_or_else(|_| crate::store::CapsuleInputs {
@@ -25,12 +35,14 @@ pub async fn build_capsule(
             runs: Vec::new(),
             event_count: 0,
         });
-    let diff_stat = crate::verify::run_shell_capture(
-        "git diff --stat HEAD 2>/dev/null || true",
-        std::path::Path::new(&task.effective_cwd),
-        8000,
-    )
-    .await;
+    if let Some(limit) = max_attempt {
+        inputs.runs.retain(|r| r.attempt <= limit);
+        inputs.verifications.retain(|v| v.attempt <= limit);
+    }
+    let cwd = diff_cwd.unwrap_or_else(|| std::path::Path::new(&task.effective_cwd));
+    let diff_stat =
+        crate::verify::run_shell_capture("git diff --stat HEAD 2>/dev/null || true", cwd, 8000)
+            .await;
     render_capsule(task, inputs, target_driver_kind, &diff_stat.stdout)
 }
 
@@ -206,6 +218,19 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at: None,
+            model: None,
+            reasoning_effort: None,
+            plan_mode: false,
+            plan_phase: None,
+            worktree_repo_root: None,
+            worktree_path: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
+            forked_from_task_id: None,
+            forked_from_checkpoint_id: None,
         }
     }
 
@@ -356,5 +381,131 @@ mod tests {
         assert_eq!(built.omitted_count, 0);
         assert!(!built.summary_markdown.contains("## 当前工作区变更"));
         assert!(built.summary_markdown.chars().count() <= 28_003);
+    }
+
+    #[tokio::test]
+    async fn build_capsule_at_attempt_filters_runs_and_verifications_after_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(&dir.path().join("cap.db"))
+            .await
+            .unwrap();
+        let hub = std::sync::Arc::new(crate::hub::Hub::new());
+        let store = crate::store::Store::new(db, hub);
+
+        let req = LaunchRequest {
+            goal: "Test bounded capsule".into(),
+            title: Some("Bounded".into()),
+            mode: Some("autonomy".into()),
+            cwd: Some(dir.path().to_string_lossy().into_owned()),
+            driver_kind: Some("omp-rpc".into()),
+            isolation_mode: Some("in-place".into()),
+            autonomy_profile: Some("A2".into()),
+            verify_commands: vec![],
+            protected_paths: vec![],
+            acceptance_contract: None,
+            budget_usd: None,
+            max_attempts: Some(4),
+            idempotency_key: None,
+            auto_start: false,
+            parent_task_id: None,
+            pool_slot_id: None,
+            driver_command: None,
+            model: None,
+            reasoning_effort: None,
+            plan_mode: false,
+            mobile: None,
+            workflow_spec: None,
+            template_id: None,
+            template_version: None,
+            workflow_layout: None,
+            mcp_servers: vec![],
+            attachments: vec![],
+        };
+        let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+
+        let r1 = store
+            .insert_run("run_1", &task.id, 1, "agent", "done")
+            .await
+            .unwrap();
+        store
+            .finish_run(
+                &r1.id,
+                "done",
+                Some(0),
+                "turn 1 summary",
+                "th1",
+                "",
+                Some("passed"),
+                0.0,
+                0,
+            )
+            .await
+            .unwrap();
+        let r2 = store
+            .insert_run("run_2", &task.id, 2, "agent", "done")
+            .await
+            .unwrap();
+        store
+            .finish_run(
+                &r2.id,
+                "done",
+                Some(0),
+                "turn 2 summary",
+                "th2",
+                "",
+                Some("failed"),
+                0.0,
+                0,
+            )
+            .await
+            .unwrap();
+
+        store
+            .save_verification(&VerificationRecord {
+                id: "ver_1".into(),
+                task_id: task.id.clone(),
+                run_id: Some("run_1".into()),
+                attempt: 1,
+                status: "passed".into(),
+                commands: vec!["echo ok".into()],
+                tree_hash: "th1111111111".into(),
+                baseline_tree_hash: "base".into(),
+                protected_violations: vec![],
+                log_digest: json!({"summary": "verify attempt 1 ok"}),
+                log_artifact_id: None,
+                created_at: 100,
+            })
+            .await
+            .unwrap();
+        store
+            .save_verification(&VerificationRecord {
+                id: "ver_2".into(),
+                task_id: task.id.clone(),
+                run_id: Some("run_2".into()),
+                attempt: 2,
+                status: "failed".into(),
+                commands: vec!["echo fail".into()],
+                tree_hash: "th2222222222".into(),
+                baseline_tree_hash: "th1111111111".into(),
+                protected_violations: vec![],
+                log_digest: json!({"summary": "verify attempt 2 failed"}),
+                log_artifact_id: None,
+                created_at: 200,
+            })
+            .await
+            .unwrap();
+
+        let bounded =
+            build_capsule_at_attempt(&store, &task, "claude-code-acp", Some(1), None).await;
+        assert!(bounded.summary_markdown.contains("turn 1 summary"));
+        assert!(bounded.summary_markdown.contains("verify attempt 1 ok"));
+        assert!(
+            !bounded.summary_markdown.contains("turn 2 summary"),
+            "runs after checkpoint attempt must be excluded"
+        );
+        assert!(
+            !bounded.summary_markdown.contains("verify attempt 2 failed"),
+            "verifications after checkpoint attempt must be excluded"
+        );
     }
 }

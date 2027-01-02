@@ -1,7 +1,8 @@
-use crate::primitives::{BtnKind, brand_tile, btn_small, heading, text_label};
+use crate::primitives::{
+    BtnKind, brand_tile, btn_small, heading_level, live_alert, live_status, text_label,
+};
 use crate::tokens as t;
 use nsh_core::prelude::*;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelState {
@@ -22,7 +23,7 @@ pub fn empty_state(_icon: &str, title: &str, subtitle: &str) -> View {
         .py(px(28.0))
         .px(px(16.0))
         .child(brand_tile(42.0))
-        .child(heading(title.to_string(), t::typography::SIZE_LG))
+        .child(heading_level(title.to_string(), t::typography::SIZE_LG, 2))
         .child(
             text_label(
                 subtitle.to_string(),
@@ -51,7 +52,7 @@ pub fn empty_state_with_action(
 }
 
 pub fn loading_state(label: &str, test_id: &str) -> View {
-    let v = view()
+    let v = live_status()
         .flex_1()
         .min_h(px(160.0))
         .items_center()
@@ -99,7 +100,7 @@ pub fn error_state(
     retry_test_id: &str,
     on_retry: impl Fn() + 'static,
 ) -> View {
-    view()
+    live_alert()
         .flex_1()
         .min_h(px(160.0))
         .items_center()
@@ -133,60 +134,6 @@ pub fn error_state(
                     on_retry,
                 )),
         )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn state_panel(
-    state_fn: impl Fn() -> PanelState + 'static,
-    loading_label: &str,
-    loading_test_id: &str,
-    empty_view: impl Fn() -> AnyElement + 'static,
-    retry_test_id: &str,
-    on_retry: impl Fn() + 'static,
-    ready_view: impl Fn() -> AnyElement + 'static,
-) -> AnyElement {
-    let state_fn = Arc::new(state_fn);
-    let empty_view = Arc::new(empty_view);
-    let on_retry = Arc::new(on_retry);
-    let ready_view = Arc::new(ready_view);
-    let loading_lbl = loading_label.to_string();
-    let loading_tid = loading_test_id.to_string();
-    let retry_tid = retry_test_id.to_string();
-
-    let s_load = state_fn.clone();
-    let s_err_cond = state_fn.clone();
-    let s_err_msg = state_fn.clone();
-    let s_empty = state_fn.clone();
-    let s_ready = state_fn;
-
-    view()
-        .flex_1()
-        .h_full()
-        .w_full()
-        .child(when(
-            move || matches!(s_load(), PanelState::Loading),
-            move || loading_state(&loading_lbl, &loading_tid).into_element(),
-        ))
-        .child(when(
-            move || matches!(s_err_cond(), PanelState::Error(_)),
-            move || {
-                let msg = match s_err_msg() {
-                    PanelState::Error(e) => e,
-                    _ => String::new(),
-                };
-                let cb = on_retry.clone();
-                error_state("加载失败", msg, "重试", &retry_tid, move || cb()).into_element()
-            },
-        ))
-        .child(when(
-            move || matches!(s_empty(), PanelState::Empty | PanelState::Idle),
-            move || empty_view(),
-        ))
-        .child(when(
-            move || matches!(s_ready(), PanelState::Ready),
-            move || ready_view(),
-        ))
-        .into_element()
 }
 
 #[cfg(test)]
