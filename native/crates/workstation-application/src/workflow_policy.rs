@@ -422,13 +422,20 @@ pub fn compute_parent_workflow_status(
     current_status: &str,
     has_open_gates: bool,
 ) -> Option<&'static str> {
+    compute_parent_workflow_task_status(current_status, has_open_gates).map(|st| st.as_str())
+}
+
+pub fn compute_parent_workflow_task_status(
+    current_status: &str,
+    has_open_gates: bool,
+) -> Option<TaskStatus> {
     if has_open_gates
         && current_status != "waiting_gate"
         && !matches!(current_status, "cancelled" | "done" | "failed")
     {
-        Some("waiting_gate")
-    } else if !has_open_gates && current_status == "waiting_gate" {
-        Some("running")
+        Some(TaskStatus::WaitingGate)
+    } else if !has_open_gates && matches!(current_status, "waiting_gate" | "ready") {
+        Some(TaskStatus::Running)
     } else {
         None
     }
@@ -647,6 +654,10 @@ mod tests {
         assert_eq!(compute_parent_workflow_status("done", true), None);
         assert_eq!(
             compute_parent_workflow_status("waiting_gate", false),
+            Some("running")
+        );
+        assert_eq!(
+            compute_parent_workflow_status("ready", false),
             Some("running")
         );
         assert_eq!(compute_parent_workflow_status("running", false), None);
