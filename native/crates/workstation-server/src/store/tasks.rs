@@ -2,6 +2,7 @@ use super::{Store, TASK_COLS, emit_event_tx, meta_set_conn, task_from_row};
 use crate::types::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use workstation_domain::{DomainError, TaskStatus, validate_task_status_transition};
 
 #[derive(Debug, Clone)]
 pub struct LaunchWorkflowNodeSeed {
@@ -555,27 +556,240 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub(crate) async fn update_task_status(
+    pub(crate) async fn transition_task_status(
         &self,
         id: &str,
-        status: &str,
+        to: TaskStatus,
         emit_kind: Option<&str>,
     ) -> RpcResult<TaskRecord> {
         let id = id.to_string();
-        let st = status.to_string();
         let ek = emit_kind.map(|s| s.to_string());
-        let res = self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
-            let tx = conn.transaction()?;
-            tx.execute("UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?1 IN ('cancelled','done','failed','paused','stagnated','budget_exhausted') THEN NULL ELSE active_run_id END, updated_at = ?2 WHERE id = ?3", params![st, now_ms(), id])?;
-            let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
-            let mut emitted = None;
-            if let Some(kind) = ek {
-                emitted = Some(emit_event_tx(&tx, Some(&id), t.active_run_id.as_deref(), &kind, serde_json::to_value(&t).unwrap_or(Value::Null))?);
-            }
-            tx.commit()?;
-            if let Some(e) = emitted { _hub.publish_event(e); }
-            Ok(t)
-        }).await.map_err(RpcError::internal)?;
+        let res = self
+            .tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+                let tx = conn.transaction()?;
+                let cur_status: Option<String> = tx
+                    .query_row(
+                        "SELECT status FROM tasks WHERE id = ?",
+                        params![id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(cur_status) = cur_status else {
+                    return Err(anyhow::Error::new(DomainError::not_found("task", &id)));
+                };
+                let from = TaskStatus::parse(&cur_status).map_err(anyhow::Error::new)?;
+                validate_task_status_transition(from, to).map_err(anyhow::Error::new)?;
+                let clear_run = to.clears_active_run_id();
+                tx.execute(
+                    "UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?2 THEN NULL ELSE active_run_id END, updated_at = ?3 WHERE id = ?4",
+                    params![to.as_str(), clear_run, now_ms(), id],
+                )?;
+                let t: TaskRecord = tx.query_row(
+                    &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                    params![id],
+                    task_from_row,
+                )?;
+                let mut emitted = None;
+                if let Some(kind) = ek {
+                    emitted = Some(emit_event_tx(
+                        &tx,
+                        Some(&id),
+                        t.active_run_id.as_deref(),
+                        &kind,
+                        serde_json::to_value(&t).unwrap_or(Value::Null),
+                    )?);
+                }
+                tx.commit()?;
+                if let Some(e) = emitted {
+                    _hub.publish_event(e);
+                }
+                Ok(t)
+            })
+            .await?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
+    }
+
+    pub(crate) async fn transition_task_status_with_patch(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        patch: Value,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
+        if patch.get("status").is_some() {
+            return Err(RpcError::from(DomainError::field_invalid(
+                "status",
+                "task status must be passed as a typed TaskStatus, not inside patch JSON",
+            )));
+        }
+        let id = id.to_string();
+        let ek = emit_kind.map(|s| s.to_string());
+        let res = self
+            .tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+                let tx = conn.transaction()?;
+                let cur: Option<TaskRecord> = tx
+                    .query_row(
+                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                        params![id],
+                        task_from_row,
+                    )
+                    .optional()?;
+                let Some(cur) = cur else {
+                    return Err(anyhow::Error::new(DomainError::not_found("task", &id)));
+                };
+                let from = TaskStatus::parse(&cur.status).map_err(anyhow::Error::new)?;
+                validate_task_status_transition(from, to).map_err(anyhow::Error::new)?;
+                let eff = patch
+                    .get("effectiveCwd")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cur.effective_cwd)
+                    .to_string();
+                let workspace_mode = patch
+                    .get("workspaceMode")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cur.workspace_mode)
+                    .to_string();
+                let worktree_repo_root = match patch.get("worktreeRepoRoot") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_repo_root.clone(),
+                };
+                let worktree_path = match patch.get("worktreePath") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.worktree_path.clone(),
+                };
+                let attempt = patch
+                    .get("attempt")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(cur.attempt);
+                let spent = patch
+                    .get("spentUsd")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(cur.spent_usd);
+                let thread_id = match patch.get("threadId") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.thread_id.clone(),
+                };
+                let active_run_id = match patch.get("activeRunId") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ if to.clears_active_run_id() => None,
+                    _ => cur.active_run_id.clone(),
+                };
+                let pool_slot_id = match patch.get("poolSlotId") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => cur.pool_slot_id.clone(),
+                };
+                let failure_sig = patch
+                    .get("failureSig")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cur.failure_sig)
+                    .to_string();
+                let repeat = patch
+                    .get("repeatFailCount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(cur.repeat_fail_count);
+                let max_attempts = patch
+                    .get("maxAttempts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(cur.max_attempts)
+                    .clamp(1, 50);
+                let title = patch
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(|s| truncate_chars(s, 300))
+                    .unwrap_or(cur.title);
+                let verify_json = patch
+                    .get("verifyCommands")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        serde_json::to_string(
+                            &arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(|s| s.to_string())
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap_or_else(|_| "[]".into())
+                    })
+                    .unwrap_or_else(|| {
+                        serde_json::to_string(&cur.verify_commands).unwrap_or_else(|_| "[]".into())
+                    });
+                let prot_json = patch
+                    .get("protectedPaths")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        serde_json::to_string(
+                            &arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(|s| s.to_string())
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap_or_else(|_| "[]".into())
+                    })
+                    .unwrap_or_else(|| {
+                        serde_json::to_string(&cur.protected_paths).unwrap_or_else(|_| "[]".into())
+                    });
+                let budget_usd: Option<f64> = match patch.get("budgetUsd") {
+                    Some(Value::Null) => None,
+                    Some(v) => v.as_f64().or(cur.budget_usd),
+                    None => cur.budget_usd,
+                };
+                let archived_at: Option<i64> = match patch.get("archivedAt") {
+                    Some(Value::Null) => None,
+                    Some(v) => v.as_i64().or(cur.archived_at),
+                    None => cur.archived_at,
+                };
+                tx.execute(
+                    "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                    params![
+                        to.as_str(),
+                        eff,
+                        workspace_mode,
+                        worktree_repo_root,
+                        worktree_path,
+                        attempt,
+                        spent,
+                        thread_id,
+                        active_run_id,
+                        pool_slot_id,
+                        failure_sig,
+                        repeat,
+                        max_attempts,
+                        now_ms(),
+                        title,
+                        verify_json,
+                        prot_json,
+                        budget_usd,
+                        archived_at,
+                        id
+                    ],
+                )?;
+                let t: TaskRecord = tx.query_row(
+                    &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                    params![id],
+                    task_from_row,
+                )?;
+                let mut emitted = None;
+                if let Some(kind) = ek {
+                    emitted = Some(emit_event_tx(
+                        &tx,
+                        Some(&id),
+                        t.active_run_id.as_deref(),
+                        &kind,
+                        serde_json::to_value(&t).unwrap_or(Value::Null),
+                    )?);
+                }
+                tx.commit()?;
+                if let Some(e) = emitted {
+                    _hub.publish_event(e);
+                }
+                Ok(t)
+            })
+            .await?;
         self.notify_status_change(&res.id, &res.status);
         Ok(res)
     }
@@ -610,12 +824,22 @@ impl Store {
     }
 
     pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
+        if patch.get("status").is_some() {
+            return Err(RpcError::from(DomainError::field_invalid(
+                "status",
+                "task status cannot be mutated via patch_task; use Store::transition_task_status",
+            )));
+        }
         let id = id.to_string();
         let res = self.db.run(move |conn| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
             let cur: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let eff = patch.get("effectiveCwd").and_then(Value::as_str).unwrap_or(&cur.effective_cwd).to_string();
-            let workspace_mode = patch.get("workspaceMode").and_then(Value::as_str).unwrap_or(&cur.workspace_mode).to_string();
+            let workspace_mode = patch
+                .get("workspaceMode")
+                .and_then(Value::as_str)
+                .unwrap_or(&cur.workspace_mode)
+                .to_string();
             let worktree_repo_root = match patch.get("worktreeRepoRoot") {
                 Some(Value::Null) => None,
                 Some(Value::String(s)) => Some(s.clone()),
@@ -626,7 +850,6 @@ impl Store {
                 Some(Value::String(s)) => Some(s.clone()),
                 _ => cur.worktree_path.clone(),
             };
-            let status = patch.get("status").and_then(Value::as_str).unwrap_or(&cur.status).to_string();
             let attempt = patch.get("attempt").and_then(Value::as_i64).unwrap_or(cur.attempt);
             let spent = patch.get("spentUsd").and_then(Value::as_f64).unwrap_or(cur.spent_usd);
             let thread_id = match patch.get("threadId") { Some(Value::Null) => None, Some(Value::String(s)) => Some(s.clone()), _ => cur.thread_id.clone() };
@@ -662,14 +885,13 @@ impl Store {
                 None => cur.archived_at,
             };
             tx.execute(
-                "UPDATE tasks SET status=?, effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
-                params![status, eff, workspace_mode, worktree_repo_root, worktree_path, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
+                "UPDATE tasks SET effective_cwd=?, workspace_mode=?, worktree_repo_root=?, worktree_path=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                params![eff, workspace_mode, worktree_repo_root, worktree_path, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;
             Ok(t)
         }).await.map_err(RpcError::internal)?;
-        self.notify_status_change(&res.id, &res.status);
         Ok(res)
     }
 
@@ -1146,17 +1368,18 @@ mod tests {
             .unwrap();
 
         let patched = store
-            .patch_task(
+            .transition_task_status_with_patch(
                 &t1.id,
+                TaskStatus::Running,
                 json!({
                     "title": "Renamed One",
-                    "status": "running",
                     "threadId": "thread-1",
                     "attempt": 2,
                     "spentUsd": 1.25,
                     "verifyCommands": ["cargo test"],
                     "protectedPaths": ["Cargo.lock"],
                 }),
+                None,
             )
             .await
             .unwrap();
@@ -1165,6 +1388,19 @@ mod tests {
         assert_eq!(patched.thread_id.as_deref(), Some("thread-1"));
         assert_eq!(patched.verify_commands, vec!["cargo test"]);
         assert_eq!(patched.protected_paths, vec!["Cargo.lock"]);
+
+        // patch_task must reject untyped status writes while allowing metadata patches.
+        let status_err = store
+            .patch_task(&t1.id, json!({ "status": "done" }))
+            .await
+            .unwrap_err();
+        assert_eq!(status_err.code, "INVALID_INPUT");
+        let meta_only = store
+            .patch_task(&t1.id, json!({ "spentUsd": 2.5 }))
+            .await
+            .unwrap();
+        assert_eq!(meta_only.spent_usd, 2.5);
+        assert_eq!(meta_only.status, "running");
 
         let by_thread = store.get_task_by_thread("thread-1").await.unwrap().unwrap();
         assert_eq!(by_thread.id, t1.id);
@@ -1323,5 +1559,62 @@ mod tests {
         let reloaded = store.get_task(&task.id).await.unwrap().unwrap();
         assert_eq!(reloaded.ci_status.as_deref(), Some("fail"));
         assert_eq!(reloaded.pr_head_sha.as_deref(), Some("deadbeef"));
+    }
+
+    #[tokio::test]
+    async fn transition_task_status_enforces_domain_rules_and_rejects_invalid_jumps() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("transition guard", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        assert_eq!(task.status, "ready");
+
+        // Ready -> Done is invalid (must run / verify first).
+        let err = store
+            .transition_task_status(&task.id, TaskStatus::Done, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(
+            store.get_task(&task.id).await.unwrap().unwrap().status,
+            "ready"
+        );
+
+        // Ready -> Running -> Verifying -> Done is valid.
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "running");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Verifying, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "verifying");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Done, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "done");
+
+        // Done -> Running is invalid; must go Done -> Ready first.
+        let err = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        // Reactivation Done -> Ready -> Running succeeds.
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Ready, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "ready");
+        let t = store
+            .transition_task_status(&task.id, TaskStatus::Running, None)
+            .await
+            .unwrap();
+        assert_eq!(t.status, "running");
     }
 }
