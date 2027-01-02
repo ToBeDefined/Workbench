@@ -2,18 +2,18 @@ use super::*;
 
 impl Store {
     pub fn set_steer_mode(&self, mode: String) {
-        self.steer_mode.set(mode);
+        self.mission.steer_mode.set(mode);
     }
 
     pub fn submit_steer(&self) {
-        let tid = self.selected_id.get();
-        let text = self.steer_text.get().trim().to_string();
-        let atts = self.steer_attachments.get();
+        let tid = self.nav.selected_id.get();
+        let text = self.mission.steer_text.get().trim().to_string();
+        let atts = self.mission.steer_attachments.get();
         if tid.is_empty() || (text.is_empty() && atts.is_empty()) {
             self.set_notice("插话前请先选择任务并填写内容或添加附件", "warn");
             return;
         }
-        let mode = self.steer_mode.get();
+        let mode = self.mission.steer_mode.get();
         let mode = if mode.is_empty() {
             "auto".to_string()
         } else {
@@ -29,7 +29,7 @@ impl Store {
                 .and_then(Value::as_str)
                 .unwrap_or("ok")
                 .to_string();
-            st.steer_text.set(String::new());
+            st.mission.steer_text.set(String::new());
             st.clear_attachments(workstation_desktop_core::ComposerTarget::Steer);
             st.set_notice(format!("插话已送达 Core 仲裁（{status}）"), "ok");
             st.refresh_ledger();
@@ -43,14 +43,14 @@ impl Store {
         submit_now: bool,
     ) {
         let resolved = workstation_desktop_core::resolve_slash_command_text(cmd);
-        self.steer_text.set(resolved);
+        self.mission.steer_text.set(resolved);
         if submit_now {
             self.submit_steer();
         }
     }
 
     pub fn switch_harness(&self, target: &str) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }
@@ -68,16 +68,16 @@ impl Store {
     }
 
     pub fn open_composer(&self) {
-        self.launch_busy.set(false);
-        self.composer_advanced_open.set(false);
-        self.composer_open.set(true);
+        self.launch.launch_busy.set(false);
+        self.launch.composer_advanced_open.set(false);
+        self.launch.composer_open.set(true);
         self.refresh_studio_templates();
-        let driver = self.launch_driver.get();
+        let driver = self.launch.launch_driver.get();
         self.apply_driver_defaults_to_composer(&driver);
-        if self.launch_cwd.get().is_empty() {
-            let cwd = self.ledger.get().task.effective_cwd.clone();
+        if self.launch.launch_cwd.get().is_empty() {
+            let cwd = self.mission.ledger.get().task.effective_cwd.clone();
             if !cwd.is_empty() {
-                self.launch_cwd.set(cwd);
+                self.launch.launch_cwd.set(cwd);
             }
         }
     }
@@ -89,42 +89,44 @@ impl Store {
             driver.trim()
         };
         let def_model = self
+            .settings
             .default_models
             .get()
             .get(key)
             .cloned()
             .unwrap_or_default();
         let def_effort = self
+            .settings
             .default_reasoning_efforts
             .get()
             .get(key)
             .cloned()
             .unwrap_or_default();
-        self.launch_model.set(def_model);
-        self.launch_reasoning_effort.set(def_effort);
+        self.launch.launch_model.set(def_model);
+        self.launch.launch_reasoning_effort.set(def_effort);
     }
 
     pub fn select_composer_driver(&self, driver: String) {
-        self.launch_driver.set(driver.clone());
+        self.launch.launch_driver.set(driver.clone());
         self.apply_driver_defaults_to_composer(&driver);
     }
 
     pub fn set_launch_model(&self, model: String) {
-        self.launch_model.set(model);
+        self.launch.launch_model.set(model);
     }
 
     pub fn set_launch_reasoning_effort(&self, effort: String) {
-        self.launch_reasoning_effort.set(effort);
+        self.launch.launch_reasoning_effort.set(effort);
     }
 
     pub fn toggle_launch_plan_mode(&self) {
-        let cur = self.launch_plan_mode.get();
-        self.launch_plan_mode.set(!cur);
+        let cur = self.launch.launch_plan_mode.get();
+        self.launch.launch_plan_mode.set(!cur);
     }
 
     pub fn close_composer(&self) {
-        self.composer_open.set(false);
-        self.composer_advanced_open.set(false);
+        self.launch.composer_open.set(false);
+        self.launch.composer_advanced_open.set(false);
     }
 }
 
@@ -268,47 +270,47 @@ pub fn build_omni_launch_params(draft: &OmniLaunchDraft, idempotency_key: String
 
 impl Store {
     pub fn reset_composer_draft(&self) {
-        self.launch_goal.set(String::new());
-        self.launch_verify.set(String::new());
-        self.launch_protected.set(String::new());
-        self.launch_mode.set("autonomy".to_string());
-        self.launch_plan_mode.set(false);
-        self.launch_tpl_choice.set(String::new());
-        self.launch_iso.set("auto".to_string());
-        self.launch_auto.set("A2".to_string());
-        self.launch_driver.set("omp-rpc".to_string());
-        self.launch_acp_cmd.set(String::new());
+        self.launch.launch_goal.set(String::new());
+        self.launch.launch_verify.set(String::new());
+        self.launch.launch_protected.set(String::new());
+        self.launch.launch_mode.set("autonomy".to_string());
+        self.launch.launch_plan_mode.set(false);
+        self.launch.launch_tpl_choice.set(String::new());
+        self.launch.launch_iso.set("auto".to_string());
+        self.launch.launch_auto.set("A2".to_string());
+        self.launch.launch_driver.set("omp-rpc".to_string());
+        self.launch.launch_acp_cmd.set(String::new());
         self.apply_driver_defaults_to_composer("omp-rpc");
-        self.launch_max_attempts.set("4".to_string());
-        self.launch_budget.set(String::new());
-        self.launch_mobile_on.set(false);
-        self.launch_mobile_plat.set("ios".to_string());
-        self.launch_mobile_assert.set(String::new());
-        self.composer_advanced_open.set(false);
+        self.launch.launch_max_attempts.set("4".to_string());
+        self.launch.launch_budget.set(String::new());
+        self.launch.launch_mobile_on.set(false);
+        self.launch.launch_mobile_plat.set("ios".to_string());
+        self.launch.launch_mobile_assert.set(String::new());
+        self.launch.composer_advanced_open.set(false);
         self.clear_attachments(workstation_desktop_core::ComposerTarget::NewTask);
     }
 
     pub fn build_composer_launch_params(&self, goal: &str) -> Value {
         let draft = ComposerLaunchDraft {
             goal: goal.to_string(),
-            mode: self.launch_mode.get(),
-            plan_mode: self.launch_plan_mode.get(),
-            cwd: self.launch_cwd.get(),
-            verify: self.launch_verify.get(),
-            protected: self.launch_protected.get(),
-            tpl_choice: self.launch_tpl_choice.get(),
-            iso: self.launch_iso.get(),
-            auto: self.launch_auto.get(),
-            driver: self.launch_driver.get(),
-            acp_cmd: self.launch_acp_cmd.get(),
-            model: self.launch_model.get(),
-            reasoning_effort: self.launch_reasoning_effort.get(),
-            max_attempts: self.launch_max_attempts.get(),
-            budget: self.launch_budget.get(),
-            mobile_on: self.launch_mobile_on.get(),
-            mobile_plat: self.launch_mobile_plat.get(),
-            mobile_assert: self.launch_mobile_assert.get(),
-            attachments: self.launch_attachments.get(),
+            mode: self.launch.launch_mode.get(),
+            plan_mode: self.launch.launch_plan_mode.get(),
+            cwd: self.launch.launch_cwd.get(),
+            verify: self.launch.launch_verify.get(),
+            protected: self.launch.launch_protected.get(),
+            tpl_choice: self.launch.launch_tpl_choice.get(),
+            iso: self.launch.launch_iso.get(),
+            auto: self.launch.launch_auto.get(),
+            driver: self.launch.launch_driver.get(),
+            acp_cmd: self.launch.launch_acp_cmd.get(),
+            model: self.launch.launch_model.get(),
+            reasoning_effort: self.launch.launch_reasoning_effort.get(),
+            max_attempts: self.launch.launch_max_attempts.get(),
+            budget: self.launch.launch_budget.get(),
+            mobile_on: self.launch.launch_mobile_on.get(),
+            mobile_plat: self.launch.launch_mobile_plat.get(),
+            mobile_assert: self.launch.launch_mobile_assert.get(),
+            attachments: self.launch.launch_attachments.get(),
         };
         build_composer_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
@@ -316,35 +318,35 @@ impl Store {
     pub fn build_omni_launch_params(&self, goal: &str) -> Value {
         let draft = OmniLaunchDraft {
             goal: goal.to_string(),
-            mode: self.omni_mode.get(),
-            cwd: self.launch_cwd.get(),
-            attachments: self.omni_attachments.get(),
+            mode: self.omni.omni_mode.get(),
+            cwd: self.launch.launch_cwd.get(),
+            attachments: self.omni.omni_attachments.get(),
         };
         build_omni_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
 
     pub fn launch_from_composer(&self) {
-        let goal = self.launch_goal.get().trim().to_string();
+        let goal = self.launch.launch_goal.get().trim().to_string();
         if goal.is_empty() {
             self.set_notice("请先输入任务目标（Goal）", "bad");
             return;
         }
-        if self.launch_busy.get() {
+        if self.launch.launch_busy.get() {
             return;
         }
-        let cwd = self.launch_cwd.get().trim().to_string();
+        let cwd = self.launch.launch_cwd.get().trim().to_string();
         if !cwd.is_empty() {
             self.record_recent_repo(&cwd);
         }
-        self.launch_busy.set(true);
+        self.launch.launch_busy.set(true);
         let params = self.build_composer_launch_params(&goal);
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, |st, res| {
-            st.launch_busy.set(false);
+            st.launch.launch_busy.set(false);
             match res {
                 Ok(r) => {
-                    st.composer_open.set(false);
+                    st.launch.composer_open.set(false);
                     st.reset_composer_draft();
-                    st.omni_open.set(false);
+                    st.omni.omni_open.set(false);
                     st.select_task(&r.task_id);
                     st.set_notice(
                         format!("任务已启动：{}（进入 Super-agent 自主闭环）", r.task_id),
@@ -357,27 +359,27 @@ impl Store {
     }
 
     pub fn launch_omni(&self) {
-        let goal = self.omni_goal.get().trim().to_string();
+        let goal = self.omni.omni_goal.get().trim().to_string();
         if goal.is_empty() {
             self.set_notice("请填写任务目标后再快速派发", "warn");
             return;
         }
-        if self.launch_busy.get() {
+        if self.launch.launch_busy.get() {
             return;
         }
-        let cwd = self.launch_cwd.get().trim().to_string();
+        let cwd = self.launch.launch_cwd.get().trim().to_string();
         if !cwd.is_empty() {
             self.record_recent_repo(&cwd);
         }
-        self.launch_busy.set(true);
+        self.launch.launch_busy.set(true);
         let params = self.build_omni_launch_params(&goal);
-        let warroom = self.omni_warroom.get();
+        let warroom = self.omni.omni_warroom.get();
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, move |st, res| {
-            st.launch_busy.set(false);
+            st.launch.launch_busy.set(false);
             match res {
                 Ok(r) => {
-                    st.omni_open.set(false);
-                    st.omni_goal.set(String::new());
+                    st.omni.omni_open.set(false);
+                    st.omni.omni_goal.set(String::new());
                     st.clear_attachments(workstation_desktop_core::ComposerTarget::Omni);
                     st.select_task(&r.task_id);
                     if warroom {

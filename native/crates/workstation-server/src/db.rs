@@ -1,1 +1,1 @@
-pub use workstation_infrastructure::db::*;
+pub use workstation_infrastructure::Db;

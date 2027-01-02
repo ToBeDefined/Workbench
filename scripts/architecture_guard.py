@@ -124,6 +124,7 @@ CRATE_DEPENDENCY_POLICIES: dict[str, CrateDependencyPolicy] = {
             }
         ),
         banned_prefixes=("nsh-", "quickjs"),
+        direct_banned_exact=frozenset({"rusqlite"}),
     ),
     "workstation-desktop-core": CrateDependencyPolicy(
         workspace="desktop",
@@ -404,6 +405,10 @@ def check_guard2_pure_sources(repo: pathlib.Path) -> None:
         (
             repo / "native/crates/workstation-application/src",
             ("rusqlite", "tokio::", "use nsh_", "nsh_core", *SIDE_EFFECT_TOKENS),
+        ),
+        (
+            repo / "native/crates/workstation-server/src",
+            ("rusqlite", "Db::run"),
         ),
         (
             repo / "native/crates/git-cmd/src",

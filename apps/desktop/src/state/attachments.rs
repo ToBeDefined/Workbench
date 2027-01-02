@@ -8,25 +8,25 @@ use workstation_desktop_core::{
 impl Store {
     pub fn attachments_signal(&self, target: ComposerTarget) -> Signal<Vec<ComposerAttachment>> {
         match target {
-            ComposerTarget::Steer => self.steer_attachments,
-            ComposerTarget::NewTask => self.launch_attachments,
-            ComposerTarget::Omni => self.omni_attachments,
+            ComposerTarget::Steer => self.mission.steer_attachments,
+            ComposerTarget::NewTask => self.launch.launch_attachments,
+            ComposerTarget::Omni => self.omni.omni_attachments,
         }
     }
 
     pub fn composer_text_signal(&self, target: ComposerTarget) -> Signal<String> {
         match target {
-            ComposerTarget::Steer => self.steer_text,
-            ComposerTarget::NewTask => self.launch_goal,
-            ComposerTarget::Omni => self.omni_goal,
+            ComposerTarget::Steer => self.mission.steer_text,
+            ComposerTarget::NewTask => self.launch.launch_goal,
+            ComposerTarget::Omni => self.omni.omni_goal,
         }
     }
 
     pub fn mention_picker_signal(&self, target: ComposerTarget) -> Signal<bool> {
         match target {
-            ComposerTarget::Steer => self.steer_mention_open,
-            ComposerTarget::NewTask => self.launch_mention_open,
-            ComposerTarget::Omni => self.omni_mention_open,
+            ComposerTarget::Steer => self.mission.steer_mention_open,
+            ComposerTarget::NewTask => self.launch.launch_mention_open,
+            ComposerTarget::Omni => self.omni.omni_mention_open,
         }
     }
 
@@ -40,16 +40,30 @@ impl Store {
     ) -> (Option<String>, Option<String>) {
         match target {
             ComposerTarget::Steer => {
-                let tid = self.selected_id.get().trim().to_string();
-                let cwd = self.ledger.get().task.effective_cwd.trim().to_string();
+                let tid = self.nav.selected_id.get().trim().to_string();
+                let cwd = self
+                    .mission
+                    .ledger
+                    .get()
+                    .task
+                    .effective_cwd
+                    .trim()
+                    .to_string();
                 (
                     (!tid.is_empty()).then_some(tid),
                     (!cwd.is_empty()).then_some(cwd),
                 )
             }
             ComposerTarget::NewTask | ComposerTarget::Omni => {
-                let cwd = self.launch_cwd.get().trim().to_string();
-                let fallback_cwd = self.ledger.get().task.effective_cwd.trim().to_string();
+                let cwd = self.launch.launch_cwd.get().trim().to_string();
+                let fallback_cwd = self
+                    .mission
+                    .ledger
+                    .get()
+                    .task
+                    .effective_cwd
+                    .trim()
+                    .to_string();
                 let eff_cwd = if !cwd.is_empty() {
                     Some(cwd)
                 } else if !fallback_cwd.is_empty() {
@@ -75,13 +89,14 @@ impl Store {
         {
             let mut guard = self.infra.mention_loaded_key.lock().unwrap();
             if *guard == cache_key
-                && (!self.mention_files.get().is_empty() || !self.mention_diffs.get().is_empty())
+                && (!self.mission.mention_files.get().is_empty()
+                    || !self.mission.mention_diffs.get().is_empty())
             {
                 return;
             }
             *guard = cache_key;
         }
-        self.mention_loading.set(true);
+        self.mission.mention_loading.set(true);
 
         if let Some(ref root) = cwd {
             self.rpc_silent::<Value, _>(
@@ -89,7 +104,7 @@ impl Store {
                 json!({ "cwd": root, "subdir": "", "limit": 200 }),
                 15,
                 |st, res| {
-                    st.mention_loading.set(false);
+                    st.mission.mention_loading.set(false);
                     if let Ok(v) = res
                         && let Some(entries) = v.get("entries").and_then(Value::as_array)
                     {
@@ -106,12 +121,12 @@ impl Store {
                                     .map(str::to_string)
                             })
                             .collect();
-                        st.mention_files.set(files);
+                        st.mission.mention_files.set(files);
                     }
                 },
             );
         } else {
-            self.mention_loading.set(false);
+            self.mission.mention_loading.set(false);
         }
 
         let mut diff_params = json!({});
@@ -124,7 +139,7 @@ impl Store {
             self.rpc_silent::<DiffResponse, _>("repo.diff", diff_params, 15, |st, res| {
                 if let Ok(d) = res {
                     let paths: Vec<String> = d.files.into_iter().map(|f| f.path).collect();
-                    st.mention_diffs.set(paths);
+                    st.mission.mention_diffs.set(paths);
                 }
             });
         }

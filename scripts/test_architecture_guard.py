@@ -59,6 +59,7 @@ def _make_minimal_pure_crates(root: pathlib.Path) -> None:
         "native/crates/workstation-domain/src/lib.rs",
         "native/crates/workstation-protocol/src/lib.rs",
         "native/crates/workstation-application/src/lib.rs",
+        "native/crates/workstation-server/src/lib.rs",
         "native/crates/git-cmd/src/lib.rs",
         "native/crates/tree-hash/src/lib.rs",
         "native/crates/cmd-guard/src/lib.rs",
@@ -441,6 +442,31 @@ fn dispatch(method: &str) {
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
+
+    def test_workstation_server_rusqlite_and_db_run_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_workspaces(root)
+            _write(
+                root / "native/crates/workstation-server/Cargo.toml",
+                '[package]\nname = "workstation-server"\nversion = "0.1.0"\n\n[dependencies]\nrusqlite = "0.32"\n',
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard1_dependencies(root, tree_fn=lambda _m, pkg: {pkg})
+            self.assertIn("workstation-server", str(ctx.exception))
+            self.assertIn("rusqlite", str(ctx.exception))
+
+        for token in ("rusqlite", "Db::run"):
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _make_minimal_pure_crates(root)
+                _write(
+                    root / "native/crates/workstation-server/src/lib.rs",
+                    f"pub fn bad() {{ let _ = {token}; }}\n",
+                )
+                with self.assertRaises(SystemExit) as ctx:
+                    ag.check_guard2_pure_sources(root)
+                self.assertIn(token, str(ctx.exception))
 
     def test_guard4_enforces_mobile_and_policy_extraction_boundaries(self) -> None:
         baseline = {

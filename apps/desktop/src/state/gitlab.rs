@@ -69,7 +69,7 @@ pub fn format_pr_comment_steer_prompt(pr: &MRItem, comment: &PrCommentItem) -> S
 impl Store {
     pub fn load_gitlab_config_and_mrs(&self) {
         self.load_gitlab_settings();
-        if self.mr_project_id.get().is_empty() {
+        if self.mr.mr_project_id.get().is_empty() {
             self.rpc_silent::<Value, _>(
                 "settings.get",
                 json!({"key": "gitlab.projectId"}),
@@ -78,14 +78,14 @@ impl Store {
                     if let Ok(v) = res
                         && let Some(s) = v.get("value").and_then(Value::as_str)
                         && !s.is_empty()
-                        && st.mr_project_id.get().is_empty()
+                        && st.mr.mr_project_id.get().is_empty()
                     {
-                        st.mr_project_id.set(s.to_string());
+                        st.mr.mr_project_id.set(s.to_string());
                     }
                 },
             );
         }
-        if self.mr_provider.get() == "github" {
+        if self.mr.mr_provider.get() == "github" {
             self.load_github_prs();
         }
     }
@@ -96,28 +96,28 @@ impl Store {
         } else {
             "github"
         };
-        if self.mr_provider.get() == next {
+        if self.mr.mr_provider.get() == next {
             return;
         }
-        self.mr_provider.set(next.to_string());
-        self.mr_gh_auth_error.set(String::new());
-        self.mr_list.set(Vec::new());
-        self.mr_sel.set(0);
-        self.mr_detail.set(MRItem::default());
-        self.mr_files.set(Arc::new(Vec::new()));
-        self.mr_patch.set(Arc::new(String::new()));
-        self.mr_summary.set(String::new());
-        self.mr_checks.set(Vec::new());
-        self.mr_comments.set(Vec::new());
+        self.mr.mr_provider.set(next.to_string());
+        self.mr.mr_gh_auth_error.set(String::new());
+        self.mr.mr_list.set(Vec::new());
+        self.mr.mr_sel.set(0);
+        self.mr.mr_detail.set(MRItem::default());
+        self.mr.mr_files.set(Arc::new(Vec::new()));
+        self.mr.mr_patch.set(Arc::new(String::new()));
+        self.mr.mr_summary.set(String::new());
+        self.mr.mr_checks.set(Vec::new());
+        self.mr.mr_comments.set(Vec::new());
         if next == "github" {
             self.load_github_prs();
-        } else if !self.mr_project_id.get().trim().is_empty() {
+        } else if !self.mr.mr_project_id.get().trim().is_empty() {
             self.load_gitlab_mrs();
         }
     }
 
     pub fn refresh_mr_view(&self) {
-        if self.mr_provider.get() == "github" {
+        if self.mr.mr_provider.get() == "github" {
             self.load_github_prs();
         } else {
             self.load_gitlab_mrs();
@@ -125,14 +125,14 @@ impl Store {
     }
 
     pub fn load_github_prs(&self) {
-        if self.mr_loading.get() {
+        if self.mr.mr_loading.get() {
             return;
         }
         let Some(mut params) = self.draft_repo_target_params() else {
-            self.mr_gh_auth_error.set(String::new());
+            self.mr.mr_gh_auth_error.set(String::new());
             return;
         };
-        let raw_state = self.mr_state_filter.get();
+        let raw_state = self.mr.mr_state_filter.get();
         let gh_state = match raw_state.as_str() {
             "opened" | "open" => "open",
             "merged" => "merged",
@@ -141,21 +141,21 @@ impl Store {
         };
         params["state"] = json!(gh_state);
         params["limit"] = json!(30);
-        self.mr_loading.set(true);
-        self.mr_gh_auth_error.set(String::new());
+        self.mr.mr_loading.set(true);
+        self.mr.mr_gh_auth_error.set(String::new());
         self.rpc_silent::<MRListResponse, _>("github.listPrs", params, 35, move |st, res| {
-            st.mr_loading.set(false);
-            if st.mr_provider.get() != "github" {
+            st.mr.mr_loading.set(false);
+            if st.mr.mr_provider.get() != "github" {
                 return;
             }
             match res {
                 Ok(r) => {
-                    st.mr_gh_auth_error.set(String::new());
+                    st.mr.mr_gh_auth_error.set(String::new());
                     if let Some(repo) = r.repo.filter(|s| !s.trim().is_empty()) {
-                        st.mr_gh_repo.set(repo);
+                        st.mr.mr_gh_repo.set(repo);
                     }
-                    let linked_pr = st.ledger.get().task.pr_number;
-                    let cur_sel = st.mr_sel.get();
+                    let linked_pr = st.mission.ledger.get().task.pr_number;
+                    let cur_sel = st.mr.mr_sel.get();
                     let next_num = if cur_sel != 0 && r.mrs.iter().any(|m| m.iid == cur_sel) {
                         Some(cur_sel)
                     } else if let Some(lpr) = linked_pr
@@ -165,24 +165,24 @@ impl Store {
                     } else {
                         r.mrs.first().map(|m| m.iid)
                     };
-                    st.mr_list.set(r.mrs);
+                    st.mr.mr_list.set(r.mrs);
                     if let Some(num) = next_num {
                         st.select_github_pr(num);
                     } else {
-                        st.mr_sel.set(0);
-                        st.mr_detail.set(MRItem::default());
-                        st.mr_files.set(Arc::new(Vec::new()));
-                        st.mr_patch.set(Arc::new(String::new()));
-                        st.mr_summary.set(String::new());
-                        st.mr_checks.set(Vec::new());
-                        st.mr_comments.set(Vec::new());
+                        st.mr.mr_sel.set(0);
+                        st.mr.mr_detail.set(MRItem::default());
+                        st.mr.mr_files.set(Arc::new(Vec::new()));
+                        st.mr.mr_patch.set(Arc::new(String::new()));
+                        st.mr.mr_summary.set(String::new());
+                        st.mr.mr_checks.set(Vec::new());
+                        st.mr.mr_comments.set(Vec::new());
                     }
                 }
                 Err(e) => {
                     if let Some(recovery) = format_gh_auth_recovery_message(&e) {
-                        st.mr_gh_auth_error.set(recovery);
+                        st.mr.mr_gh_auth_error.set(recovery);
                     } else {
-                        st.mr_gh_auth_error.set(String::new());
+                        st.mr.mr_gh_auth_error.set(String::new());
                         st.set_notice(format!("Failed to load GitHub PRs: {e}"), "bad");
                     }
                 }
@@ -194,31 +194,31 @@ impl Store {
         let Some(base_params) = self.draft_repo_target_params() else {
             return;
         };
-        self.mr_sel.set(number);
-        self.mr_diff_sel.set(0);
-        self.mr_patch.set(Arc::new(String::new()));
-        self.mr_summary.set(String::new());
-        self.mr_checks.set(Vec::new());
-        self.mr_comments.set(Vec::new());
-        if let Some(existing) = self.mr_list.get().into_iter().find(|m| m.iid == number) {
-            self.mr_detail.set(existing);
+        self.mr.mr_sel.set(number);
+        self.mr.mr_diff_sel.set(0);
+        self.mr.mr_patch.set(Arc::new(String::new()));
+        self.mr.mr_summary.set(String::new());
+        self.mr.mr_checks.set(Vec::new());
+        self.mr.mr_comments.set(Vec::new());
+        if let Some(existing) = self.mr.mr_list.get().into_iter().find(|m| m.iid == number) {
+            self.mr.mr_detail.set(existing);
         }
 
         let mut p_view = base_params.clone();
         p_view["number"] = json!(number);
         self.rpc_silent::<MRItem, _>("github.getPr", p_view, 35, move |st, res| {
-            if st.mr_provider.get() == "github"
-                && st.mr_sel.get() == number
+            if st.mr.mr_provider.get() == "github"
+                && st.mr.mr_sel.get() == number
                 && let Ok(pr) = res
             {
-                st.mr_detail.set(pr);
+                st.mr.mr_detail.set(pr);
             }
         });
 
         let mut p_diff = base_params.clone();
         p_diff["number"] = json!(number);
         self.rpc_silent::<Value, _>("github.getPrDiff", p_diff, 65, move |st, res| {
-            if st.mr_provider.get() != "github" || st.mr_sel.get() != number {
+            if st.mr.mr_provider.get() != "github" || st.mr.mr_sel.get() != number {
                 return;
             }
             if let Ok(v) = res {
@@ -247,10 +247,10 @@ impl Store {
                 };
                 let arc_files: Arc<Vec<Arc<DiffFileEntry>>> =
                     Arc::new(files.into_iter().map(Arc::new).collect());
-                st.mr_files.set(arc_files);
-                st.mr_patch.set(Arc::new(patch));
-                st.mr_summary.set(summary_txt);
-                st.mr_diff_sel.set(0);
+                st.mr.mr_files.set(arc_files);
+                st.mr.mr_patch.set(Arc::new(patch));
+                st.mr.mr_summary.set(summary_txt);
+                st.mr.mr_diff_sel.set(0);
             }
         });
 
@@ -258,26 +258,26 @@ impl Store {
 
         let mut p_comments = base_params;
         p_comments["number"] = json!(number);
-        self.mr_comments_loading.set(true);
+        self.mr.mr_comments_loading.set(true);
         self.rpc_silent::<PrCommentsResponse, _>(
             "github.getPrComments",
             p_comments,
             35,
             move |st, res| {
-                st.mr_comments_loading.set(false);
-                if st.mr_provider.get() == "github"
-                    && st.mr_sel.get() == number
+                st.mr.mr_comments_loading.set(false);
+                if st.mr.mr_provider.get() == "github"
+                    && st.mr.mr_sel.get() == number
                     && let Ok(resp) = res
                 {
-                    st.mr_comments.set(resp.comments);
+                    st.mr.mr_comments.set(resp.comments);
                 }
             },
         );
     }
 
     pub fn refresh_github_pr_checks(&self, silent: bool) {
-        let number = self.mr_sel.get();
-        if number <= 0 || self.mr_provider.get() != "github" {
+        let number = self.mr.mr_sel.get();
+        if number <= 0 || self.mr.mr_provider.get() != "github" {
             return;
         }
         let Some(mut params) = self.draft_repo_target_params() else {
@@ -286,18 +286,18 @@ impl Store {
         params["number"] = json!(number);
         self.infra.mr_last_poll_ms.store(now_ms(), Ordering::SeqCst);
         if !silent {
-            self.mr_checks_loading.set(true);
+            self.mr.mr_checks_loading.set(true);
         }
         self.rpc_silent::<PrChecksResponse, _>("github.getPrChecks", params, 35, move |st, res| {
-            st.mr_checks_loading.set(false);
-            if st.mr_provider.get() != "github" || st.mr_sel.get() != number {
+            st.mr.mr_checks_loading.set(false);
+            if st.mr.mr_provider.get() != "github" || st.mr.mr_sel.get() != number {
                 return;
             }
             match res {
                 Ok(resp) => {
                     let sum = resp.summary.clone();
-                    st.mr_checks.set(resp.checks);
-                    st.mr_list.update(|list| {
+                    st.mr.mr_checks.set(resp.checks);
+                    st.mr.mr_list.update(|list| {
                         if let Some(item) = list.iter_mut().find(|m| m.iid == number) {
                             item.checks_total = sum.total;
                             item.checks_passed = sum.passed;
@@ -309,7 +309,7 @@ impl Store {
                 }
                 Err(e) if !silent => {
                     if let Some(recovery) = format_gh_auth_recovery_message(&e) {
-                        st.mr_gh_auth_error.set(recovery);
+                        st.mr.mr_gh_auth_error.set(recovery);
                     }
                 }
                 Err(_) => {}
@@ -318,17 +318,17 @@ impl Store {
     }
 
     pub fn tick_mr_poll(&self) {
-        if !self.connected.get_untracked()
+        if !self.conn.connected.get_untracked()
             || self.effective_tab() != "mr"
-            || self.mr_provider.get_untracked() != "github"
+            || self.mr.mr_provider.get_untracked() != "github"
         {
             return;
         }
-        let sel = self.mr_sel.get_untracked();
-        if sel <= 0 || self.mr_checks_loading.get_untracked() {
+        let sel = self.mr.mr_sel.get_untracked();
+        if sel <= 0 || self.mr.mr_checks_loading.get_untracked() {
             return;
         }
-        let detail = self.mr_detail.get_untracked();
+        let detail = self.mr.mr_detail.get_untracked();
         let is_open = matches!(
             detail.state.trim().to_ascii_lowercase().as_str(),
             "open" | "opened"
@@ -344,24 +344,24 @@ impl Store {
     }
 
     pub fn send_ci_check_to_agent(&self, check: &PrCheckItem) {
-        let pr = self.mr_detail.get();
+        let pr = self.mr.mr_detail.get();
         let prompt = format_ci_check_steer_prompt(&pr, check);
         let label = format!("Sent failing check '{}' to agent", check.name);
         self.submit_pr_steer_prompt(prompt, label);
     }
 
     pub fn send_pr_comment_to_agent(&self, comment: &PrCommentItem) {
-        let pr = self.mr_detail.get();
+        let pr = self.mr.mr_detail.get();
         let prompt = format_pr_comment_steer_prompt(&pr, comment);
         let label = format!("Sent @{}'s comment to agent", comment.author);
         self.submit_pr_steer_prompt(prompt, label);
     }
 
     fn submit_pr_steer_prompt(&self, prompt_text: String, success_label: String) {
-        if self.mr_steer_sending.get() {
+        if self.mr.mr_steer_sending.get() {
             return;
         }
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.trim().is_empty() {
             self.set_notice(
                 "Please select an active task before sending to agent",
@@ -369,13 +369,13 @@ impl Store {
             );
             return;
         }
-        self.mr_steer_sending.set(true);
+        self.mr.mr_steer_sending.set(true);
         self.rpc_silent::<Value, _>(
             "prompt.submit",
             json!({ "taskId": tid, "text": prompt_text, "mode": "auto" }),
             20,
             move |st, res| {
-                st.mr_steer_sending.set(false);
+                st.mr.mr_steer_sending.set(false);
                 match res {
                     Ok(v) => {
                         let status = v.get("status").and_then(Value::as_str).unwrap_or("ok");
@@ -390,10 +390,10 @@ impl Store {
     }
 
     pub fn load_gitlab_mrs(&self) {
-        if self.mr_loading.get() {
+        if self.mr.mr_loading.get() {
             return;
         }
-        let pid = self.mr_project_id.get().trim().to_string();
+        let pid = self.mr.mr_project_id.get().trim().to_string();
         if pid.is_empty() {
             self.set_notice("请先输入 GitLab 项目 ID（可用「搜索项目」查找）", "warn");
             return;
@@ -407,37 +407,37 @@ impl Store {
                 let _ = &st_clone;
             },
         );
-        let state_f = self.mr_state_filter.get();
-        self.mr_loading.set(true);
+        let state_f = self.mr.mr_state_filter.get();
+        self.mr.mr_loading.set(true);
         let pid_check = pid.clone();
         self.rpc_silent::<MRListResponse, _>(
             "gitlab.listMrs",
             json!({"projectId": pid, "state": state_f}),
             40,
             move |st, res| {
-                st.mr_loading.set(false);
-                if st.mr_project_id.get().trim() != pid_check {
+                st.mr.mr_loading.set(false);
+                if st.mr.mr_project_id.get().trim() != pid_check {
                     return;
                 }
                 match res {
                     Ok(r) => {
-                        let cur_sel = st.mr_sel.get();
+                        let cur_sel = st.mr.mr_sel.get();
                         let next_iid = if cur_sel != 0 && r.mrs.iter().any(|m| m.iid == cur_sel) {
                             Some(cur_sel)
                         } else {
                             r.mrs.first().map(|m| m.iid)
                         };
-                        st.mr_list.set(r.mrs);
+                        st.mr.mr_list.set(r.mrs);
                         if let Some(iid) = next_iid {
                             st.select_mr(iid);
                         } else {
-                            st.mr_sel.set(0);
-                            st.mr_files.set(Arc::new(Vec::new()));
-                            st.mr_patch.set(Arc::new(String::new()));
-                            st.mr_summary.set(String::new());
-                            st.mr_detail.set(MRItem::default());
-                            st.mr_diff_loading.set(false);
-                            st.mr_diff_error.set(String::new());
+                            st.mr.mr_sel.set(0);
+                            st.mr.mr_files.set(Arc::new(Vec::new()));
+                            st.mr.mr_patch.set(Arc::new(String::new()));
+                            st.mr.mr_summary.set(String::new());
+                            st.mr.mr_detail.set(MRItem::default());
+                            st.mr.mr_diff_loading.set(false);
+                            st.mr.mr_diff_error.set(String::new());
                         }
                     }
                     Err(e) => {
@@ -449,17 +449,17 @@ impl Store {
     }
 
     pub fn search_gitlab_projects(&self) {
-        if self.mr_loading.get() {
+        if self.mr.mr_loading.get() {
             return;
         }
-        let q = self.mr_search.get();
-        self.mr_loading.set(true);
+        let q = self.mr.mr_search.get();
+        self.mr.mr_loading.set(true);
         self.rpc_silent::<GitLabProjectsResponse, _>(
             "gitlab.listProjects",
             json!({"search": q}),
             40,
             |st, res| {
-                st.mr_loading.set(false);
+                st.mr.mr_loading.set(false);
                 match res {
                     Ok(r) => {
                         if r.projects.is_empty() {
@@ -468,7 +468,7 @@ impl Store {
                                 "info",
                             );
                         }
-                        st.mr_projects.set(r.projects);
+                        st.mr.mr_projects.set(r.projects);
                     }
                     Err(e) => st.set_notice(format!("搜索 GitLab 项目失败: {e}"), "bad"),
                 }
@@ -477,33 +477,33 @@ impl Store {
     }
 
     pub fn select_mr(&self, iid: i64) {
-        if self.mr_provider.get() == "github" {
+        if self.mr.mr_provider.get() == "github" {
             self.select_github_pr(iid);
             return;
         }
-        let pid = self.mr_project_id.get().trim().to_string();
-        self.mr_sel.set(iid);
-        self.mr_diff_sel.set(0);
-        self.mr_files.set(Arc::new(Vec::new()));
-        self.mr_patch.set(Arc::new(String::new()));
-        self.mr_summary.set(String::new());
-        self.mr_detail.set(MRItem::default());
-        self.mr_diff_loading.set(true);
-        self.mr_diff_error.set(String::new());
+        let pid = self.mr.mr_project_id.get().trim().to_string();
+        self.mr.mr_sel.set(iid);
+        self.mr.mr_diff_sel.set(0);
+        self.mr.mr_files.set(Arc::new(Vec::new()));
+        self.mr.mr_patch.set(Arc::new(String::new()));
+        self.mr.mr_summary.set(String::new());
+        self.mr.mr_detail.set(MRItem::default());
+        self.mr.mr_diff_loading.set(true);
+        self.mr.mr_diff_error.set(String::new());
         let pid_for_detail = pid.clone();
         self.rpc_silent::<MRItem, _>(
             "gitlab.getMr",
             json!({"projectId": pid, "iid": iid}),
             35,
             move |st, res| {
-                if st.mr_sel.get() != iid || st.mr_project_id.get().trim() != pid_for_detail {
+                if st.mr.mr_sel.get() != iid || st.mr.mr_project_id.get().trim() != pid_for_detail {
                     return;
                 }
                 match res {
-                    Ok(m) => st.mr_detail.set(m),
+                    Ok(m) => st.mr.mr_detail.set(m),
                     Err(e) => {
                         let msg = format!("获取 MR 详情失败: {e}");
-                        st.mr_diff_error.set(msg.clone());
+                        st.mr.mr_diff_error.set(msg.clone());
                         st.set_notice(msg, "bad");
                     }
                 }
@@ -514,10 +514,10 @@ impl Store {
             json!({"projectId": pid, "iid": iid}),
             60,
             move |st, res| {
-                if st.mr_sel.get() != iid || st.mr_project_id.get().trim() != pid {
+                if st.mr.mr_sel.get() != iid || st.mr.mr_project_id.get().trim() != pid {
                     return;
                 }
-                st.mr_diff_loading.set(false);
+                st.mr.mr_diff_loading.set(false);
                 match res {
                     Ok(v) => {
                         let files: Vec<DiffFileEntry> =
@@ -545,14 +545,14 @@ impl Store {
                         };
                         let arc_files: Arc<Vec<Arc<DiffFileEntry>>> =
                             Arc::new(files.into_iter().map(Arc::new).collect());
-                        st.mr_files.set(arc_files);
-                        st.mr_patch.set(Arc::new(patch));
-                        st.mr_summary.set(summary_txt);
-                        st.mr_diff_sel.set(0);
+                        st.mr.mr_files.set(arc_files);
+                        st.mr.mr_patch.set(Arc::new(patch));
+                        st.mr.mr_summary.set(summary_txt);
+                        st.mr.mr_diff_sel.set(0);
                     }
                     Err(e) => {
                         let msg = format!("获取 MR Diff 失败: {e}");
-                        st.mr_diff_error.set(msg.clone());
+                        st.mr.mr_diff_error.set(msg.clone());
                         st.set_notice(msg, "bad");
                     }
                 }
@@ -561,44 +561,44 @@ impl Store {
     }
 
     pub fn reset_draft_pr_state(&self) {
-        self.mr_draft_open.set(false);
-        self.mr_draft_provider.set("gitlab".to_string());
-        self.mr_draft_branch_loading.set(false);
-        self.mr_draft_detached.set(false);
-        self.mr_draft_dirty_count.set(0);
-        self.mr_draft_ahead.set(0);
-        self.mr_draft_behind.set(0);
-        self.mr_draft_remote_url.set(String::new());
-        self.mr_draft_source.set(String::new());
-        self.mr_draft_target.set("main".to_string());
-        self.mr_draft_commit_msg.set(String::new());
-        self.mr_draft_do_commit.set(true);
-        self.mr_draft_do_push.set(true);
-        self.mr_draft_title.set(String::new());
-        self.mr_draft_desc.set(String::new());
-        self.mr_draft_busy.set(false);
-        self.mr_draft_step_status.set(String::new());
-        self.mr_draft_url.set(String::new());
-        self.mr_draft_result.set(String::new());
+        self.mr.mr_draft_open.set(false);
+        self.mr.mr_draft_provider.set("gitlab".to_string());
+        self.mr.mr_draft_branch_loading.set(false);
+        self.mr.mr_draft_detached.set(false);
+        self.mr.mr_draft_dirty_count.set(0);
+        self.mr.mr_draft_ahead.set(0);
+        self.mr.mr_draft_behind.set(0);
+        self.mr.mr_draft_remote_url.set(String::new());
+        self.mr.mr_draft_source.set(String::new());
+        self.mr.mr_draft_target.set("main".to_string());
+        self.mr.mr_draft_commit_msg.set(String::new());
+        self.mr.mr_draft_do_commit.set(true);
+        self.mr.mr_draft_do_push.set(true);
+        self.mr.mr_draft_title.set(String::new());
+        self.mr.mr_draft_desc.set(String::new());
+        self.mr.mr_draft_busy.set(false);
+        self.mr.mr_draft_step_status.set(String::new());
+        self.mr.mr_draft_url.set(String::new());
+        self.mr.mr_draft_result.set(String::new());
     }
 
     pub fn close_draft_pr_modal(&self) {
-        if self.mr_draft_busy.get() {
+        if self.mr.mr_draft_busy.get() {
             return;
         }
-        self.mr_draft_open.set(false);
+        self.mr.mr_draft_open.set(false);
     }
 
     fn draft_repo_target_params(&self) -> Option<Value> {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if !tid.trim().is_empty() {
             return Some(json!({ "taskId": tid }));
         }
-        let ledger_cwd = self.ledger.get().task.effective_cwd.clone();
+        let ledger_cwd = self.mission.ledger.get().task.effective_cwd.clone();
         if !ledger_cwd.trim().is_empty() {
             return Some(json!({ "cwd": ledger_cwd }));
         }
-        let cwd = self.launch_cwd.get();
+        let cwd = self.launch.launch_cwd.get();
         if !cwd.trim().is_empty() {
             return Some(json!({ "cwd": cwd }));
         }
@@ -606,49 +606,50 @@ impl Store {
     }
 
     pub fn open_draft_pr_modal_from_local(&self) {
-        if self.mr_draft_busy.get() {
-            self.mr_draft_open.set(true);
+        if self.mr.mr_draft_busy.get() {
+            self.mr.mr_draft_open.set(true);
             return;
         }
         self.reset_draft_pr_state();
-        let task_title = self.ledger.get().task.title.trim().to_string();
+        let task_title = self.mission.ledger.get().task.title.trim().to_string();
         if !task_title.is_empty() {
-            self.mr_draft_title.set(format!("Draft: {task_title}"));
-            self.mr_draft_commit_msg.set(task_title);
+            self.mr.mr_draft_title.set(format!("Draft: {task_title}"));
+            self.mr.mr_draft_commit_msg.set(task_title);
         }
-        self.mr_draft_open.set(true);
+        self.mr.mr_draft_open.set(true);
         self.refresh_draft_branch_info(None);
     }
 
     pub fn open_draft_mr(&self) {
-        if self.mr_draft_busy.get() {
-            self.mr_draft_open.set(true);
+        if self.mr.mr_draft_busy.get() {
+            self.mr.mr_draft_open.set(true);
             return;
         }
         self.reset_draft_pr_state();
-        let active_provider = self.mr_provider.get();
+        let active_provider = self.mr.mr_provider.get();
         let prov = if active_provider == "github" {
             "github"
         } else {
             "gitlab"
         };
-        self.mr_draft_provider.set(prov.to_string());
+        self.mr.mr_draft_provider.set(prov.to_string());
         if let Some(sel) = self
+            .mr
             .mr_list
             .get()
             .into_iter()
-            .find(|m| m.iid == self.mr_sel.get())
+            .find(|m| m.iid == self.mr.mr_sel.get())
         {
             if !sel.source_branch.trim().is_empty() {
-                self.mr_draft_source.set(sel.source_branch);
+                self.mr.mr_draft_source.set(sel.source_branch);
             }
             if !sel.target_branch.trim().is_empty() {
-                self.mr_draft_target.set(sel.target_branch);
+                self.mr.mr_draft_target.set(sel.target_branch);
             }
         }
-        self.mr_draft_do_commit.set(false);
-        self.mr_draft_do_push.set(false);
-        self.mr_draft_open.set(true);
+        self.mr.mr_draft_do_commit.set(false);
+        self.mr.mr_draft_do_push.set(false);
+        self.mr.mr_draft_open.set(true);
         if self.draft_repo_target_params().is_some() {
             self.refresh_draft_branch_info(Some(prov));
         }
@@ -656,20 +657,21 @@ impl Store {
 
     pub fn refresh_draft_branch_info(&self, fallback_provider: Option<&str>) {
         let Some(params) = self.draft_repo_target_params() else {
-            self.mr_draft_branch_loading.set(false);
+            self.mr.mr_draft_branch_loading.set(false);
             return;
         };
         let fallback = fallback_provider.map(str::to_string);
-        self.mr_draft_branch_loading.set(true);
+        self.mr.mr_draft_branch_loading.set(true);
         self.rpc_silent::<RepoBranchInfo, _>("repo.branchInfo", params, 15, move |st, res| {
-            st.mr_draft_branch_loading.set(false);
+            st.mr.mr_draft_branch_loading.set(false);
             match res {
                 Ok(info) => {
-                    st.mr_draft_detached.set(info.detached);
-                    st.mr_draft_dirty_count.set(info.dirty_count);
-                    st.mr_draft_ahead.set(info.ahead);
-                    st.mr_draft_behind.set(info.behind);
-                    st.mr_draft_remote_url
+                    st.mr.mr_draft_detached.set(info.detached);
+                    st.mr.mr_draft_dirty_count.set(info.dirty_count);
+                    st.mr.mr_draft_ahead.set(info.ahead);
+                    st.mr.mr_draft_behind.set(info.behind);
+                    st.mr
+                        .mr_draft_remote_url
                         .set(info.remote_url.unwrap_or_default());
 
                     let provider = if info.provider == "github" || info.provider == "gitlab" {
@@ -677,30 +679,32 @@ impl Store {
                     } else {
                         fallback.unwrap_or_else(|| "github".to_string())
                     };
-                    st.mr_draft_provider.set(provider.clone());
+                    st.mr.mr_draft_provider.set(provider.clone());
 
                     if !info.default_target_branch.trim().is_empty() {
-                        st.mr_draft_target.set(info.default_target_branch);
+                        st.mr.mr_draft_target.set(info.default_target_branch);
                     }
                     if let Some(src) = info
                         .branch
                         .filter(|b| !b.trim().is_empty())
                         .or_else(|| info.suggested_branch.filter(|b| !b.trim().is_empty()))
                     {
-                        st.mr_draft_source.set(src);
+                        st.mr.mr_draft_source.set(src);
                     }
                     if provider == "gitlab"
-                        && st.mr_project_id.get().trim().is_empty()
+                        && st.mr.mr_project_id.get().trim().is_empty()
                         && let Some(slug) = info.repo_slug.filter(|s| !s.trim().is_empty())
                     {
-                        st.mr_project_id.set(slug);
+                        st.mr.mr_project_id.set(slug);
                     }
-                    st.mr_draft_do_commit.set(info.dirty_count > 0);
-                    st.mr_draft_do_push
+                    st.mr.mr_draft_do_commit.set(info.dirty_count > 0);
+                    st.mr
+                        .mr_draft_do_push
                         .set(info.dirty_count > 0 || info.ahead > 0 || info.detached);
                 }
                 Err(e) => {
-                    st.mr_draft_step_status
+                    st.mr
+                        .mr_draft_step_status
                         .set(format!("分支检测失败（可手动填写）: {e}"));
                 }
             }
@@ -708,22 +712,23 @@ impl Store {
     }
 
     pub fn create_draft_mr(&self) {
-        if self.mr_draft_busy.get() {
+        if self.mr.mr_draft_busy.get() {
             return;
         }
-        let provider = self.mr_draft_provider.get();
-        let sb = self.mr_draft_source.get().trim().to_string();
-        let tb = self.mr_draft_target.get().trim().to_string();
-        let title_raw = self.mr_draft_title.get().trim().to_string();
-        let desc = self.mr_draft_desc.get();
-        let commit_msg = self.mr_draft_commit_msg.get().trim().to_string();
-        let detached = self.mr_draft_detached.get();
-        let dirty_count = self.mr_draft_dirty_count.get();
-        let need_commit = self.mr_draft_do_commit.get() && (dirty_count > 0 || detached);
-        let need_push = self.mr_draft_do_push.get();
+        let provider = self.mr.mr_draft_provider.get();
+        let sb = self.mr.mr_draft_source.get().trim().to_string();
+        let tb = self.mr.mr_draft_target.get().trim().to_string();
+        let title_raw = self.mr.mr_draft_title.get().trim().to_string();
+        let desc = self.mr.mr_draft_desc.get();
+        let commit_msg = self.mr.mr_draft_commit_msg.get().trim().to_string();
+        let detached = self.mr.mr_draft_detached.get();
+        let dirty_count = self.mr.mr_draft_dirty_count.get();
+        let need_commit = self.mr.mr_draft_do_commit.get() && (dirty_count > 0 || detached);
+        let need_push = self.mr.mr_draft_do_push.get();
 
         if sb.is_empty() {
-            self.mr_draft_result
+            self.mr
+                .mr_draft_result
                 .set("创建失败: 源分支不能为空".to_string());
             return;
         }
@@ -742,27 +747,30 @@ impl Store {
             title_raw
         };
         if need_commit && commit_msg.is_empty() {
-            self.mr_draft_result
+            self.mr
+                .mr_draft_result
                 .set("创建失败: 请填写提交信息 Commit Message".to_string());
             return;
         }
-        let pid = self.mr_project_id.get().trim().to_string();
+        let pid = self.mr.mr_project_id.get().trim().to_string();
         if provider == "gitlab" && pid.is_empty() {
-            self.mr_draft_result
+            self.mr
+                .mr_draft_result
                 .set("创建失败: GitLab 项目 ID 不能为空".to_string());
             return;
         }
         let repo_target = self.draft_repo_target_params();
         if (need_commit || need_push || provider == "github") && repo_target.is_none() {
-            self.mr_draft_result
+            self.mr
+                .mr_draft_result
                 .set("创建失败: 请先选择任务或设置本地工程目录".to_string());
             return;
         }
 
         let steps = draft_delivery_steps(need_commit, need_push);
-        self.mr_draft_busy.set(true);
-        self.mr_draft_result.set(String::new());
-        self.mr_draft_url.set(String::new());
+        self.mr.mr_draft_busy.set(true);
+        self.mr.mr_draft_result.set(String::new());
+        self.mr.mr_draft_url.set(String::new());
 
         if let Some(commit_step) = steps.commit_step {
             let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
@@ -771,7 +779,7 @@ impl Store {
             if detached {
                 p["branch"] = json!(sb);
             }
-            self.mr_draft_step_status.set(format!(
+            self.mr.mr_draft_step_status.set(format!(
                 "步骤 {commit_step}/{}：正在提交本地改动…",
                 steps.total_steps
             ));
@@ -790,9 +798,9 @@ impl Store {
                         .filter(|s| !s.is_empty())
                         .unwrap_or(&sb_next)
                         .to_string();
-                    st.mr_draft_detached.set(false);
-                    st.mr_draft_dirty_count.set(0);
-                    st.mr_draft_source.set(committed_branch.clone());
+                    st.mr.mr_draft_detached.set(false);
+                    st.mr.mr_draft_dirty_count.set(0);
+                    st.mr.mr_draft_source.set(committed_branch.clone());
                     st.load_diff();
                     st.deliver_push_and_create_pr(
                         repo_next,
@@ -806,12 +814,14 @@ impl Store {
                     );
                 }
                 Err(e) => {
-                    st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status.set(format!(
+                    st.mr.mr_draft_busy.set(false);
+                    st.mr.mr_draft_step_status.set(format!(
                         "步骤 {commit_step}/{} 失败（提交改动）",
                         steps.total_steps
                     ));
-                    st.mr_draft_result.set(format!("创建失败: 提交失败: {e}"));
+                    st.mr
+                        .mr_draft_result
+                        .set(format!("创建失败: 提交失败: {e}"));
                 }
             });
         } else {
@@ -844,7 +854,7 @@ impl Store {
             let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
             p["remote"] = json!("origin");
             p["branch"] = json!(sb);
-            self.mr_draft_step_status.set(format!(
+            self.mr.mr_draft_step_status.set(format!(
                 "步骤 {push_step}/{}：正在推送分支 {sb} 到 origin…",
                 steps.total_steps
             ));
@@ -857,12 +867,14 @@ impl Store {
                     );
                 }
                 Err(e) => {
-                    st.mr_draft_busy.set(false);
-                    st.mr_draft_step_status.set(format!(
+                    st.mr.mr_draft_busy.set(false);
+                    st.mr.mr_draft_step_status.set(format!(
                         "步骤 {push_step}/{} 失败（推送分支）",
                         steps.total_steps
                     ));
-                    st.mr_draft_result.set(format!("创建失败: 推送失败: {e}"));
+                    st.mr
+                        .mr_draft_result
+                        .set(format!("创建失败: 推送失败: {e}"));
                 }
             });
         } else {
@@ -899,16 +911,16 @@ impl Store {
             p["targetBranch"] = json!(target);
             p["title"] = json!(title);
             p["body"] = json!(desc);
-            self.mr_draft_step_status.set(format!(
+            self.mr.mr_draft_step_status.set(format!(
                 "步骤 {create_step}/{total_steps}：正在通过 gh CLI 创建 GitHub Draft PR…"
             ));
             self.rpc_silent::<Value, _>("github.createDraftPr", p, 65, move |st, res| {
-                st.mr_draft_busy.set(false);
+                st.mr.mr_draft_busy.set(false);
                 match res {
                     Ok(v) => {
                         let num = v.get("number").and_then(Value::as_i64);
                         let url = v.get("url").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_url.set(url.to_string());
+                        st.mr.mr_draft_url.set(url.to_string());
                         let done_status = match num {
                             Some(n) => format!(
                                 "✓ 步骤 {create_step}/{total_steps} 已完成 · GitHub Draft PR #{n}"
@@ -917,24 +929,24 @@ impl Store {
                                 "✓ 步骤 {create_step}/{total_steps} 已完成 · GitHub Draft PR"
                             ),
                         };
-                        st.mr_draft_step_status.set(done_status);
+                        st.mr.mr_draft_step_status.set(done_status);
                         let label = match num {
                             Some(n) => format!("已创建 GitHub Draft PR #{n}  {url}"),
                             None => format!("已创建 GitHub Draft PR  {url}"),
                         };
-                        st.mr_draft_result.set(label.clone());
+                        st.mr.mr_draft_result.set(label.clone());
                         st.set_notice(label, "ok");
                         st.refresh_overview();
                         st.refresh_ledger();
-                        if st.mr_provider.get() == "github" {
+                        if st.mr.mr_provider.get() == "github" {
                             st.load_github_prs();
                         }
                     }
                     Err(e) => {
-                        st.mr_draft_step_status.set(format!(
+                        st.mr.mr_draft_step_status.set(format!(
                             "步骤 {create_step}/{total_steps} 失败（创建 GitHub Draft PR）"
                         ));
-                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                        st.mr.mr_draft_result.set(format!("创建失败: {e}"));
                     }
                 }
             });
@@ -946,35 +958,35 @@ impl Store {
                 "title": title,
                 "description": desc,
             });
-            let tid = self.selected_id.get();
+            let tid = self.nav.selected_id.get();
             if !tid.trim().is_empty() {
                 p["taskId"] = json!(tid);
             }
-            self.mr_draft_step_status.set(format!(
+            self.mr.mr_draft_step_status.set(format!(
                 "步骤 {create_step}/{total_steps}：正在创建 GitLab Draft MR…"
             ));
             self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 45, move |st, res| {
-                st.mr_draft_busy.set(false);
+                st.mr.mr_draft_busy.set(false);
                 match res {
                     Ok(v) => {
                         let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
                         let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
-                        st.mr_draft_url.set(url.to_string());
-                        st.mr_draft_step_status.set(format!(
+                        st.mr.mr_draft_url.set(url.to_string());
+                        st.mr.mr_draft_step_status.set(format!(
                             "✓ 步骤 {create_step}/{total_steps} 已完成 · GitLab Draft MR !{iid}"
                         ));
                         let label = format!("已创建 Draft MR !{iid}  {url}");
-                        st.mr_draft_result.set(label.clone());
+                        st.mr.mr_draft_result.set(label.clone());
                         st.set_notice(label, "ok");
                         st.refresh_overview();
                         st.refresh_ledger();
                         st.load_gitlab_mrs();
                     }
                     Err(e) => {
-                        st.mr_draft_step_status.set(format!(
+                        st.mr.mr_draft_step_status.set(format!(
                             "步骤 {create_step}/{total_steps} 失败（创建 GitLab Draft MR）"
                         ));
-                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                        st.mr.mr_draft_result.set(format!("创建失败: {e}"));
                     }
                 }
             });
