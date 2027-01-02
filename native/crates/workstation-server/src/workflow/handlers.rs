@@ -39,6 +39,12 @@ pub struct NodeExecContext {
 pub trait NodeHandler: Send + Sync {
     fn kind(&self) -> &'static str;
     fn execute(&self, ctx: NodeExecContext) -> NodeExecutionFuture;
+
+    /// 调度启动时是否消费父任务排队的 steer 指令/附件。
+    /// 默认否；仅 agent 等对话型节点覆盖为 true，避免调度器硬编码 `kind == "agent"`。
+    fn accepts_queued_steer(&self) -> bool {
+        false
+    }
 }
 
 /// Schedule-time context for nodes that do not enter the execute pool (e.g. `gate`).
@@ -298,5 +304,13 @@ mod tests {
         assert_eq!(reg.registered_kinds(), vec!["gate"]);
         assert!(reg.get("gate").is_some());
         assert!(reg.get("agent").is_none());
+    }
+
+    #[test]
+    fn only_agent_handler_accepts_queued_steer() {
+        let reg = NodeHandlerRegistry::default_registry();
+        assert!(reg.get("agent").unwrap().accepts_queued_steer());
+        assert!(!reg.get("command").unwrap().accepts_queued_steer());
+        assert!(!reg.get("mobile").unwrap().accepts_queued_steer());
     }
 }
