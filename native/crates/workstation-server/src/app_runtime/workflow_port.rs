@@ -41,11 +41,10 @@ impl ServerWorkflowPort {
 
 impl WorkflowPort for ServerWorkflowPort {
     fn get_nodes_snapshot(&self, task_id: &str) -> BoxFuture<'_, WorkflowNodesSnapshotResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let snap = state
-                .store
+            let snap = store
                 .get_workflow_nodes_snapshot(&tid)
                 .await
                 .map_err(app_err_from_rpc)?;
@@ -125,10 +124,9 @@ impl WorkflowPort for ServerWorkflowPort {
         &self,
         query: TemplateListQuery,
     ) -> BoxFuture<'_, WorkflowTemplateListResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         Box::pin(async move {
-            state
-                .store
+            store
                 .list_templates(
                     query.category,
                     query.query,
@@ -142,15 +140,9 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn get_template(&self, id: &str) -> BoxFuture<'_, Option<WorkflowTemplateDetailResponse>> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let id = id.to_string();
-        Box::pin(async move {
-            state
-                .store
-                .get_template(&id)
-                .await
-                .map_err(app_err_from_rpc)
-        })
+        Box::pin(async move { store.get_template(&id).await.map_err(app_err_from_rpc) })
     }
 
     fn list_template_versions(
@@ -159,11 +151,10 @@ impl WorkflowPort for ServerWorkflowPort {
         limit: i64,
         offset: i64,
     ) -> BoxFuture<'_, WorkflowTemplateVersionListResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = template_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .list_template_versions(&tid, limit, offset)
                 .await
                 .map_err(app_err_from_rpc)
@@ -175,11 +166,10 @@ impl WorkflowPort for ServerWorkflowPort {
         template_id: &str,
         version: i64,
     ) -> BoxFuture<'_, Option<WorkflowTemplateVersionResponse>> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = template_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .get_template_version(&tid, version)
                 .await
                 .map_err(app_err_from_rpc)
@@ -192,11 +182,10 @@ impl WorkflowPort for ServerWorkflowPort {
         name: Option<String>,
         version: Option<i64>,
     ) -> BoxFuture<'_, WorkflowTemplateDetailResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let id = id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .duplicate_template(&id, name, version)
                 .await
                 .map_err(app_err_from_rpc)
@@ -208,11 +197,10 @@ impl WorkflowPort for ServerWorkflowPort {
         id: &str,
         archived: bool,
     ) -> BoxFuture<'_, WorkflowArchiveTemplateResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let id = id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .archive_template(&id, archived)
                 .await
                 .map_err(app_err_from_rpc)
@@ -265,11 +253,10 @@ impl WorkflowPort for ServerWorkflowPort {
     }
 
     fn list_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, WorkflowHistoryResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            state
-                .store
+            store
                 .list_workflow_graph_history(&tid, limit)
                 .await
                 .map_err(app_err_from_rpc)

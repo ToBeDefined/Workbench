@@ -1,13 +1,12 @@
-use crate::AppState;
 use crate::app_runtime::app_err_from_rpc;
-use std::sync::Arc;
+use crate::store::Store;
 use workstation_application::{AppError, BoxFuture};
 use workstation_protocol::{
     AddPolicyRuleInput, AnalyzeCommandResponse, PolicyRuleListResponse, PolicyRuleResponse,
 };
 
 pub(super) fn analyze_command<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     command: &str,
     cwd: &str,
     autonomy_profile: &str,
@@ -16,10 +15,7 @@ pub(super) fn analyze_command<'a>(
     let cwd = cwd.to_string();
     let prof = autonomy_profile.to_string();
     Box::pin(async move {
-        let rules = state
-            .store
-            .list_active_policy_rules_for_workspace(&cwd)
-            .await;
+        let rules = store.list_active_policy_rules_for_workspace(&cwd).await;
         let (dec, _, matched_rule) =
             workstation_application::policy::evaluate_shell_with_rules(&cmd, &cwd, &prof, &rules);
         Ok(AnalyzeCommandResponse {
@@ -33,13 +29,12 @@ pub(super) fn analyze_command<'a>(
 }
 
 pub(super) fn list_policy_rules<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     scope: Option<String>,
     workspace_root: Option<String>,
 ) -> BoxFuture<'a, PolicyRuleListResponse> {
     Box::pin(async move {
-        let rules = state
-            .store
+        let rules = store
             .list_policy_rules(scope, workspace_root)
             .await
             .map_err(app_err_from_rpc)?;
@@ -48,7 +43,7 @@ pub(super) fn list_policy_rules<'a>(
 }
 
 pub(super) fn add_policy_rule<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     input: AddPolicyRuleInput,
     created_by: &str,
 ) -> BoxFuture<'a, PolicyRuleResponse> {
@@ -88,8 +83,7 @@ pub(super) fn add_policy_rule<'a>(
             workstation_application::policy::validate_policy_rule_spec_detailed(prog, &tokens)
                 .map_err(|e| AppError::invalid_with_reason(e.message, e.reason_code))?
         };
-        let rule = state
-            .store
+        let rule = store
             .add_policy_rule(
                 scope,
                 workspace_root,
@@ -104,11 +98,10 @@ pub(super) fn add_policy_rule<'a>(
     })
 }
 
-pub(super) fn delete_policy_rule<'a>(state: &'a Arc<AppState>, id: &str) -> BoxFuture<'a, ()> {
+pub(super) fn delete_policy_rule<'a>(store: &'a Store, id: &str) -> BoxFuture<'a, ()> {
     let id = id.to_string();
     Box::pin(async move {
-        state
-            .store
+        store
             .delete_policy_rule(&id)
             .await
             .map(|_| ())

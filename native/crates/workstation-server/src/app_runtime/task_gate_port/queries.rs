@@ -1,6 +1,7 @@
 use super::super::app_err_from_rpc;
 use super::decode_dto;
 use crate::AppState;
+use crate::store::Store;
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{
@@ -12,14 +13,13 @@ use workstation_protocol::{
 };
 
 pub(super) fn list_tasks(
-    state: &Arc<AppState>,
+    store: &Store,
     params: TaskListParams,
     include_gates: bool,
 ) -> BoxFuture<'static, TaskListResponse> {
-    let state = state.clone();
+    let store = store.clone();
     Box::pin(async move {
-        let tasks = state
-            .store
+        let tasks = store
             .list_tasks_with_archive(
                 params.status,
                 params.archive_filter,
@@ -34,8 +34,7 @@ pub(super) fn list_tasks(
             cursor_id: t.id.clone(),
         });
         let open_gates: Vec<GateRecord> = if include_gates {
-            state
-                .store
+            store
                 .list_gates(Some("open".into()), None, 200)
                 .await
                 .unwrap_or_default()
@@ -54,16 +53,15 @@ pub(super) fn list_tasks(
 }
 
 pub(super) fn search_tasks_and_events(
-    state: &Arc<AppState>,
+    store: &Store,
     query: String,
     limit: Option<i64>,
     include_gates: bool,
     include_evidence: bool,
 ) -> BoxFuture<'static, TaskSearchResponse> {
-    let state = state.clone();
+    let store = store.clone();
     Box::pin(async move {
-        state
-            .store
+        store
             .search_tasks_and_events(query, limit, include_gates, include_evidence)
             .await
             .map_err(app_err_from_rpc)
@@ -71,20 +69,19 @@ pub(super) fn search_tasks_and_events(
 }
 
 pub(super) fn list_threads(
-    state: &Arc<AppState>,
+    store: &Store,
     task_id: Option<String>,
     limit: i64,
 ) -> BoxFuture<'static, ThreadListResponse> {
-    let state = state.clone();
+    let store = store.clone();
     Box::pin(async move {
         let mut threads = Vec::new();
         if let Some(tid) = task_id {
-            if let Some(t) = state.store.get_task(&tid).await.map_err(app_err_from_rpc)? {
+            if let Some(t) = store.get_task(&tid).await.map_err(app_err_from_rpc)? {
                 threads.push(thread_item(&t));
             }
         } else {
-            let ts = state
-                .store
+            let ts = store
                 .list_tasks(None, limit, None, None)
                 .await
                 .unwrap_or_default();
@@ -124,21 +121,19 @@ pub(super) fn get_mission(
 }
 
 pub(super) fn list_checkpoints(
-    state: &Arc<AppState>,
+    store: &Store,
     task_id: &str,
     limit: i64,
 ) -> BoxFuture<'static, ListCheckpointsResponse> {
-    let state = state.clone();
+    let store = store.clone();
     let tid = task_id.to_string();
     Box::pin(async move {
-        let task = state
-            .store
+        let task = store
             .get_task(&tid)
             .await
             .map_err(app_err_from_rpc)?
             .ok_or_else(|| AppError::not_found("task not found"))?;
-        let checkpoints = state
-            .store
+        let checkpoints = store
             .list_checkpoints(&task.id, limit)
             .await
             .map_err(app_err_from_rpc)?;
@@ -152,15 +147,14 @@ pub(super) fn list_checkpoints(
 }
 
 pub(super) fn list_gates(
-    state: &Arc<AppState>,
+    store: &Store,
     status: Option<String>,
     task_id: Option<String>,
     limit: i64,
 ) -> BoxFuture<'static, GateListResponse> {
-    let state = state.clone();
+    let store = store.clone();
     Box::pin(async move {
-        let gates = state
-            .store
+        let gates = store
             .list_gates(status, task_id, limit)
             .await
             .map_err(app_err_from_rpc)?;

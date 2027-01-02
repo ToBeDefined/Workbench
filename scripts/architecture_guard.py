@@ -994,6 +994,24 @@ def check_guard4_server(
     if arm_ratchet_errors:
         raise SystemExit("\n".join(arm_ratchet_errors))
 
+    # AppHandles.app 过渡桥棘轮：只减不增，逼 Port 改吃细粒度依赖。
+    app_bridge_counts: dict[str, int] = {}
+    for f in sorted(srv.rglob("*.rs")):
+        rel = str(f.relative_to(srv))
+        count = f.read_text(encoding="utf-8").count("handles.app")
+        if count > 0:
+            app_bridge_counts[rel] = count
+    app_bridge_errors = evaluate_ratchet(
+        app_bridge_counts,
+        baseline.get("guard4_app_handles_app_bridge", {}),
+        section="guard4_app_handles_app_bridge",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="handles.app bridge refs",
+    )
+    if app_bridge_errors:
+        raise SystemExit("\n".join(app_bridge_errors))
+
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
     for pure_rel in ("supervisor", *workflow_sources, "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
         for pure_file in _rs_files(srv / pure_rel):
@@ -1047,10 +1065,12 @@ def check_guard4_server(
     oversized_count = len(baseline.get("guard4_oversized_rpc_arms", {}))
     thin_count = len(all_arms) - oversized_count
     total_non_server_ae = sum(non_server_append_event.values())
+    total_app_bridge = sum(app_bridge_counts.values())
     print(
         f"  OK: {len(all_arms)} server RPC arms covered ({thin_count} thin <= {RPC_ARM_MAX_LINES} lines, "
         f"{oversized_count} ratcheted), {total_non_server_ae} non-server append_event() calls ratcheted "
-        f"across {len(non_server_append_event)} files, zero rusqlite in server/supervisor/workflow/offloaded store, "
+        f"across {len(non_server_append_event)} files, AppHandles.app bridge ratcheted at {total_app_bridge} "
+        f"across {len(app_bridge_counts)} files, zero rusqlite in server/supervisor/workflow/offloaded store, "
         "workstation_infrastructure isolated, zero literal task_done, DomainError downcast, "
         "retryable=false default, Reducer save/apply/merge wiring"
     )

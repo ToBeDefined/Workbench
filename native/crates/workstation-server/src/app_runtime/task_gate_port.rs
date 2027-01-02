@@ -45,7 +45,7 @@ impl TaskGatePort for ServerTaskGatePort {
         params: TaskListParams,
         include_gates: bool,
     ) -> BoxFuture<'_, TaskListResponse> {
-        queries::list_tasks(&self.handles.app, params, include_gates)
+        queries::list_tasks(&self.handles.store, params, include_gates)
     }
 
     fn search_tasks_and_events(
@@ -56,7 +56,7 @@ impl TaskGatePort for ServerTaskGatePort {
         include_evidence: bool,
     ) -> BoxFuture<'_, TaskSearchResponse> {
         queries::search_tasks_and_events(
-            &self.handles.app,
+            &self.handles.store,
             query,
             limit,
             include_gates,
@@ -69,7 +69,7 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: Option<String>,
         limit: i64,
     ) -> BoxFuture<'_, ThreadListResponse> {
-        queries::list_threads(&self.handles.app, task_id, limit)
+        queries::list_threads(&self.handles.store, task_id, limit)
     }
 
     fn get_mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, MissionResponse> {
@@ -101,7 +101,7 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: &str,
         limit: i64,
     ) -> BoxFuture<'_, ListCheckpointsResponse> {
-        queries::list_checkpoints(&self.handles.app, task_id, limit)
+        queries::list_checkpoints(&self.handles.store, task_id, limit)
     }
 
     fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, RewindTaskResponse> {
@@ -144,11 +144,11 @@ impl TaskGatePort for ServerTaskGatePort {
         task_id: Option<String>,
         limit: i64,
     ) -> BoxFuture<'_, GateListResponse> {
-        queries::list_gates(&self.handles.app, status, task_id, limit)
+        queries::list_gates(&self.handles.store, status, task_id, limit)
     }
 
     fn get_gate(&self, gate_id: &str) -> BoxFuture<'_, Option<GateInfo>> {
-        gates::get_gate(&self.handles.app, gate_id)
+        gates::get_gate(&self.handles.store, gate_id)
     }
 
     fn store_ephemeral_secret_input(&self, gate_id: &str, note: String) {
@@ -227,7 +227,7 @@ impl TaskGatePort for ServerTaskGatePort {
         before: Option<i64>,
         limit: i64,
     ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
-        events::recent_events_page(&self.handles.app, task_id, before, limit)
+        events::recent_events_page(&self.handles.store, task_id, before, limit)
     }
 
     fn events_after_page(
@@ -236,7 +236,7 @@ impl TaskGatePort for ServerTaskGatePort {
         after: i64,
         limit: i64,
     ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
-        events::events_after_page(&self.handles.app, task_id, after, limit)
+        events::events_after_page(&self.handles.store, task_id, after, limit)
     }
 
     fn events_after(
@@ -245,7 +245,7 @@ impl TaskGatePort for ServerTaskGatePort {
         after: i64,
         limit: i64,
     ) -> BoxFuture<'_, Vec<EventEnvelope>> {
-        events::events_after(&self.handles.app, task_id, after, limit)
+        events::events_after(&self.handles.store, task_id, after, limit)
     }
 
     fn switch_driver(

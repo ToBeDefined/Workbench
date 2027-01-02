@@ -1,5 +1,6 @@
-use crate::AppState;
 use crate::app_runtime::app_err_from_rpc;
+use crate::hub::Hub;
+use crate::store::Store;
 use crate::types::RpcError;
 use serde_json::json;
 use std::sync::Arc;
@@ -48,13 +49,13 @@ impl From<McpServerUpsertInput> for crate::mcp::McpServerUpsertInput {
 }
 
 pub(super) fn mcp_list<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
     input: McpListInput,
 ) -> BoxFuture<'a, McpListResponse> {
     Box::pin(async move {
         let ws_filter = input.workspace_root.as_deref();
         let enabled_only = input.enabled_only;
-        let raw = state.store.list_mcp_servers_raw().await;
+        let raw = store.list_mcp_servers_raw().await;
         let servers: Vec<McpServerViewItem> = raw
             .iter()
             .filter(|r| !enabled_only || r.enabled)
@@ -66,11 +67,13 @@ pub(super) fn mcp_list<'a>(
 }
 
 pub(super) fn mcp_upsert<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
+    hub: &'a Arc<Hub>,
     input: McpServerUpsertInput,
     actor: &ActorContext,
 ) -> BoxFuture<'a, McpUpsertResponse> {
     let actor = actor.clone();
+    let hub = hub.clone();
     Box::pin(async move {
         let input: crate::mcp::McpServerUpsertInput = input.into();
 
@@ -80,7 +83,7 @@ pub(super) fn mcp_upsert<'a>(
             input.command.as_deref(),
         )?;
 
-        let mut servers = state.store.list_mcp_servers_raw().await;
+        let mut servers = store.list_mcp_servers_raw().await;
         let existing_idx = input
             .id
             .as_deref()
@@ -131,14 +134,11 @@ pub(super) fn mcp_upsert<'a>(
         } else {
             servers.push(record);
         }
-        state
-            .store
+        store
             .save_mcp_servers_raw(&servers)
             .await
             .map_err(app_err_from_rpc)?;
-        state
-            .hub
-            .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
+        hub.publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
 
         let views: Vec<McpServerViewItem> =
             servers.iter().map(|s| s.redacted_view().into()).collect();
@@ -150,15 +150,17 @@ pub(super) fn mcp_upsert<'a>(
 }
 
 pub(super) fn mcp_delete<'a>(
-    state: &'a Arc<AppState>,
+    store: &'a Store,
+    hub: &'a Arc<Hub>,
     input: McpDeleteInput,
     actor: &ActorContext,
 ) -> BoxFuture<'a, McpDeleteResponse> {
     let actor = actor.clone();
+    let hub = hub.clone();
     Box::pin(async move {
         let target = input.target.as_str();
 
-        let mut servers = state.store.list_mcp_servers_raw().await;
+        let mut servers = store.list_mcp_servers_raw().await;
         let idx = servers
             .iter()
             .position(|s| s.id == target || s.name.eq_ignore_ascii_case(target))
@@ -178,14 +180,11 @@ pub(super) fn mcp_delete<'a>(
         }
 
         let removed = servers.remove(idx);
-        state
-            .store
+        store
             .save_mcp_servers_raw(&servers)
             .await
             .map_err(app_err_from_rpc)?;
-        state
-            .hub
-            .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
+        hub.publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
 
         Ok(McpDeleteResponse {
             ok: true,

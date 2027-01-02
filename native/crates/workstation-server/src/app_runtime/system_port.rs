@@ -113,10 +113,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_pool_slots(&self) -> BoxFuture<'_, PoolSlotsResponse> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         Box::pin(async move {
             Ok(PoolSlotsResponse {
-                slots: state.store.list_pool_slots().await,
+                slots: store.list_pool_slots().await,
             })
         })
     }
@@ -232,10 +232,10 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn get_verify_task(&self, task_id: &str) -> BoxFuture<'_, Option<VerifyTaskInfo>> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let t = state.store.get_task(&tid).await.map_err(app_err_from_rpc)?;
+            let t = store.get_task(&tid).await.map_err(app_err_from_rpc)?;
             Ok(t.map(|t| VerifyTaskInfo {
                 id: t.id,
                 effective_cwd: t.effective_cwd,
@@ -301,7 +301,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         cwd: &str,
         autonomy_profile: &str,
     ) -> BoxFuture<'_, AnalyzeCommandResponse> {
-        policy::analyze_command(&self.handles.app, command, cwd, autonomy_profile)
+        policy::analyze_command(&self.handles.store, command, cwd, autonomy_profile)
     }
 
     fn list_policy_rules(
@@ -309,7 +309,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         scope: Option<String>,
         workspace_root: Option<String>,
     ) -> BoxFuture<'_, PolicyRuleListResponse> {
-        policy::list_policy_rules(&self.handles.app, scope, workspace_root)
+        policy::list_policy_rules(&self.handles.store, scope, workspace_root)
     }
 
     fn add_policy_rule(
@@ -317,11 +317,11 @@ impl SystemOpsPort for ServerSystemOpsPort {
         input: AddPolicyRuleInput,
         created_by: &str,
     ) -> BoxFuture<'_, PolicyRuleResponse> {
-        policy::add_policy_rule(&self.handles.app, input, created_by)
+        policy::add_policy_rule(&self.handles.store, input, created_by)
     }
 
     fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, ()> {
-        policy::delete_policy_rule(&self.handles.app, id)
+        policy::delete_policy_rule(&self.handles.store, id)
     }
 
     fn list_drivers(&self, include_binary_path: bool) -> DriverListResponse {
@@ -452,9 +452,9 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn setting_get(&self, key: &str) -> BoxFuture<'_, Option<String>> {
-        let state = &self.handles.app;
+        let store = self.handles.store.clone();
         let key = key.to_string();
-        Box::pin(async move { Ok(state.store.meta_get(&key).await) })
+        Box::pin(async move { Ok(store.meta_get(&key).await) })
     }
 
     fn setting_set(&self, key: &str, value: &str) -> BoxFuture<'_, ()> {
@@ -471,7 +471,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn mcp_list(&self, input: McpListInput) -> BoxFuture<'_, McpListResponse> {
-        mcp::mcp_list(&self.handles.app, input)
+        mcp::mcp_list(&self.handles.store, input)
     }
 
     fn mcp_upsert(
@@ -479,7 +479,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
         input: McpServerUpsertInput,
         actor: &ActorContext,
     ) -> BoxFuture<'_, McpUpsertResponse> {
-        mcp::mcp_upsert(&self.handles.app, input, actor)
+        mcp::mcp_upsert(&self.handles.store, &self.handles.hub, input, actor)
     }
 
     fn mcp_delete(
@@ -487,6 +487,6 @@ impl SystemOpsPort for ServerSystemOpsPort {
         input: McpDeleteInput,
         actor: &ActorContext,
     ) -> BoxFuture<'_, McpDeleteResponse> {
-        mcp::mcp_delete(&self.handles.app, input, actor)
+        mcp::mcp_delete(&self.handles.store, &self.handles.hub, input, actor)
     }
 }

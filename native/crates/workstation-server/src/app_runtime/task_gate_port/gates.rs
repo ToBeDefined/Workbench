@@ -5,13 +5,13 @@ use workstation_application::{BoxFuture, GateInfo, GateResolveInput};
 use workstation_protocol::{GateRecord, GateResolveRequest};
 
 pub(super) fn get_gate(
-    state: &Arc<AppState>,
+    store: &crate::store::Store,
     gate_id: &str,
 ) -> BoxFuture<'static, Option<GateInfo>> {
-    let state = state.clone();
+    let store = store.clone();
     let gid = gate_id.to_string();
     Box::pin(async move {
-        let g = state.store.get_gate(&gid).await.map_err(app_err_from_rpc)?;
+        let g = store.get_gate(&gid).await.map_err(app_err_from_rpc)?;
         Ok(g.map(|g| GateInfo {
             id: g.id,
             kind: g.kind,

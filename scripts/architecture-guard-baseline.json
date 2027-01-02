@@ -32,5 +32,10 @@
     "workflow_studio/canvas/painters.rs": 5,
     "workflow_studio/inspector/mod.rs": 2,
     "workflow_studio/inspector/runtime_card.rs": 1
+  },
+  "guard4_app_handles_app_bridge": {
+    "app_runtime/task_gate_port.rs": 17,
+    "app_runtime/system_port.rs": 18,
+    "app_runtime/workflow_port.rs": 5
   }
 }
