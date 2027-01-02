@@ -60,8 +60,13 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn capabilities(&self, include_binary_path: bool) -> BoxFuture<'_, CapabilityManifest> {
-        let state = &self.handles.app;
-        Box::pin(async move { Ok(build_capability_manifest(state, include_binary_path)) })
+        let omp_bin = self.handles.config.omp_bin.clone();
+        Box::pin(async move {
+            Ok(build_capability_manifest(
+                omp_bin.as_deref(),
+                include_binary_path,
+            ))
+        })
     }
 
     fn launch(
@@ -325,21 +330,19 @@ impl SystemOpsPort for ServerSystemOpsPort {
     }
 
     fn list_drivers(&self, include_binary_path: bool) -> DriverListResponse {
-        let state = &self.handles.app;
-        list_drivers_payload(state, include_binary_path)
+        list_drivers_payload(self.handles.config.omp_bin.as_deref(), include_binary_path)
     }
 
     fn doctor(&self, include_paths: bool) -> BoxFuture<'_, DoctorResponse> {
-        let state = &self.handles.app;
+        let config = self.handles.config.clone();
         Box::pin(async move {
-            let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
+            let omp = drivers::resolve_omp_bin(config.omp_bin.as_deref());
             let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
                 true
             } else {
-                let std_cmd =
-                    workstation_git_cmd::HardenedGitCommand::read_only(&state.config.home)
-                        .arg("--version")
-                        .build_std();
+                let std_cmd = workstation_git_cmd::HardenedGitCommand::read_only(&config.home)
+                    .arg("--version")
+                    .build_std();
                 let mut cmd = tokio::process::Command::from(std_cmd);
                 cmd.stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
@@ -355,7 +358,7 @@ impl SystemOpsPort for ServerSystemOpsPort {
             decode_dto(doctor_payload(
                 omp.ok(),
                 git_ok,
-                &state.config.socket_path,
+                &config.socket_path,
                 include_paths,
             ))
         })

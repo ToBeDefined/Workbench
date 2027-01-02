@@ -8,11 +8,11 @@ use std::sync::Arc;
 use workstation_application::{ActorContext, AppError};
 
 pub(crate) fn build_capability_manifest(
-    state: &AppState,
+    omp_bin: Option<&str>,
     include_binary_path: bool,
 ) -> workstation_protocol::CapabilityManifest {
-    let mut drivers_list = crate::supervisor::AgentDriverRegistry::default_registry()
-        .describe_drivers(state.config.omp_bin.as_deref());
+    let mut drivers_list =
+        crate::supervisor::AgentDriverRegistry::default_registry().describe_drivers(omp_bin);
     if !include_binary_path {
         for d in &mut drivers_list {
             d.binary_path = None;
@@ -29,11 +29,11 @@ pub(crate) fn build_capability_manifest(
 }
 
 pub(super) fn list_drivers_payload(
-    state: &AppState,
+    omp_bin: Option<&str>,
     include_binary_path: bool,
 ) -> workstation_protocol::DriverListResponse {
     let drivers_list = crate::supervisor::AgentDriverRegistry::default_registry()
-        .describe_drivers(state.config.omp_bin.as_deref())
+        .describe_drivers(omp_bin)
         .into_iter()
         .map(|d| {
             let kind = if d.id == "acp" {
