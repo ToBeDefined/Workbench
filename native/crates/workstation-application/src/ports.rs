@@ -932,6 +932,9 @@ pub trait GitOpsPort: Send + Sync {
     fn repo_stage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_unstage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_discard(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn repo_stage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn repo_unstage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn repo_discard_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_tree(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_file(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn gitlab_list_mrs(&self, project_id: &str, state: Option<String>) -> BoxFuture<'_, Value>;
