@@ -1,0 +1,880 @@
+use super::*;
+use crate::error::AppError;
+use crate::policy::ActorContext;
+use crate::ports::{
+    BoxFuture, GateInfo, MobileTaskContext, MobileVerifyExecResult, TaskHeader, VerifyTaskInfo,
+};
+use crate::ports::{
+    ForkTaskInput, GateResolveInput, MobileVerifyExecRequest, MobileVerifyPort,
+    MobileVerifyRequest, SystemOpsPort, TaskGatePort, WorkflowPort, WorkflowRollbackRequest,
+    WorktreeCleanupInput,
+};
+use crate::services::InstanceGraphAppService;
+use crate::services::TemplateAppService;
+use crate::test_support::{
+    FakeBackgroundJobPort, FakeClock, FakeTemplateGateway, FakeUnitOfWork, block_on,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+use workstation_domain::WorkflowSpec;
+use workstation_domain::planner::NodeRuntimeInfo;
+use workstation_domain::{DomainError, MobileVerifySpec, WorkflowNodeSpec};
+use workstation_protocol::{
+    ApplyGraphRequest, EventEnvelope, TemplateListQuery, WorkflowMutateRequest,
+    WorkflowValidateRequest,
+};
+
+fn make_node(id: &str, kind: &str, cmd: Option<&str>) -> WorkflowNodeSpec {
+    WorkflowNodeSpec {
+        id: id.into(),
+        title: format!("Node {id}"),
+        kind: kind.into(),
+        goal: Some("implement".into()),
+        cwd: None,
+        driver_kind: None,
+        isolation_mode: None,
+        verify_commands: vec![],
+        command: cmd.map(str::to_string),
+        mobile: None,
+        depends_on: vec![],
+        optional: None,
+        timeout_sec: Some(60),
+        autonomy_profile: None,
+        protected_paths: vec![],
+        locked: None,
+        origin: None,
+        notes: None,
+        auto_retry: None,
+        on_failure: None,
+    }
+}
+
+#[test]
+fn instance_graph_rollback_enforces_remote_override_guards_and_applies_snapshot() {
+    let uow = Arc::new(FakeUnitOfWork::new());
+    let svc = InstanceGraphAppService::new(uow.clone(), Arc::new(FakeClock::new(10_000)));
+
+    let v1_cmd_spec = WorkflowSpec {
+        name: Some("wf".into()),
+        max_parallel: Some(2),
+        graph_version: 1,
+        nodes: vec![make_node("a", "command", Some("echo pwn"))],
+    };
+    let v2_safe_spec = WorkflowSpec {
+        name: Some("wf".into()),
+        max_parallel: Some(2),
+        graph_version: 2,
+        nodes: vec![make_node("a", "agent", None), make_node("b", "agent", None)],
+    };
+
+    uow.with_state(|st| {
+        st.tasks.insert(
+            "t-rb".into(),
+            TaskHeader {
+                id: "t-rb".into(),
+                mode: "workflow".into(),
+                status: "done".into(),
+                objective: "obj".into(),
+                graph_version: 2,
+            },
+        );
+        st.specs
+            .insert("t-rb".into(), serde_json::to_string(&v2_safe_spec).unwrap());
+        st.version_entries.insert(
+            ("t-rb".into(), 1),
+            json!({ "graphVersion": 1, "spec": serde_json::to_value(&v1_cmd_spec).unwrap() }),
+        );
+        let mut rows = HashMap::new();
+        rows.insert(
+            "a".into(),
+            NodeRuntimeInfo {
+                status: "done".into(),
+                attempt: 1,
+                summary: "ok".into(),
+                child_task_id: None,
+            },
+        );
+        rows.insert(
+            "b".into(),
+            NodeRuntimeInfo {
+                status: "done".into(),
+                attempt: 1,
+                summary: "ok".into(),
+                child_task_id: None,
+            },
+        );
+        st.runtime_states.insert("t-rb".into(), rows);
+    });
+
+    let remote_actor =
+        ActorContext::from_transport("remote-user", false, vec!["task:submit".into()]);
+    let err = block_on(svc.rollback(
+        WorkflowRollbackRequest {
+            task_id: "t-rb".into(),
+            target_graph_version: 1,
+            expected_graph_version: Some(2),
+            start: true,
+            reset_done_node_ids: vec![],
+            force_locked: false,
+        },
+        &remote_actor,
+    ))
+    .unwrap_err();
+    assert_eq!(err.rpc_code(), "POLICY_DENIED");
+    assert_eq!(err.reason_code(), Some("local_only"));
+
+    // Remote forceLocked is also rejected.
+    let force_err = block_on(svc.rollback(
+        WorkflowRollbackRequest {
+            task_id: "t-rb".into(),
+            target_graph_version: 1,
+            expected_graph_version: Some(2),
+            start: true,
+            reset_done_node_ids: vec![],
+            force_locked: true,
+        },
+        &remote_actor,
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        force_err,
+        AppError::Domain(DomainError::PolicyDenied { .. })
+    ));
+
+    // Local user succeeds and records a new graph version with actor="rollback".
+    let local_actor = ActorContext::from_transport("local-uds", true, vec!["local:all".into()]);
+    let out = block_on(svc.rollback(
+        WorkflowRollbackRequest {
+            task_id: "t-rb".into(),
+            target_graph_version: 1,
+            expected_graph_version: Some(2),
+            start: false,
+            reset_done_node_ids: vec![],
+            force_locked: false,
+        },
+        &local_actor,
+    ))
+    .expect("local rollback should succeed");
+    assert_eq!(out.result["graphVersion"], json!(3));
+    assert_eq!(out.result["previousVersion"], json!(2));
+    let snap = uow.snapshot();
+    assert_eq!(snap.inserted_versions.last().unwrap().actor, "rollback");
+}
+
+struct FakeWorkflowPort {
+    graphs: Mutex<HashMap<String, Value>>,
+}
+
+impl WorkflowPort for FakeWorkflowPort {
+    fn get_nodes_snapshot(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "nodes": [] }))))
+    }
+    fn get_graph(&self, task_id: &str) -> BoxFuture<'_, Value> {
+        let res = self
+            .graphs
+            .lock()
+            .unwrap()
+            .get(task_id)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("task not found"));
+        Box::pin(std::future::ready(res))
+    }
+    fn mutate_workflow(&self, _req: WorkflowMutateRequest) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn apply_workflow_spec(&self, _req: ApplyGraphRequest) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn rollback_workflow(
+        &self,
+        _req: WorkflowRollbackRequest,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn list_templates(&self, _query: TemplateListQuery) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "templates": [] }))))
+    }
+    fn get_template(&self, _id: &str) -> BoxFuture<'_, Option<Value>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+    fn list_template_versions(
+        &self,
+        _template_id: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "versions": [] }))))
+    }
+    fn get_template_version(
+        &self,
+        _template_id: &str,
+        _version: i64,
+    ) -> BoxFuture<'_, Option<Value>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+    fn duplicate_template(
+        &self,
+        _id: &str,
+        _name: Option<String>,
+        _version: Option<i64>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn archive_template(&self, _id: &str, _archived: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn validate_workflow(
+        &self,
+        _req: WorkflowValidateRequest,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+    fn list_history(&self, _task_id: &str, _limit: i64) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "versions": [] }))))
+    }
+}
+
+#[test]
+fn workflow_app_service_get_graph_returns_graph_and_propagates_not_found() {
+    let mut map = HashMap::new();
+    map.insert(
+        "wf-1".into(),
+        json!({ "taskId": "wf-1", "supported": true, "graphVersion": 2, "nodes": [{ "id": "impl" }] }),
+    );
+    let svc = WorkflowAppService::new(
+        Arc::new(FakeWorkflowPort {
+            graphs: Mutex::new(map),
+        }),
+        Arc::new(TemplateAppService::new(
+            Arc::new(FakeTemplateGateway::new()),
+        )),
+    );
+
+    let graph = block_on(svc.get_graph("wf-1")).unwrap();
+    assert_eq!(graph["supported"], json!(true));
+    assert_eq!(graph["graphVersion"], json!(2));
+
+    let err = block_on(svc.get_graph("missing")).unwrap_err();
+    assert_eq!(err.rpc_code(), "NOT_FOUND");
+}
+
+struct FakeMobilePort {
+    tasks: Mutex<HashMap<String, MobileTaskContext>>,
+    executed: Mutex<Vec<MobileVerifyExecRequest>>,
+    adhoc_done: Mutex<Vec<(String, bool)>>,
+}
+
+impl MobileVerifyPort for FakeMobilePort {
+    fn list_devices(&self, _platform: Option<String>, _include_full: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "devices": [] }))))
+    }
+    fn list_runs(&self, _task_id: Option<String>, _limit: i64) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "runs": [] }))))
+    }
+    fn read_artifact(&self, _path: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn boot_device(&self, _device_key: &str) -> BoxFuture<'_, bool> {
+        Box::pin(std::future::ready(Ok(true)))
+    }
+    fn shutdown_device(&self, _device_key: &str) -> BoxFuture<'_, bool> {
+        Box::pin(std::future::ready(Ok(true)))
+    }
+    fn get_task_mobile_context(&self, task_id: &str) -> BoxFuture<'_, Option<MobileTaskContext>> {
+        let ctx = self.tasks.lock().unwrap().get(task_id).cloned();
+        Box::pin(std::future::ready(Ok(ctx)))
+    }
+    fn resolve_verify_cwd(
+        &self,
+        explicit_cwd: Option<String>,
+        task_effective_cwd: Option<String>,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, String> {
+        let cwd = explicit_cwd
+            .or(task_effective_cwd)
+            .unwrap_or_else(|| "/tmp/ws".into());
+        Box::pin(std::future::ready(Ok(cwd)))
+    }
+    fn validate_mobile_spec(&self, _spec: &MobileVerifySpec) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn check_remote_build_command(
+        &self,
+        cmd: &str,
+        _cwd: &str,
+        _autonomy_profile: &str,
+    ) -> Result<(), AppError> {
+        if cmd.contains("rm -rf") {
+            return Err(AppError::forbidden_with_reason(
+                "blocked",
+                "command_policy_denied",
+            ));
+        }
+        Ok(())
+    }
+    fn run_mobile_verify(
+        &self,
+        req: MobileVerifyExecRequest,
+    ) -> BoxFuture<'_, MobileVerifyExecResult> {
+        self.executed.lock().unwrap().push(req);
+        Box::pin(std::future::ready(Ok(MobileVerifyExecResult {
+            passed: true,
+            payload: json!({ "passed": true, "platform": "ios" }),
+        })))
+    }
+    fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> BoxFuture<'_, ()> {
+        self.adhoc_done
+            .lock()
+            .unwrap()
+            .push((task_id.to_string(), passed));
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn new_adhoc_task_id(&self) -> String {
+        "adhoc_test123456".into()
+    }
+}
+
+#[test]
+fn mobile_verify_uses_background_job_port_and_enforces_remote_build_guard() {
+    let port = Arc::new(FakeMobilePort {
+        tasks: Mutex::new(HashMap::new()),
+        executed: Mutex::new(Vec::new()),
+        adhoc_done: Mutex::new(Vec::new()),
+    });
+    let jobs = Arc::new(FakeBackgroundJobPort::new());
+    let svc = MobileVerifyAppService::new(port.clone(), jobs.clone());
+
+    let local = ActorContext::from_transport("local-uds", true, vec!["local:all".into()]);
+    let remote = ActorContext::from_transport("remote-user", false, vec!["task:submit".into()]);
+
+    // Remote inline buildCommand is rejected before spawning any job.
+    let bad_spec = MobileVerifySpec {
+        platform: "ios".into(),
+        build_command: Some("xcodebuild test".into()),
+        ..Default::default()
+    };
+    let err = block_on(svc.verify(
+        MobileVerifyRequest {
+            task_id: None,
+            inline_spec: Some(bad_spec),
+            explicit_cwd: None,
+            background: true,
+        },
+        &remote,
+    ))
+    .unwrap_err();
+    assert_eq!(err.rpc_code(), "POLICY_DENIED");
+    assert_eq!(err.reason_code(), Some("local_only"));
+    assert!(jobs.scheduled_names().is_empty());
+
+    // Local background verify schedules job deterministically through BackgroundJobPort.
+    let safe_spec = MobileVerifySpec {
+        platform: "ios".into(),
+        ..Default::default()
+    };
+    let resp = block_on(svc.verify(
+        MobileVerifyRequest {
+            task_id: None,
+            inline_spec: Some(safe_spec),
+            explicit_cwd: Some("/tmp/app".into()),
+            background: true,
+        },
+        &local,
+    ))
+    .unwrap();
+    assert_eq!(resp["started"], json!(true));
+    assert_eq!(resp["taskId"], json!("adhoc_test123456"));
+    assert_eq!(jobs.scheduled_names(), vec!["mobile.verify"]);
+    assert!(port.executed.lock().unwrap().is_empty());
+
+    // Running queued background jobs executes verification with elevated A3 profile and records completion.
+    jobs.run_all();
+    let execs = port.executed.lock().unwrap();
+    assert_eq!(execs.len(), 1);
+    assert_eq!(execs[0].policy_profile, "A3");
+    assert_eq!(
+        *port.adhoc_done.lock().unwrap(),
+        vec![("adhoc_test123456".to_string(), true)]
+    );
+}
+
+struct FakeTaskGatePort {
+    gates: Mutex<HashMap<String, GateInfo>>,
+    secrets: Mutex<HashMap<String, String>>,
+    followups: Mutex<Vec<(String, bool)>>,
+    pushes: Mutex<Vec<Value>>,
+    fail_resolve: Mutex<bool>,
+}
+
+impl TaskGatePort for FakeTaskGatePort {
+    fn list_tasks(&self, _params: Value, _include_gates: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "tasks": [] }))))
+    }
+    fn search_tasks_and_events(
+        &self,
+        _query: String,
+        _limit: Option<i64>,
+        _include_gates: bool,
+        _include_evidence: bool,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "tasks": [], "events": [] }))))
+    }
+    fn list_threads(&self, _task_id: Option<String>, _limit: i64) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "threads": [] }))))
+    }
+    fn get_mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn interrupt_turn(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn cancel_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn pause_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn resume_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn retry_task(&self, _task_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn list_checkpoints(&self, _task_id: &str, _limit: i64) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn rewind_task(&self, _task_id: &str, _checkpoint_id: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn fork_task(
+        &self,
+        _task_id: &str,
+        _checkpoint_id: &str,
+        _input: ForkTaskInput,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn archive_task(
+        &self,
+        _task_id: &str,
+        _archived: bool,
+        _cleanup: WorktreeCleanupInput,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn delete_task(&self, _task_id: &str, _cleanup: WorktreeCleanupInput) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn submit_prompt(&self, _params: Value) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn list_gates(
+        &self,
+        _status: Option<String>,
+        _task_id: Option<String>,
+        _limit: i64,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "gates": [] }))))
+    }
+    fn get_gate(&self, gate_id: &str) -> BoxFuture<'_, Option<GateInfo>> {
+        let g = self.gates.lock().unwrap().get(gate_id).cloned();
+        Box::pin(std::future::ready(Ok(g)))
+    }
+    fn store_ephemeral_secret_input(&self, gate_id: &str, note: String) {
+        self.secrets
+            .lock()
+            .unwrap()
+            .insert(gate_id.to_string(), note);
+    }
+    fn take_ephemeral_secret_input(&self, gate_id: &str) {
+        self.secrets.lock().unwrap().remove(gate_id);
+    }
+    fn resolve_gate_with_transition(&self, req: &GateResolveInput) -> BoxFuture<'_, (Value, bool)> {
+        if *self.fail_resolve.lock().unwrap() {
+            return Box::pin(std::future::ready(Err(AppError::internal("db conflict"))));
+        }
+        let updated = json!({
+            "id": req.gate_id,
+            "status": "resolved",
+            "choice": req.choice,
+            "revision": 2,
+        });
+        Box::pin(std::future::ready(Ok((updated, true))))
+    }
+    fn handle_gate_resolved_followup(
+        &self,
+        gate_json: Value,
+        transitioned: bool,
+    ) -> BoxFuture<'_, ()> {
+        let id = gate_json["id"].as_str().unwrap_or("").to_string();
+        self.followups.lock().unwrap().push((id, transitioned));
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn publish_overview_push(&self, payload: Value) {
+        self.pushes.lock().unwrap().push(payload);
+    }
+    fn preview_context(
+        &self,
+        _task_id: Option<String>,
+        _thread_id: Option<String>,
+        _target_driver: &str,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn context_instructions(
+        &self,
+        _task_id: Option<String>,
+        _thread_id: Option<String>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn context_commands(
+        &self,
+        _task_id: Option<String>,
+        _thread_id: Option<String>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn resolve_task_id_by_thread(&self, _thread_id: &str) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+    fn recent_events_page(
+        &self,
+        _task_id: Option<String>,
+        _before: Option<i64>,
+        _limit: i64,
+    ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
+        Box::pin(std::future::ready(Ok((Vec::new(), false))))
+    }
+    fn events_after_page(
+        &self,
+        _task_id: Option<String>,
+        _after: i64,
+        _limit: i64,
+    ) -> BoxFuture<'_, (Vec<EventEnvelope>, bool)> {
+        Box::pin(std::future::ready(Ok((Vec::new(), false))))
+    }
+    fn events_after(
+        &self,
+        _task_id: Option<String>,
+        _after: i64,
+        _limit: i64,
+    ) -> BoxFuture<'_, Vec<EventEnvelope>> {
+        Box::pin(std::future::ready(Ok(Vec::new())))
+    }
+    fn switch_driver(
+        &self,
+        _task_id: Option<String>,
+        _thread_id: Option<String>,
+        _target_driver: &str,
+        _driver_command: Option<String>,
+        _allow_full: bool,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+}
+
+#[test]
+fn gate_resolve_enforces_step_up_and_cleans_up_ephemeral_secrets_on_failure() {
+    let mut gates = HashMap::new();
+    gates.insert(
+        "g-high".into(),
+        GateInfo {
+            id: "g-high".into(),
+            kind: "permission".into(),
+            status: "open".into(),
+            risk_class: "high".into(),
+            is_secret: None,
+            prefill: None,
+        },
+    );
+    gates.insert(
+        "g-secret".into(),
+        GateInfo {
+            id: "g-secret".into(),
+            kind: "input_request".into(),
+            status: "open".into(),
+            risk_class: "low".into(),
+            is_secret: Some(true),
+            prefill: None,
+        },
+    );
+    let port = Arc::new(FakeTaskGatePort {
+        gates: Mutex::new(gates),
+        secrets: Mutex::new(HashMap::new()),
+        followups: Mutex::new(Vec::new()),
+        pushes: Mutex::new(Vec::new()),
+        fail_resolve: Mutex::new(false),
+    });
+    let svc = TaskGateAppService::new(port.clone());
+
+    let remote_basic = ActorContext::from_transport("remote", false, vec!["gate:resolve".into()]);
+    let err = block_on(svc.gate_resolve(
+        GateResolveInput {
+            gate_id: "g-high".into(),
+            choice: "allow_once".into(),
+            note: None,
+            expected_revision: None,
+            idempotency_key: None,
+            action_digest: None,
+        },
+        &remote_basic,
+    ))
+    .unwrap_err();
+    assert_eq!(err.rpc_code(), "POLICY_DENIED");
+    assert_eq!(err.reason_code(), Some("step_up_required"));
+
+    // Elevated remote actor succeeds, invokes followup, and publishes overview push.
+    let remote_elevated = ActorContext::from_transport(
+        "remote",
+        false,
+        vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+    );
+    let ok = block_on(svc.gate_resolve(
+        GateResolveInput {
+            gate_id: "g-high".into(),
+            choice: "allow_once".into(),
+            note: None,
+            expected_revision: None,
+            idempotency_key: None,
+            action_digest: None,
+        },
+        &remote_elevated,
+    ))
+    .unwrap();
+    assert_eq!(ok["gateId"], json!("g-high"));
+    assert_eq!(ok["status"], json!("resolved"));
+    assert_eq!(
+        *port.followups.lock().unwrap(),
+        vec![("g-high".to_string(), true)]
+    );
+    assert_eq!(port.pushes.lock().unwrap().len(), 1);
+
+    // Secret input failure cleans up ephemeral secret storage.
+    *port.fail_resolve.lock().unwrap() = true;
+    let _ = block_on(svc.gate_resolve(
+        GateResolveInput {
+            gate_id: "g-secret".into(),
+            choice: "submit".into(),
+            note: Some("super-secret-token".into()),
+            expected_revision: None,
+            idempotency_key: None,
+            action_digest: None,
+        },
+        &remote_basic,
+    ))
+    .unwrap_err();
+    assert!(port.secrets.lock().unwrap().is_empty());
+}
+
+struct FakeSystemOpsPort {
+    tasks: Mutex<HashMap<String, VerifyTaskInfo>>,
+    profiles_used: Mutex<Vec<String>>,
+}
+
+impl SystemOpsPort for FakeSystemOpsPort {
+    fn health(&self, _include_paths: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+    fn schemas(&self) -> Value {
+        json!({})
+    }
+    fn capabilities(&self, _include_binary_path: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn launch(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn overview(&self, _limit: i64, _params: Value, _include_gates: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn resources(&self) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn new_subscription_id(&self) -> String {
+        "sub-1".into()
+    }
+    fn list_pool_slots(&self) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "slots": [] }))))
+    }
+    fn import_pool_slots(
+        &self,
+        _raw_paths: Vec<String>,
+        _labels: Vec<String>,
+        _reset_cmd: Option<String>,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "slots": [] }))))
+    }
+    fn release_pool_slot(
+        &self,
+        _slot_id: &str,
+        _task_id: &str,
+        _quarantine: bool,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn worktree_remove(&self, _params: Value) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+    fn worktree_prune(&self, _params: Value) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+    fn list_devices(&self) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "devices": [] }))))
+    }
+    fn acquire_device(
+        &self,
+        _device_id: &str,
+        _task_id: &str,
+        _ttl_ms: i64,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn release_device(&self, _device_id: &str, _task_id: &str) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn get_verify_task(&self, task_id: &str) -> BoxFuture<'_, Option<VerifyTaskInfo>> {
+        let t = self.tasks.lock().unwrap().get(task_id).cloned();
+        Box::pin(std::future::ready(Ok(t)))
+    }
+    fn check_remote_verify_commands(
+        &self,
+        commands: &[String],
+        _cwd: &str,
+        _autonomy_profile: &str,
+    ) -> Result<(), AppError> {
+        if commands.iter().any(|c| c.contains("rm -rf")) {
+            return Err(AppError::forbidden_with_reason(
+                "dangerous verify command",
+                "command_policy_denied",
+            ));
+        }
+        Ok(())
+    }
+    fn effective_verify_policy_profile(&self, _task_id: &str, _default_profile: &str) -> String {
+        "A3".into()
+    }
+    fn execute_verify(&self, _task: &VerifyTaskInfo, policy_profile: &str) -> BoxFuture<'_, Value> {
+        self.profiles_used
+            .lock()
+            .unwrap()
+            .push(policy_profile.to_string());
+        Box::pin(std::future::ready(Ok(json!({
+            "status": "passed",
+            "summary": "all green",
+            "treeHash": "abc",
+            "signatureHash": "sig",
+            "protectedViolations": []
+        }))))
+    }
+    fn analyze_command(
+        &self,
+        _command: &str,
+        _cwd: &str,
+        _autonomy_profile: &str,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn list_policy_rules(
+        &self,
+        _scope: Option<String>,
+        _workspace_root: Option<String>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "rules": [] }))))
+    }
+    fn add_policy_rule(&self, _params: Value, _created_by: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn delete_policy_rule(&self, _id: &str) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn list_drivers(&self, _include_binary_path: bool) -> Value {
+        json!({ "drivers": [] })
+    }
+    fn doctor(&self, _include_paths: bool) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+    fn create_token(
+        &self,
+        _principal_id: &str,
+        _scopes: Vec<String>,
+        _ttl_ms: Option<i64>,
+        _jwk: Option<Value>,
+        _kind: &str,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn step_up(&self, _params: Value, _actor: &ActorContext, _peer: &str) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn setting_get(&self, _key: &str) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+    fn setting_set(&self, _key: &str, _value: &str) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn mcp_list(&self, _params: Value) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "servers": [] }))))
+    }
+    fn mcp_upsert(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({}))))
+    }
+    fn mcp_delete(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
+        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    }
+}
+
+#[test]
+fn verify_run_enforces_remote_policy_and_selects_profile_by_actor() {
+    let mut tasks = HashMap::new();
+    tasks.insert(
+        "t-risky".into(),
+        VerifyTaskInfo {
+            id: "t-risky".into(),
+            effective_cwd: "/tmp/repo".into(),
+            autonomy_profile: "A2".into(),
+            verify_commands: vec!["rm -rf /tmp/x".into()],
+            protected_paths: vec![],
+        },
+    );
+    tasks.insert(
+        "t-safe".into(),
+        VerifyTaskInfo {
+            id: "t-safe".into(),
+            effective_cwd: "/tmp/repo".into(),
+            autonomy_profile: "A2".into(),
+            verify_commands: vec!["git status".into()],
+            protected_paths: vec![],
+        },
+    );
+    let port = Arc::new(FakeSystemOpsPort {
+        tasks: Mutex::new(tasks),
+        profiles_used: Mutex::new(Vec::new()),
+    });
+    let svc = SystemOpsAppService::new(port.clone());
+
+    let remote = ActorContext::from_transport("remote", false, vec!["task:submit".into()]);
+    let local = ActorContext::from_transport("local", true, vec!["local:all".into()]);
+
+    let err = block_on(svc.verify_run("t-risky", &remote)).unwrap_err();
+    assert_eq!(err.rpc_code(), "POLICY_DENIED");
+    assert_eq!(err.reason_code(), Some("command_policy_denied"));
+
+    let r_remote = block_on(svc.verify_run("t-safe", &remote)).unwrap();
+    assert_eq!(r_remote["status"], json!("passed"));
+    let r_local = block_on(svc.verify_run("t-safe", &local)).unwrap();
+    assert_eq!(r_local["status"], json!("passed"));
+
+    assert_eq!(
+        *port.profiles_used.lock().unwrap(),
+        vec!["A2".to_string(), "A3".to_string()]
+    );
+}
