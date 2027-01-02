@@ -3034,6 +3034,83 @@ impl GitOpsPort for ServerGitOpsPort {
         })
     }
 
+    fn repo_stage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("path required"))?
+                .to_string();
+            let patch = params
+                .get("patch")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("patch required"))?
+                .to_string();
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            crate::gitops::repo_stage_hunk(&canon_cwd, &path, &patch)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn repo_unstage_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("path required"))?
+                .to_string();
+            let patch = params
+                .get("patch")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("patch required"))?
+                .to_string();
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            crate::gitops::repo_unstage_hunk(&canon_cwd, &path, &patch)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
+    fn repo_discard_hunk(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("path required"))?
+                .to_string();
+            let patch = params
+                .get("patch")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("patch required"))?
+                .to_string();
+            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let protected_paths = if let Some(ref task_id) = tid {
+                state
+                    .store
+                    .get_task(task_id)
+                    .await
+                    .map_err(app_err_from_rpc)?
+                    .map(|t| t.protected_paths)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            crate::gitops::repo_discard_hunk(&canon_cwd, &path, &patch, &protected_paths)
+                .await
+                .map_err(app_err_from_rpc)
+        })
+    }
+
     fn repo_tree(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         let auth = auth_from_actor(actor);

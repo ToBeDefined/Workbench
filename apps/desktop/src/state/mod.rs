@@ -250,6 +250,8 @@ pub struct Store {
     pub diff_mutating: Signal<bool>,
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
+    pub diff_discard_hunk_header: Signal<String>,
+    pub diff_discard_hunk_patch: Signal<String>,
     pub diff_review_open: Signal<bool>,
     pub diff_review_line_range: Signal<String>,
     pub diff_review_input: Signal<String>,
