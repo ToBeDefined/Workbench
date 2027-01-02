@@ -19,11 +19,11 @@ pub use workstation_domain::model::truncate_chars;
 
 pub use workstation_protocol::event::EventEnvelope;
 pub use workstation_protocol::{
-    ArchiveFilter, CapsuleInputs, CheckpointRecord, DecisionRecord, DeviceLease, GateChoice,
-    GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest, MissionSnapshot,
+    ArchiveFilter, CapsuleInputs, CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry,
+    GateChoice, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest, MissionSnapshot,
     MobileRunResult, MobileStepResult, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
-    PromptAttachment, QueuedSteerItem, RunRecord, TaskRecord, VerificationRecord, WorkUnitRecord,
-    WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    PromptAttachment, QueuedSteerItem, RepoBranchInfo, RunRecord, TaskRecord, VerificationRecord,
+    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -42,41 +42,6 @@ pub struct WorktreeEntry {
     pub clean: bool,
     pub branch: Option<String>,
     pub detached: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffFileEntry {
-    pub path: String,
-    pub old_path: Option<String>,
-    pub status: String,
-    pub old_content: String,
-    pub new_content: String,
-    pub additions: i64,
-    pub deletions: i64,
-    #[serde(default)]
-    pub staged: bool,
-    #[serde(default)]
-    pub unstaged: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoBranchInfo {
-    pub is_git_repo: bool,
-    pub branch: Option<String>,
-    pub detached: bool,
-    pub default_target_branch: String,
-    pub dirty_count: i64,
-    pub staged_count: i64,
-    pub unstaged_count: i64,
-    pub ahead: i64,
-    pub behind: i64,
-    pub remote_name: Option<String>,
-    pub remote_url: Option<String>,
-    pub provider: String,
-    pub repo_slug: Option<String>,
-    pub suggested_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

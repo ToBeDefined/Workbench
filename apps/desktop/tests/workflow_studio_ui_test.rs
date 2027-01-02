@@ -139,6 +139,25 @@ impl MockStudioServer {
                 v["attempt"] = json!(att);
                 v["summary"] = json!(sum);
                 v["childTaskId"] = Value::Null;
+                v["childStatus"] = Value::Null;
+                v["childOpenGates"] = json!(0);
+                v["blockedByChildGate"] = json!(false);
+                v["updatedAt"] = json!(1000);
+                if v.get("dependsOn").is_none() {
+                    v["dependsOn"] = json!([]);
+                }
+                if v.get("verifyCommands").is_none() {
+                    v["verifyCommands"] = json!([]);
+                }
+                if v.get("optional").is_none() {
+                    v["optional"] = json!(false);
+                }
+                if v.get("locked").is_none() {
+                    v["locked"] = json!(false);
+                }
+                if v.get("protectedPaths").is_none() {
+                    v["protectedPaths"] = json!([]);
+                }
                 v
             })
             .collect();
@@ -204,9 +223,9 @@ impl MockStudioServer {
             "workstation.mission" => Ok(json!({
                 "task": {
                     "id": INST_TID, "title": "实例工作流任务标题", "objective": "实例编排", "status": "running", "mode": "workflow",
-                    "driverKind": "omp-rpc", "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "isolationMode": "in-place",
+                    "driverKind": "omp-rpc", "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "workspaceMode": "git", "isolationMode": "in-place",
                     "verifyCommands": ["true"], "protectedPaths": [], "spentUsd": 0.0, "attempt": 1, "maxAttempts": 4,
-                    "createdAt": 900, "updatedAt": 1000
+                    "lastSeq": 0, "createdAt": 900, "updatedAt": 1000, "failureSig": "", "repeatFailCount": 0
                 },
                 "mode": "workflow", "phaseText": "执行中", "openGates": [], "childOpenGates": [],
                 "plan": [], "workUnits": [], "hypotheses": [], "decisions": [], "verifications": [],

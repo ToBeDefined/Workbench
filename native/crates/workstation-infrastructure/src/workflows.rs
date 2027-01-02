@@ -165,9 +165,17 @@ pub fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
             "kindLabel": kl,
             "status": r.get::<_, String>(3)?,
             "childTaskId": r.get::<_, Option<String>>(4)?,
+            "childStatus": Value::Null,
+            "childOpenGates": 0,
+            "blockedByChildGate": false,
             "attempt": r.get::<_, i64>(5)?,
             "summary": r.get::<_, String>(6)?,
             "updatedAt": r.get::<_, i64>(7)?,
+            "dependsOn": [],
+            "verifyCommands": [],
+            "optional": false,
+            "locked": false,
+            "protectedPaths": [],
         }))
     });
     match rows {

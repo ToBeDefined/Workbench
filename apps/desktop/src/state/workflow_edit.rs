@@ -42,7 +42,7 @@ pub fn node_status_zh(status: &str) -> String {
     }
 }
 
-pub fn remove_bypass_preview(nodes: &[WorkflowNode], remove_id: &str) -> String {
+pub fn remove_bypass_preview(nodes: &[NodeViewDto], remove_id: &str) -> String {
     let Some(target) = nodes
         .iter()
         .find(|n| n.node_id == remove_id || n.id == remove_id)
@@ -97,7 +97,7 @@ pub fn remove_bypass_preview(nodes: &[WorkflowNode], remove_id: &str) -> String 
 }
 
 impl Store {
-    pub fn wf_active_nodes(&self) -> Vec<WorkflowNode> {
+    pub fn wf_active_nodes(&self) -> Vec<NodeViewDto> {
         if self.wf_graph_supported.get() {
             self.wf_graph_nodes.get()
         } else {
@@ -112,7 +112,7 @@ impl Store {
         }
         let tid_check = tid.clone();
         let my_seq = self.infra.wf_graph_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
@@ -143,7 +143,7 @@ impl Store {
     }
 
     fn wf_leaf_deps(&self, exclude_id: &str) -> String {
-        let nodes: Vec<WorkflowNode> = self
+        let nodes: Vec<NodeViewDto> = self
             .wf_active_nodes()
             .into_iter()
             .filter(|n| n.node_id != exclude_id)
@@ -504,8 +504,8 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn n(id: &str, deps: &[&str]) -> WorkflowNode {
-        WorkflowNode {
+    fn n(id: &str, deps: &[&str]) -> NodeViewDto {
+        NodeViewDto {
             node_id: id.to_string(),
             id: id.to_string(),
             title: format!("节点{}", id),
