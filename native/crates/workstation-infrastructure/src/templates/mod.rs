@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use workstation_domain::WorkflowSpec;
 use workstation_domain::model::truncate_chars;
+use workstation_protocol::{
+    WorkflowTemplateDetail, WorkflowTemplateDetailResponse, WorkflowTemplateVersionMeta,
+};
 
 mod gateway;
 mod repository;
@@ -54,18 +57,18 @@ pub(super) fn read_versions_meta_conn(
     template_id: &str,
     limit: i64,
     offset: i64,
-) -> rusqlite::Result<Vec<Value>> {
+) -> rusqlite::Result<Vec<WorkflowTemplateVersionMeta>> {
     let mut stmt = conn.prepare(
         "SELECT version, note, created_at, COALESCE(json_array_length(json_extract(spec_json, '$.nodes')), 0) \
          FROM workflow_template_versions WHERE template_id=?1 ORDER BY version DESC LIMIT ?2 OFFSET ?3",
     )?;
     let rows = stmt.query_map(params![template_id, limit, offset], |r| {
-        Ok(json!({
-            "version": r.get::<_, i64>(0)?,
-            "note": r.get::<_, String>(1)?,
-            "createdAt": r.get::<_, i64>(2)?,
-            "nodeCount": r.get::<_, i64>(3)?,
-        }))
+        Ok(WorkflowTemplateVersionMeta {
+            version: r.get(0)?,
+            note: r.get(1)?,
+            created_at: r.get(2)?,
+            node_count: r.get(3)?,
+        })
     })?;
     let mut out = Vec::new();
     for r in rows {
@@ -115,7 +118,7 @@ pub(super) type TemplatePublishRow = (
 pub(super) fn read_template_detail_conn(
     conn: &Connection,
     id: &str,
-) -> anyhow::Result<Option<(Value, Vec<Value>)>> {
+) -> anyhow::Result<Option<WorkflowTemplateDetailResponse>> {
     let row: Option<TemplateDetailRow> = conn
         .query_row(
             "SELECT name, description, category, tags_json, builtin, head_version, published_spec_json, layout_json, draft_json, archived, use_count, last_used_at, created_at, updated_at FROM workflow_templates WHERE id=?1",
@@ -171,25 +174,27 @@ pub(super) fn read_template_detail_conn(
         .unwrap_or(Value::Null);
     let has_draft = !draft.is_null();
     let versions = read_versions_meta_conn(conn, id, 20, 0)?;
-    let template = json!({
-        "id": id,
-        "name": name,
-        "description": description,
-        "category": category,
-        "tags": tags,
-        "builtin": builtin != 0,
-        "headVersion": head_version,
-        "publishedSpec": published_spec,
-        "layout": layout,
-        "draft": draft,
-        "hasDraft": has_draft,
-        "archived": archived != 0,
-        "useCount": use_count,
-        "lastUsedAt": last_used_at,
-        "createdAt": created_at,
-        "updatedAt": updated_at,
-    });
-    Ok(Some((template, versions)))
+    Ok(Some(WorkflowTemplateDetailResponse {
+        template: WorkflowTemplateDetail {
+            id: id.to_string(),
+            name,
+            description,
+            category,
+            tags,
+            builtin: builtin != 0,
+            head_version,
+            published_spec,
+            layout,
+            draft,
+            has_draft,
+            archived: archived != 0,
+            use_count,
+            last_used_at,
+            created_at,
+            updated_at,
+        },
+        versions,
+    }))
 }
 
 pub struct SqliteTemplateRepo {

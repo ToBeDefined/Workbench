@@ -858,7 +858,7 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
         .list_workflow_graph_history(&task_id, 10)
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(history.versions.len(), 1);
     let tpl_after = invoke_method(
         &state,
         "workflow.getTemplate",

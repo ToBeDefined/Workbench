@@ -10,7 +10,11 @@ use workstation_application::workflow_policy::complete_layout;
 use workstation_application::{AppError, BoxFuture, TemplateRepository};
 use workstation_domain::model::truncate_chars;
 use workstation_domain::{WorkflowSpec, validate_dag};
-use workstation_protocol::TemplateSeedOwned;
+use workstation_protocol::{
+    GraphVersionEntry, TemplateSeedOwned, WorkflowArchiveTemplateResponse, WorkflowHistoryEntry,
+    WorkflowHistoryResponse, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateSummary, WorkflowTemplateVersionListResponse, WorkflowTemplateVersionResponse,
+};
 
 impl TemplateRepository for SqliteTemplateRepo {
     fn seed_builtin_templates(&self, seeds: Vec<TemplateSeedOwned>) -> BoxFuture<'_, usize> {
@@ -63,10 +67,10 @@ impl TemplateRepository for SqliteTemplateRepo {
         include_archived: bool,
         limit: i64,
         offset: i64,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowTemplateListResponse> {
         let db = self.db.clone();
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Value> {
+            db.read(move |conn| -> anyhow::Result<WorkflowTemplateListResponse> {
                 let mut conds: Vec<String> = Vec::new();
                 let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
                 if !include_archived {
@@ -121,43 +125,46 @@ impl TemplateRepository for SqliteTemplateRepo {
                 let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
                 let rows = stmt.query_map(refs.as_slice(), |r| {
                     let tj: String = r.get(4)?;
-                    Ok(json!({
-                        "id": r.get::<_, String>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "description": r.get::<_, String>(2)?,
-                        "category": r.get::<_, String>(3)?,
-                        "tags": serde_json::from_str::<Vec<String>>(&tj).unwrap_or_default(),
-                        "builtin": r.get::<_, i64>(5)? != 0,
-                        "headVersion": r.get::<_, i64>(6)?,
-                        "nodeCount": r.get::<_, i64>(7)?,
-                        "hasDraft": r.get::<_, i64>(8)? != 0,
-                        "archived": r.get::<_, i64>(9)? != 0,
-                        "useCount": r.get::<_, i64>(10)?,
-                        "lastUsedAt": r.get::<_, i64>(11)?,
-                        "createdAt": r.get::<_, i64>(12)?,
-                        "updatedAt": r.get::<_, i64>(13)?,
-                    }))
+                    Ok(WorkflowTemplateSummary {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        description: r.get(2)?,
+                        category: r.get(3)?,
+                        tags: serde_json::from_str::<Vec<String>>(&tj).unwrap_or_default(),
+                        builtin: r.get::<_, i64>(5)? != 0,
+                        head_version: r.get(6)?,
+                        node_count: r.get(7)?,
+                        has_draft: r.get::<_, i64>(8)? != 0,
+                        archived: r.get::<_, i64>(9)? != 0,
+                        use_count: r.get(10)?,
+                        last_used_at: r.get(11)?,
+                        created_at: r.get(12)?,
+                        updated_at: r.get(13)?,
+                    })
                 })?;
                 let mut list = Vec::new();
                 for r in rows {
                     list.push(r?);
                 }
-                Ok(json!({ "templates": list, "total": total }))
+                Ok(WorkflowTemplateListResponse {
+                    templates: list,
+                    total,
+                })
             })
             .await
             .map_err(map_repo_anyhow)
         })
     }
 
-    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<Value>> {
+    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<WorkflowTemplateDetailResponse>> {
         let db = self.db.clone();
         let id_c = id.to_string();
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Option<Value>> {
-                Ok(read_template_detail_conn(conn, &id_c)?.map(
-                    |(template, versions)| json!({ "template": template, "versions": versions }),
-                ))
-            })
+            db.read(
+                move |conn| -> anyhow::Result<Option<WorkflowTemplateDetailResponse>> {
+                    read_template_detail_conn(conn, &id_c)
+                },
+            )
             .await
             .map_err(map_repo_anyhow)
         })
@@ -168,21 +175,27 @@ impl TemplateRepository for SqliteTemplateRepo {
         template_id: &str,
         limit: i64,
         offset: i64,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, WorkflowTemplateVersionListResponse> {
         let db = self.db.clone();
         let tid = template_id.to_string();
         let lim = limit.clamp(1, 50);
         let off = offset.max(0);
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Value> {
-                let total: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM workflow_template_versions WHERE template_id=?1",
-                    params![tid],
-                    |r| r.get(0),
-                )?;
-                let versions = read_versions_meta_conn(conn, &tid, lim, off)?;
-                Ok(json!({ "templateId": tid, "versions": versions, "total": total }))
-            })
+            db.read(
+                move |conn| -> anyhow::Result<WorkflowTemplateVersionListResponse> {
+                    let total: i64 = conn.query_row(
+                        "SELECT COUNT(*) FROM workflow_template_versions WHERE template_id=?1",
+                        params![tid],
+                        |r| r.get(0),
+                    )?;
+                    let versions = read_versions_meta_conn(conn, &tid, lim, off)?;
+                    Ok(WorkflowTemplateVersionListResponse {
+                        template_id: tid,
+                        versions,
+                        total,
+                    })
+                },
+            )
             .await
             .map_err(map_repo_anyhow)
         })
@@ -192,11 +205,11 @@ impl TemplateRepository for SqliteTemplateRepo {
         &self,
         template_id: &str,
         version: i64,
-    ) -> BoxFuture<'_, Option<Value>> {
+    ) -> BoxFuture<'_, Option<WorkflowTemplateVersionResponse>> {
         let db = self.db.clone();
         let tid = template_id.to_string();
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Option<Value>> {
+            db.read(move |conn| -> anyhow::Result<Option<WorkflowTemplateVersionResponse>> {
                 let row: Option<(String, String, String, i64)> = conn
                     .query_row(
                         "SELECT spec_json, layout_json, note, created_at FROM workflow_template_versions WHERE template_id=?1 AND version=?2",
@@ -204,15 +217,13 @@ impl TemplateRepository for SqliteTemplateRepo {
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
                     .optional()?;
-                Ok(row.map(|(sj, lj, note, ts)| {
-                    json!({
-                        "templateId": tid,
-                        "version": version,
-                        "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
-                        "layout": serde_json::from_str::<Value>(&lj).unwrap_or_else(|_| json!({})),
-                        "note": note,
-                        "createdAt": ts,
-                    })
+                Ok(row.map(|(sj, lj, note, ts)| WorkflowTemplateVersionResponse {
+                    template_id: tid,
+                    version,
+                    spec: serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
+                    layout: serde_json::from_str::<Value>(&lj).unwrap_or_else(|_| json!({})),
+                    note,
+                    created_at: ts,
                 }))
             })
             .await
@@ -220,31 +231,37 @@ impl TemplateRepository for SqliteTemplateRepo {
         })
     }
 
-    fn archive_template(&self, id: &str, archived: bool) -> BoxFuture<'_, Value> {
+    fn archive_template(
+        &self,
+        id: &str,
+        archived: bool,
+    ) -> BoxFuture<'_, WorkflowArchiveTemplateResponse> {
         let db = self.db.clone();
         let id_c = id.to_string();
         Box::pin(async move {
-            db.run(move |conn| -> anyhow::Result<Value> {
-                let builtin: Option<i64> = conn
-                    .query_row(
-                        "SELECT builtin FROM workflow_templates WHERE id=?1",
-                        params![id_c],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let Some(b) = builtin else {
-                    return Err(anyhow::anyhow!("NOT_FOUND:模板不存在: {}", id_c));
-                };
-                if b != 0 {
-                    return Err(anyhow::anyhow!("INVALID_INPUT:内置模板不可归档"));
-                }
-                let now = now_ms();
-                conn.execute(
-                    "UPDATE workflow_templates SET archived=?1, updated_at=?2 WHERE id=?3",
-                    params![if archived { 1 } else { 0 }, now, id_c],
-                )?;
-                Ok(json!({ "id": id_c, "archived": archived }))
-            })
+            db.run(
+                move |conn| -> anyhow::Result<WorkflowArchiveTemplateResponse> {
+                    let builtin: Option<i64> = conn
+                        .query_row(
+                            "SELECT builtin FROM workflow_templates WHERE id=?1",
+                            params![id_c],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(b) = builtin else {
+                        return Err(anyhow::anyhow!("NOT_FOUND:模板不存在: {}", id_c));
+                    };
+                    if b != 0 {
+                        return Err(anyhow::anyhow!("INVALID_INPUT:内置模板不可归档"));
+                    }
+                    let now = now_ms();
+                    conn.execute(
+                        "UPDATE workflow_templates SET archived=?1, updated_at=?2 WHERE id=?3",
+                        params![if archived { 1 } else { 0 }, now, id_c],
+                    )?;
+                    Ok(WorkflowArchiveTemplateResponse { id: id_c, archived })
+                },
+            )
             .await
             .map_err(map_repo_anyhow)
         })
@@ -351,12 +368,16 @@ impl TemplateRepository for SqliteTemplateRepo {
         })
     }
 
-    fn list_workflow_graph_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value> {
+    fn list_workflow_graph_history(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, WorkflowHistoryResponse> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Value> {
+            db.read(move |conn| -> anyhow::Result<WorkflowHistoryResponse> {
                 let cur_gv: i64 = conn
                     .query_row(
                         "SELECT workflow_graph_version FROM tasks WHERE id=?1",
@@ -369,22 +390,26 @@ impl TemplateRepository for SqliteTemplateRepo {
                      FROM workflow_graph_versions WHERE task_id=?1 ORDER BY graph_version DESC LIMIT ?2",
                 )?;
                 let rows = stmt.query_map(params![tid, lim], |r| {
-                    Ok(json!({
-                        "graphVersion": r.get::<_, i64>(0)?,
-                        "previousVersion": r.get::<_, i64>(1)?,
-                        "actor": r.get::<_, String>(2)?,
-                        "reason": r.get::<_, String>(3)?,
-                        "opsCount": r.get::<_, i64>(4)?,
-                        "nodeCount": r.get::<_, i64>(5)?,
-                        "createdAt": r.get::<_, i64>(6)?,
-                        "hasSnapshot": true,
-                    }))
+                    Ok(WorkflowHistoryEntry {
+                        graph_version: r.get(0)?,
+                        previous_version: r.get(1)?,
+                        actor: r.get(2)?,
+                        reason: r.get(3)?,
+                        ops_count: r.get(4)?,
+                        node_count: r.get(5)?,
+                        created_at: r.get(6)?,
+                        has_snapshot: true,
+                    })
                 })?;
                 let mut out = Vec::new();
                 for r in rows {
                     out.push(r?);
                 }
-                Ok(json!({ "taskId": tid, "currentGraphVersion": cur_gv, "versions": out }))
+                Ok(WorkflowHistoryResponse {
+                    task_id: tid,
+                    current_graph_version: cur_gv,
+                    versions: out,
+                })
             })
             .await
             .map_err(map_repo_anyhow)
@@ -395,11 +420,11 @@ impl TemplateRepository for SqliteTemplateRepo {
         &self,
         task_id: &str,
         graph_version: i64,
-    ) -> BoxFuture<'_, Option<Value>> {
+    ) -> BoxFuture<'_, Option<GraphVersionEntry>> {
         let db = self.db.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
-            db.read(move |conn| -> anyhow::Result<Option<Value>> {
+            db.read(move |conn| -> anyhow::Result<Option<GraphVersionEntry>> {
                 let row: Option<(i64, String, String, String, i64)> = conn
                     .query_row(
                         "SELECT previous_version, spec_json, actor, reason, created_at FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
@@ -407,16 +432,14 @@ impl TemplateRepository for SqliteTemplateRepo {
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                     )
                     .optional()?;
-                Ok(row.map(|(prev, sj, actor, reason, ts)| {
-                    json!({
-                        "taskId": tid,
-                        "graphVersion": graph_version,
-                        "previousVersion": prev,
-                        "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
-                        "actor": actor,
-                        "reason": reason,
-                        "createdAt": ts,
-                    })
+                Ok(row.map(|(prev, sj, actor, reason, ts)| GraphVersionEntry {
+                    task_id: tid,
+                    graph_version,
+                    previous_version: prev,
+                    spec: serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
+                    actor,
+                    reason,
+                    created_at: ts,
                 }))
             })
             .await

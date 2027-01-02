@@ -225,7 +225,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             task_id: Some(task.id.clone()),
             run_id: None,
             kind: "agent_message".into(),
-            payload: json!({}),
+            payload: json!({}).into(),
         })
         .collect();
     store.append_events_batch(batch, false).await.unwrap();

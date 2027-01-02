@@ -32,11 +32,8 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     .ok_or_else(|| {
                         AppError::not_found(format!("图版本 v{} 快照不存在", target_gv))
                     })?;
-                let spec: WorkflowSpec =
-                    serde_json::from_value(entry.get("spec").cloned().unwrap_or(Value::Null))
-                        .map_err(|e| {
-                            AppError::internal(format!("历史快照 spec 解析失败: {}", e))
-                        })?;
+                let spec: WorkflowSpec = serde_json::from_value(entry.spec)
+                    .map_err(|e| AppError::internal(format!("历史快照 spec 解析失败: {}", e)))?;
                 let (_, layout_js) = tx.load_spec_and_layout(&task_id)?;
                 let cur_layout = layout_js
                     .as_deref()
@@ -100,9 +97,9 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                         task_id: task_id.clone(),
                         graph_version: target_gv,
                     })?;
-                let b: WorkflowSpec = serde_json::from_value(base_v)
+                let b: WorkflowSpec = serde_json::from_str(&base_v)
                     .map_err(|e| DomainError::invalid(format!("baseSpec 格式错误: {}", e)))?;
-                let t: WorkflowSpec = serde_json::from_value(target_v)
+                let t: WorkflowSpec = serde_json::from_str(&target_v)
                     .map_err(|e| DomainError::invalid(format!("targetSpec 格式错误: {}", e)))?;
                 Ok(diff_workflow_specs(&b, &t))
             }))
@@ -144,7 +141,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         let tid = task_id.to_string();
         self.uow
             .run(Box::new(move |tx, _events| {
-                let mut entry = tx
+                let entry = tx
                     .graph_version_entry(&tid, graph_version)?
                     .ok_or_else(|| DomainError::SnapshotNotFound {
                         task_id: tid.clone(),
@@ -156,9 +153,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                 {
                     match (
-                        serde_json::from_value::<WorkflowSpec>(
-                            entry.get("spec").cloned().unwrap_or(Value::Null),
-                        ),
+                        serde_json::from_value::<WorkflowSpec>(entry.spec.clone()),
                         serde_json::from_value::<WorkflowSpec>(cur_sv),
                     ) {
                         (Ok(hs), Ok(cs)) => diff_workflow_specs(&hs, &cs),
@@ -167,10 +162,13 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 } else {
                     Value::Null
                 };
-                if let Some(obj) = entry.as_object_mut() {
+                let mut entry_value = serde_json::to_value(entry).map_err(|e| {
+                    AppError::internal(format!("graph version serialize failed: {}", e))
+                })?;
+                if let Some(obj) = entry_value.as_object_mut() {
                     obj.insert("diffWithCurrent".into(), diff_cur);
                 }
-                Ok(entry)
+                Ok(entry_value)
             }))
             .await
     }

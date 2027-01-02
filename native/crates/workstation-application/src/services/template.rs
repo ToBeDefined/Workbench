@@ -7,6 +7,13 @@ use std::sync::Arc;
 use workstation_domain::DomainError;
 use workstation_protocol::TemplateInput;
 
+macro_rules! encode_response {
+    ($value:expr) => {
+        serde_json::to_value($value)
+            .map_err(|e| AppError::internal(format!("template response serialize failed: {}", e)))
+    };
+}
+
 pub struct TemplateAppService {
     pub gateway: Arc<dyn TemplateGateway>,
 }
@@ -17,7 +24,10 @@ impl TemplateAppService {
     }
 
     pub async fn create_template(&self, input: TemplateInput) -> Result<Value, AppError> {
-        self.gateway.create_template(input).await
+        self.gateway
+            .create_template(input)
+            .await
+            .and_then(|r| encode_response!(r))
     }
 
     pub async fn save_draft(
@@ -34,7 +44,10 @@ impl TemplateAppService {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
-        self.gateway.save_draft(input).await
+        self.gateway
+            .save_draft(input)
+            .await
+            .and_then(|r| encode_response!(r))
     }
 
     pub async fn publish_template(
@@ -53,7 +66,10 @@ impl TemplateAppService {
         if let Some(sp) = input.spec.as_ref() {
             reject_remote_workflow_spec_overrides(actor, sp)?;
         }
-        self.gateway.publish_template(input).await
+        self.gateway
+            .publish_template(input)
+            .await
+            .and_then(|r| encode_response!(r))
     }
 
     pub async fn rollback_template(&self, input: TemplateInput) -> Result<Value, AppError> {
@@ -63,6 +79,9 @@ impl TemplateAppService {
         if input.resolved_id().is_none() {
             return Err(DomainError::field_invalid("templateId", "templateId required").into());
         }
-        self.gateway.rollback_template(input).await
+        self.gateway
+            .rollback_template(input)
+            .await
+            .and_then(|r| encode_response!(r))
     }
 }

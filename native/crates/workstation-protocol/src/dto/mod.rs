@@ -83,6 +83,7 @@ pub use workflow::{
     build_node_view_dto,
 };
 pub use workflow_port::{
+    GraphVersionEntry, TemplateDraftSaveResponse, TemplatePublishResponse,
     WorkflowArchiveTemplateResponse, WorkflowHistoryEntry, WorkflowHistoryResponse,
     WorkflowMutationResponse, WorkflowNodeSnapshotItem, WorkflowNodesSnapshotResponse,
     WorkflowTemplateDetail, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,

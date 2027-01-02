@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::{ValidationIssue, WorkflowStats};
+use super::{ValidationIssue, WorkflowStats, WorkflowValidation};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,4 +167,41 @@ pub struct WorkflowHistoryResponse {
     pub task_id: String,
     pub current_graph_version: i64,
     pub versions: Vec<WorkflowHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateDraftSaveResponse {
+    pub id: String,
+    pub saved_at: i64,
+    pub updated_at: i64,
+    pub head_version: i64,
+    pub has_draft: bool,
+    pub draft: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatePublishResponse {
+    pub id: String,
+    pub version: i64,
+    pub head_version: i64,
+    pub spec: Value,
+    pub layout: Value,
+    pub saved_at: i64,
+    pub updated_at: i64,
+    pub note: String,
+    pub validation: WorkflowValidation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphVersionEntry {
+    pub task_id: String,
+    pub graph_version: i64,
+    pub previous_version: i64,
+    pub spec: Value,
+    pub actor: String,
+    pub reason: String,
+    pub created_at: i64,
 }

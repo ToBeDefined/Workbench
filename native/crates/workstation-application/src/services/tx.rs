@@ -144,7 +144,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                         task_id: Some(task_id.clone()),
                         run_id: None,
                         kind: "gate_cancelled".to_string(),
-                        payload: json!({ "gateId": gid, "reason": "workflow_graph_mutation" }),
+                        payload: json!({ "gateId": gid, "reason": "workflow_graph_mutation" }).into(),
                     });
                 }
             }
@@ -180,7 +180,7 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 task_id: Some(task_id.clone()),
                 run_id: None,
                 kind: "workflow_graph_mutated".to_string(),
-                payload: payload.clone(),
+                payload: payload.clone().into(),
             });
 
             let effective_layout: Value = match layout_str_opt.as_deref() {

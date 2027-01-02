@@ -15,7 +15,7 @@ impl Store {
             task_id,
             run_id,
             kind: kind.to_owned(),
-            payload,
+            payload: payload.into(),
         };
         let [envelope] = self
             .append_events_batch(vec![event], true)
@@ -270,7 +270,7 @@ impl Store {
                 task_id,
                 run_id: None,
                 kind,
-                payload,
+                payload: payload.into(),
             })
             .collect();
         self.append_events_batch(batch, false).await

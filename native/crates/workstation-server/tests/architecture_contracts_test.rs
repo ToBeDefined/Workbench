@@ -333,15 +333,10 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
     }
 
     let versions = store.list_workflow_graph_history(&tid, 200).await.unwrap();
-    let v_arr = versions
-        .get("versions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or(versions.as_array().cloned().unwrap_or_default());
     assert!(
-        v_arr.len() <= 100,
+        versions.versions.len() <= 100,
         "history snapshot rows pruned to <=100, got {}",
-        v_arr.len()
+        versions.versions.len()
     );
 
     // Replaying the original idempotency key MUST still return idempotentReplay=true and NOT create a new version.

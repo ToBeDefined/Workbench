@@ -1,12 +1,15 @@
 pub use task_patch::TaskPatch;
 mod task_patch;
 use crate::error::AppError;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
-use workstation_protocol::{EventEnvelope, TemplateInput};
+use workstation_protocol::EventEnvelope;
+pub use workstation_protocol::{
+    GraphVersionEntry, OutboxPayload, TemplateDraftSaveResponse, TemplateInput,
+    TemplatePublishResponse, WorkflowTemplateDetailResponse,
+};
 
 mod code_host;
 mod gitops;
@@ -50,7 +53,7 @@ pub struct OutboxEvent {
     pub task_id: Option<String>,
     pub run_id: Option<String>,
     pub kind: String,
-    pub payload: Value,
+    pub payload: OutboxPayload,
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>;
@@ -81,12 +84,12 @@ pub trait UnitOfWorkTx {
         task_id: &str,
         graph_version: i64,
         current_version: i64,
-    ) -> Result<Option<Value>, AppError>;
+    ) -> Result<Option<String>, AppError>;
     fn graph_version_entry(
         &mut self,
         task_id: &str,
         graph_version: i64,
-    ) -> Result<Option<Value>, AppError>;
+    ) -> Result<Option<GraphVersionEntry>, AppError>;
     fn runtime_states(
         &mut self,
         task_id: &str,
@@ -159,10 +162,13 @@ pub trait IdempotencyRepository: Send + Sync {
 }
 
 pub trait TemplateGateway: Send + Sync {
-    fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, Value>;
-    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, Value>;
-    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, Value>;
-    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, Value>;
+    fn create_template(
+        &self,
+        input: TemplateInput,
+    ) -> BoxFuture<'_, WorkflowTemplateDetailResponse>;
+    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, TemplateDraftSaveResponse>;
+    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse>;
+    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse>;
 }
 
 pub trait EngineControlPort: Send + Sync {

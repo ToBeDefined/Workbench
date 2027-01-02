@@ -108,7 +108,7 @@ impl WorkflowPort for super::RequestPorts<'_> {
     ) -> BoxFuture<'_, WorkflowTemplateListResponse> {
         let state = self.state;
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .list_templates(
                     query.category,
@@ -118,8 +118,7 @@ impl WorkflowPort for super::RequestPorts<'_> {
                     query.offset,
                 )
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -127,12 +126,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .get_template(&id)
                 .await
-                .map_err(app_err_from_rpc)?;
-            value.map(decode_port_dto).transpose()
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -145,12 +143,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .list_template_versions(&tid, limit, offset)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -162,12 +159,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let tid = template_id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .get_template_version(&tid, version)
                 .await
-                .map_err(app_err_from_rpc)?;
-            value.map(decode_port_dto).transpose()
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -180,12 +176,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .duplicate_template(&id, name, version)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -197,12 +192,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let id = id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .archive_template(&id, archived)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -255,12 +249,11 @@ impl WorkflowPort for super::RequestPorts<'_> {
         let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            let value = state
+            state
                 .store
                 .list_workflow_graph_history(&tid, limit)
                 .await
-                .map_err(app_err_from_rpc)?;
-            decode_port_dto(value)
+                .map_err(app_err_from_rpc)
         })
     }
 }

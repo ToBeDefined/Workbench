@@ -89,7 +89,11 @@ fn instance_graph_rollback_enforces_remote_override_guards_and_applies_snapshot(
             .insert("t-rb".into(), serde_json::to_string(&v2_safe_spec).unwrap());
         st.version_entries.insert(
             ("t-rb".into(), 1),
-            json!({ "graphVersion": 1, "spec": serde_json::to_value(&v1_cmd_spec).unwrap() }),
+            json!({
+                "taskId": "t-rb", "graphVersion": 1, "previousVersion": 1,
+                "spec": serde_json::to_value(&v1_cmd_spec).unwrap(),
+                "actor": "local-user", "reason": "seed", "createdAt": 1
+            }),
         );
         let mut rows = HashMap::new();
         rows.insert(

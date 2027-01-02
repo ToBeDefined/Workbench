@@ -639,8 +639,9 @@ fn template_service_forwards_create_template() {
         name: Some("CI Pipeline".into()),
         ..Default::default()
     };
+    let expected = serde_json::to_value(gw.create_response()).unwrap();
     let res = block_on(svc.create_template(input)).unwrap();
-    assert_eq!(res, json!({ "ok": true }));
+    assert_eq!(res, expected);
     let calls = gw.calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "create_template");
@@ -738,8 +739,9 @@ fn template_service_rollback_validates_version_and_resolved_id() {
         version: Some(3),
         ..Default::default()
     };
+    let expected = serde_json::to_value(gw.publish_response()).unwrap();
     let res = block_on(svc.rollback_template(valid)).unwrap();
-    assert_eq!(res, json!({ "ok": true }));
+    assert_eq!(res, expected);
     let calls = gw.calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "rollback_template");
@@ -809,8 +811,9 @@ fn graph_service_get_version_with_diff_computes_diff_and_handles_missing() {
         st.version_entries.insert(
             ("wf-2".into(), 1),
             json!({
-                "graphVersion": 1,
+                "taskId": "wf-2", "graphVersion": 1, "previousVersion": 1,
                 "spec": serde_json::to_value(&v1).unwrap(),
+                "actor": "local-user", "reason": "seed", "createdAt": 1
             }),
         );
     });

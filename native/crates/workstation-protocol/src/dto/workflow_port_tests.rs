@@ -208,6 +208,51 @@ fn assert_roundtrip_version() {
 }
 
 #[test]
+fn template_gateway_and_repository_dtos_roundtrip_realistic_shapes() {
+    assert_roundtrip::<WorkflowTemplateListResponse>(json!({
+        "templates": [{
+            "id": "wft-1", "name": "Delivery", "description": "", "category": "delivery",
+            "tags": ["ci"], "builtin": false, "headVersion": 2, "nodeCount": 3,
+            "hasDraft": true, "archived": false, "useCount": 0, "lastUsedAt": 0,
+            "createdAt": 100, "updatedAt": 200
+        }],
+        "total": 1
+    }));
+    assert_roundtrip::<WorkflowTemplateListResponse>(json!({ "templates": [], "total": 0 }));
+    assert_roundtrip::<TemplateDraftSaveResponse>(json!({
+        "id": "wft-1", "savedAt": 123, "updatedAt": 123, "headVersion": 0,
+        "hasDraft": true,
+        "draft": {
+            "spec": canonical_spec_json(), "layout": layout_sample(), "name": "Draft",
+            "description": "", "category": "custom", "tags": [], "baseVersion": 0, "savedAt": 123
+        }
+    }));
+    assert_roundtrip::<TemplatePublishResponse>(json!({
+        "id": "wft-1", "version": 3, "headVersion": 3, "spec": canonical_spec_json(),
+        "layout": layout_sample(), "savedAt": 456, "updatedAt": 456, "note": "发布版本 v3",
+        "validation": {
+            "ok": true, "errors": [], "warnings": [], "hints": [],
+            "stats": {
+                "nodeCount": 1, "edgeCount": 0, "layerCount": 1, "criticalPathLength": 1,
+                "components": 1, "maxParallel": 1, "estimatedTimeoutSec": 600
+            }
+        }
+    }));
+    assert_roundtrip::<WorkflowTemplateVersionListResponse>(json!({
+        "templateId": "wft-1", "versions": [version_meta_json()], "total": 1
+    }));
+    assert_roundtrip::<GraphVersionEntry>(json!({
+        "taskId": "wf-1", "graphVersion": 7, "previousVersion": 6,
+        "spec": canonical_spec_json(), "actor": "local-user", "reason": "edit",
+        "createdAt": 1_700_000_070_000i64
+    }));
+    assert_roundtrip::<GraphVersionEntry>(json!({
+        "taskId": "wf-1", "graphVersion": 1, "previousVersion": 1, "spec": null,
+        "actor": "", "reason": "", "createdAt": 0
+    }));
+}
+
+#[test]
 fn history_response_roundtrips_entries_and_empty_list() {
     assert_roundtrip::<WorkflowHistoryResponse>(json!({
         "taskId": "wf-1", "currentGraphVersion": 4,

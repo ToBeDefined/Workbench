@@ -10,13 +10,18 @@ use workstation_application::workflow_policy::{complete_layout, preflight_templa
 use workstation_application::{AppError, BoxFuture, TemplateGateway};
 use workstation_domain::model::truncate_chars;
 use workstation_domain::{DomainError, WorkflowSpec, validate_dag};
-use workstation_protocol::TemplateInput;
-
+use workstation_protocol::{
+    TemplateDraftSaveResponse, TemplateInput, TemplatePublishResponse,
+    WorkflowTemplateDetailResponse,
+};
 impl TemplateGateway for SqliteTemplateRepo {
-    fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+    fn create_template(
+        &self,
+        input: TemplateInput,
+    ) -> BoxFuture<'_, WorkflowTemplateDetailResponse> {
         let db = self.db.clone();
         Box::pin(async move {
-            db.run(move |conn| -> anyhow::Result<Value> {
+            db.run(move |conn| -> anyhow::Result<WorkflowTemplateDetailResponse> {
                 let tx = conn.transaction()?;
                 let name_raw = input
                     .name
@@ -38,7 +43,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                     preflight_template_errors(&spec)
                         .map_err(|e| anyhow::anyhow!("INVALID_INPUT:{}", e))?;
                 }
-
                 let id = input
                     .id
                     .as_deref()
@@ -68,7 +72,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                         id
                     ));
                 }
-
                 let description =
                     truncate_chars(input.description.as_deref().unwrap_or("").trim(), 2000);
                 let category = clean_category(input.category.as_deref());
@@ -78,7 +81,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                 let layout_js = layout.to_string();
                 let spec_js = serde_json::to_string(&spec)?;
                 let now = now_ms();
-
                 if publish {
                     let note = input
                         .note
@@ -116,20 +118,19 @@ impl TemplateGateway for SqliteTemplateRepo {
                 tx.commit()?;
                 let detail = read_template_detail_conn(conn, &id)?
                     .ok_or_else(|| anyhow::anyhow!("INTERNAL:template disappeared after insert"))?;
-                Ok(json!({ "template": detail.0, "versions": detail.1 }))
+                Ok(detail)
             })
             .await
             .map_err(map_repo_anyhow)
         })
     }
-
-    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, TemplateDraftSaveResponse> {
         let db = self.db.clone();
         Box::pin(async move {
             let id = input
                 .resolved_id()
                 .ok_or_else(|| AppError::infra("INVALID_INPUT", "模板 id 不能为空", false))?;
-            db.run(move |conn| -> anyhow::Result<Value> {
+            db.run(move |conn| -> anyhow::Result<TemplateDraftSaveResponse> {
                 let tx = conn.transaction()?;
                 let row: Option<TemplateDraftRow> = tx
                     .query_row(
@@ -230,27 +231,26 @@ impl TemplateGateway for SqliteTemplateRepo {
                     params![name, description, category, tags_js, draft.to_string(), now, id],
                 )?;
                 tx.commit()?;
-                Ok(json!({
-                    "id": id,
-                    "savedAt": now,
-                    "updatedAt": now,
-                    "headVersion": head_version,
-                    "hasDraft": true,
-                    "draft": draft,
-                }))
+                Ok(TemplateDraftSaveResponse {
+                    id: id.clone(),
+                    saved_at: now,
+                    updated_at: now,
+                    head_version,
+                    has_draft: true,
+                    draft,
+                })
             })
             .await
             .map_err(map_repo_anyhow)
         })
     }
-
-    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse> {
         let db = self.db.clone();
         Box::pin(async move {
             let id = input
                 .resolved_id()
                 .ok_or_else(|| AppError::infra("INVALID_INPUT", "模板 id 不能为空", false))?;
-            db.run(move |conn| -> anyhow::Result<Value> {
+            db.run(move |conn| -> anyhow::Result<TemplatePublishResponse> {
                 let tx = conn.transaction()?;
                 let row: Option<TemplatePublishRow> = tx
                     .query_row(
@@ -334,7 +334,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                 validate_dag(&spec).map_err(|e| anyhow::anyhow!("INVALID_INPUT:{}", e))?;
                 let validation = preflight_template_errors(&spec)
                     .map_err(|e| anyhow::anyhow!("INVALID_INPUT:{}", e))?;
-
                 let layout_in = input
                     .layout
                     .clone()
@@ -346,7 +345,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                 let spec_js = serde_json::to_string(&spec)?;
                 let version = head_version + 1;
                 let now = now_ms().max(cur_updated + 1);
-
                 let name = input
                     .name
                     .as_deref()
@@ -401,7 +399,6 @@ impl TemplateGateway for SqliteTemplateRepo {
                     .filter(|s| !s.is_empty())
                     .map(|s| truncate_chars(s, 300))
                     .unwrap_or_else(|| format!("发布版本 v{}", version));
-
                 tx.execute(
                     "INSERT INTO workflow_template_versions(template_id, version, spec_json, layout_json, note, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
                     params![id, version, spec_js, layout_js, note, now],
@@ -425,24 +422,23 @@ impl TemplateGateway for SqliteTemplateRepo {
                     params![id, version - 50],
                 )?;
                 tx.commit()?;
-                Ok(json!({
-                    "id": id,
-                    "version": version,
-                    "headVersion": version,
-                    "spec": spec,
-                    "layout": layout,
-                    "savedAt": now,
-                    "updatedAt": now,
-                    "note": note,
-                    "validation": validation,
-                }))
+                Ok(TemplatePublishResponse {
+                    id: id.clone(),
+                    version,
+                    head_version: version,
+                    spec: serde_json::to_value(&spec)?,
+                    layout: serde_json::to_value(&layout)?,
+                    saved_at: now,
+                    updated_at: now,
+                    note,
+                    validation,
+                })
             })
             .await
             .map_err(map_repo_anyhow)
         })
     }
-
-    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, TemplatePublishResponse> {
         let db = self.db.clone();
         Box::pin(async move {
             let template_id = input

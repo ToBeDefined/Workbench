@@ -47,7 +47,7 @@ impl super::SqliteTaskRepo {
                             task_id: Some(id),
                             run_id: t.active_run_id.clone(),
                             kind,
-                            payload: serde_json::to_value(&t)?,
+                            payload: serde_json::to_value(&t)?.into(),
                         });
                     }
                     Ok(t)
@@ -122,7 +122,7 @@ impl super::SqliteTaskRepo {
                             task_id: Some(id),
                             run_id: t.active_run_id.clone(),
                             kind,
-                            payload: serde_json::to_value(&t)?,
+                            payload: serde_json::to_value(&t)?.into(),
                         });
                     }
                     Ok(t)

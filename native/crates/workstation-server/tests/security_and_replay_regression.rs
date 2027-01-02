@@ -298,7 +298,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
             task_id: Some(tid.clone()),
             run_id: None,
             kind: "seed".into(),
-            payload: json!({ "i": i }),
+            payload: json!({ "i": i }).into(),
         })
         .collect();
     let seeded = store.append_events_batch(seed_batch, false).await.unwrap();

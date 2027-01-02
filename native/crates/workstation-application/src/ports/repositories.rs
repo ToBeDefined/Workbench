@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use workstation_domain::{MobileVerifySpec, TaskStatus, WorkflowSpec};
 use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, CheckpointRecord, CreateGateInput, DecisionRecord, DeviceLease,
-    EventEnvelope, GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest,
-    LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
+    EventEnvelope, GateRecord, GateResolveRequest, GraphVersionEntry, HypothesisRecord,
+    LaunchRequest, LaunchTaskBundle, MissionSnapshot, OverviewSnapshot, PolicyRuleRecord, PoolSlot,
     PoolSlotReleaseCheck, PromptAttachment, QueuedSteerItem, RunRecord, TaskRecord,
     TaskSearchResponse, TemplateSeedOwned, VerificationRecord, VerifiedAuthToken, WorkUnitRecord,
-    WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+    WorkflowArchiveTemplateResponse, WorkflowGraphSnapshot, WorkflowHistoryResponse,
+    WorkflowNodesSnapshot, WorkflowTemplateDetailResponse, WorkflowTemplateListResponse,
+    WorkflowTemplateVersionListResponse, WorkflowTemplateVersionResponse,
 };
 
 pub trait TaskRepository: Send + Sync {
@@ -416,17 +418,24 @@ pub trait TemplateRepository: TemplateGateway + Send + Sync {
         include_archived: bool,
         limit: i64,
         offset: i64,
-    ) -> BoxFuture<'_, Value>;
-    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<Value>>;
+    ) -> BoxFuture<'_, WorkflowTemplateListResponse>;
+    fn get_template(&self, id: &str) -> BoxFuture<'_, Option<WorkflowTemplateDetailResponse>>;
     fn list_template_versions(
         &self,
         template_id: &str,
         limit: i64,
         offset: i64,
-    ) -> BoxFuture<'_, Value>;
-    fn get_template_version(&self, template_id: &str, version: i64)
-    -> BoxFuture<'_, Option<Value>>;
-    fn archive_template(&self, id: &str, archived: bool) -> BoxFuture<'_, Value>;
+    ) -> BoxFuture<'_, WorkflowTemplateVersionListResponse>;
+    fn get_template_version(
+        &self,
+        template_id: &str,
+        version: i64,
+    ) -> BoxFuture<'_, Option<WorkflowTemplateVersionResponse>>;
+    fn archive_template(
+        &self,
+        id: &str,
+        archived: bool,
+    ) -> BoxFuture<'_, WorkflowArchiveTemplateResponse>;
     fn resolve_workflow_template_spec(
         &self,
         template_id: &str,
@@ -440,12 +449,16 @@ pub trait TemplateRepository: TemplateGateway + Send + Sync {
         actor: &str,
         reason: &str,
     ) -> BoxFuture<'_, ()>;
-    fn list_workflow_graph_history(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
+    fn list_workflow_graph_history(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> BoxFuture<'_, WorkflowHistoryResponse>;
     fn get_workflow_graph_version_entry(
         &self,
         task_id: &str,
         graph_version: i64,
-    ) -> BoxFuture<'_, Option<Value>>;
+    ) -> BoxFuture<'_, Option<GraphVersionEntry>>;
 }
 
 pub trait AuthRepository: Send + Sync {

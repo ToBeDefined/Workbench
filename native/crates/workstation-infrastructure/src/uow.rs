@@ -11,7 +11,7 @@ use workstation_application::{
 use workstation_domain::model::truncate_chars;
 use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
 use workstation_domain::{DomainError, WorkflowSpec};
-use workstation_protocol::EventEnvelope;
+use workstation_protocol::{EventEnvelope, GraphVersionEntry};
 
 pub struct SqliteUnitOfWork {
     pub db: Db,
@@ -103,7 +103,7 @@ impl SqliteUnitOfWork {
                             ev.task_id.as_deref(),
                             ev.run_id.as_deref(),
                             &ev.kind,
-                            ev.payload,
+                            ev.payload.into_value(),
                         )?);
                     }
                     tx.commit()?;
@@ -230,28 +230,28 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
         task_id: &str,
         graph_version: i64,
         current_version: i64,
-    ) -> Result<Option<Value>, AppError> {
+    ) -> Result<Option<String>, AppError> {
         if graph_version == current_version {
             let (spec_js, _): (Option<String>, Option<String>) =
                 self.load_spec_and_layout(task_id)?;
             if let Some(s) = spec_js
-                && let Ok(v) = serde_json::from_str::<Value>(&s)
+                && serde_json::from_str::<Value>(&s).is_ok()
             {
-                return Ok(Some(v));
+                return Ok(Some(s));
             }
         }
         let js: Option<String> = self.tx.query_row(
             "SELECT spec_json FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
             params![task_id, graph_version], |r| r.get(0),
         ).optional().map_err(map_sql_err)?;
-        Ok(js.and_then(|s| serde_json::from_str::<Value>(&s).ok()))
+        Ok(js.filter(|s| serde_json::from_str::<Value>(s).is_ok()))
     }
 
     fn graph_version_entry(
         &mut self,
         task_id: &str,
         graph_version: i64,
-    ) -> Result<Option<Value>, AppError> {
+    ) -> Result<Option<GraphVersionEntry>, AppError> {
         let row: Option<(i64, String, String, String, i64)> = self
             .tx
             .query_row(
@@ -262,16 +262,14 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
             )
             .optional()
             .map_err(map_sql_err)?;
-        Ok(row.map(|(prev, sj, actor, reason, ts)| {
-            json!({
-                "taskId": task_id,
-                "graphVersion": graph_version,
-                "previousVersion": prev,
-                "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
-                "actor": actor,
-                "reason": reason,
-                "createdAt": ts,
-            })
+        Ok(row.map(|(prev, sj, actor, reason, ts)| GraphVersionEntry {
+            task_id: task_id.to_string(),
+            graph_version,
+            previous_version: prev,
+            spec: serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
+            actor,
+            reason,
+            created_at: ts,
         }))
     }
 
@@ -593,7 +591,7 @@ mod tests {
             task_id: None,
             run_id: None,
             kind: kind.into(),
-            payload: json!({}),
+            payload: json!({}).into(),
         };
         let batch = repo
             .append_events_batch(vec![event("first"), event("second")], false)
@@ -641,7 +639,7 @@ mod tests {
                     task_id: Some("task-uow".into()),
                     run_id: Some("run-9".into()),
                     kind: "workflow_mutated".into(),
-                    payload: json!({ "v": 2 }),
+                    payload: json!({ "v": 2 }).into(),
                 });
                 Ok("committed")
             }))
@@ -664,7 +662,7 @@ mod tests {
                     task_id: Some("task-uow".into()),
                     run_id: None,
                     kind: "should_not_emit".into(),
-                    payload: json!({}),
+                    payload: json!({}).into(),
                 });
                 Err(AppError::infra("ABORT", "abort tx", false))
             }))
@@ -1058,8 +1056,9 @@ mod tests {
 
         let header = header.expect("task header");
         assert_eq!(header.graph_version, 3);
-        assert_eq!(cur_spec, Some(json!({ "version": 3 })));
-        assert_eq!(hist_spec, Some(json!({ "version": 1 })));
+        let parse = |s: Option<String>| s.map(|s| serde_json::from_str::<Value>(&s).unwrap());
+        assert_eq!(parse(cur_spec), Some(json!({ "version": 3 })));
+        assert_eq!(parse(hist_spec), Some(json!({ "version": 1 })));
         assert_eq!(states["n1"].status, "running");
         assert_eq!(states["n1"].attempt, 2);
         assert_eq!(states["n1"].summary, "working");
