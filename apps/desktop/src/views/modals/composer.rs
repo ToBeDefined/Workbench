@@ -1,7 +1,6 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn new_task_composer(st: Store) -> AnyElement {
@@ -99,7 +98,7 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                         .child(k::text_label(
                             "开启后先只读分析并生成计划，经批准后再允许写入文件",
                             11.0,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                 }))
                 .child(when(
@@ -182,9 +181,9 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                             .gap(Metric::InsetPanel.points())
                             .p(k::Space::Lg.to_points())
                             .rounded(Metric::CornerPanel.points())
-                            .bg(t::card_alt())
+                            .bg(Paint::AlternatePanel.color())
                             .border(Metric::StrokeOutline.points())
-                            .border_color(t::border())
+                            .border_color(Paint::Outline.color())
                             .child(k::labeled_text_field(
                                 "独立验证命令 Verify Commands（每行或 ; 分隔）",
                                 st_adv_body.launch.launch_verify,
@@ -281,14 +280,14 @@ pub(super) fn new_task_composer(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(k::live_status().flex_1().child(when(
                             move || st_busy.launch_busy().get(),
                             || {
                                 k::text_label(
                                     "正在派发任务并启动 Super-agent 循环…",
                                     11.5,
-                                    t::accent_soft(),
+                                    Paint::ActionSurface.color(),
                                 )
                                 .into_element()
                             },
@@ -418,7 +417,7 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                 .child(k::text_label(
                     "最近工程目录（点击快速选择）",
                     10.8,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 ))
                 .child(
                     view()
@@ -460,16 +459,16 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                                     })
                                     .bg(move || {
                                         if st_bg.launch.launch_cwd.get().trim() == p_bg {
-                                            t::accent().opacity(0.18)
+                                            Paint::Action.color().opacity(0.18)
                                         } else {
-                                            t::card_alt()
+                                            Paint::AlternatePanel.color()
                                         }
                                     })
                                     .border_color(move || {
                                         if st_bd.launch.launch_cwd.get().trim() == p_bd {
-                                            t::accent()
+                                            Paint::Action.color()
                                         } else {
-                                            t::border()
+                                            Paint::Outline.color()
                                         }
                                     })
                                     .child(
@@ -478,9 +477,9 @@ pub(super) fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyEleme
                                             .font_family("SF Mono, Menlo, monospace")
                                             .text_color(move || {
                                                 if st_tx.launch.launch_cwd.get().trim() == p_tx {
-                                                    t::accent_soft()
+                                                    Paint::ActionSurface.color()
                                                 } else {
-                                                    t::text_sec()
+                                                    Paint::Secondary.color()
                                                 }
                                             })
                                             .number_of_lines(1),

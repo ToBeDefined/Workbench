@@ -3,7 +3,7 @@ use crate::studio_model as m;
 use crate::theme as t;
 use crate::types::status_tone;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 use serde_json::Value;
 
@@ -202,7 +202,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                 .on_wheel({
                     let st_w = st.clone();
                     move |e: &WheelEvent| {
-                        let d = e.delta.points(px(20.0));
+                        let d = e.delta.points(k::Space::Xxl.to_points());
                         st_w.studio_wheel(
                             d.x.0,
                             d.y.0,
@@ -230,7 +230,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                         move || studio_grid_painter(st_g.clone())
                     })
                     .absolute()
-                    .inset(px(0.0))
+                    .inset(k::Space::None.to_points())
                     .w_full()
                     .h_full()
                     .test_id("studio-canvas-grid"),
@@ -241,7 +241,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                         move || studio_edges_painter(st_p.clone())
                     })
                     .absolute()
-                    .inset(px(0.0))
+                    .inset(k::Space::None.to_points())
                     .w_full()
                     .h_full()
                     .test_id("studio-canvas-drawing")
@@ -304,13 +304,13 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                             };
                             view()
                                 .absolute()
-                                .right(px(14.0))
-                                .bottom(px(14.0))
+                                .right(Metric::InsetSection.points())
+                                .bottom(Metric::InsetSection.points())
                                 .p(k::Space::Sm.to_points())
                                 .rounded(Metric::CornerPanel.points())
-                                .bg(t::card())
+                                .bg(Paint::Panel.color())
                                 .border(Metric::StrokeOutline.points())
-                                .border_color(t::border())
+                                .border_color(Paint::Outline.color())
                                 .shadow_sm()
                                 .flex_row()
                                 .items_stretch()
@@ -337,7 +337,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                     text("缩略图")
                                                         .text_size(Metric::TypeMicro.points())
                                                         .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(t::text_muted())
+                                                        .text_color(Paint::Hint.color())
                                                         .number_of_lines(1),
                                                 )
                                                 .child(
@@ -350,7 +350,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                         move || st_fit.studio_fit_canvas(),
                                                     )
                                                     .px(k::Space::Xs.to_points())
-                                                    .py(px(1.0)),
+                                                    .py(Metric::StrokeOutline.points()),
                                                 ),
                                         )
                                         .child(
@@ -395,17 +395,17 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                                     .rounded(Metric::CornerSmall.points())
                                                                     .bg(move || {
                                                                         if item.get().selected {
-                                                                            t::seg_active()
+                                                                            Paint::ActiveSegment.color()
                                                                         } else {
-                                                                            t::hover_tint(0.0)
+                                                                            Paint::Transparent.color()
                                                                         }
                                                                     })
                                                                     .border(Metric::StrokeOutline.points())
                                                                     .border_color(move || {
                                                                         if item.get().selected {
-                                                                            t::accent_soft()
+                                                                            Paint::ActionSurface.color()
                                                                         } else {
-                                                                            t::hover_tint(0.0)
+                                                                            Paint::Transparent.color()
                                                                         }
                                                                     })
                                                                     .selected(move || {
@@ -427,12 +427,12 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                                                                     .clone(),
                                                                             )
                                                                         })
-                                                                        .text_size(px(9.5))
+                                                                        .text_size(Metric::InsetLabel.points())
                                                                         .text_color(move || {
                                                                             if item.get().selected {
-                                                                                t::accent_soft()
+                                                                                Paint::ActionSurface.color()
                                                                             } else {
-                                                                                t::text_sec()
+                                                                                Paint::Secondary.color()
                                                                             }
                                                                         })
                                                                         .truncate()

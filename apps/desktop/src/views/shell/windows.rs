@@ -79,7 +79,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                 app_window()
                     .id("nsh-detached-term")
                     .title("Workstation · 交互式终端")
-                    .default_size(size(px(1000.0), px(680.0)))
+                    .default_size(size(px(1000.0), Metric::WidthDialog.points()))
                     .open(true)
                     .on_open_change({
                         let s = st_t_sync.clone();

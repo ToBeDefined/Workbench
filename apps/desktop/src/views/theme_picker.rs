@@ -1,7 +1,7 @@
 use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub fn theme_modal(st: Store) -> AnyElement {
@@ -41,7 +41,7 @@ pub fn theme_modal(st: Store) -> AnyElement {
                             })
                             .text_size(Metric::TypeLabel.points())
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(t::accent_soft()),
+                            .text_color(Paint::ActionSurface.color()),
                         ),
                 )
                 .child(
@@ -94,7 +94,7 @@ fn group_header(label: &str) -> View {
             text(label.to_string())
                 .text_size(Metric::TypeLabel.points())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t::text_sec()),
+                .text_color(Paint::Secondary.color()),
         )
 }
 
@@ -111,7 +111,7 @@ fn mini_preview(p: &t::Palette) -> View {
         .flex_none()
         .child(
             view()
-                .w(px(30.0))
+                .w(Metric::InsetHero.points())
                 .h_full()
                 .bg(t::ac(p.bg_side))
                 .p(Metric::InsetDense.points())
@@ -121,14 +121,14 @@ fn mini_preview(p: &t::Palette) -> View {
                     view()
                         .w(Metric::WidthAction.points())
                         .h(Metric::InsetCompact.points())
-                        .rounded(px(2.0))
+                        .rounded(Metric::StrokeFocus.points())
                         .bg(t::ac(p.accent)),
                 )
                 .child(
                     view()
                         .w(px(19.0))
                         .h(Metric::InsetCompact.points())
-                        .rounded(px(2.0))
+                        .rounded(Metric::StrokeFocus.points())
                         .bg(t::ac(p.text_muted))
                         .opacity(0.5),
                 )
@@ -136,7 +136,7 @@ fn mini_preview(p: &t::Palette) -> View {
                     view()
                         .w(px(17.0))
                         .h(Metric::InsetCompact.points())
-                        .rounded(px(2.0))
+                        .rounded(Metric::StrokeFocus.points())
                         .bg(t::ac(p.text_muted))
                         .opacity(0.35),
                 ),
@@ -158,7 +158,7 @@ fn mini_preview(p: &t::Palette) -> View {
                             view()
                                 .w(px(34.0))
                                 .h(k::Space::Xs.to_points())
-                                .rounded(px(2.0))
+                                .rounded(Metric::StrokeFocus.points())
                                 .bg(t::ac(p.text)),
                         )
                         .child(
@@ -182,7 +182,7 @@ fn mini_preview(p: &t::Palette) -> View {
                         )
                         .child(
                             view()
-                                .w(px(8.0))
+                                .w(k::Space::Md.to_points())
                                 .h(Metric::InsetTight.points())
                                 .bg(t::ac(p.ok)),
                         )
@@ -213,9 +213,9 @@ fn mini_preview(p: &t::Palette) -> View {
                         )
                         .child(
                             view()
-                                .w(px(20.0))
+                                .w(k::Space::Xxl.to_points())
                                 .h(Metric::InsetRowPlus.points())
-                                .rounded(px(2.5))
+                                .rounded(Metric::InsetBadge.points())
                                 .bg(t::ac(p.accent)),
                         ),
                 ),
@@ -252,19 +252,19 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
     .selected(move || st_active_bg_id(&st_sel, &pid_sel))
     .bg(move || {
         if st_active_bg_id(&st_bg_c, &pid_bg) {
-            t::accent_tint(0.12)
+            Paint::ActionTint.color()
         } else {
             t::bg()
         }
     })
     .border_color(move || {
         if st_active_bg_id(&st_active_bd, &pid_bd) {
-            t::accent().opacity(0.55)
+            Paint::Action.color().opacity(0.55)
         } else {
-            t::hairline()
+            Paint::Divider.color()
         }
     })
-    .hover(|s| s.border_color(t::accent().opacity(0.4)))
+    .hover(|s| s.border_color(Paint::Action.color().opacity(0.4)))
     .child(mini_preview(&p))
     .child(
         view()
@@ -277,9 +277,17 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
                     .items_center()
                     .gap(k::Space::Md.to_points())
                     .child(k::heading(p.name.to_string(), 14.0))
-                    .child(k::text_label(p.tagline.to_string(), 11.0, t::text_muted())),
+                    .child(k::text_label(
+                        p.tagline.to_string(),
+                        11.0,
+                        Paint::Hint.color(),
+                    )),
             )
-            .child(k::text_label(p.desc.to_string(), 11.5, t::text_sec()))
+            .child(k::text_label(
+                p.desc.to_string(),
+                11.5,
+                Paint::Secondary.color(),
+            ))
             .child(
                 view()
                     .flex_row()
@@ -293,7 +301,7 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
                     .child(view().ml(k::Space::Xs.to_points()).child(k::mono_label(
                         format!("#{:06X}", p.accent),
                         10.0,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     ))),
             ),
     )
@@ -314,6 +322,6 @@ fn swatch_dot(hex: u32) -> View {
         .rounded_full()
         .bg(t::ac(hex))
         .border(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .flex_none()
 }

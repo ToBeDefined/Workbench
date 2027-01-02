@@ -1,10 +1,9 @@
 use super::mr_detail::mr_detail_diff;
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::types::{GitLabProject, MRItem};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 const MR_PROVIDERS: &[(&str, &str)] = &[("github", "GitHub (gh CLI)"), ("gitlab", "GitLab")];
@@ -100,7 +99,7 @@ fn mr_header(st: Store) -> View {
                         }
                     },
                     11.2,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 )),
         )
         .child(
@@ -157,8 +156,8 @@ fn gh_auth_recovery_banner(st: Store) -> View {
     card()
         .test_id("gh-auth-recovery-banner")
         .p(k::Space::Lg.to_points())
-        .bg(t::tone_bg("bad"))
-        .border_color(t::bad())
+        .bg(Paint::StatusSurface("bad").color())
+        .border_color(Paint::Error.color())
         .flex_row()
         .items_center()
         .justify_between()
@@ -168,16 +167,20 @@ fn gh_auth_recovery_banner(st: Store) -> View {
                 .flex_1()
                 .flex_col()
                 .gap(k::Space::Xs.to_points())
-                .child(k::text_label("GitHub CLI Setup Required", 12.5, t::bad()))
+                .child(k::text_label(
+                    "GitHub CLI Setup Required",
+                    12.5,
+                    Paint::Error.color(),
+                ))
                 .child(k::text_label_dyn(
                     move || k::sh(st_msg.mr_gh_auth_error().get()),
                     11.5,
-                    t::text(),
+                    Paint::Body.color(),
                 ))
                 .child(k::mono_label(
                     "gh auth login".to_string(),
                     11.0,
-                    t::accent_soft(),
+                    Paint::ActionSurface.color(),
                 )),
         )
         .child(k::btn_small(
@@ -256,9 +259,9 @@ fn each_project_chips(st: Store) -> AnyElement {
             .px(Metric::InsetRelaxed.points())
             .py(k::Space::Xs.to_points())
             .rounded_full()
-            .bg(t::card_alt())
-            .hover(|s| s.bg(t::muted()))
-            .child(k::text_label(label, 10.8, t::accent_soft()))
+            .bg(Paint::AlternatePanel.color())
+            .hover(|s| s.bg(Paint::Subtle.color()))
+            .child(k::text_label(label, 10.8, Paint::ActionSurface.color()))
             .into_element()
         },
     )
@@ -288,7 +291,7 @@ fn mr_body(st: Store) -> View {
                         .px(Metric::InsetField.points())
                         .py(Metric::InsetRowPlus.points())
                         .border_b(Metric::StrokeOutline.points())
-                        .border_color(t::hairline())
+                        .border_color(Paint::Divider.color())
                         .flex_row()
                         .items_center()
                         .justify_between()
@@ -301,12 +304,12 @@ fn mr_body(st: Store) -> View {
                                 })
                             },
                             10.5,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         ))
                         .child(k::text_label_dyn(
                             move || k::sh(format!("{}", st_cnt.mr_list().get().len())),
                             10.5,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(
@@ -362,7 +365,7 @@ fn pr_checks_summary_line(m: &MRItem) -> Option<(String, AdaptiveColor)> {
                 "✗ {}/{} checks · {} failed",
                 m.checks_passed, m.checks_total, m.checks_failed
             ),
-            t::bad(),
+            Paint::Error.color(),
         ))
     } else if m.checks_pending > 0 {
         Some((
@@ -370,7 +373,7 @@ fn pr_checks_summary_line(m: &MRItem) -> Option<(String, AdaptiveColor)> {
                 "◷ {}/{} checks · {} pending",
                 m.checks_passed, m.checks_total, m.checks_pending
             ),
-            t::warn(),
+            Paint::Warning.color(),
         ))
     } else {
         Some((
@@ -378,7 +381,7 @@ fn pr_checks_summary_line(m: &MRItem) -> Option<(String, AdaptiveColor)> {
                 "✓ {}/{} checks · all passed",
                 m.checks_passed, m.checks_total
             ),
-            t::ok(),
+            Paint::Success.color(),
         ))
     }
 }
@@ -405,12 +408,12 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
         .selected(move || st_sel.mr_sel().get() == iid)
         .bg(move || {
             if st_bg.mr_sel().get() == iid {
-                t::seg_active()
+                Paint::ActiveSegment.color()
             } else {
-                t::hover_tint(0.0)
+                Paint::Transparent.color()
             }
         })
-        .hover(|s| s.bg(t::hover_tint(0.04)))
+        .hover(|s| s.bg(Paint::HoverQuiet.color()))
         .flex_col()
         .gap(k::Space::Xs.to_points())
         .child(
@@ -425,11 +428,11 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
                     crate::ui_copy::mr_state_tone(&m.state),
                 )),
         )
-        .child(k::text_label(m.title.clone(), 12.2, t::text()))
+        .child(k::text_label(m.title.clone(), 12.2, Paint::Body.color()))
         .child(k::mono_label(
             format!("{} → {}", m.source_branch, m.target_branch),
             10.2,
-            t::text_muted(),
+            Paint::Hint.color(),
         ))
         .when_some(checks_line, |v, (txt, col)| {
             v.child(k::text_label(txt, 10.6, col))

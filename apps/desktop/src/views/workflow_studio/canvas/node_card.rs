@@ -1,9 +1,8 @@
 use super::StudioCardItem;
 use crate::state::Store;
 use crate::studio_model as m;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
@@ -63,10 +62,10 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     .relative()
     .w_full()
     .h_full()
-    .rounded(px(11.0))
+    .rounded(Metric::InsetPanel.points())
     .border_curve(BorderCurve::Continuous)
     .overflow_hidden()
-    .bg(t::card())
+    .bg(Paint::Panel.color())
     .border(move || {
         px(if item.get().selected || item.get().connect_src {
             1.8
@@ -77,13 +76,13 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     .border_color(move || {
         let it = item.get();
         if it.selected {
-            t::accent()
+            Paint::Action.color()
         } else if it.connect_src {
-            t::ok()
+            Paint::Success.color()
         } else if it.has_issue_err {
-            t::bad().opacity(0.7)
+            Paint::Error.color().opacity(0.7)
         } else {
-            t::border()
+            Paint::Outline.color()
         }
     })
     .shadow_sm()
@@ -96,17 +95,17 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     .child(
         view()
             .absolute()
-            .left(px(0.0))
-            .top(px(10.0))
-            .bottom(px(10.0))
-            .w(px(3.5))
+            .left(k::Space::None.to_points())
+            .top(Metric::InsetField.points())
+            .bottom(Metric::InsetField.points())
+            .w(Metric::InsetCompactPlus.points())
             .rounded_full()
             .bg(move || match item.get().kind.as_str() {
-                "agent" => t::accent(),
-                "command" => t::ok(),
-                "mobile" => t::cyan(),
-                "gate" => t::warn(),
-                _ => t::accent(),
+                "agent" => Paint::Action.color(),
+                "command" => Paint::Success.color(),
+                "mobile" => Paint::Status("cyan").color(),
+                "gate" => Paint::Warning.color(),
+                _ => Paint::Action.color(),
             }),
     )
     .child(
@@ -230,7 +229,10 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                                     .flex_none()
                                                     .bg({
                                                         let it = item;
-                                                        move || t::tone_color(&it.get().status_tone)
+                                                        move || {
+                                                            Paint::Status(&it.get().status_tone)
+                                                                .color()
+                                                        }
                                                     }),
                                             )
                                             .child(
@@ -241,7 +243,9 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                                                 .text_size(Metric::TypeMicro.points())
                                                 .text_color({
                                                     let it = item;
-                                                    move || t::tone_color(&it.get().status_tone)
+                                                    move || {
+                                                        Paint::Status(&it.get().status_tone).color()
+                                                    }
                                                 })
                                                 .whitespace_nowrap()
                                                 .number_of_lines(1),
@@ -256,7 +260,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                 text(move || k::sh(item.get().title.clone()))
                     .text_size(Metric::TypeControl.points())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t::text())
+                    .text_color(Paint::Body.color())
                     .truncate()
                     .whitespace_nowrap()
                     .max_w(move || {
@@ -281,7 +285,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                         } else {
                             "SF Pro Text, sans-serif"
                         })
-                        .text_color(t::text_muted())
+                        .text_color(Paint::Hint.color())
                         .truncate()
                         .whitespace_nowrap()
                         .max_w(move || {
@@ -301,7 +305,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .child(
                         text(move || k::sh(item.get().meta_line.clone()))
                             .text_size(Metric::TypeMicro.points())
-                            .text_color(t::text_muted())
+                            .text_color(Paint::Hint.color())
                             .number_of_lines(1),
                     )
                     .child(
@@ -314,7 +318,7 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                             }
                         })
                         .text_size(Metric::TypeMicro.points())
-                        .text_color(t::text_muted())
+                        .text_color(Paint::Hint.color())
                         .number_of_lines(1),
                     ),
             ),
@@ -341,13 +345,13 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .rounded_full()
             .bg(move || {
                 if item.get().depends_count > 0 {
-                    t::accent()
+                    Paint::Action.color()
                 } else {
-                    t::card_alt()
+                    Paint::AlternatePanel.color()
                 }
             })
             .border(Metric::StrokeFocus.points())
-            .border_color(t::accent()),
+            .border_color(Paint::Action.color()),
     );
 
     let port_out = k::icon_btn(
@@ -370,13 +374,13 @@ pub(super) fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             .rounded_full()
             .bg(move || {
                 if item.get().connect_src {
-                    t::ok()
+                    Paint::Success.color()
                 } else {
-                    t::accent()
+                    Paint::Action.color()
                 }
             })
             .border(Metric::StrokeFocus.points())
-            .border_color(t::card()),
+            .border_color(Paint::Panel.color()),
     );
 
     outer.child(inner_card).child(port_in).child(port_out)

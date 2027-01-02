@@ -1,11 +1,10 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::types::{
     DecisionRecord, HypothesisRecord, VerificationRecord, status_label_zh, status_tone,
 };
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
 
@@ -45,7 +44,7 @@ pub(super) fn hypotheses_view(st: Store) -> View {
                         view()
                             .p(k::Space::Lg.to_points())
                             .rounded(Metric::CornerPanel.points())
-                            .bg(t::card_alt())
+                            .bg(Paint::AlternatePanel.color())
                             .flex_col()
                             .gap(Metric::InsetDense.points())
                             .child(
@@ -53,14 +52,17 @@ pub(super) fn hypotheses_view(st: Store) -> View {
                                     .flex_row()
                                     .justify_between()
                                     .gap(k::Space::Md.to_points())
-                                    .child(k::text_label(statement, 12.5, t::text()).flex_1())
+                                    .child(
+                                        k::text_label(statement, 12.5, Paint::Body.color())
+                                            .flex_1(),
+                                    )
                                     .child(k::pill(
                                         status_label_zh(&st_label),
                                         status_tone(&st_label2),
                                     )),
                             )
                             .when(has_ev, move |v| {
-                                v.child(k::text_label(evidence.clone(), 11.5, t::text_muted()))
+                                v.child(k::text_label(evidence.clone(), 11.5, Paint::Hint.color()))
                             })
                             .into_element()
                     },
@@ -81,11 +83,11 @@ pub(super) fn hypotheses_view(st: Store) -> View {
                         view()
                             .p(k::Space::Lg.to_points())
                             .rounded(Metric::CornerPanel.points())
-                            .bg(t::card_alt())
+                            .bg(Paint::AlternatePanel.color())
                             .flex_col()
                             .gap(k::Space::Xs.to_points())
-                            .child(k::text_label(it.title, 12.5, t::text()))
-                            .child(k::text_label(it.rationale, 11.5, t::text_muted()))
+                            .child(k::text_label(it.title, 12.5, Paint::Body.color()))
+                            .child(k::text_label(it.rationale, 11.5, Paint::Hint.color()))
                             .into_element()
                     },
                 )),
@@ -115,14 +117,14 @@ pub(super) fn verifications_view(st: Store) -> View {
                             .px(k::Space::Lg.to_points())
                             .py(k::Space::Md.to_points())
                             .rounded(Metric::CornerInput.points())
-                            .bg(t::warn().opacity(0.10))
+                            .bg(Paint::Warning.color().opacity(0.10))
                             .border(Metric::StrokeOutline.points())
-                            .border_color(t::warn().opacity(0.32))
+                            .border_color(Paint::Warning.color().opacity(0.32))
                             .test_id("verify-non-git-notice")
                             .child(k::text_label(
                                 "当前工作区不是 Git 仓库，已禁用快照回退按钮",
                                 11.5,
-                                t::warn(),
+                                Paint::Warning.color(),
                             ))
                             .into_element()
                     },
@@ -156,17 +158,17 @@ pub(super) fn verifications_view(st: Store) -> View {
                         let vid = v.id.clone();
                         view()
                             .p(k::Space::Lg.to_points())
-                            .rounded(px(11.0))
+                            .rounded(Metric::InsetPanel.points())
                             .bg(if passed {
-                                t::ok().opacity(0.07)
+                                Paint::Success.color().opacity(0.07)
                             } else {
-                                t::bad().opacity(0.07)
+                                Paint::Error.color().opacity(0.07)
                             })
                             .border(Metric::StrokeOutline.points())
                             .border_color(if passed {
-                                t::ok().opacity(0.3)
+                                Paint::Success.color().opacity(0.3)
                             } else {
-                                t::bad().opacity(0.3)
+                                Paint::Error.color().opacity(0.3)
                             })
                             .flex_col()
                             .gap(k::Space::Sm.to_points())
@@ -179,14 +181,18 @@ pub(super) fn verifications_view(st: Store) -> View {
                                     .child(k::text_label(
                                         title,
                                         12.5,
-                                        if passed { t::ok() } else { t::bad() },
+                                        if passed {
+                                            Paint::Success.color()
+                                        } else {
+                                            Paint::Error.color()
+                                        },
                                     ))
                                     .child(
                                         view()
                                             .flex_row()
                                             .items_center()
                                             .gap(k::Space::Md.to_points())
-                                            .child(k::mono_label(time, 10.5, t::text_muted()))
+                                            .child(k::mono_label(time, 10.5, Paint::Hint.color()))
                                             .when(is_git && matched_cp.is_some(), move |row| {
                                                 let cp_fk = matched_cp.clone().unwrap();
                                                 let cp_rw = cp_fk.clone();
@@ -207,9 +213,13 @@ pub(super) fn verifications_view(st: Store) -> View {
                                             }),
                                     ),
                             )
-                            .child(k::text_label(summary, 12.0, t::text_sec()))
+                            .child(k::text_label(summary, 12.0, Paint::Secondary.color()))
                             .when(has_cmds, move |el| {
-                                el.child(k::mono_label(cmds.clone(), 11.0, t::accent_soft()))
+                                el.child(k::mono_label(
+                                    cmds.clone(),
+                                    11.0,
+                                    Paint::ActionSurface.color(),
+                                ))
                             })
                             .into_element()
                     },
@@ -243,7 +253,7 @@ pub(super) fn capsule_view(st: Store) -> View {
                             .child(k::text_label(
                                 "切换不同 Agent 内核前预览要交接的压缩上下文",
                                 11.5,
-                                t::text_muted(),
+                                Paint::Hint.color(),
                             )),
                     )
                     .child(
@@ -282,12 +292,12 @@ pub(super) fn capsule_view(st: Store) -> View {
                     }
                 })
                 .text_size(Metric::TypeSmall.points())
-                .text_color(t::accent_soft()),
+                .text_color(Paint::ActionSurface.color()),
             )
             .child(
                 view()
                     .flex_1()
-                    .bg(t::well())
+                    .bg(Paint::Recessed.color())
                     .rounded(Metric::CornerPanel.points())
                     .p(k::Space::Lg.to_points())
                     .overflow_hidden()

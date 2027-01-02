@@ -1,8 +1,7 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn disconnected_banner(st: Store) -> AnyElement {
@@ -36,9 +35,9 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                     .flex_none()
                     .px(Metric::InsetSection.points())
                     .py(Metric::InsetRelaxed.points())
-                    .bg(t::bad().opacity(0.11))
+                    .bg(Paint::Error.color().opacity(0.11))
                     .border_b(Metric::StrokeOutline.points())
-                    .border_color(t::bad().opacity(0.35))
+                    .border_color(Paint::Error.color().opacity(0.35))
                     .test_id("banner-disconnected")
                     .child(
                         view()
@@ -62,7 +61,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                 view()
                                                     .size(k::Space::Md.to_points())
                                                     .rounded_full()
-                                                    .bg(t::bad())
+                                                    .bg(Paint::Error.color())
                                                     .flex_none(),
                                             )
                                             .child(
@@ -75,7 +74,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                 })
                                                 .text_size(Metric::TypeLabel.points())
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(t::bad())
+                                                .text_color(Paint::Error.color())
                                                 .flex_none(),
                                             )
                                             .child(
@@ -92,7 +91,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                 })
                                                 .text_size(Metric::TypeSmall.points())
                                                 .font_family("SF Mono, Menlo, monospace")
-                                                .text_color(t::text_sec())
+                                                .text_color(Paint::Secondary.color())
                                                 .number_of_lines(1),
                                             ),
                                     )
@@ -179,7 +178,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                                 ))
                                             })
                                             .text_size(Metric::TypeAnnotation.points())
-                                            .text_color(t::bad())
+                                            .text_color(Paint::Error.color())
                                             .test_id("banner-conn-error")
                                             .into_element()
                                         },
@@ -196,7 +195,7 @@ pub(super) fn disconnected_banner(st: Store) -> AnyElement {
                                             })
                                             .text_size(Metric::TypeTimestamp.points())
                                             .font_family("SF Mono, Menlo, monospace")
-                                            .text_color(t::text_muted())
+                                            .text_color(Paint::Hint.color())
                                             .flex_none()
                                             .into_element()
                                         },
@@ -222,9 +221,9 @@ pub(super) fn status_strip(st: Store) -> View {
         .items_center()
         .justify_between()
         .px(Metric::InsetSection.points())
-        .bg(t::bg_side())
+        .bg(Paint::Sidebar.color())
         .border_t(Metric::StrokeOutline.points())
-        .border_color(t::hairline())
+        .border_color(Paint::Divider.color())
         .child(
             view()
                 .flex_row()
@@ -240,12 +239,14 @@ pub(super) fn status_strip(st: Store) -> View {
                                 .size(k::Space::Sm.to_points())
                                 .rounded_full()
                                 .bg(move || match st_col_dot.effective_connection_state() {
-                                    workstation_desktop_core::ConnectionState::Connected => t::ok(),
+                                    workstation_desktop_core::ConnectionState::Connected => {
+                                        Paint::Success.color()
+                                    }
                                     workstation_desktop_core::ConnectionState::Connecting => {
-                                        t::warn()
+                                        Paint::Warning.color()
                                     }
                                     workstation_desktop_core::ConnectionState::Disconnected => {
-                                        t::bad()
+                                        Paint::Error.color()
                                     }
                                 }),
                         )
@@ -281,13 +282,13 @@ pub(super) fn status_strip(st: Store) -> View {
                             .text_color(move || {
                                 match st_col_txt.effective_connection_state() {
                                     workstation_desktop_core::ConnectionState::Connected => {
-                                        t::text_sec()
+                                        Paint::Secondary.color()
                                     }
                                     workstation_desktop_core::ConnectionState::Connecting => {
-                                        t::warn()
+                                        Paint::Warning.color()
                                     }
                                     workstation_desktop_core::ConnectionState::Disconnected => {
-                                        t::bad()
+                                        Paint::Error.color()
                                     }
                                 }
                             }),
@@ -296,7 +297,7 @@ pub(super) fn status_strip(st: Store) -> View {
                 .child(k::text_label(
                     crate::ui_copy::STATUS_SHORTCUTS,
                     10.5,
-                    t::text_muted(),
+                    Paint::Hint.color(),
                 )),
         )
         .child(when(
@@ -312,7 +313,7 @@ pub(super) fn status_strip(st: Store) -> View {
                 })
                 .text_size(px(10.2))
                 .font_family("SF Mono, Menlo, monospace")
-                .text_color(t::text_muted())
+                .text_color(Paint::Hint.color())
                 .test_id("status-dev-endpoint")
                 .into_element()
             },
@@ -339,7 +340,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                 px(54.0)
             }
         })
-        .right(px(20.0))
+        .right(k::Space::Xxl.to_points())
         .z_index(3000)
         .max_w(px(560.0))
         .test_id("toast-live-region")
@@ -365,9 +366,11 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                             .gap(Metric::InsetField.points())
                             .px(Metric::InsetSection.points())
                             .py(Metric::InsetRelaxed.points())
-                            .bg(t::modal_bg())
+                            .bg(Paint::Dialog.color())
                             .border_color(move || {
-                                t::tone_color(&st_d.notice_tone().get()).opacity(0.45)
+                                Paint::Status(&st_d.notice_tone().get())
+                                    .color()
+                                    .opacity(0.45)
                             })
                             .shadow_lg()
                             .child(
@@ -377,10 +380,14 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                                     .px(Metric::InsetRowPlus.points())
                                     .py(k::Space::Xxs.to_points())
                                     .rounded_full()
-                                    .bg(move || t::tone_bg(&st_badge_bg.notice_tone().get()))
+                                    .bg(move || {
+                                        Paint::StatusSurface(&st_badge_bg.notice_tone().get())
+                                            .color()
+                                    })
                                     .border(Metric::StrokeOutline.points())
                                     .border_color(move || {
-                                        t::tone_color(&st_badge_bd.notice_tone().get())
+                                        Paint::Status(&st_badge_bd.notice_tone().get())
+                                            .color()
                                             .opacity(0.28)
                                     })
                                     .flex_none()
@@ -393,7 +400,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                                         .text_size(Metric::TypeTimestamp.points())
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
-                                            t::tone_color(&st_badge_col.notice_tone().get())
+                                            Paint::Status(&st_badge_col.notice_tone().get()).color()
                                         })
                                         .number_of_lines(1),
                                     ),
@@ -401,11 +408,14 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                             .child(
                                 text(move || k::sh(st_t.notice().get()))
                                     .text_size(Metric::TypeLabel.points())
-                                    .text_color(t::text())
+                                    .text_color(Paint::Body.color())
                                     .max_w(px(400.0)),
                             )
                             .child(k::icon_button(
-                                Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                                Some(
+                                    k::icon_glyph("×", Paint::Secondary.color(), 12.5)
+                                        .into_element(),
+                                ),
                                 "关闭",
                                 "关闭提示",
                                 k::BtnKind::Ghost,

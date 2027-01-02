@@ -1,9 +1,8 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::types::{PlanStep, WorkUnitRecord};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
@@ -32,9 +31,9 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                 .px(Metric::InsetSection.points())
                 .py(k::Space::Lg.to_points())
                 .rounded(Metric::CornerPanel.points())
-                .bg(t::warn().opacity(0.12))
+                .bg(Paint::Warning.color().opacity(0.12))
                 .border(Metric::StrokeOutline.points())
-                .border_color(t::warn().opacity(0.45))
+                .border_color(Paint::Warning.color().opacity(0.45))
                 .test_id("plan-approval-banner")
                 .child(
                     view()
@@ -51,14 +50,14 @@ pub(super) fn plan_approval_bar(st: Store) -> AnyElement {
                                     text("只读计划已生成 · 等待确认后开始修改文件")
                                         .text_size(Metric::TypeBody.points())
                                         .font_weight(FontWeight::BOLD)
-                                        .text_color(t::warn()),
+                                        .text_color(Paint::Warning.color()),
                                 )
                                 .child(
                                     text(
                                         "当前仅完成代码库只读分析，尚未对工作区文件进行任何修改。",
                                     )
                                     .text_size(Metric::TypeDetail.points())
-                                    .text_color(t::text_sec()),
+                                    .text_color(Paint::Secondary.color()),
                                 ),
                         )
                         .child(
@@ -234,7 +233,7 @@ pub(super) fn rules_view(st: Store) -> View {
                 )
                 .child(when(
                     move || st_loading.task_instructions_loading().get(),
-                    || k::text_label("正在扫描工作区指令文件与活跃 MCP…", 11.5, t::accent_soft()).into_element(),
+                    || k::text_label("正在扫描工作区指令文件与活跃 MCP…", 11.5, Paint::ActionSurface.color()).into_element(),
                 ))
                 .child(when(
                     move || !st_err_c.task_instructions_error().get().is_empty(),
@@ -242,7 +241,7 @@ pub(super) fn rules_view(st: Store) -> View {
                         let s = st_err_b.clone();
                         text(move || k::sh(s.task_instructions_error().get()))
                             .text_size(Metric::TypeSmall.points())
-                            .text_color(t::bad())
+                            .text_color(Paint::Error.color())
                             .into_element()
                     },
                 ))
@@ -283,19 +282,19 @@ pub(super) fn rules_view(st: Store) -> View {
                                             .text_size(Metric::TypeEmphasis.points())
                                             .font_family("SF Mono, Menlo, monospace")
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(t::text()),
+                                            .text_color(Paint::Body.color()),
                                     )
                                     .child(k::text_label(
                                         format!("{} · {}", f.kind, size_label),
                                         10.8,
-                                        t::text_muted(),
+                                        Paint::Hint.color(),
                                     )),
                             )
                             .child(
                                 text(f.preview)
                                     .text_size(Metric::TypeAnnotation.points())
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_sec())
+                                    .text_color(Paint::Secondary.color())
                                     .select_text(),
                             )
                             .into_element()
@@ -338,17 +337,17 @@ pub(super) fn rules_view(st: Store) -> View {
                                         text(s.name)
                                             .text_size(Metric::TypeEmphasis.points())
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(t::text()),
+                                            .text_color(Paint::Body.color()),
                                     )
-                                    .child(k::text_label(badge, 10.8, t::accent())),
+                                    .child(k::text_label(badge, 10.8, Paint::Action.color())),
                             )
                             .child(
                                 text(s.target)
                                     .text_size(Metric::TypeAnnotation.points())
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_sec()),
+                                    .text_color(Paint::Secondary.color()),
                             )
-                            .child(k::text_label(meta, 10.5, t::text_muted()))
+                            .child(k::text_label(meta, 10.5, Paint::Hint.color()))
                             .into_element()
                     },
                 )),
@@ -392,7 +391,7 @@ pub(super) fn plan_view(st: Store) -> View {
                             })
                             .text_size(Metric::TypeTimestamp.points())
                             .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::text_muted()),
+                            .text_color(Paint::Hint.color()),
                         ),
                 )
                 .child(when(
@@ -417,13 +416,13 @@ pub(super) fn plan_view(st: Store) -> View {
                                 text(move || k::sh(format!("{:02}", idx.get() + 1)))
                                     .text_size(Metric::TypeSmall.points())
                                     .font_family("Menlo, monospace")
-                                    .text_color(t::accent_soft())
+                                    .text_color(Paint::ActionSurface.color())
                                     .w(Metric::WidthIndicator.points()),
                             )
                             .child(
                                 text(move || k::sh(title_sig.get().title))
                                     .text_size(Metric::TypeControl.points())
-                                    .text_color(t::text())
+                                    .text_color(Paint::Body.color())
                                     .flex_1(),
                             )
                             .child(k::status_pill_dynamic(move || status_sig.get().status))
@@ -453,11 +452,11 @@ pub(super) fn plan_view(st: Store) -> View {
                             .px(k::Space::Lg.to_points())
                             .py(k::Space::Md.to_points())
                             .rounded(Metric::CornerInput.points())
-                            .bg(t::card_alt())
+                            .bg(Paint::AlternatePanel.color())
                             .child(
                                 text(move || k::sh(item.get().title))
                                     .text_size(Metric::TypeLabel.points())
-                                    .text_color(t::text())
+                                    .text_color(Paint::Body.color())
                                     .flex_1(),
                             )
                             .child(k::status_pill_dynamic(move || item.get().status))

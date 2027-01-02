@@ -2,8 +2,8 @@ use crate::state::{DesktopIntent, Store};
 use crate::theme as t;
 use crate::types::{AttentionItem, TaskSummary, status_label_zh};
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
 use crate::ui_kit::card;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub fn board_view(st: Store) -> View {
@@ -25,7 +25,7 @@ pub fn board_view(st: Store) -> View {
                         .flex_col()
                         .gap(Metric::InsetCompact.points())
                         .child(k::heading("任务看板 · 全局态势与门禁审批", 15.5))
-                        .child(k::text_label("所有入口殊途同归：点击任意卡片进入该任务的执行流、Diff、移动验证与上下文", 11.5, t::text_muted())),
+                        .child(k::text_label("所有入口殊途同归：点击任意卡片进入该任务的执行流、Diff、移动验证与上下文", 11.5, Paint::Hint.color())),
                 )
                 .child(
                     view()
@@ -84,10 +84,10 @@ fn stat_cards_row(st: Store) -> View {
                 .p(Metric::InsetSection.points())
                 .flex_col()
                 .gap(k::Space::Sm.to_points())
-                .child(k::text_label(title.to_string(), 11.5, t::text_muted()))
+                .child(k::text_label(title.to_string(), 11.5, Paint::Hint.color()))
                 .child(
                     text(move || k::sh(getter(&st_s.overview().get().stats).to_string()))
-                        .text_size(px(24.0))
+                        .text_size(k::Space::Xxxl.to_points())
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::ac(col_sel(&t::current()))),
                 )
@@ -108,8 +108,8 @@ fn attention_section(st: Store) -> AnyElement {
             let st_cnt_inner = st_cnt.clone();
             card()
                 .p(px(13.0))
-                .border_color(t::warn().opacity(0.4))
-                .bg(t::tone_bg("warn"))
+                .border_color(Paint::Warning.color().opacity(0.4))
+                .bg(Paint::StatusSurface("warn").color())
                 .flex_col()
                 .gap(Metric::InsetRelaxed.points())
                 .child(
@@ -120,7 +120,7 @@ fn attention_section(st: Store) -> AnyElement {
                         .child(k::text_label(
                             "需要你的注意（Attention Inbox）",
                             13.0,
-                            t::warn(),
+                            Paint::Warning.color(),
                         ))
                         .child(
                             text(move || {
@@ -130,7 +130,7 @@ fn attention_section(st: Store) -> AnyElement {
                                 ))
                             })
                             .text_size(Metric::TypeCaption.points())
-                            .text_color(t::text_muted()),
+                            .text_color(Paint::Hint.color()),
                         ),
                 )
                 .child(each(
@@ -195,7 +195,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
     view()
         .p(Metric::InsetField.points())
         .rounded(Metric::CornerPanel.points())
-        .bg(t::card())
+        .bg(Paint::Panel.color())
         .flex_row()
         .items_center()
         .justify_between()
@@ -208,7 +208,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .child(
                     text(move || k::sh(item.get().title))
                         .text_size(Metric::TypeControl.points())
-                        .text_color(t::text())
+                        .text_color(Paint::Body.color())
                         .line_height(px(12.5 * 1.38)),
                 )
                 .child(
@@ -220,7 +220,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                         ))
                     })
                     .text_size(Metric::TypeAnnotation.points())
-                    .text_color(t::text_sec())
+                    .text_color(Paint::Secondary.color())
                     .line_height(px(11.2 * 1.38)),
                 ),
         )
@@ -414,11 +414,11 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
     k::interactive_row("", move || st.select_task(&item.get().id))
         .w_full()
         .p(k::Space::Lg.to_points())
-        .rounded(px(11.0))
-        .bg(t::card_alt())
+        .rounded(Metric::InsetPanel.points())
+        .bg(Paint::AlternatePanel.color())
         .border(Metric::StrokeOutline.points())
-        .border_color(t::border())
-        .hover(|s| s.bg(t::btn_sec_hover()))
+        .border_color(Paint::Outline.color())
+        .hover(|s| s.bg(Paint::ButtonHover.color()))
         .transition_all()
         .duration(160.0)
         .flex_row()
@@ -433,7 +433,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                 .child(
                     text(move || k::sh(item.get().title))
                         .text_size(Metric::TypeBody.points())
-                        .text_color(t::text())
+                        .text_color(Paint::Body.color())
                         .line_height(px(13.0 * 1.38)),
                 )
                 .child(
@@ -449,7 +449,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                         ))
                     })
                     .text_size(Metric::TypeAnnotation.points())
-                    .text_color(t::text_muted())
+                    .text_color(Paint::Hint.color())
                     .number_of_lines(1),
                 ),
         )
@@ -471,7 +471,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                         }
                     })
                     .text_size(Metric::TypeTimestamp.points())
-                    .text_color(t::accent_soft())
+                    .text_color(Paint::ActionSurface.color())
                     .font_family("SF Mono, Menlo, monospace"),
                 )
                 .child(
@@ -480,7 +480,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                         k::sh(format_board_task_meta(&m))
                     })
                     .text_size(Metric::TypeTimestamp.points())
-                    .text_color(t::text_muted())
+                    .text_color(Paint::Hint.color())
                     .font_family("SF Mono, Menlo, monospace"),
                 )
                 .child(k::status_pill_dynamic(move || item.get().status)),

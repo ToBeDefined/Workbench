@@ -4,10 +4,9 @@ use super::node_fields::{
 };
 use super::runtime_card::runtime_node_card;
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_copy;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
@@ -23,7 +22,7 @@ pub(super) fn node_props_view(st: Store, window_id: &str) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("节点属性", t::typography::SIZE_MD))
+                .child(k::heading("节点属性", k::Space::Lg.px_value()))
                 .child(k::btn_small(
                     "取消选中",
                     k::BtnKind::Ghost,
@@ -352,7 +351,7 @@ fn advanced_node_id_card(st: Store) -> View {
                     })
                 })
                 .text_size(Metric::TypeBadge.points())
-                .text_color(t::text_muted()),
+                .text_color(Paint::Hint.color()),
             ),
         )
         .child(when(move || adv_open.get(), {
@@ -394,7 +393,7 @@ fn advanced_node_id_card(st: Store) -> View {
                     .child(k::text_label(
                         ui_copy::STUDIO_FIELD_NODE_ID_HINT,
                         10.2,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     ))
                     .into_element()
             }

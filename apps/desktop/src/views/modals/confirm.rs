@@ -1,7 +1,6 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::prelude::*;
 
 pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
@@ -46,17 +45,17 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
                         })
                         .text_size(Metric::TypeBody.points())
                         .font_weight(FontWeight::BOLD)
-                        .text_color(t::text()),
+                        .text_color(Paint::Body.color()),
                     )
                     .child(k::text_label(
                         "执行回退时：如果当前有轮次正在运行，将先中断该轮次；随后还原快照中的文件并清理该快照之后新建的未忽略文件，但不会修改 HEAD、分支、stash 或 Git 暂存区。",
                         12.0,
-                        t::text_sec(),
+                        Paint::Secondary.color(),
                     ))
                     .child(k::text_label(
                         "Agent 对话上下文保持不变，回退后可直接发送新指令引导修复。",
                         11.5,
-                        t::text_muted(),
+                        Paint::Hint.color(),
                     )),
             )
             .child(
@@ -67,10 +66,10 @@ pub(super) fn rewind_confirm_modal(st: Store) -> AnyElement {
                     .px(k::Space::Xxl.to_points())
                     .py(Metric::InsetSection.points())
                     .border_t(Metric::StrokeOutline.points())
-                    .border_color(t::border())
+                    .border_color(Paint::Outline.color())
                     .child(when(
                         move || st_busy.rewind_busy().get(),
-                        || k::text_label("正在中断活跃轮次并还原工作区…", 11.5, t::accent_soft()).into_element(),
+                        || k::text_label("正在中断活跃轮次并还原工作区…", 11.5, Paint::ActionSurface.color()).into_element(),
                     ))
                     .child(
                         view()
@@ -132,12 +131,12 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                             })
                             .text_size(Metric::TypeBody.points())
                             .font_weight(FontWeight::BOLD)
-                            .text_color(t::text()),
+                            .text_color(Paint::Body.color()),
                         )
                         .child(k::text_label(
                             "将在隔离的 Git Worktree 目录中还原该快照并附带截至该轮次的上下文胶囊；原任务的文件、状态与运行中的轮次均不会被中断或修改。",
                             12.0,
-                            t::text_sec(),
+                            Paint::Secondary.color(),
                         ))
                         .child(k::labeled_text_field(
                             "新任务标题（可选）",
@@ -165,14 +164,14 @@ pub(super) fn fork_confirm_modal(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(when(
                             move || st_busy.fork_busy().get(),
                             || {
                                 k::text_label(
                                     "正在创建隔离 Worktree 与上下文胶囊…",
                                     11.5,
-                                    t::accent_soft(),
+                                    Paint::ActionSurface.color(),
                                 )
                                 .into_element()
                             },
@@ -237,17 +236,17 @@ pub(super) fn cancel_confirm_modal(st: Store) -> AnyElement {
                             })
                             .text_size(Metric::TypeBody.points())
                             .font_weight(FontWeight::BOLD)
-                            .text_color(t::text()),
+                            .text_color(Paint::Body.color()),
                         )
                         .child(k::text_label(
                             "取消任务将立即停止当前运行、关闭待审批门禁，并释放占用的工作区与设备租约。",
                             12.0,
-                            t::text_sec(),
+                            Paint::Secondary.color(),
                         ))
                         .child(k::text_label(
                             "如果只是想暂时停下或纠偏，建议优先使用「停止本轮」或「暂停」，按 Esc 可关闭此窗口。",
                             11.5,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )),
                 )
                 .child(
@@ -259,7 +258,7 @@ pub(super) fn cancel_confirm_modal(st: Store) -> AnyElement {
                         .px(k::Space::Xxl.to_points())
                         .py(Metric::InsetSection.points())
                         .border_t(Metric::StrokeOutline.points())
-                        .border_color(t::border())
+                        .border_color(Paint::Outline.color())
                         .child(k::btn(
                             "返回",
                             k::BtnKind::Secondary,
