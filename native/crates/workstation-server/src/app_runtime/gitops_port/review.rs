@@ -1,41 +1,41 @@
 use super::super::auth_from_actor;
 use super::{ServerGitOpsPort, parse_pr_number, resolve_gitops_target};
-use crate::types::*;
-use serde::Serialize;
-use serde_json::Value;
 use workstation_application::{
-    ActorContext, AppError, BoxFuture, CodeHostTarget, CreateDraftReviewRequest, GetReviewResponse,
+    ActorContext, AppError, BoxFuture, CodeHostTarget, CreateDraftPrParams,
+    CreateDraftReviewRequest, CreateDraftReviewResponse, GetReviewResponse, GitHubPrListParams,
+    GitHubPrQueryParams, ListReviewsResponse, ReviewChecksResponse, ReviewCommentsResponse,
+    ReviewDiffResponse,
 };
-
-fn to_rpc_json<T: Serialize>(resp: T) -> Result<Value, AppError> {
-    serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
-}
 
 pub(super) fn github_create_draft_pr<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: CreateDraftPrParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, CreateDraftReviewResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, tid) = resolve_gitops_target(state, &auth, &params).await?;
-        let req: GithubCreateDraftPrRequest = serde_json::from_value(params).map_err(|e| {
-            AppError::invalid(format!("invalid github.createDraftPr params: {}", e))
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, tid) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
+        let source_branch = params.source_branch.ok_or_else(|| {
+            AppError::invalid("invalid github.createDraftPr params: missing field `sourceBranch`")
         })?;
+        let title = params.title.ok_or_else(|| {
+            AppError::invalid("invalid github.createDraftPr params: missing field `title`")
+        })?;
+        let req = CreateDraftReviewRequest {
+            title,
+            body: params.body.unwrap_or_default(),
+            base: params.target_branch,
+            head: Some(source_branch),
+            draft: params.draft,
+            auto_merge: params.auto_merge,
+        };
+        let target = CodeHostTarget::Workspace(canon_cwd.clone());
         let resp = state
             .hosts
             .require("github")?
-            .create_draft_review(
-                &CodeHostTarget::Workspace(canon_cwd.clone()),
-                CreateDraftReviewRequest {
-                    title: req.title,
-                    body: req.body.unwrap_or_default(),
-                    base: req.target_branch,
-                    head: Some(req.source_branch),
-                    draft: req.draft,
-                    auto_merge: req.auto_merge,
-                },
-            )
+            .create_draft_review(&target, req)
             .await?;
         if let Some(ref task_id) = tid {
             let url = resp.url().unwrap_or_default();
@@ -57,39 +57,43 @@ pub(super) fn github_create_draft_pr<'a>(
                 )
                 .await;
         }
-        to_rpc_json(resp)
+        Ok(resp)
     })
 }
 
 pub(super) fn github_list_prs<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: GitHubPrListParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ListReviewsResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, _) = resolve_gitops_target(state, &auth, &params).await?;
-        let pr_state = params.get("state").and_then(Value::as_str);
-        let limit = params.get("limit").and_then(Value::as_i64);
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, _) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
         let host = state.hosts.require("github")?;
         let target = CodeHostTarget::Workspace(canon_cwd);
-        to_rpc_json(host.list_reviews(&target, pr_state, limit).await?)
+        host.list_reviews(&target, params.state.as_deref(), params.limit)
+            .await
     })
 }
 
 pub(super) fn github_get_pr<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: GitHubPrQueryParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, GetReviewResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, tid) = resolve_gitops_target(state, &auth, &params).await?;
-        let number = parse_pr_number(&params)?;
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, tid) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
+        let number = parse_pr_number(params.number, params.pr_number, params.iid)?;
+        let target = CodeHostTarget::Workspace(canon_cwd);
         let resp = state
             .hosts
             .require("github")?
-            .get_review(&CodeHostTarget::Workspace(canon_cwd), number)
+            .get_review(&target, number)
             .await?;
         if let GetReviewResponse::Github(pr) = &resp
             && let Some(ref task_id) = tid
@@ -108,38 +112,43 @@ pub(super) fn github_get_pr<'a>(
                 )
                 .await;
         }
-        to_rpc_json(resp)
+        Ok(resp)
     })
 }
 
 pub(super) fn github_get_pr_diff<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: GitHubPrQueryParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ReviewDiffResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, _) = resolve_gitops_target(state, &auth, &params).await?;
-        let number = parse_pr_number(&params)?;
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, _) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
+        let number = parse_pr_number(params.number, params.pr_number, params.iid)?;
         let host = state.hosts.require("github")?;
         let target = CodeHostTarget::Workspace(canon_cwd);
-        to_rpc_json(host.get_review_diff(&target, number).await?)
+        host.get_review_diff(&target, number).await
     })
 }
 
 pub(super) fn github_get_pr_checks<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: GitHubPrQueryParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ReviewChecksResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, tid) = resolve_gitops_target(state, &auth, &params).await?;
-        let number = parse_pr_number(&params)?;
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, tid) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
+        let number = parse_pr_number(params.number, params.pr_number, params.iid)?;
+        let target = CodeHostTarget::Workspace(canon_cwd);
         let resp = state
             .hosts
             .require("github")?
-            .get_review_checks(&CodeHostTarget::Workspace(canon_cwd), number)
+            .get_review_checks(&target, number)
             .await?;
         if let Some(ref task_id) = tid
             && let Ok(Some(task)) = state.store.get_task(task_id).await
@@ -151,24 +160,23 @@ pub(super) fn github_get_pr_checks<'a>(
                 .set_task_ci_status(task_id, &resp.summary.ci_status, None)
                 .await;
         }
-        to_rpc_json(resp)
+        Ok(resp)
     })
 }
 
 pub(super) fn github_get_pr_comments<'a>(
     state: &'a ServerGitOpsPort,
-    params: Value,
+    params: GitHubPrQueryParams,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, ReviewCommentsResponse> {
     let auth = auth_from_actor(actor);
     Box::pin(async move {
-        let (canon_cwd, _) = resolve_gitops_target(state, &auth, &params).await?;
-        let number = parse_pr_number(&params)?;
-        state
-            .hosts
-            .require("github")?
-            .get_review_comments(&CodeHostTarget::Workspace(canon_cwd), number)
-            .await
-            .and_then(to_rpc_json)
+        let cwd_arg = params.cwd.as_deref().or(params.repo_path.as_deref());
+        let (canon_cwd, _) =
+            resolve_gitops_target(state, &auth, params.task_id.as_deref(), cwd_arg).await?;
+        let number = parse_pr_number(params.number, params.pr_number, params.iid)?;
+        let host = state.hosts.require("github")?;
+        let target = CodeHostTarget::Workspace(canon_cwd);
+        host.get_review_comments(&target, number).await
     })
 }

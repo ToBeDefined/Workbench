@@ -1,5 +1,6 @@
 mod code_host;
 mod gate;
+mod gitops;
 mod launch;
 mod task;
 mod workflow;
@@ -17,6 +18,13 @@ pub use code_host::{
     TestConnectionResponse,
 };
 pub use gate::{CreateGateInput, GateChoice, GateRecord, GateResolveRequest, PolicyRuleRecord};
+pub use gitops::{
+    CreateDraftPrParams, GitHubPrListParams, GitHubPrQueryParams, GitlabConfigResponse,
+    RepoApplyToBaseParams, RepoApplyToBaseResponse, RepoCommitParams, RepoCommitResponse,
+    RepoDiffFileParams, RepoDiffParams, RepoDiffResponse, RepoDiffSummary, RepoDiscardResponse,
+    RepoFileParams, RepoFileResponse, RepoHunkParams, RepoPathActionResponse, RepoPushParams,
+    RepoPushResponse, RepoStageParams, RepoTreeEntry, RepoTreeParams, RepoTreeResponse,
+};
 pub use launch::{
     CapsuleInputs, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
     OverviewSnapshot, TemplateSeedOwned, VerifiedAuthToken, WorkflowGraphSnapshot,
