@@ -906,32 +906,106 @@ struct FakeSystemOpsPort {
 }
 
 impl SystemOpsPort for FakeSystemOpsPort {
-    fn health(&self, _include_paths: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    fn health(&self, _include_paths: bool) -> BoxFuture<'_, crate::ports::SystemHealthResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::SystemHealthResponse {
+            ok: true,
+            engine: "test".into(),
+            version: "0".into(),
+            pid: 1,
+            protocol_version: 1,
+            uptime_ms: 0,
+            connected_clients: 0,
+            db: json!({}),
+            socket_path: None,
+            home: None,
+        })))
     }
-    fn schemas(&self) -> Value {
-        json!({})
+    fn schemas(&self) -> crate::ports::RpcSchemaBundle {
+        Default::default()
     }
-    fn capabilities(&self, _include_binary_path: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn capabilities(
+        &self,
+        _include_binary_path: bool,
+    ) -> BoxFuture<'_, crate::ports::CapabilityManifest> {
+        Box::pin(std::future::ready(Ok(crate::ports::CapabilityManifest {
+            schema_version: 1,
+            engine: "test".into(),
+            server_version: "0".into(),
+            protocol_version: 1,
+            capabilities: Vec::new(),
+            drivers: Vec::new(),
+        })))
     }
-    fn launch(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn launch(
+        &self,
+        _req: crate::ports::LaunchRequest,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, crate::ports::SystemLaunchResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::SystemLaunchResponse::Reused(crate::ports::SystemLaunchReusedResponse {
+                task_id: "t-1".into(),
+                mode: "autonomy".into(),
+                status: "running".into(),
+                reused: false,
+                started: true,
+                thread_id: None,
+                verify_commands: Vec::new(),
+                graph_version: 1,
+            }),
+        )))
     }
-    fn overview(&self, _limit: i64, _params: Value, _include_gates: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn overview(
+        &self,
+        _limit: i64,
+        _archive_filter: crate::ports::ArchiveFilter,
+        _include_gates: bool,
+    ) -> BoxFuture<'_, crate::ports::SystemOverviewResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::SystemOverviewResponse {
+                attention: crate::ports::OverviewAttentionSummary {
+                    total: 0,
+                    items: Vec::new(),
+                },
+                missions: Vec::new(),
+                open_gates: Vec::new(),
+                stats: crate::ports::OverviewStats {
+                    active_tasks: 0,
+                    open_gates: 0,
+                    done_tasks: 0,
+                    failed_tasks: 0,
+                    attention_count: 0,
+                },
+                ts: 0,
+            },
+        )))
     }
-    fn mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn mission(&self, _task_id: &str, _include_gates: bool) -> BoxFuture<'_, MissionResponse> {
+        Box::pin(std::future::ready(Ok(fake_mission())))
     }
-    fn resources(&self) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn resources(&self) -> BoxFuture<'_, crate::ports::SystemResourcesResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::SystemResourcesResponse {
+                pool_slots: Vec::new(),
+                devices: Vec::new(),
+                worktrees: Vec::new(),
+                summary: crate::ports::SystemResourcesSummary {
+                    pool_total: 0,
+                    pool_leased: 0,
+                    devices_total: 0,
+                    worktrees_total: 0,
+                    worktrees_dirty: 0,
+                    worktrees_orphan: 0,
+                },
+            },
+        )))
     }
     fn new_subscription_id(&self) -> String {
         "sub-1".into()
     }
-    fn list_pool_slots(&self) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "slots": [] }))))
+    fn list_pool_slots(&self) -> BoxFuture<'_, crate::ports::PoolSlotsResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::PoolSlotsResponse {
+            slots: Vec::new(),
+        })))
     }
     fn import_pool_slots(
         &self,
@@ -939,8 +1013,10 @@ impl SystemOpsPort for FakeSystemOpsPort {
         _labels: Vec<String>,
         _reset_cmd: Option<String>,
         _actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "slots": [] }))))
+    ) -> BoxFuture<'_, crate::ports::PoolSlotsResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::PoolSlotsResponse {
+            slots: Vec::new(),
+        })))
     }
     fn release_pool_slot(
         &self,
@@ -950,22 +1026,44 @@ impl SystemOpsPort for FakeSystemOpsPort {
     ) -> BoxFuture<'_, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn worktree_remove(&self, _params: Value) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    fn worktree_remove(
+        &self,
+        _input: crate::ports::WorktreeRemoveInput,
+    ) -> BoxFuture<'_, crate::ports::WorktreeRemoveResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::WorktreeRemoveResponse::ByTask(
+                crate::ports::WorktreeRemoveByTaskResponse {
+                    ok: true,
+                    task_id: "t-1".into(),
+                    cleanup: Value::Null,
+                },
+            ),
+        )))
     }
-    fn worktree_prune(&self, _params: Value) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    fn worktree_prune(
+        &self,
+        _input: crate::ports::WorktreePruneInput,
+    ) -> BoxFuture<'_, crate::ports::WorktreePruneResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::WorktreePruneResponse {
+                ok: true,
+                pruned_repos: Vec::new(),
+                cleared_tasks: Vec::new(),
+            },
+        )))
     }
-    fn list_devices(&self) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "devices": [] }))))
+    fn list_devices(&self) -> BoxFuture<'_, crate::ports::DeviceListResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::DeviceListResponse {
+            devices: Vec::new(),
+        })))
     }
     fn acquire_device(
         &self,
         _device_id: &str,
         _task_id: &str,
         _ttl_ms: i64,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, crate::ports::DeviceLease> {
+        Box::pin(std::future::ready(Ok(crate::ports::DeviceLease::default())))
     }
     fn release_device(&self, _device_id: &str, _task_id: &str) -> BoxFuture<'_, ()> {
         Box::pin(std::future::ready(Ok(())))
@@ -991,58 +1089,86 @@ impl SystemOpsPort for FakeSystemOpsPort {
     fn effective_verify_policy_profile(&self, _task_id: &str, _default_profile: &str) -> String {
         "A3".into()
     }
-    fn execute_verify(&self, _task: &VerifyTaskInfo, policy_profile: &str) -> BoxFuture<'_, Value> {
+    fn execute_verify(
+        &self,
+        _task: &VerifyTaskInfo,
+        policy_profile: &str,
+    ) -> BoxFuture<'_, crate::ports::VerifyRunResponse> {
         self.profiles_used
             .lock()
             .unwrap()
             .push(policy_profile.to_string());
-        Box::pin(std::future::ready(Ok(json!({
-            "status": "passed",
-            "summary": "all green",
-            "treeHash": "abc",
-            "signatureHash": "sig",
-            "protectedViolations": []
-        }))))
+        Box::pin(std::future::ready(Ok(crate::ports::VerifyRunResponse {
+            status: "passed".into(),
+            summary: "all green".into(),
+            tree_hash: "abc".into(),
+            signature_hash: "sig".into(),
+            protected_violations: Vec::new(),
+        })))
     }
     fn analyze_command(
         &self,
         _command: &str,
         _cwd: &str,
         _autonomy_profile: &str,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, crate::ports::AnalyzeCommandResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::AnalyzeCommandResponse {
+                allowed_without_gate: true,
+                risk_class: String::new(),
+                reason: String::new(),
+                action_digest: String::new(),
+                matched_rule: false,
+            },
+        )))
     }
     fn list_policy_rules(
         &self,
         _scope: Option<String>,
         _workspace_root: Option<String>,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "rules": [] }))))
+    ) -> BoxFuture<'_, crate::ports::PolicyRuleListResponse> {
+        Box::pin(std::future::ready(Ok(
+            crate::ports::PolicyRuleListResponse { rules: Vec::new() },
+        )))
     }
-    fn add_policy_rule(&self, _params: Value, _created_by: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn add_policy_rule(
+        &self,
+        _input: crate::ports::AddPolicyRuleInput,
+        _created_by: &str,
+    ) -> BoxFuture<'_, crate::ports::PolicyRuleResponse> {
+        Box::pin(std::future::pending())
     }
     fn delete_policy_rule(&self, _id: &str) -> BoxFuture<'_, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn list_drivers(&self, _include_binary_path: bool) -> Value {
-        json!({ "drivers": [] })
+    fn list_drivers(&self, _include_binary_path: bool) -> crate::ports::DriverListResponse {
+        crate::ports::DriverListResponse {
+            drivers: Vec::new(),
+        }
     }
-    fn doctor(&self, _include_paths: bool) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    fn doctor(&self, _include_paths: bool) -> BoxFuture<'_, crate::ports::DoctorResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::DoctorResponse {
+            ok: true,
+            checks: Vec::new(),
+        })))
     }
     fn create_token(
         &self,
         _principal_id: &str,
         _scopes: Vec<String>,
         _ttl_ms: Option<i64>,
-        _jwk: Option<Value>,
+        _jwk: Option<crate::ports::JwkParams>,
         _kind: &str,
-    ) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    ) -> BoxFuture<'_, crate::ports::CreateTokenResponse> {
+        Box::pin(std::future::pending())
     }
-    fn step_up(&self, _params: Value, _actor: &ActorContext, _peer: &str) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn step_up(
+        &self,
+        _input: crate::ports::StepUpInput,
+        _actor: &ActorContext,
+        _peer: &str,
+    ) -> BoxFuture<'_, crate::ports::CreateTokenResponse> {
+        Box::pin(std::future::pending())
     }
     fn setting_get(&self, _key: &str) -> BoxFuture<'_, Option<String>> {
         Box::pin(std::future::ready(Ok(None)))
@@ -1050,14 +1176,27 @@ impl SystemOpsPort for FakeSystemOpsPort {
     fn setting_set(&self, _key: &str, _value: &str) -> BoxFuture<'_, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn mcp_list(&self, _params: Value) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "servers": [] }))))
+    fn mcp_list(
+        &self,
+        _input: crate::ports::McpListInput,
+    ) -> BoxFuture<'_, crate::ports::McpListResponse> {
+        Box::pin(std::future::ready(Ok(crate::ports::McpListResponse {
+            servers: Vec::new(),
+        })))
     }
-    fn mcp_upsert(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({}))))
+    fn mcp_upsert(
+        &self,
+        _input: crate::ports::McpServerUpsertInput,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, crate::ports::McpUpsertResponse> {
+        Box::pin(std::future::pending())
     }
-    fn mcp_delete(&self, _params: Value, _actor: &ActorContext) -> BoxFuture<'_, Value> {
-        Box::pin(std::future::ready(Ok(json!({ "ok": true }))))
+    fn mcp_delete(
+        &self,
+        _input: crate::ports::McpDeleteInput,
+        _actor: &ActorContext,
+    ) -> BoxFuture<'_, crate::ports::McpDeleteResponse> {
+        Box::pin(std::future::pending())
     }
 }
 

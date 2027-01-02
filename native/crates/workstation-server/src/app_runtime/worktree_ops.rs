@@ -3,25 +3,18 @@ use crate::types::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use workstation_protocol::{
+    WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
+    WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
+};
 
 pub(super) async fn execute_worktree_remove(
     state: &Arc<AppState>,
-    params: &Value,
-) -> RpcResult<Value> {
-    let task_id = params
-        .get("taskId")
-        .or_else(|| params.get("id"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty());
-    let raw_path = params
-        .get("path")
-        .or_else(|| params.get("worktreePath"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty());
-    let force = params
-        .get("force")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    params: &WorktreeRemoveInput,
+) -> RpcResult<WorktreeRemoveResponse> {
+    let task_id = params.task_id.as_deref();
+    let raw_path = params.path.as_deref();
+    let force = params.force;
 
     if let Some(tid) = task_id {
         let task = state
@@ -47,11 +40,13 @@ pub(super) async fn execute_worktree_remove(
             "overview",
             json!({ "reason": "worktree_removed", "taskId": tid }),
         );
-        return Ok(json!({
-            "ok": true,
-            "taskId": tid,
-            "cleanup": cleanup,
-        }));
+        return Ok(WorktreeRemoveResponse::ByTask(
+            WorktreeRemoveByTaskResponse {
+                ok: true,
+                task_id: tid.to_string(),
+                cleanup,
+            },
+        ));
     }
 
     let path_str = raw_path.ok_or_else(|| RpcError::invalid("taskId or path required"))?;
@@ -98,17 +93,12 @@ pub(super) async fn execute_worktree_remove(
         ));
     }
 
-    let repo_root = params
-        .get("repoRoot")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            owner
-                .and_then(|t| t.worktree_repo_root.as_deref())
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-        });
+    let repo_root = params.repo_root.as_deref().map(PathBuf::from).or_else(|| {
+        owner
+            .and_then(|t| t.worktree_repo_root.as_deref())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    });
     let repo_root = match repo_root {
         Some(r) => r,
         None => crate::gitops::resolve_worktree_repo_root(&wt_path)
@@ -131,30 +121,28 @@ pub(super) async fn execute_worktree_remove(
         "overview",
         json!({ "reason": "worktree_removed", "path": wt_path.to_string_lossy() }),
     );
-    Ok(json!({
-        "ok": true,
-        "path": wt_path.to_string_lossy(),
-        "repoRoot": repo_root.to_string_lossy(),
-        "removed": res.removed,
-        "pruned": res.pruned,
-        "alreadyMissing": res.already_missing,
-    }))
+    Ok(WorktreeRemoveResponse::ByPath(
+        WorktreeRemoveByPathResponse {
+            ok: true,
+            path: wt_path.to_string_lossy().into_owned(),
+            repo_root: repo_root.to_string_lossy().into_owned(),
+            removed: res.removed,
+            pruned: res.pruned,
+            already_missing: res.already_missing,
+        },
+    ))
 }
 
 pub(super) async fn execute_worktree_prune(
     state: &Arc<AppState>,
-    params: &Value,
-) -> RpcResult<Value> {
+    params: &WorktreePruneInput,
+) -> RpcResult<WorktreePruneResponse> {
     use std::collections::BTreeSet;
 
     let mut repos: BTreeSet<PathBuf> = BTreeSet::new();
     let mut cleared_tasks: Vec<String> = Vec::new();
 
-    if let Some(rr) = params
-        .get("repoRoot")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
+    if let Some(rr) = params.repo_root.as_deref() {
         repos.insert(PathBuf::from(rr));
     } else {
         let tasks = state
@@ -207,9 +195,9 @@ pub(super) async fn execute_worktree_prune(
         "overview",
         json!({ "reason": "worktree_pruned", "prunedRepos": pruned_repos.len() }),
     );
-    Ok(json!({
-        "ok": true,
-        "prunedRepos": pruned_repos,
-        "clearedTasks": cleared_tasks,
-    }))
+    Ok(WorktreePruneResponse {
+        ok: true,
+        pruned_repos,
+        cleared_tasks,
+    })
 }

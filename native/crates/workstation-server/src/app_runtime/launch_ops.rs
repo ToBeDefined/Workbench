@@ -28,8 +28,11 @@ pub(crate) fn build_capability_manifest(
     }
 }
 
-pub(super) fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
-    let drivers_list: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
+pub(super) fn list_drivers_payload(
+    state: &AppState,
+    include_binary_path: bool,
+) -> workstation_protocol::DriverListResponse {
+    let drivers_list = crate::supervisor::AgentDriverRegistry::default_registry()
         .describe_drivers(state.config.omp_bin.as_deref())
         .into_iter()
         .map(|d| {
@@ -38,24 +41,24 @@ pub(super) fn list_drivers_payload(state: &AppState, include_binary_path: bool) 
             } else {
                 d.id.clone()
             };
-            let mut obj = json!({
-                "kind": kind,
-                "id": d.id,
-                "label": d.label,
-                "available": d.available,
-                "capabilities": d.capabilities,
-                "supportsCustomCommand": d.supports_custom_command,
-            });
-            if include_binary_path
-                && let Some(path) = d.binary_path
-                && let Some(map) = obj.as_object_mut()
-            {
-                map.insert("binaryPath".into(), json!(path));
+            workstation_protocol::DriverListItem {
+                kind,
+                id: d.id,
+                label: d.label,
+                available: d.available,
+                capabilities: d.capabilities,
+                supports_custom_command: d.supports_custom_command,
+                binary_path: if include_binary_path {
+                    d.binary_path
+                } else {
+                    None
+                },
             }
-            obj
         })
         .collect();
-    json!({ "drivers": drivers_list })
+    workstation_protocol::DriverListResponse {
+        drivers: drivers_list,
+    }
 }
 
 pub(crate) fn doctor_payload(
@@ -120,12 +123,10 @@ pub(super) async fn resolve_pool_import_paths(
 
 pub(super) async fn execute_workstation_launch(
     state: &Arc<AppState>,
-    params: Value,
+    mut req: LaunchRequest,
     actor: &ActorContext,
 ) -> Result<Value, AppError> {
     let auth = auth_from_actor(actor);
-    let mut req: LaunchRequest = serde_json::from_value(params)
-        .map_err(|e| AppError::invalid(format!("invalid launch params: {}", e)))?;
     if req.goal.trim().is_empty() {
         return Err(AppError::invalid("goal must not be empty"));
     }

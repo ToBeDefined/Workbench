@@ -30,6 +30,15 @@ pub use policy::{
     sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
 };
 pub use ports::{
+    AddPolicyRuleInput, AnalyzeCommandResponse, ArchiveFilter, CapabilityManifest,
+    CreateTokenResponse, DeviceLease, DeviceListResponse, DoctorResponse, DriverListResponse,
+    JwkParams, LaunchRequest, McpDeleteInput, McpDeleteResponse, McpListInput, McpListResponse,
+    McpServerUpsertInput, McpUpsertResponse, PolicyRuleListResponse, PolicyRuleResponse,
+    PoolSlotsResponse, RpcSchemaBundle, StepUpInput, SystemHealthResponse, SystemLaunchResponse,
+    SystemOverviewResponse, SystemResourcesResponse, VerifyRunResponse, WorktreePruneInput,
+    WorktreePruneResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
+};
+pub use ports::{
     ArchiveTaskResponse, ContextCommandsResponse, ContextInstructionsResponse,
     ContextPreviewResponse, DeleteTaskResponse, ForkTaskResponse, GateListResponse,
     InterruptTurnResponse, ListCheckpointsResponse, MissionResponse, OverviewPushPayload,

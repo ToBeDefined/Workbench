@@ -13,6 +13,7 @@ mod gitops;
 mod mobile;
 mod repositories;
 mod services;
+mod system;
 mod task_gate;
 mod workflow;
 
@@ -21,6 +22,7 @@ pub use gitops::*;
 pub use mobile::*;
 pub use repositories::*;
 pub use services::*;
+pub use system::*;
 pub use task_gate::*;
 pub use workflow::*;
 

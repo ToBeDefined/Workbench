@@ -1,42 +1,78 @@
 use crate::AppState;
 use crate::app_runtime::app_err_from_rpc;
 use crate::types::RpcError;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use workstation_application::{ActorContext, AppError, BoxFuture};
+use workstation_protocol::{
+    McpDeleteInput, McpDeleteResponse, McpListInput, McpListResponse, McpServerUpsertInput,
+    McpServerViewItem, McpUpsertResponse,
+};
 
-pub(super) fn mcp_list<'a>(state: &'a Arc<AppState>, params: Value) -> BoxFuture<'a, Value> {
+impl From<crate::mcp::McpServerView> for McpServerViewItem {
+    fn from(v: crate::mcp::McpServerView) -> Self {
+        Self {
+            id: v.id,
+            name: v.name,
+            transport: v.transport,
+            enabled: v.enabled,
+            workspace_root: v.workspace_root,
+            command: v.command,
+            args: v.args,
+            env: v.env,
+            url: v.url,
+            headers: v.headers,
+            has_secrets: v.has_secrets,
+            secret_count: v.secret_count,
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+        }
+    }
+}
+
+impl From<McpServerUpsertInput> for crate::mcp::McpServerUpsertInput {
+    fn from(i: McpServerUpsertInput) -> Self {
+        Self {
+            id: i.id,
+            name: i.name,
+            transport: i.transport,
+            enabled: i.enabled,
+            workspace_root: i.workspace_root,
+            command: i.command,
+            args: i.args,
+            env: i.env,
+            url: i.url,
+            headers: i.headers,
+        }
+    }
+}
+
+pub(super) fn mcp_list<'a>(
+    state: &'a Arc<AppState>,
+    input: McpListInput,
+) -> BoxFuture<'a, McpListResponse> {
     Box::pin(async move {
-        let ws_filter = params
-            .get("workspaceRoot")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let enabled_only = params
-            .get("enabledOnly")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let ws_filter = input.workspace_root.as_deref();
+        let enabled_only = input.enabled_only;
         let raw = state.store.list_mcp_servers_raw().await;
-        let servers: Vec<crate::mcp::McpServerView> = raw
+        let servers: Vec<McpServerViewItem> = raw
             .iter()
             .filter(|r| !enabled_only || r.enabled)
             .filter(|r| ws_filter.map(|ws| r.matches_workspace(ws)).unwrap_or(true))
-            .map(|r| r.redacted_view())
+            .map(|r| r.redacted_view().into())
             .collect();
-        Ok(json!({ "servers": servers }))
+        Ok(McpListResponse { servers })
     })
 }
 
 pub(super) fn mcp_upsert<'a>(
     state: &'a Arc<AppState>,
-    params: Value,
+    input: McpServerUpsertInput,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, McpUpsertResponse> {
     let actor = actor.clone();
     Box::pin(async move {
-        let raw_input = params.get("server").unwrap_or(&params);
-        let input: crate::mcp::McpServerUpsertInput = serde_json::from_value(raw_input.clone())
-            .map_err(|e| AppError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
+        let input: crate::mcp::McpServerUpsertInput = input.into();
 
         workstation_application::security_policy::reject_remote_mcp_stdio(
             &actor,
@@ -89,7 +125,7 @@ pub(super) fn mcp_upsert<'a>(
             )));
         }
 
-        let view = record.redacted_view();
+        let view = record.redacted_view().into();
         if let Some(idx) = existing_idx {
             servers[idx] = record;
         } else {
@@ -104,27 +140,23 @@ pub(super) fn mcp_upsert<'a>(
             .hub
             .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
 
-        let views: Vec<crate::mcp::McpServerView> =
-            servers.iter().map(|s| s.redacted_view()).collect();
-        Ok(json!({ "server": view, "servers": views }))
+        let views: Vec<McpServerViewItem> =
+            servers.iter().map(|s| s.redacted_view().into()).collect();
+        Ok(McpUpsertResponse {
+            server: view,
+            servers: views,
+        })
     })
 }
 
 pub(super) fn mcp_delete<'a>(
     state: &'a Arc<AppState>,
-    params: Value,
+    input: McpDeleteInput,
     actor: &ActorContext,
-) -> BoxFuture<'a, Value> {
+) -> BoxFuture<'a, McpDeleteResponse> {
     let actor = actor.clone();
     Box::pin(async move {
-        let target = params
-            .get("id")
-            .or_else(|| params.get("serverId"))
-            .or_else(|| params.get("name"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AppError::invalid("id or name is required"))?;
+        let target = input.target.as_str();
 
         let mut servers = state.store.list_mcp_servers_raw().await;
         let idx = servers
@@ -155,6 +187,11 @@ pub(super) fn mcp_delete<'a>(
             .hub
             .publish_push("overview", json!({ "reason": "mcp_servers_changed" }));
 
-        Ok(json!({ "ok": true, "deleted": true, "id": removed.id, "name": removed.name }))
+        Ok(McpDeleteResponse {
+            ok: true,
+            deleted: true,
+            id: removed.id,
+            name: removed.name,
+        })
     })
 }

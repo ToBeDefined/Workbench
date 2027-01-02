@@ -2,6 +2,10 @@ mod code_host;
 mod gate;
 mod gitops;
 mod launch;
+mod system;
+mod system_mcp;
+#[cfg(test)]
+mod system_tests;
 mod task;
 mod task_gate;
 #[cfg(test)]
@@ -35,6 +39,21 @@ pub use launch::{
     CapsuleInputs, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
     OverviewSnapshot, TemplateSeedOwned, VerifiedAuthToken, WorkflowGraphSnapshot,
     WorkflowNodesSnapshot,
+};
+pub use system::{
+    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceListResponse,
+    DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse, JwkParams,
+    OverviewAttentionItem, OverviewAttentionSummary, OverviewGateAttentionItem,
+    OverviewMissionItem, OverviewStats, OverviewTaskAttentionItem, PolicyRuleListResponse,
+    PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle, StepUpInput, SystemHealthResponse,
+    SystemLaunchResponse, SystemLaunchReusedResponse, SystemLaunchStartedResponse,
+    SystemOverviewResponse, SystemResourcesResponse, SystemResourcesSummary, SystemWorktreeEntry,
+    VerifyRunResponse, WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
+    WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
+};
+pub use system_mcp::{
+    McpDeleteInput, McpDeleteResponse, McpListInput, McpListResponse, McpServerUpsertInput,
+    McpServerViewItem, McpUpsertResponse,
 };
 pub use task::{
     ArchiveFilter, CheckpointRecord, DecisionRecord, HypothesisRecord, PromptAttachment,

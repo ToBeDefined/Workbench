@@ -15,9 +15,22 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use workstation_application::{ActorContext, AppError, BoxFuture, SystemOpsPort, VerifyTaskInfo};
+use workstation_protocol::{
+    AddPolicyRuleInput, AnalyzeCommandResponse, ArchiveFilter, CapabilityManifest,
+    CreateTokenResponse, DeviceLease, DeviceListResponse, DoctorResponse, DriverListResponse,
+    JwkParams, LaunchRequest, McpDeleteInput, McpDeleteResponse, McpListInput, McpListResponse,
+    McpServerUpsertInput, McpUpsertResponse, MissionResponse, PolicyRuleListResponse,
+    PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle, StepUpInput, SystemHealthResponse,
+    SystemLaunchResponse, SystemOverviewResponse, SystemResourcesResponse, VerifyRunResponse,
+    WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
+};
+
+fn decode_dto<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, AppError> {
+    serde_json::from_value(value).map_err(|e| AppError::internal(e.to_string()))
+}
 
 impl SystemOpsPort for super::RequestPorts<'_> {
-    fn health(&self, include_paths: bool) -> BoxFuture<'_, Value> {
+    fn health(&self, include_paths: bool) -> BoxFuture<'_, SystemHealthResponse> {
         let state = self.state;
         Box::pin(async move {
             let db_stats = state.store.db_stats().await;
@@ -35,61 +48,74 @@ impl SystemOpsPort for super::RequestPorts<'_> {
                 obj.insert("socketPath".into(), json!(state.config.socket_path));
                 obj.insert("home".into(), json!(state.config.home));
             }
-            Ok(resp)
+            decode_dto(resp)
         })
     }
 
-    fn schemas(&self) -> Value {
-        crate::types::export_json_schemas()
+    fn schemas(&self) -> RpcSchemaBundle {
+        serde_json::from_value(crate::types::export_json_schemas()).unwrap_or_default()
     }
 
-    fn capabilities(&self, include_binary_path: bool) -> BoxFuture<'_, Value> {
+    fn capabilities(&self, include_binary_path: bool) -> BoxFuture<'_, CapabilityManifest> {
         let state = self.state;
-        Box::pin(async move {
-            let manifest = build_capability_manifest(state, include_binary_path);
-            serde_json::to_value(manifest).map_err(|e| AppError::internal(e.to_string()))
-        })
+        Box::pin(async move { Ok(build_capability_manifest(state, include_binary_path)) })
     }
 
-    fn launch(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+    fn launch(
+        &self,
+        req: LaunchRequest,
+        actor: &ActorContext,
+    ) -> BoxFuture<'_, SystemLaunchResponse> {
         let state = self.state;
         let actor = actor.clone();
-        Box::pin(async move { execute_workstation_launch(state, params, &actor).await })
-    }
-
-    fn overview(&self, limit: i64, params: Value, include_gates: bool) -> BoxFuture<'_, Value> {
-        let state = self.state;
         Box::pin(async move {
-            let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
-            Ok(
-                read_model::build_overview_with_filter(state, limit, archive_filter, include_gates)
-                    .await,
-            )
+            let value = execute_workstation_launch(state, req, &actor).await?;
+            decode_dto(value)
         })
     }
 
-    fn mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, Value> {
+    fn overview(
+        &self,
+        limit: i64,
+        archive_filter: ArchiveFilter,
+        include_gates: bool,
+    ) -> BoxFuture<'_, SystemOverviewResponse> {
+        let state = self.state;
+        Box::pin(async move {
+            let value =
+                read_model::build_overview_with_filter(state, limit, archive_filter, include_gates)
+                    .await;
+            decode_dto(value)
+        })
+    }
+
+    fn mission(&self, task_id: &str, include_gates: bool) -> BoxFuture<'_, MissionResponse> {
         let state = self.state;
         let tid = task_id.to_string();
         Box::pin(async move {
-            read_model::build_mission(state, &tid, include_gates)
+            let value = read_model::build_mission(state, &tid, include_gates)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_dto(value)
         })
     }
 
-    fn resources(&self) -> BoxFuture<'_, Value> {
+    fn resources(&self) -> BoxFuture<'_, SystemResourcesResponse> {
         let state = self.state;
-        Box::pin(async move { Ok(read_model::build_resources(state).await) })
+        Box::pin(async move { decode_dto(read_model::build_resources(state).await) })
     }
 
     fn new_subscription_id(&self) -> String {
         new_id("sub")
     }
 
-    fn list_pool_slots(&self) -> BoxFuture<'_, Value> {
+    fn list_pool_slots(&self) -> BoxFuture<'_, PoolSlotsResponse> {
         let state = self.state;
-        Box::pin(async move { Ok(json!({ "slots": state.store.list_pool_slots().await })) })
+        Box::pin(async move {
+            Ok(PoolSlotsResponse {
+                slots: state.store.list_pool_slots().await,
+            })
+        })
     }
 
     fn import_pool_slots(
@@ -98,7 +124,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         labels: Vec<String>,
         reset_cmd: Option<String>,
         actor: &ActorContext,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, PoolSlotsResponse> {
         let state = self.state;
         let auth = auth_from_actor(actor);
         Box::pin(async move {
@@ -119,7 +145,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
             state
                 .hub
                 .publish_push("overview", json!({ "reason": "pool_changed" }));
-            Ok(json!({ "slots": slots }))
+            Ok(PoolSlotsResponse { slots })
         })
     }
 
@@ -141,25 +167,25 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         })
     }
 
-    fn worktree_remove(&self, params: Value) -> BoxFuture<'_, Value> {
+    fn worktree_remove(&self, input: WorktreeRemoveInput) -> BoxFuture<'_, WorktreeRemoveResponse> {
         let state = self.state;
         Box::pin(async move {
-            execute_worktree_remove(state, &params)
+            execute_worktree_remove(state, &input)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
-    fn worktree_prune(&self, params: Value) -> BoxFuture<'_, Value> {
+    fn worktree_prune(&self, input: WorktreePruneInput) -> BoxFuture<'_, WorktreePruneResponse> {
         let state = self.state;
         Box::pin(async move {
-            execute_worktree_prune(state, &params)
+            execute_worktree_prune(state, &input)
                 .await
                 .map_err(app_err_from_rpc)
         })
     }
 
-    fn list_devices(&self) -> BoxFuture<'_, Value> {
+    fn list_devices(&self) -> BoxFuture<'_, DeviceListResponse> {
         let state = self.state;
         Box::pin(async move {
             let devices = read_model::build_resources(state)
@@ -167,21 +193,25 @@ impl SystemOpsPort for super::RequestPorts<'_> {
                 .get("devices")
                 .cloned()
                 .unwrap_or_else(|| json!([]));
-            Ok(json!({ "devices": devices }))
+            decode_dto(json!({ "devices": devices }))
         })
     }
 
-    fn acquire_device(&self, device_id: &str, task_id: &str, ttl_ms: i64) -> BoxFuture<'_, Value> {
+    fn acquire_device(
+        &self,
+        device_id: &str,
+        task_id: &str,
+        ttl_ms: i64,
+    ) -> BoxFuture<'_, DeviceLease> {
         let state = self.state;
         let did = device_id.to_string();
         let tid = task_id.to_string();
         Box::pin(async move {
-            let lease = state
+            state
                 .store
                 .acquire_device(&did, &tid, ttl_ms)
                 .await
-                .map_err(app_err_from_rpc)?;
-            serde_json::to_value(lease).map_err(|e| AppError::internal(e.to_string()))
+                .map_err(app_err_from_rpc)
         })
     }
 
@@ -230,7 +260,11 @@ impl SystemOpsPort for super::RequestPorts<'_> {
             .to_string()
     }
 
-    fn execute_verify(&self, task: &VerifyTaskInfo, policy_profile: &str) -> BoxFuture<'_, Value> {
+    fn execute_verify(
+        &self,
+        task: &VerifyTaskInfo,
+        policy_profile: &str,
+    ) -> BoxFuture<'_, VerifyRunResponse> {
         let task = task.clone();
         let profile = policy_profile.to_string();
         Box::pin(async move {
@@ -248,13 +282,13 @@ impl SystemOpsPort for super::RequestPorts<'_> {
                 &profile,
             )
             .await;
-            Ok(json!({
-                "status": res.status,
-                "summary": res.summary,
-                "treeHash": res.tree_hash,
-                "signatureHash": res.signature_hash,
-                "protectedViolations": res.protected_violations,
-            }))
+            Ok(VerifyRunResponse {
+                status: res.status,
+                summary: res.summary,
+                tree_hash: res.tree_hash,
+                signature_hash: res.signature_hash,
+                protected_violations: res.protected_violations,
+            })
         })
     }
 
@@ -263,7 +297,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         command: &str,
         cwd: &str,
         autonomy_profile: &str,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, AnalyzeCommandResponse> {
         policy::analyze_command(self.state, command, cwd, autonomy_profile)
     }
 
@@ -271,24 +305,28 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         &self,
         scope: Option<String>,
         workspace_root: Option<String>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, PolicyRuleListResponse> {
         policy::list_policy_rules(self.state, scope, workspace_root)
     }
 
-    fn add_policy_rule(&self, params: Value, created_by: &str) -> BoxFuture<'_, Value> {
-        policy::add_policy_rule(self.state, params, created_by)
+    fn add_policy_rule(
+        &self,
+        input: AddPolicyRuleInput,
+        created_by: &str,
+    ) -> BoxFuture<'_, PolicyRuleResponse> {
+        policy::add_policy_rule(self.state, input, created_by)
     }
 
     fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, ()> {
         policy::delete_policy_rule(self.state, id)
     }
 
-    fn list_drivers(&self, include_binary_path: bool) -> Value {
+    fn list_drivers(&self, include_binary_path: bool) -> DriverListResponse {
         let state = self.state;
         list_drivers_payload(state, include_binary_path)
     }
 
-    fn doctor(&self, include_paths: bool) -> BoxFuture<'_, Value> {
+    fn doctor(&self, include_paths: bool) -> BoxFuture<'_, DoctorResponse> {
         let state = self.state;
         Box::pin(async move {
             let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
@@ -311,7 +349,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
                     .map(|s| s.success())
                     .unwrap_or(false)
             };
-            Ok(doctor_payload(
+            decode_dto(doctor_payload(
                 omp.ok(),
                 git_ok,
                 &state.config.socket_path,
@@ -325,38 +363,52 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         principal_id: &str,
         scopes: Vec<String>,
         ttl_ms: Option<i64>,
-        jwk: Option<Value>,
+        jwk: Option<JwkParams>,
         kind: &str,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, CreateTokenResponse> {
         let state = self.state;
         let pid = principal_id.to_string();
         let kind = kind.to_string();
         Box::pin(async move {
-            state
+            let value = state
                 .auth
-                .create_token(&pid, scopes, ttl_ms, jwk, &kind)
+                .create_token(
+                    &pid,
+                    scopes,
+                    ttl_ms,
+                    jwk.as_ref().map(JwkParams::to_rpc_value),
+                    &kind,
+                )
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_dto(value)
         })
     }
 
-    fn step_up(&self, params: Value, actor: &ActorContext, peer: &str) -> BoxFuture<'_, Value> {
+    fn step_up(
+        &self,
+        input: StepUpInput,
+        actor: &ActorContext,
+        peer: &str,
+    ) -> BoxFuture<'_, CreateTokenResponse> {
         let state = self.state;
         let actor = actor.clone();
         let peer = peer.to_string();
         Box::pin(async move {
+            let jwk_value = input.jwk.as_ref().map(JwkParams::to_rpc_value);
             if peer == "uds" {
-                return state
+                let value = state
                     .auth
                     .create_token(
                         "stepup",
                         vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
                         Some(5 * 60_000),
-                        params.get("jwk").cloned(),
+                        jwk_value,
                         "step_up",
                     )
                     .await
-                    .map_err(app_err_from_rpc);
+                    .map_err(app_err_from_rpc)?;
+                return decode_dto(value);
             }
             let ip_key = peer.strip_prefix("ws:").unwrap_or(&peer);
             let principal_key = format!("stepup:{}", actor.actor_id);
@@ -366,7 +418,7 @@ impl SystemOpsPort for super::RequestPorts<'_> {
                     "locked",
                 ));
             }
-            let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
+            let code = input.totp_code.as_str();
             let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
                 AppError::wire(
                     "STEP_UP_UNAVAILABLE",
@@ -381,17 +433,18 @@ impl SystemOpsPort for super::RequestPorts<'_> {
             }
             state.auth.record_auth_success(ip_key);
             state.auth.record_auth_success(&principal_key);
-            state
+            let value = state
                 .auth
                 .create_token(
                     &format!("stepup:{}", actor.actor_id),
                     vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
                     Some(5 * 60_000),
-                    params.get("jwk").cloned(),
+                    jwk_value,
                     "step_up",
                 )
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_dto(value)
         })
     }
 
@@ -414,15 +467,23 @@ impl SystemOpsPort for super::RequestPorts<'_> {
         })
     }
 
-    fn mcp_list(&self, params: Value) -> BoxFuture<'_, Value> {
-        mcp::mcp_list(self.state, params)
+    fn mcp_list(&self, input: McpListInput) -> BoxFuture<'_, McpListResponse> {
+        mcp::mcp_list(self.state, input)
     }
 
-    fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        mcp::mcp_upsert(self.state, params, actor)
+    fn mcp_upsert(
+        &self,
+        input: McpServerUpsertInput,
+        actor: &ActorContext,
+    ) -> BoxFuture<'_, McpUpsertResponse> {
+        mcp::mcp_upsert(self.state, input, actor)
     }
 
-    fn mcp_delete(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
-        mcp::mcp_delete(self.state, params, actor)
+    fn mcp_delete(
+        &self,
+        input: McpDeleteInput,
+        actor: &ActorContext,
+    ) -> BoxFuture<'_, McpDeleteResponse> {
+        mcp::mcp_delete(self.state, input, actor)
     }
 }

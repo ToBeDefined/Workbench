@@ -6,6 +6,18 @@ pub mod patch;
 
 pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
+    AddPolicyRuleInput, AnalyzeCommandResponse, CreateTokenResponse, DeviceListResponse,
+    DoctorCheckItem, DoctorResponse, DriverListItem, DriverListResponse, JwkParams, McpDeleteInput,
+    McpDeleteResponse, McpListInput, McpListResponse, McpServerUpsertInput, McpServerViewItem,
+    McpUpsertResponse, OverviewAttentionItem, OverviewAttentionSummary, OverviewGateAttentionItem,
+    OverviewMissionItem, OverviewStats, OverviewTaskAttentionItem, PolicyRuleListResponse,
+    PolicyRuleResponse, PoolSlotsResponse, RpcSchemaBundle, StepUpInput, SystemHealthResponse,
+    SystemLaunchResponse, SystemLaunchReusedResponse, SystemLaunchStartedResponse,
+    SystemOverviewResponse, SystemResourcesResponse, SystemResourcesSummary, SystemWorktreeEntry,
+    VerifyRunResponse, WorktreePruneInput, WorktreePruneResponse, WorktreeRemoveByPathResponse,
+    WorktreeRemoveByTaskResponse, WorktreeRemoveInput, WorktreeRemoveResponse,
+};
+pub use dto::{
     ApplyGraphRequest, ArchiveFilter, ArchiveTaskResponse, CapsuleInputs, CheckpointRecord,
     CodeHostProjectItem, ContextCommandEntry, ContextCommandsResponse, ContextInstructionFile,
     ContextInstructionsResponse, ContextMcpServer, ContextPreviewResponse, CreateDraftPrParams,

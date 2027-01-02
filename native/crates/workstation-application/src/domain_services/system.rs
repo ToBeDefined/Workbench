@@ -1,10 +1,20 @@
 use crate::error::AppError;
 use crate::policy::ActorContext;
-use crate::ports::SystemOpsPort;
+use crate::ports::{
+    AddPolicyRuleInput, ArchiveFilter, JwkParams, LaunchRequest, McpDeleteInput, McpListInput,
+    McpServerUpsertInput, StepUpInput, SystemOpsPort, WorktreePruneInput, WorktreeRemoveInput,
+};
 use crate::security_policy::{
     check_writable_setting_key, is_readable_setting_key, reject_remote_pool_reset_cmd,
 };
 use serde_json::{Value, json};
+
+macro_rules! encode_response {
+    ($value:expr $(,)?) => {
+        serde_json::to_value($value)
+            .map_err(|e| AppError::internal(format!("system response serialize failed: {}", e)))
+    };
+}
 
 pub struct SystemOpsAppService<'a> {
     port: &'a dyn SystemOpsPort,
@@ -16,19 +26,21 @@ impl<'a> SystemOpsAppService<'a> {
     }
 
     pub async fn health(&self, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.health(actor.is_local_full()).await
+        encode_response!(self.port.health(actor.is_local_full()).await?)
     }
 
     pub fn schemas(&self) -> Value {
-        self.port.schemas()
+        serde_json::to_value(self.port.schemas()).unwrap_or_else(|_| json!({}))
     }
 
     pub async fn capabilities(&self, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.capabilities(actor.is_local_full()).await
+        encode_response!(self.port.capabilities(actor.is_local_full()).await?)
     }
 
     pub async fn launch(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.launch(params, actor).await
+        let req: LaunchRequest = serde_json::from_value(params)
+            .map_err(|e| AppError::invalid(format!("invalid launch params: {}", e)))?;
+        encode_response!(self.port.launch(req, actor).await?)
     }
 
     pub async fn overview(
@@ -38,16 +50,21 @@ impl<'a> SystemOpsAppService<'a> {
         actor: &ActorContext,
     ) -> Result<Value, AppError> {
         let include_gates = actor.has_scope("gate:read");
-        self.port.overview(limit, params, include_gates).await
+        let archive_filter = ArchiveFilter::from_rpc_params(&params);
+        encode_response!(
+            self.port
+                .overview(limit, archive_filter, include_gates)
+                .await?
+        )
     }
 
     pub async fn mission(&self, task_id: &str, actor: &ActorContext) -> Result<Value, AppError> {
         let include_gates = actor.has_scope("gate:read");
-        self.port.mission(task_id, include_gates).await
+        encode_response!(self.port.mission(task_id, include_gates).await?)
     }
 
     pub async fn resources(&self) -> Result<Value, AppError> {
-        self.port.resources().await
+        encode_response!(self.port.resources().await?)
     }
 
     pub fn events_subscribe(&self) -> Value {
@@ -56,7 +73,7 @@ impl<'a> SystemOpsAppService<'a> {
     }
 
     pub async fn pool_list(&self) -> Result<Value, AppError> {
-        self.port.list_pool_slots().await
+        encode_response!(self.port.list_pool_slots().await?)
     }
 
     pub async fn pool_import(
@@ -76,9 +93,11 @@ impl<'a> SystemOpsAppService<'a> {
             return Err(AppError::invalid("paths must be non-empty"));
         }
         reject_remote_pool_reset_cmd(actor, reset_cmd.as_deref())?;
-        self.port
-            .import_pool_slots(raw_paths, labels, reset_cmd, actor)
-            .await
+        encode_response!(
+            self.port
+                .import_pool_slots(raw_paths, labels, reset_cmd, actor)
+                .await?
+        )
     }
 
     pub async fn pool_release(
@@ -97,15 +116,17 @@ impl<'a> SystemOpsAppService<'a> {
     }
 
     pub async fn worktree_remove(&self, params: Value) -> Result<Value, AppError> {
-        self.port.worktree_remove(params).await
+        let input = WorktreeRemoveInput::from_rpc_params(&params);
+        encode_response!(self.port.worktree_remove(input).await?)
     }
 
     pub async fn worktree_prune(&self, params: Value) -> Result<Value, AppError> {
-        self.port.worktree_prune(params).await
+        let input = WorktreePruneInput::from_rpc_params(&params);
+        encode_response!(self.port.worktree_prune(input).await?)
     }
 
     pub async fn device_list(&self) -> Result<Value, AppError> {
-        self.port.list_devices().await
+        encode_response!(self.port.list_devices().await?)
     }
 
     pub async fn device_acquire(
@@ -142,7 +163,7 @@ impl<'a> SystemOpsAppService<'a> {
         } else {
             task.autonomy_profile.clone()
         };
-        self.port.execute_verify(&task, &policy_profile).await
+        encode_response!(self.port.execute_verify(&task, &policy_profile).await?)
     }
 
     pub async fn analyze_command(
@@ -151,9 +172,11 @@ impl<'a> SystemOpsAppService<'a> {
         cwd: &str,
         autonomy_profile: &str,
     ) -> Result<Value, AppError> {
-        self.port
-            .analyze_command(command, cwd, autonomy_profile)
-            .await
+        encode_response!(
+            self.port
+                .analyze_command(command, cwd, autonomy_profile)
+                .await?
+        )
     }
 
     pub async fn policy_list_rules(
@@ -161,7 +184,7 @@ impl<'a> SystemOpsAppService<'a> {
         scope: Option<String>,
         workspace_root: Option<String>,
     ) -> Result<Value, AppError> {
-        self.port.list_policy_rules(scope, workspace_root).await
+        encode_response!(self.port.list_policy_rules(scope, workspace_root).await?)
     }
 
     pub async fn policy_add_rule(
@@ -180,7 +203,8 @@ impl<'a> SystemOpsAppService<'a> {
         } else {
             actor.actor_id.as_str()
         };
-        self.port.add_policy_rule(params, created_by).await
+        let input = AddPolicyRuleInput::from_rpc_params(&params);
+        encode_response!(self.port.add_policy_rule(input, created_by).await?)
     }
 
     pub async fn policy_delete_rule(
@@ -200,11 +224,12 @@ impl<'a> SystemOpsAppService<'a> {
     }
 
     pub fn driver_list(&self, actor: &ActorContext) -> Value {
-        self.port.list_drivers(actor.is_local_full())
+        serde_json::to_value(self.port.list_drivers(actor.is_local_full()))
+            .unwrap_or_else(|_| json!({ "drivers": [] }))
     }
 
     pub async fn doctor(&self, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.doctor(actor.is_local_full()).await
+        encode_response!(self.port.doctor(actor.is_local_full()).await?)
     }
 
     pub async fn auth_create_token(
@@ -221,9 +246,12 @@ impl<'a> SystemOpsAppService<'a> {
                 "local_only",
             ));
         }
-        self.port
-            .create_token(principal_id, scopes, ttl_ms, jwk, "access")
-            .await
+        let jwk = jwk.as_ref().map(JwkParams::from_rpc_value);
+        encode_response!(
+            self.port
+                .create_token(principal_id, scopes, ttl_ms, jwk, "access")
+                .await?
+        )
     }
 
     pub async fn auth_step_up(
@@ -232,7 +260,8 @@ impl<'a> SystemOpsAppService<'a> {
         actor: &ActorContext,
         peer: &str,
     ) -> Result<Value, AppError> {
-        self.port.step_up(params, actor, peer).await
+        let input = StepUpInput::from_rpc_params(&params);
+        encode_response!(self.port.step_up(input, actor, peer).await?)
     }
 
     pub async fn settings_get(&self, key: &str) -> Result<Value, AppError> {
@@ -258,14 +287,20 @@ impl<'a> SystemOpsAppService<'a> {
     }
 
     pub async fn mcp_list(&self, params: Value) -> Result<Value, AppError> {
-        self.port.mcp_list(params).await
+        let input = McpListInput::from_rpc_params(&params);
+        encode_response!(self.port.mcp_list(input).await?)
     }
 
     pub async fn mcp_upsert(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.mcp_upsert(params, actor).await
+        let raw_input = params.get("server").unwrap_or(&params);
+        let input: McpServerUpsertInput = serde_json::from_value(raw_input.clone())
+            .map_err(|e| AppError::invalid(format!("invalid mcp.upsert params: {}", e)))?;
+        encode_response!(self.port.mcp_upsert(input, actor).await?)
     }
 
     pub async fn mcp_delete(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
-        self.port.mcp_delete(params, actor).await
+        let input = McpDeleteInput::from_rpc_params(&params)
+            .ok_or_else(|| AppError::invalid("id or name is required"))?;
+        encode_response!(self.port.mcp_delete(input, actor).await?)
     }
 }
