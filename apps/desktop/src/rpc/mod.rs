@@ -7,6 +7,7 @@ pub use uds::UdsClient;
 pub use wss::WsClient;
 
 use crate::dpop::DPoPKey;
+#[cfg(test)]
 use futures_util::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
