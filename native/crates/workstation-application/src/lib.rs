@@ -66,7 +66,7 @@ pub use ports::{
     RepoHunkParams, RepoPathActionResponse, RepoPushParams, RepoPushResponse, RepoStageParams,
     RepoTreeEntry, RepoTreeParams, RepoTreeResponse, ReviewCheckItem, ReviewChecksResponse,
     ReviewChecksSummary, ReviewCommentItem, ReviewCommentsResponse, ReviewDiffResponse,
-    ReviewDiffSummary, SystemOpsPort, TaskGatePort, TaskHeader, TaskRepository,
+    ReviewDiffSummary, SystemOpsPort, TaskGatePort, TaskHeader, TaskPatch, TaskRepository,
     TaskStatusPublisher, TemplateGateway, TemplateRepository, TestConnectionResponse,
     ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn, UnitOfWorkTx, VerifyTaskInfo,
     WorkflowPort, WorkflowRepository, WorkflowRollbackRequest, WorktreeCleanupInput,

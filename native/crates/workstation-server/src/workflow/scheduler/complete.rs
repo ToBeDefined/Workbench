@@ -1,5 +1,6 @@
 use super::*;
 use crate::supervisor::LoopCtx;
+use workstation_application::ports::TaskPatch;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::workflow) async fn try_complete_workflow(
@@ -50,7 +51,10 @@ pub(in crate::workflow) async fn try_complete_workflow(
         .transition_task_status_with_patch(
             task_id,
             TaskStatus::Done,
-            json!({ "activeRunId": Value::Null }),
+            TaskPatch {
+                active_run_id: Some(None),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -298,7 +302,10 @@ pub(in crate::workflow) async fn finalize_workflow_failed(
         .transition_task_status_with_patch(
             task_id,
             TaskStatus::Failed,
-            json!({ "activeRunId": Value::Null }),
+            TaskPatch {
+                active_run_id: Some(None),
+                ..Default::default()
+            },
             None,
         )
         .await

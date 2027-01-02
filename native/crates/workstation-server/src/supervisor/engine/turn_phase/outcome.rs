@@ -9,7 +9,7 @@ use crate::workspace::{self, PreparedWorkspace};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 pub(super) struct HandlePumpedTurn<'a> {
@@ -176,7 +176,10 @@ impl Supervisor {
                         .transition_task_status_with_patch(
                             task_id,
                             target_st,
-                            json!({ "activeRunId": Value::Null }),
+                            TaskPatch {
+                                active_run_id: Some(None),
+                                ..Default::default()
+                            },
                             None,
                         )
                         .await
@@ -240,7 +243,13 @@ impl Supervisor {
                     let updated = cur_spent + pump_res.cost_usd;
                     state
                         .store
-                        .patch_task(task_id, json!({ "spentUsd": updated }))
+                        .patch_task(
+                            task_id,
+                            TaskPatch {
+                                spent_usd: Some(updated),
+                                ..Default::default()
+                            },
+                        )
                         .await
                         .ok();
                     updated
@@ -311,7 +320,10 @@ impl Supervisor {
                         .transition_task_status_with_patch(
                             task_id,
                             target_st,
-                            json!({ "activeRunId": Value::Null }),
+                            TaskPatch {
+                                active_run_id: Some(None),
+                                ..Default::default()
+                            },
                             None,
                         )
                         .await

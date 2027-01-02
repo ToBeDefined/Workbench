@@ -9,7 +9,7 @@ use crate::workspace::{self, PreparedWorkspace};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 pub(super) enum VerifyStepOutcome {
@@ -143,7 +143,10 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     target_st,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -312,7 +315,12 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Done,
-                    json!({ "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        failure_sig: Some(String::new()),
+                        repeat_fail_count: Some(0),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -370,7 +378,11 @@ impl Supervisor {
             .store
             .patch_task(
                 task_id,
-                json!({ "failureSig": fail_sig, "repeatFailCount": ctx.repeat_fail }),
+                TaskPatch {
+                    failure_sig: Some(fail_sig.clone()),
+                    repeat_fail_count: Some(ctx.repeat_fail),
+                    ..Default::default()
+                },
             )
             .await
             .ok();
@@ -389,7 +401,10 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Stagnated,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await

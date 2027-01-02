@@ -10,11 +10,14 @@ use crate::AppState;
 use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace;
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use turn_phase::{TurnContext, TurnStepOutcome};
 use verify_phase::VerifyStepOutcome;
+use workstation_application::ports::TaskPatch;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -130,7 +133,10 @@ impl Supervisor {
                             .transition_task_status_with_patch(
                                 &tid,
                                 TaskStatus::Failed,
-                                json!({ "activeRunId": Value::Null }),
+                                TaskPatch {
+                                    active_run_id: Some(None),
+                                    ..Default::default()
+                                },
                                 None,
                             )
                             .await
@@ -886,7 +892,13 @@ mod tests {
         .await;
         state
             .store
-            .patch_task(&task.id, json!({ "attempt": 2 }))
+            .patch_task(
+                &task.id,
+                TaskPatch {
+                    attempt: Some(2),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 

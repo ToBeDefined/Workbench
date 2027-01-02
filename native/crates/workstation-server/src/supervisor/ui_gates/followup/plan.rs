@@ -2,9 +2,9 @@ use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::supervisor::helpers::short6;
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -30,11 +30,12 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({
-                        "planPhase": "implementing",
-                        "activeRunId": Value::Null,
-                        "maxAttempts": next_max,
-                    }),
+                    TaskPatch {
+                        plan_phase: Some(Some("implementing".into())),
+                        active_run_id: Some(None),
+                        max_attempts: Some(next_max),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -83,10 +84,11 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({
-                        "planPhase": "planning",
-                        "activeRunId": Value::Null,
-                    }),
+                    TaskPatch {
+                        plan_phase: Some(Some("planning".into())),
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -150,7 +152,11 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({ "repeatFailCount": 0, "maxAttempts": ma }),
+                    TaskPatch {
+                        repeat_fail_count: Some(0),
+                        max_attempts: Some(ma),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await

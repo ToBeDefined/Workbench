@@ -6,6 +6,7 @@ use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use workstation_application::ports::TaskPatch;
 
 impl Supervisor {
     pub async fn switch_driver(
@@ -151,7 +152,11 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 workstation_domain::TaskStatus::Ready,
-                json!({ "threadId": Value::Null, "activeRunId": Value::Null }),
+                TaskPatch {
+                    thread_id: Some(None),
+                    active_run_id: Some(None),
+                    ..Default::default()
+                },
                 None,
             )
             .await

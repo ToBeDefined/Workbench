@@ -10,8 +10,8 @@ use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use workstation_application::policy;
 use workstation_application::supervisor_policy;
+use workstation_application::{policy, ports::TaskPatch};
 use workstation_domain::TaskStatus;
 
 pub(super) struct OmpDialogContext<'a> {
@@ -82,7 +82,13 @@ impl Supervisor {
                     let short_t = truncate_chars(t, 120);
                     state
                         .store
-                        .patch_task(task_id, json!({ "title": short_t }))
+                        .patch_task(
+                            task_id,
+                            TaskPatch {
+                                title: Some(short_t),
+                                ..Default::default()
+                            },
+                        )
                         .await
                         .ok();
                     state.hub.publish_push(

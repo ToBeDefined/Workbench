@@ -1,5 +1,6 @@
 use super::*;
 use crate::supervisor::LoopCtx;
+use workstation_application::ports::TaskPatch;
 
 impl Supervisor {
     pub(crate) async fn submit_prompt(
@@ -254,7 +255,11 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 &task_id,
                 TaskStatus::Ready,
-                json!({ "repeatFailCount": 0, "failureSig": "" }),
+                TaskPatch {
+                    repeat_fail_count: Some(0),
+                    failure_sig: Some(String::new()),
+                    ..Default::default()
+                },
                 None,
             )
             .await

@@ -3,10 +3,10 @@ use super::super::{Supervisor, TaskRuntime};
 use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace::{self, PreparedWorkspace};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -40,7 +40,10 @@ impl Supervisor {
                     .transition_task_status_with_patch(
                         task_id,
                         target_st,
-                        json!({ "activeRunId": Value::Null }),
+                        TaskPatch {
+                            active_run_id: Some(None),
+                            ..Default::default()
+                        },
                         None,
                     )
                     .await
@@ -153,12 +156,13 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 TaskStatus::Ready,
-                json!({
-                    "effectiveCwd": prepared.effective_cwd,
-                    "workspaceMode": prepared.workspace_mode,
-                    "worktreeRepoRoot": prepared.worktree_repo_root,
-                    "worktreePath": prepared.worktree_path
-                }),
+                TaskPatch {
+                    effective_cwd: Some(prepared.effective_cwd.clone()),
+                    workspace_mode: Some(prepared.workspace_mode.clone()),
+                    worktree_repo_root: Some(prepared.worktree_repo_root.clone()),
+                    worktree_path: Some(prepared.worktree_path.clone()),
+                    ..Default::default()
+                },
                 None,
             )
             .await

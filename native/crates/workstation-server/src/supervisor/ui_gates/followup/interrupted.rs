@@ -1,9 +1,9 @@
 use crate::supervisor::LoopCtx;
 use crate::supervisor::Supervisor;
 use crate::types::*;
-use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use workstation_application::ports::TaskPatch;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -60,7 +60,10 @@ impl Supervisor {
                         .transition_task_status_with_patch(
                             tid,
                             TaskStatus::Ready,
-                            json!({ "repeatFailCount": 0 }),
+                            TaskPatch {
+                                repeat_fail_count: Some(0),
+                                ..Default::default()
+                            },
                             None,
                         )
                         .await
@@ -169,7 +172,10 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     tid,
                     TaskStatus::Ready,
-                    json!({ "repeatFailCount": 0 }),
+                    TaskPatch {
+                        repeat_fail_count: Some(0),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
