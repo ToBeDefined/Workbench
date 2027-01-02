@@ -1,5 +1,7 @@
 use crate::state::*;
-use workstation_desktop_core::{TaskCandidate, select_first_pending_gate_task};
+use workstation_desktop_core::{
+    TIMELINE_PAGE_LIMIT, TaskCandidate, select_first_pending_gate_task, timeline_jump_before_seq,
+};
 
 impl Store {
     pub fn set_dock_badge(&self, count: usize) {
@@ -142,11 +144,15 @@ impl Store {
         self.mission.highlighted_event_seq.set(target_seq);
         let tid_check = task_id.to_string();
         let req_ticket = self.infra.features.reqs.timeline.begin(tid_check.clone());
-        let before_seq = target_seq.saturating_add(80);
+        let before_seq = timeline_jump_before_seq(target_seq);
         self.mission.timeline_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
             "context.events",
-            json!({"taskId": task_id, "beforeSeq": before_seq, "limit": 160}),
+            json!({
+                "taskId": task_id,
+                "beforeSeq": before_seq,
+                "limit": TIMELINE_PAGE_LIMIT
+            }),
             15,
             move |st, res| {
                 if st.nav.selected_id.get() != tid_check

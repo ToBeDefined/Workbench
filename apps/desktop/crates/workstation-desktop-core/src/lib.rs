@@ -12,6 +12,7 @@ pub mod store_helpers;
 pub mod store_logic;
 pub mod studio_bridge;
 pub mod task_state;
+pub mod timeline_seq;
 pub mod vm;
 pub mod workflow_apply;
 pub mod workflow_studio;
@@ -92,6 +93,11 @@ pub use task_state::{
     mission_matches_sidebar_filter, mission_subtitle, model_presets_for_driver, select_auto_task,
     select_first_pending_gate_task, short_digest, should_auto_scroll_timeline, should_clear_stream,
     task_matches_filter, task_mode_label_zh, timeline_event_glyph,
+};
+pub use timeline_seq::{
+    TIMELINE_INCREMENTAL_LIMIT, TIMELINE_JUMP_WINDOW, TIMELINE_PAGE_LIMIT,
+    check_newer_stream_terminal_event, is_fresh_timeline_event_seq, min_event_seq,
+    should_load_older_timeline, should_update_timeline_has_more, timeline_jump_before_seq,
 };
 pub use vm::{
     BannerVm, StudioMergeRowVm, StudioViewModel, build_merge_rows, diff_summary_and_lines,

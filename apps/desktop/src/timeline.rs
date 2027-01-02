@@ -118,43 +118,8 @@ pub fn merge_timeline_events(existing: &mut Vec<Value>, incoming: Vec<Value>) {
     existing.extend(unsequenced);
 }
 
-pub fn min_event_seq(events: &[Value]) -> Option<i64> {
-    events
-        .iter()
-        .filter_map(|ev| ev.get("seq").and_then(Value::as_i64))
-        .filter(|&seq| seq > 0)
-        .min()
-}
-
-pub fn check_newer_stream_terminal_event(events: &[Value], prev_latest_seq: i64) -> (bool, i64) {
-    let mut max_seq = prev_latest_seq;
-    let mut should_clear = false;
-    for ev in events {
-        let seq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
-        if seq > max_seq {
-            max_seq = seq;
-        }
-        if seq > prev_latest_seq {
-            let kind = ev
-                .get("type")
-                .or_else(|| ev.get("kind"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if matches!(
-                kind,
-                "agent_message"
-                    | "task_done"
-                    | "task_failed"
-                    | "task_cancelled"
-                    | "task_canceled"
-                    | "workspace_failed"
-            ) {
-                should_clear = true;
-            }
-        }
-    }
-    (should_clear, max_seq)
-}
+// Mission 时间线 seq 裁决已下沉到 desktop-core；此处再导出以保持宿主调用点稳定。
+pub use workstation_desktop_core::{check_newer_stream_terminal_event, min_event_seq};
 
 pub fn split_verify_commands(text: &str) -> Vec<String> {
     text.split(['\n', ';', '\r'])

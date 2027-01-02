@@ -1,5 +1,9 @@
 use crate::state::*;
-use workstation_desktop_core::{TaskCandidate, select_auto_task, should_clear_stream};
+use workstation_desktop_core::{
+    TIMELINE_INCREMENTAL_LIMIT, TIMELINE_PAGE_LIMIT, TaskCandidate, is_fresh_timeline_event_seq,
+    select_auto_task, should_clear_stream, should_load_older_timeline,
+    should_update_timeline_has_more,
+};
 
 mod lifecycle;
 mod selection;
@@ -271,9 +275,17 @@ impl Store {
             .load(Ordering::SeqCst);
         let is_incremental = after_seq > 0;
         let params = if is_incremental {
-            json!({"taskId": tid, "afterSeq": after_seq, "limit": 200})
+            json!({
+                "taskId": tid,
+                "afterSeq": after_seq,
+                "limit": TIMELINE_INCREMENTAL_LIMIT
+            })
         } else {
-            json!({"taskId": tid, "limit": 160, "tail": true})
+            json!({
+                "taskId": tid,
+                "limit": TIMELINE_PAGE_LIMIT,
+                "tail": true
+            })
         };
         let req_ticket = self.infra.features.reqs.timeline.begin(tid_check.clone());
         self.rpc_silent::<Value, _>("context.events", params, 15, move |st, res| {
@@ -312,7 +324,7 @@ impl Store {
                             .into_iter()
                             .filter(|ev| {
                                 let sq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
-                                sq == 0 || sq > prev_latest
+                                is_fresh_timeline_event_seq(sq, prev_latest)
                             })
                             .collect();
                         if fresh_events.is_empty() {
@@ -365,14 +377,11 @@ impl Store {
                             let prev_min = raw.min_seq();
                             raw.insert_batch(events);
                             let merged_min = raw.min_seq().unwrap_or(0);
-                            let should_update_has_more = match (prev_min, incoming_min) {
-                                (None, _) => true,
-                                (Some(pm), Some(im)) => im <= pm,
-                                (Some(_), None) => false,
-                            };
+                            let update_has_more =
+                                should_update_timeline_has_more(prev_min, incoming_min);
                             let (items, tools, fb_seq) =
                                 build_timeline_arc_with_open_tools(raw.iter());
-                            (items, tools, fb_seq, merged_min, should_update_has_more)
+                            (items, tools, fb_seq, merged_min, update_has_more)
                         };
                         *st.infra.features.timeline.open_tools.lock().unwrap() = open_tools;
                         st.infra
@@ -405,18 +414,23 @@ impl Store {
     pub fn load_older_timeline(&self) {
         let tid = self.nav.selected_id.get();
         let before_seq = self.mission.timeline_oldest_seq.get();
-        if tid.is_empty()
-            || before_seq <= 0
-            || self.mission.timeline_loading_older.get()
-            || !self.mission.timeline_has_more.get()
-        {
+        if !should_load_older_timeline(
+            &tid,
+            before_seq,
+            self.mission.timeline_loading_older.get(),
+            self.mission.timeline_has_more.get(),
+        ) {
             return;
         }
         let tid_check = tid.clone();
         self.mission.timeline_loading_older.set(true);
         self.rpc_silent::<Value, _>(
             "context.events",
-            json!({"taskId": tid, "beforeSeq": before_seq, "limit": 160}),
+            json!({
+                "taskId": tid,
+                "beforeSeq": before_seq,
+                "limit": TIMELINE_PAGE_LIMIT
+            }),
             15,
             move |st, res| {
                 if st.nav.selected_id.get() != tid_check {
