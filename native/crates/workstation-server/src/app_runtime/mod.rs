@@ -78,10 +78,12 @@ impl AppRuntime {
             }),
             jobs,
         );
+        let gitlab = Arc::new(gitlab.clone());
         let gitops = GitOpsAppService::new(Arc::new(gitops_port::ServerGitOpsPort {
             store,
             roots,
-            gitlab: gitlab.clone(),
+            hosts: crate::code_host::default_code_host_registry(gitlab.clone()),
+            gitlab,
             home: config.home.clone(),
             allow_hooks: config.git_allow_hooks,
             allow_custom_ssh_command: config.git_allow_custom_ssh_command,

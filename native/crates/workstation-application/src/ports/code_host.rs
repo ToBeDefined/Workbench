@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Target repository or remote project coordinates passed to a `CodeHostPort` provider.
-#[derive(Debug, Clone, Default)]
-pub struct CodeHostTarget {
-    pub cwd: Option<PathBuf>,
-    pub project_id: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeHostTarget {
+    Workspace(PathBuf),
+    Project(String),
 }
 
 /// Provider-agnostic payload for creating a draft PR / MR.
@@ -21,7 +21,7 @@ pub struct CreateDraftReviewRequest {
     pub head: Option<String>,
 }
 
-/// Static capability metadata describing a registered code-host provider (`SRV-05`).
+/// Static capability metadata describing a registered code-host provider (`SRV-06`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodeHostCapabilities {
     pub id: &'static str,
@@ -34,7 +34,7 @@ pub struct CodeHostCapabilities {
 /// Extension point trait unifying remote code-host providers (GitHub, GitLab, Gitea, ...).
 ///
 /// New code hosts implement this trait and register into [`CodeHostRegistry`] without
-/// modifying `ServerGitOpsPort` or core task workflows (`SRV-05`).
+/// modifying `ServerGitOpsPort` or core task workflows (`SRV-06`).
 pub trait CodeHostPort: Send + Sync {
     fn id(&self) -> &'static str;
 

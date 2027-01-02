@@ -5,7 +5,9 @@ use crate::types::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use workstation_application::{ActorContext, AppError, BoxFuture, GitOpsPort};
+use workstation_application::{
+    ActorContext, AppError, BoxFuture, CodeHostRegistry, CodeHostTarget, GitOpsPort,
+};
 
 fn is_truthy_setting(val: Option<String>) -> bool {
     val.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
@@ -82,7 +84,8 @@ pub(super) struct ServerGitOpsPort {
     pub(super) roots: Arc<crate::workspace::WorkspaceRootsCache>,
     pub(super) store: crate::store::Store,
     pub(super) home: PathBuf,
-    pub(super) gitlab: crate::gitlab::GitlabClient,
+    pub(super) gitlab: Arc<crate::gitlab::GitlabClient>,
+    pub(super) hosts: CodeHostRegistry,
     pub(super) allow_hooks: bool,
     pub(super) allow_custom_ssh_command: bool,
 }
@@ -295,14 +298,8 @@ impl GitOpsPort for ServerGitOpsPort {
             let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let pr_state = params.get("state").and_then(Value::as_str);
             let limit = params.get("limit").and_then(Value::as_i64);
-            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                self.gitlab.clone(),
-            ))
-            .require("github")?;
-            let target = workstation_application::CodeHostTarget {
-                cwd: Some(canon_cwd),
-                project_id: None,
-            };
+            let host = self.hosts.require("github")?;
+            let target = CodeHostTarget::Workspace(canon_cwd);
             host.list_reviews(&target, pr_state, limit).await
         })
     }
@@ -340,14 +337,8 @@ impl GitOpsPort for ServerGitOpsPort {
         Box::pin(async move {
             let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
-            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                self.gitlab.clone(),
-            ))
-            .require("github")?;
-            let target = workstation_application::CodeHostTarget {
-                cwd: Some(canon_cwd),
-                project_id: None,
-            };
+            let host = self.hosts.require("github")?;
+            let target = CodeHostTarget::Workspace(canon_cwd);
             host.get_review_diff(&target, number).await
         })
     }
@@ -379,10 +370,10 @@ impl GitOpsPort for ServerGitOpsPort {
         Box::pin(async move {
             let (canon_cwd, _) = resolve_gitops_target(self, &auth, &params).await?;
             let number = parse_pr_number(&params)?;
-            let resp = crate::gitops::github_get_pr_comments(&canon_cwd, number)
+            self.hosts
+                .require("github")?
+                .get_review_comments(&CodeHostTarget::Workspace(canon_cwd), number)
                 .await
-                .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
         })
     }
 
@@ -560,27 +551,20 @@ impl GitOpsPort for ServerGitOpsPort {
     ) -> BoxFuture<'_, Value> {
         let pid = project_id.to_string();
         Box::pin(async move {
-            self.gitlab
-                .list_mrs(&pid, state_filter.as_deref())
+            self.hosts
+                .require("gitlab")?
+                .list_reviews(&CodeHostTarget::Project(pid), state_filter.as_deref(), None)
                 .await
-                .map_err(app_err_from_rpc)
         })
     }
 
     fn gitlab_get_mr_diff(&self, project_id: &str, iid: i64) -> BoxFuture<'_, Value> {
-        let pid = project_id.to_string();
+        let target = CodeHostTarget::Project(project_id.to_owned());
         Box::pin(async move {
-            let (files, patch, summary) = self
-                .gitlab
-                .get_mr_diff(&pid, iid)
+            self.hosts
+                .require("gitlab")?
+                .get_review_diff(&target, iid)
                 .await
-                .map_err(app_err_from_rpc)?;
-            Ok(json!({
-                "files": files,
-                "count": files.len(),
-                "patch": patch,
-                "summary": summary,
-            }))
         })
     }
 
@@ -642,20 +626,14 @@ impl GitOpsPort for ServerGitOpsPort {
 
     fn gitlab_test_connection(&self) -> BoxFuture<'_, Value> {
         Box::pin(async move {
-            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                self.gitlab.clone(),
-            ))
-            .require("gitlab")?;
+            let host = self.hosts.require("gitlab")?;
             host.test_connection().await
         })
     }
 
     fn gitlab_list_projects(&self, search: Option<String>) -> BoxFuture<'_, Value> {
         Box::pin(async move {
-            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                self.gitlab.clone(),
-            ))
-            .require("gitlab")?;
+            let host = self.hosts.require("gitlab")?;
             host.list_projects(search.as_deref()).await
         })
     }
@@ -663,15 +641,42 @@ impl GitOpsPort for ServerGitOpsPort {
     fn gitlab_get_mr(&self, project_id: &str, iid: i64) -> BoxFuture<'_, Value> {
         let pid = project_id.to_string();
         Box::pin(async move {
-            let host = crate::code_host::default_code_host_registry(std::sync::Arc::new(
-                self.gitlab.clone(),
-            ))
-            .require("gitlab")?;
-            let target = workstation_application::CodeHostTarget {
-                cwd: None,
-                project_id: Some(pid),
-            };
+            let host = self.hosts.require("gitlab")?;
+            let target = CodeHostTarget::Project(pid);
             host.get_review(&target, iid).await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn review_queries_use_the_injected_registry() {
+        let (_dir, state) = crate::AppState::for_test().await;
+        let port = ServerGitOpsPort {
+            roots: state.workspace_roots_cache.clone(),
+            store: state.store.clone(),
+            home: state.config.home.clone(),
+            gitlab: Arc::new(state.gitlab.clone()),
+            hosts: CodeHostRegistry::new(),
+            allow_hooks: false,
+            allow_custom_ssh_command: false,
+        };
+        for result in [
+            port.gitlab_list_mrs("project", None).await,
+            port.gitlab_get_mr_diff("project", 1).await,
+            port.gitlab_get_mr("project", 1).await,
+            port.gitlab_list_projects(None).await,
+            port.gitlab_test_connection().await,
+        ] {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unknown code host provider")
+            );
+        }
     }
 }

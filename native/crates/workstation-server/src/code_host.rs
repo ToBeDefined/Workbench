@@ -2,26 +2,29 @@ use crate::app_runtime::app_err_from_rpc;
 use crate::gitlab::GitlabClient;
 use crate::types::GithubCreateDraftPrRequest;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{
     AppError, BoxFuture, CodeHostCapabilities, CodeHostPort, CodeHostRegistry, CodeHostTarget,
     CreateDraftReviewRequest,
 };
 
-fn require_cwd(target: &CodeHostTarget, provider: &str) -> Result<PathBuf, AppError> {
-    target
-        .cwd
-        .clone()
-        .ok_or_else(|| AppError::invalid(format!("code host '{provider}' requires workspace cwd")))
+fn require_cwd<'a>(target: &'a CodeHostTarget, provider: &str) -> Result<&'a Path, AppError> {
+    match target {
+        CodeHostTarget::Workspace(cwd) => Ok(cwd),
+        _ => Err(AppError::invalid(format!(
+            "code host '{provider}' requires workspace cwd"
+        ))),
+    }
 }
 
-fn require_project_id(target: &CodeHostTarget, provider: &str) -> Result<String, AppError> {
-    target
-        .project_id
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| AppError::invalid(format!("code host '{provider}' requires project_id")))
+fn require_project_id<'a>(target: &'a CodeHostTarget, provider: &str) -> Result<&'a str, AppError> {
+    match target {
+        CodeHostTarget::Project(id) if !id.trim().is_empty() => Ok(id),
+        _ => Err(AppError::invalid(format!(
+            "code host '{provider}' requires project_id"
+        ))),
+    }
 }
 
 /// Built-in GitHub code-host adapter backed by `gh` CLI (`crate::gitops`).
@@ -52,7 +55,7 @@ impl CodeHostPort for GithubCodeHost {
         let pr_state = state.map(str::to_string);
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
-            let resp = crate::gitops::github_list_prs(&cwd, pr_state.as_deref(), limit)
+            let resp = crate::gitops::github_list_prs(cwd, pr_state.as_deref(), limit)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -63,7 +66,7 @@ impl CodeHostPort for GithubCodeHost {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
-            let resp = crate::gitops::github_get_pr(&cwd, number)
+            let resp = crate::gitops::github_get_pr(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -74,7 +77,7 @@ impl CodeHostPort for GithubCodeHost {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
-            let (files, patch, summary) = crate::gitops::github_get_pr_diff(&cwd, number)
+            let (files, patch, summary) = crate::gitops::github_get_pr_diff(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             Ok(json!({
@@ -105,7 +108,7 @@ impl CodeHostPort for GithubCodeHost {
                 draft: Some(true),
                 auto_merge: Some(false),
             };
-            let resp = crate::gitops::github_create_draft_pr(&cwd, &gh_req)
+            let resp = crate::gitops::github_create_draft_pr(cwd, &gh_req)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -116,7 +119,7 @@ impl CodeHostPort for GithubCodeHost {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
-            let resp = crate::gitops::github_get_pr_checks(&cwd, number)
+            let resp = crate::gitops::github_get_pr_checks(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -127,7 +130,7 @@ impl CodeHostPort for GithubCodeHost {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
-            let resp = crate::gitops::github_get_pr_comments(&cwd, number)
+            let resp = crate::gitops::github_get_pr_comments(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -172,7 +175,7 @@ impl CodeHostPort for GitlabCodeHost {
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
             self.client
-                .list_mrs(&pid, state.as_deref())
+                .list_mrs(pid, state.as_deref())
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -183,7 +186,7 @@ impl CodeHostPort for GitlabCodeHost {
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
             self.client
-                .get_mr(&pid, number)
+                .get_mr(pid, number)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -195,7 +198,7 @@ impl CodeHostPort for GitlabCodeHost {
             let pid = require_project_id(&target, "gitlab")?;
             let (files, patch, summary) = self
                 .client
-                .get_mr_diff(&pid, number)
+                .get_mr_diff(pid, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             Ok(json!({
@@ -218,7 +221,7 @@ impl CodeHostPort for GitlabCodeHost {
             let src = req.head.unwrap_or_default();
             let tgt = req.base.unwrap_or_default();
             self.client
-                .create_draft_mr(&pid, &src, &tgt, &req.title, &req.body)
+                .create_draft_mr(pid, &src, &tgt, &req.title, &req.body)
                 .await
                 .map_err(app_err_from_rpc)
         })
@@ -255,6 +258,19 @@ pub fn default_code_host_registry(gitlab: Arc<GitlabClient>) -> CodeHostRegistry
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn targets_do_not_fall_back_to_another_provider_or_working_directory() {
+        let project = CodeHostTarget::Project("team/project".into());
+        let workspace = CodeHostTarget::Workspace("/repo".into());
+        assert_eq!(
+            require_project_id(&project, "gitlab").unwrap(),
+            "team/project"
+        );
+        assert!(require_project_id(&workspace, "gitlab").is_err());
+        assert!(require_project_id(&CodeHostTarget::Project("  ".into()), "gitlab").is_err());
+        assert!(require_cwd(&project, "github").is_err());
+    }
 
     #[test]
     fn default_registry_exposes_github_and_gitlab_capabilities() {
