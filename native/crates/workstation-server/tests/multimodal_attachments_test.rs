@@ -4,9 +4,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
-use workstation_server::{ServerConfig, types::*};
 
 // Valid 1x1 transparent PNG
 const TINY_PNG_B64: &str =
@@ -353,20 +353,22 @@ async fn queued_steer_attachments_persist_across_sqlite_and_replay_on_next_turn(
     let task_id = launch_res["taskId"].as_str().unwrap().to_string();
 
     // Verify SQLite steer_items persisted attachments_json
-    let conn = rusqlite::Connection::open(tmp.path().join("home/workstation-server.db")).unwrap();
-    let raw_json: String = conn
-        .query_row(
-            "SELECT attachments_json FROM steer_items WHERE task_id = ?1 LIMIT 1",
-            [&task_id],
-            |r| r.get(0),
-        )
+    let db = workstation_server::db::Db::open(&tmp.path().join("home/workstation-server.db"))
+        .await
         .unwrap();
-    let stored: Vec<PromptAttachment> = serde_json::from_str(&raw_json).unwrap();
+    let probe_store = workstation_server::store::Store::new(
+        db.clone(),
+        std::sync::Arc::new(workstation_server::hub::Hub::new()),
+    );
+    let queued = probe_store.peek_queued_steer_items(&task_id, 10).await;
+    assert_eq!(queued.len(), 1, "expected 1 queued steer item in SQLite");
     assert_eq!(
-        stored.len(),
+        queued[0].attachments.len(),
         2,
         "both queued attachments persisted in SQLite"
     );
+    drop(probe_store);
+    db.close().await;
 
     // Now start the task by submitting a prompt (loop drains queued steer_items!)
     let _res: Value = pipe

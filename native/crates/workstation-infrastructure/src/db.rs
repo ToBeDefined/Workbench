@@ -185,7 +185,7 @@ impl Db {
         self.inner.run_count.store(0, Ordering::Relaxed);
     }
 
-    pub async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
+    pub(crate) async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,
@@ -203,7 +203,7 @@ impl Db {
             .map_err(|_| anyhow::anyhow!("sqlite worker dropped reply"))?
     }
 
-    pub async fn read<F, T>(&self, f: F) -> anyhow::Result<T>
+    pub(crate) async fn read<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,

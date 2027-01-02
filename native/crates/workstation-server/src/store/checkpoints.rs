@@ -1,18 +1,12 @@
-use super::{Store, infra_checkpoints};
+use super::Store;
 use crate::types::*;
 
 impl Store {
     pub async fn insert_checkpoint(&self, cp: &CheckpointRecord) -> RpcResult<CheckpointRecord> {
-        let cp = cp.clone();
-        self.tx(move |conn, _hub| -> anyhow::Result<CheckpointRecord> {
-            let tx = conn.transaction()?;
-            let ev_tx = infra_checkpoints::insert_checkpoint_tx(&tx, &cp)?;
-            tx.commit()?;
-            _hub.publish_event(ev_tx);
-            Ok(cp)
-        })
-        .await
-        .map_err(RpcError::internal)
+        self.checkpoints
+            .insert_checkpoint(cp.clone())
+            .await
+            .map_err(RpcError::from)
     }
 
     pub async fn list_checkpoints(
@@ -20,22 +14,20 @@ impl Store {
         task_id: &str,
         limit: i64,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| Ok(infra_checkpoints::list_checkpoints_conn(conn, &tid, limit)?))
+        self.checkpoints
+            .list_checkpoints(task_id, limit)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn get_checkpoint(
         &self,
         checkpoint_id: &str,
     ) -> RpcResult<Option<CheckpointRecord>> {
-        let cid = checkpoint_id.to_string();
-        self.db
-            .read(move |conn| Ok(infra_checkpoints::get_checkpoint_conn(conn, &cid)?))
+        self.checkpoints
+            .get_checkpoint(checkpoint_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn prune_old_checkpoints(
@@ -43,32 +35,20 @@ impl Store {
         task_id: &str,
         keep: usize,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        let tid = task_id.to_string();
-        self.db
-            .run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
-                let tx = conn.transaction()?;
-                let to_delete = infra_checkpoints::prune_old_checkpoints_tx(&tx, &tid, keep)?;
-                tx.commit()?;
-                Ok(to_delete)
-            })
+        self.checkpoints
+            .prune_old_checkpoints(task_id, keep)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn delete_task_checkpoints(
         &self,
         task_id: &str,
     ) -> RpcResult<Vec<CheckpointRecord>> {
-        let tid = task_id.to_string();
-        self.db
-            .run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
-                let tx = conn.transaction()?;
-                let existing = infra_checkpoints::delete_task_checkpoints_tx(&tx, &tid)?;
-                tx.commit()?;
-                Ok(existing)
-            })
+        self.checkpoints
+            .delete_task_checkpoints(task_id)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn record_workspace_rewound(
@@ -78,25 +58,15 @@ impl Store {
         restored_tree_hash: &str,
         removed_files: &[String],
     ) -> RpcResult<TaskRecord> {
-        let tid = task_id.to_string();
-        let cp = cp.clone();
-        let rth = restored_tree_hash.to_string();
-        let removed = removed_files.to_vec();
-        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
-            let tx = conn.transaction()?;
-            let (task, ev_tx) = infra_checkpoints::record_workspace_rewound_tx(
-                &tx,
-                &tid,
-                &cp,
-                &rth,
-                &removed,
-                now_ms(),
-            )?;
-            tx.commit()?;
-            _hub.publish_event(ev_tx);
-            Ok(task)
-        })
-        .await
+        self.checkpoints
+            .record_workspace_rewound(
+                task_id,
+                cp.clone(),
+                restored_tree_hash,
+                removed_files.to_vec(),
+            )
+            .await
+            .map_err(RpcError::from)
     }
 }
 

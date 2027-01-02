@@ -30,14 +30,17 @@ pub use policy::{
     sha256_hex, validate_policy_rule_spec, validate_pool_reset_command,
 };
 pub use ports::{
-    BackgroundJob, BackgroundJobPort, BoxFuture, Clock, CommandOutcome, EngineControlPort,
-    EventBroadcaster, EventsHistoryQuery, ForkTaskInput, GateInfo, GateResolveInput, GitOpsPort,
-    GraphVersionInsert, IdempotencyRepository, MobileClock, MobileCommandRunner,
-    MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence, MobileShellRunner, MobileStore,
-    MobileTaskContext, MobileToolBins, MobileVerifyExecRequest, MobileVerifyExecResult,
-    MobileVerifyPort, MobileVerifyRequest, OutboxEvent, PortFuture, SystemOpsPort, TaskGatePort,
-    TaskHeader, TemplateGateway, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
-    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
+    AuthRepository, BackgroundJob, BackgroundJobPort, BoxFuture, CheckpointRepository, Clock,
+    CommandOutcome, EngineControlPort, EventBroadcaster, EventRepository, EventsHistoryQuery,
+    ForkTaskInput, GateInfo, GateRepository, GateResolveInput, GitOpsPort, GraphVersionInsert,
+    IdempotencyRepository, LeaseRepository, MaintenanceRepository, MetaRepository, MobileClock,
+    MobileCommandRunner, MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence,
+    MobileShellRunner, MobileStore, MobileTaskContext, MobileToolBins, MobileVerifyExecRequest,
+    MobileVerifyExecResult, MobileVerifyPort, MobileVerifyRequest, OutboxEvent,
+    PolicyRuleRepository, PortFuture, SystemOpsPort, TaskGatePort, TaskHeader, TaskRepository,
+    TemplateGateway, TemplateRepository, ToolRawOutput, ToolTextOutput, UnitOfWork, UnitOfWorkFn,
+    UnitOfWorkTx, VerifyTaskInfo, WorkflowPort, WorkflowRepository, WorkflowRollbackRequest,
+    WorktreeCleanupInput,
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key, event_visible_to_flags,

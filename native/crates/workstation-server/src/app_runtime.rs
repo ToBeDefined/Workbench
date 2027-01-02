@@ -15,15 +15,15 @@ use workstation_application::{
     InstanceGraphAppService, MobileDeviceLeaseStore, MobileRunPersistence, MobileShellRunner,
     MobileTaskContext, MobileToolBins, MobileVerifyAppService, MobileVerifyExecRequest,
     MobileVerifyExecResult, MobileVerifyPort, PortFuture, SystemOpsAppService, SystemOpsPort,
-    TaskGateAppService, TaskGatePort, TemplateAppService, TemplateGateway, VerifyTaskInfo,
-    WorkflowAppService, WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
+    TaskGateAppService, TaskGatePort, TemplateAppService, VerifyTaskInfo, WorkflowAppService,
+    WorkflowPort, WorkflowRollbackRequest, WorktreeCleanupInput,
 };
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
-use workstation_infrastructure::{SqliteUnitOfWork, SystemClock};
+use workstation_infrastructure::{SqliteTemplateRepo, SqliteUnitOfWork, SystemClock};
 use workstation_protocol::{
-    ApplyGraphRequest, DeviceLease, EventEnvelope, MobileRunResult, TemplateInput,
-    TemplateListQuery, WorkflowMutateRequest, WorkflowValidateRequest,
+    ApplyGraphRequest, DeviceLease, EventEnvelope, MobileRunResult, TemplateListQuery,
+    WorkflowMutateRequest, WorkflowValidateRequest,
 };
 
 pub struct HubEventBroadcaster(pub Arc<Hub>);
@@ -56,9 +56,9 @@ impl AppRuntime {
     pub fn new(weak_state: Weak<AppState>, store: Store, hub: Arc<Hub>) -> Self {
         let uow = SqliteUnitOfWork::new(store.db.clone(), Arc::new(HubEventBroadcaster(hub)));
         let graph = InstanceGraphAppService::new(uow, Arc::new(SystemClock));
-        let templates = Arc::new(TemplateAppService::new(Arc::new(StoreTemplateGateway {
-            store,
-        })));
+        let templates = Arc::new(TemplateAppService::new(SqliteTemplateRepo::new(
+            store.db.clone(),
+        )));
         let jobs: Arc<dyn BackgroundJobPort> = Arc::new(TokioBackgroundJobPort);
 
         let workflow = WorkflowAppService::new(
@@ -141,49 +141,6 @@ fn check_remote_verify_commands_app(
         }
     }
     Ok(())
-}
-
-pub struct StoreTemplateGateway {
-    pub store: Store,
-}
-
-impl TemplateGateway for StoreTemplateGateway {
-    fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        let store = self.store.clone();
-        Box::pin(async move { store.create_template(input).await.map_err(app_err_from_rpc) })
-    }
-
-    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        let store = self.store.clone();
-        Box::pin(async move {
-            store
-                .save_template_draft(input)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-
-    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        let store = self.store.clone();
-        Box::pin(async move {
-            store
-                .publish_template(input)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-
-    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
-        let store = self.store.clone();
-        Box::pin(async move {
-            let id = input.resolved_id().unwrap_or_default();
-            let ver = input.version.unwrap_or(0);
-            store
-                .rollback_template(&id, ver, input.note, input.expected_head_version)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
 }
 
 struct ServerWorkflowPort {
