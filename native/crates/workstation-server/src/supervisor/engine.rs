@@ -122,7 +122,7 @@ impl Supervisor {
                 {
                     let msg = e.to_string();
                     tracing_eprintln(&format!("task loop error: {}", msg));
-                    if let Ok(Some(cur)) = state.store.get_task(&tid).await
+                    if let Ok(Some(cur)) = state.store.repos.tasks.get_task(&tid).await
                         && !matches!(cur.status.as_str(), "done" | "cancelled" | "paused")
                     {
                         state
@@ -222,6 +222,8 @@ impl Supervisor {
             hb_stop.store(true, Ordering::SeqCst);
             let final_st = state
                 .store
+                .repos
+                .tasks
                 .get_task(&task_id)
                 .await
                 .ok()
@@ -411,7 +413,14 @@ mod tests {
 
         assert_eq!(prompt_calls.load(Ordering::SeqCst), 2);
         assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "ready");
         assert!(
             clock
@@ -481,7 +490,14 @@ mod tests {
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
 
         loop_handle.await.unwrap().unwrap();
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "cancelled");
     }
 
@@ -561,6 +577,8 @@ mod tests {
             loop {
                 let t_done = st
                     .store
+                    .repos
+                    .tasks
                     .get_task(&tid)
                     .await
                     .unwrap()
@@ -702,7 +720,14 @@ mod tests {
             err
         );
 
-        let updated = state.store.get_task(&waiter.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&waiter.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "queued_lease");
         let events = state
             .store
@@ -876,7 +901,14 @@ mod tests {
             0,
             "driver must not spawn once attempt budget is exhausted"
         );
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "budget_exhausted");
         let gates = state
             .store
@@ -948,9 +980,22 @@ mod tests {
             .unwrap();
 
         assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "ready");
-        let runs = state.store.recent_runs(&task.id, 10).await.unwrap();
+        let runs = state
+            .store
+            .repos
+            .tasks
+            .recent_runs(&task.id, 10)
+            .await
+            .unwrap();
         assert!(runs.iter().any(|r| r.failure_sig == "driver_exited"));
     }
 
@@ -1005,6 +1050,8 @@ mod tests {
         assert_eq!(
             state
                 .store
+                .repos
+                .tasks
                 .get_task(&t_pause.id)
                 .await
                 .unwrap()
@@ -1089,7 +1136,14 @@ mod tests {
             .await
             .unwrap();
 
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "stagnated");
         let gates = state
             .store
@@ -1288,8 +1342,10 @@ mod tests {
 
         let (task, _) = state
             .store
+            .repos
+            .tasks
             .create_task(
-                &crate::types::LaunchRequest {
+                crate::types::LaunchRequest {
                     goal: "Create hello.txt safely".into(),
                     title: None,
                     mode: Some("autonomy".into()),
@@ -1318,7 +1374,7 @@ mod tests {
                     reasoning_effort: None,
                     attachments: vec![],
                 },
-                &ws_dir.to_string_lossy(),
+                ws_dir.to_string_lossy().into_owned(),
             )
             .await
             .unwrap();
@@ -1370,7 +1426,14 @@ mod tests {
         }
 
         // Task paused at awaiting_plan_approval with open plan_approval gate
-        let after_p1 = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let after_p1 = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(after_p1.status, "waiting_gate");
         assert_eq!(
             after_p1.plan_phase.as_deref(),
@@ -1418,7 +1481,14 @@ mod tests {
         // Wait for revision turn to settle, re-open plan_approval gate, and exit loop
         let mut plan_gate2 = None;
         for _ in 0..200 {
-            let t = state.store.get_task(&task.id).await.unwrap().unwrap();
+            let t = state
+                .store
+                .repos
+                .tasks
+                .get_task(&task.id)
+                .await
+                .unwrap()
+                .unwrap();
             let gates2 = state
                 .store
                 .repos
@@ -1484,7 +1554,14 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
 
-        let final_task = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let final_task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(final_task.plan_phase.as_deref(), Some("implementing"));
         assert_eq!(
             std::fs::read_to_string(&target_file).unwrap(),

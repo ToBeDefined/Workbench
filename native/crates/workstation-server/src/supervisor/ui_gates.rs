@@ -114,7 +114,14 @@ impl Supervisor {
                     .min(self.gate_timeout_ms)
             })
             .unwrap_or(self.gate_timeout_ms);
-        let task = state.store.get_task(task_id).await.ok().flatten();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten();
         let cwd = task
             .as_ref()
             .map(|t| t.effective_cwd.clone())
@@ -836,7 +843,14 @@ mod tests {
         }
         assert!(cmd_rx.try_recv().is_err());
 
-        let updated = ctx.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = ctx
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.title, "Renamed Unit Task");
         let events = ctx
             .store
@@ -1355,7 +1369,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
-        let t1_after = ctx.store.get_task(&t1.id).await.unwrap().unwrap();
+        let t1_after = ctx
+            .store
+            .repos
+            .tasks
+            .get_task(&t1.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(t1_after.status, "ready");
         assert_eq!(t1_after.repeat_fail_count, 0);
         assert!(t1_after.max_attempts > 3);
@@ -1380,7 +1401,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t2.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t2.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "cancelled"
         );
 
@@ -1418,7 +1446,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
-        let t3_after = ctx.store.get_task(&t3.id).await.unwrap().unwrap();
+        let t3_after = ctx
+            .store
+            .repos
+            .tasks
+            .get_task(&t3.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(t3_after.status, "ready");
         assert!(t3_after.max_attempts > 4);
 
@@ -1441,7 +1476,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t4.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t4.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "cancelled"
         );
 
@@ -1476,7 +1518,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t5.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t5.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "ready"
         );
 
@@ -1499,7 +1548,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g6_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t6.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t6.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "cancelled"
         );
     }
@@ -1540,7 +1596,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g1_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t1.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t1.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "done"
         );
         let evs = ctx
@@ -1587,7 +1650,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g2_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t2.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t2.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "waiting_gate"
         );
         let open_gates = ctx
@@ -1632,7 +1702,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g3_res)
             .await;
-        let t3_after = ctx.store.get_task(&t3.id).await.unwrap().unwrap();
+        let t3_after = ctx
+            .store
+            .repos
+            .tasks
+            .get_task(&t3.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(t3_after.status, "ready");
         assert_eq!(t3_after.verify_commands, vec!["cargo test", "./verify.sh"]);
 
@@ -1656,7 +1733,14 @@ mod tests {
             .handle_gate_resolved_followup(&ctx, &g4_res)
             .await;
         assert_eq!(
-            ctx.store.get_task(&t4.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&t4.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "cancelled"
         );
 
@@ -1695,7 +1779,14 @@ mod tests {
         supervisor
             .handle_gate_resolved_followup(&ctx, &g5_res)
             .await;
-        let t5_after = ctx.store.get_task(&t5.id).await.unwrap().unwrap();
+        let t5_after = ctx
+            .store
+            .repos
+            .tasks
+            .get_task(&t5.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(t5_after.status, "ready");
         assert_eq!(t5_after.repeat_fail_count, 0);
 
@@ -1780,11 +1871,20 @@ mod tests {
             "cancelled"
         );
         assert_eq!(
-            ctx.store.get_task(&child.id).await.unwrap().unwrap().status,
+            ctx.store
+                .repos
+                .tasks
+                .get_task(&child.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
             "ready"
         );
         assert_eq!(
             ctx.store
+                .repos
+                .tasks
                 .get_task(&parent.id)
                 .await
                 .unwrap()
@@ -1827,6 +1927,8 @@ mod tests {
             .await;
         assert_eq!(
             ctx.store
+                .repos
+                .tasks
                 .get_task(&t_abort.id)
                 .await
                 .unwrap()
@@ -1874,6 +1976,8 @@ mod tests {
             .await;
         assert_eq!(
             ctx.store
+                .repos
+                .tasks
                 .get_task(&t_fail.id)
                 .await
                 .unwrap()
@@ -1913,6 +2017,8 @@ mod tests {
             .await;
         assert_eq!(
             ctx.store
+                .repos
+                .tasks
                 .get_task(&t_retry.id)
                 .await
                 .unwrap()
@@ -1952,7 +2058,14 @@ mod tests {
                 .handle_gate_resolved_followup(&ctx, &gw_res)
                 .await;
             assert_eq!(
-                ctx.store.get_task(&tw.id).await.unwrap().unwrap().status,
+                ctx.store
+                    .repos
+                    .tasks
+                    .get_task(&tw.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
                 "ready"
             );
         }
@@ -1996,7 +2109,14 @@ mod tests {
             supervisor
                 .handle_gate_resolved_followup(&ctx, &gi_res)
                 .await;
-            let ti_after = ctx.store.get_task(&ti.id).await.unwrap().unwrap();
+            let ti_after = ctx
+                .store
+                .repos
+                .tasks
+                .get_task(&ti.id)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(ti_after.status, "ready");
             assert_eq!(ti_after.repeat_fail_count, 0);
 
@@ -2021,6 +2141,8 @@ mod tests {
                 .await;
             assert_eq!(
                 ctx.store
+                    .repos
+                    .tasks
                     .get_task(&ti_abort.id)
                     .await
                     .unwrap()
@@ -2056,6 +2178,8 @@ mod tests {
             .await;
         assert_eq!(
             ctx.store
+                .repos
+                .tasks
                 .get_task(&t_cancelled.id)
                 .await
                 .unwrap()

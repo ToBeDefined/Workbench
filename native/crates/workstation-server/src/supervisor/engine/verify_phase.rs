@@ -43,10 +43,8 @@ impl Supervisor {
         } = turn;
 
         // Mark implementation WU done, verification WU running
-        state
-            .store
-            .repos
-            .tasks
+        let tasks = state.store.repos.tasks.clone();
+        tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_1", short6(task_id)),
@@ -55,10 +53,7 @@ impl Supervisor {
             )
             .await
             .ok();
-        state
-            .store
-            .repos
-            .tasks
+        tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_2", short6(task_id)),
@@ -79,10 +74,7 @@ impl Supervisor {
 
         // Hypothesis proposed before verification verdict
         let hyp_id = new_id("hyp");
-        state
-            .store
-            .repos
-            .tasks
+        tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -110,8 +102,7 @@ impl Supervisor {
         )
         .await;
         if rt.flags.rewind_requested.load(Ordering::SeqCst) {
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "cancelled",
@@ -119,7 +110,7 @@ impl Supervisor {
                     "interrupted for workspace rewind",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -132,8 +123,7 @@ impl Supervisor {
             rt.flags.pause_requested.store(false, Ordering::SeqCst);
             rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
             rt.set_cancel(false);
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "interrupted",
@@ -141,7 +131,7 @@ impl Supervisor {
                     "paused during verification",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -163,8 +153,7 @@ impl Supervisor {
         }
         if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
             handle.close();
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "cancelled",
@@ -172,7 +161,7 @@ impl Supervisor {
                     "cancelled during verification",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -224,20 +213,13 @@ impl Supervisor {
             log_artifact_id: log_path.clone(),
             created_at: now_ms(),
         };
-        state
-            .store
-            .repos
-            .tasks
-            .save_verification(ver_rec.clone())
-            .await
-            .ok();
+        tasks.save_verification(ver_rec.clone()).await.ok();
         let run_status = match ver.status.as_str() {
             "passed" => "passed",
             "none_configured" => "unverified",
             _ => "failed",
         };
-        state
-            .store
+        tasks
             .finish_run(
                 &run_id,
                 run_status,
@@ -245,7 +227,7 @@ impl Supervisor {
                 &ver.summary,
                 &ver.tree_hash,
                 &ver.signature_hash,
-                Some(&ver.status),
+                Some(ver.status.clone()),
                 pump_res.cost_usd,
                 pump_res.tokens,
             )
@@ -253,10 +235,7 @@ impl Supervisor {
             .ok();
 
         if ver.status == "none_configured" {
-            state
-                .store
-                .repos
-                .tasks
+            tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -309,10 +288,7 @@ impl Supervisor {
         }
 
         if ver.status == "passed" {
-            state
-                .store
-                .repos
-                .tasks
+            tasks
                 .upsert_hypothesis(
                     task_id,
                     &hyp_id,
@@ -322,10 +298,7 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            state
-                .store
-                .repos
-                .tasks
+            tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -346,11 +319,14 @@ impl Supervisor {
                 .ok();
             state
                 .store
-                .append_task_done(
-                    task_id,
+                .repos
+                .emit_event(
+                    Some(task_id.to_string()),
                     Some(run_id.clone()),
+                    workstation_protocol::event::TASK_DONE_KIND,
                     workstation_protocol::TaskDonePayload::new(ver.summary.clone())
-                        .with_tree_hash(ver.tree_hash.clone()),
+                        .with_tree_hash(ver.tree_hash.clone())
+                        .to_value(),
                 )
                 .await
                 .ok();
@@ -377,10 +353,7 @@ impl Supervisor {
             ctx.repeat_fail = 1;
             ctx.last_failed_sig = fail_sig.clone();
         }
-        state
-            .store
-            .repos
-            .tasks
+        tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -401,10 +374,7 @@ impl Supervisor {
             )
             .await
             .ok();
-        state
-            .store
-            .repos
-            .tasks
+        tasks
             .add_decision(
                 task_id,
                 &format!("第 {} 轮验收未过，转向下一轮修复", attempt),
@@ -424,13 +394,7 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            let rej = state
-                .store
-                .repos
-                .tasks
-                .list_hypotheses(task_id)
-                .await
-                .unwrap_or_default();
+            let rej = tasks.list_hypotheses(task_id).await.unwrap_or_default();
             let dead_list: Vec<String> = rej
                 .iter()
                 .filter(|h| h.status == "rejected")
@@ -570,7 +534,14 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(outcome, VerifyStepOutcome::ExitLoop));
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "waiting_gate");
         let gates = state
             .store

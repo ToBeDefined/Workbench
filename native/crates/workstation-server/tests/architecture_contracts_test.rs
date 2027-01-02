@@ -54,7 +54,12 @@ async fn setup_workflow_store() -> (
         plan_mode: false,
         attachments: vec![],
     };
-    let (task, _) = store.create_task(&req, "workflow").await.unwrap();
+    let (task, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
+        .await
+        .unwrap();
     let spec = base_spec();
     store
         .repos
@@ -402,12 +407,15 @@ async fn app_service_agent_force_policy_and_task_done_payload_shape() {
     }
 
     store
-        .append_task_done(
-            &tid,
+        .repos
+        .emit_event(
+            Some(tid.clone()),
             None,
+            workstation_protocol::event::TASK_DONE_KIND,
             TaskDonePayload::new("已完成")
                 .with_graph_version(3)
-                .with_tree_hash("abc123"),
+                .with_tree_hash("abc123")
+                .to_value(),
         )
         .await
         .unwrap();

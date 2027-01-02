@@ -136,7 +136,7 @@ impl Env {
     async fn wait_task_done(&self, tid: &str, timeout_secs: u64) {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         loop {
-            if let Ok(Some(t)) = self.state().store.get_task(tid).await {
+            if let Ok(Some(t)) = self.state().store.repos.tasks.get_task(tid).await {
                 if t.status == "done" {
                     return;
                 }
@@ -676,7 +676,7 @@ async fn workflow_steer_prompt_wakes_loop_immediately() {
     // Wait until workflow enters waiting_gate
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if let Ok(Some(t)) = env.state().store.get_task(&tid).await
+        if let Ok(Some(t)) = env.state().store.repos.tasks.get_task(&tid).await
             && t.status == "waiting_gate"
         {
             break;

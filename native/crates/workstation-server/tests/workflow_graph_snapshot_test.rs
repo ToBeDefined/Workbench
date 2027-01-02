@@ -62,6 +62,8 @@ fn local_auth() -> ConnAuth {
 async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Value> {
     let task = state
         .store
+        .repos
+        .tasks
         .get_task(tid)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
@@ -231,7 +233,13 @@ async fn seed_workflow_task(
         vec!["cargo test".into()],
         None,
     );
-    let (parent, _) = state.store.create_task(&req, "workflow").await.unwrap();
+    let (parent, _) = state
+        .store
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
+        .await
+        .unwrap();
     let tid = parent.id.clone();
 
     if graph_version > 1 {
@@ -325,7 +333,13 @@ async fn seed_workflow_task(
             vec![],
             Some(tid.clone()),
         );
-        let (child, _) = state.store.create_task(&child_req, "single").await.unwrap();
+        let (child, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(child_req.clone(), "single".into())
+            .await
+            .unwrap();
         let status = match i % 3 {
             0 => {
                 state
@@ -507,7 +521,9 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     );
     let (single_task, _) = state
         .store
-        .create_task(&single_req, "single")
+        .repos
+        .tasks
+        .create_task(single_req.clone(), "single".into())
         .await
         .unwrap();
     let legacy_single = legacy_workflow_get_graph(&state, &single_task.id)
@@ -616,7 +632,9 @@ async fn workflow_graph_and_nodes_reduce_db_read_calls_to_one() {
     );
     let (single, _) = state
         .store
-        .create_task(&single_req, "single")
+        .repos
+        .tasks
+        .create_task(single_req.clone(), "single".into())
         .await
         .unwrap();
     let before = state.store.db.read_count();

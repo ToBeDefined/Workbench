@@ -1,3 +1,4 @@
+use crate::store::Store;
 use crate::types::*;
 use workstation_application::policy;
 
@@ -7,6 +8,11 @@ pub(super) use workstation_application::supervisor_policy::{
     contains_shell_control_or_subshell, extract_command_candidates, first_command_token,
     is_allow_choice, pick_acp_option, pick_omp_option, risk_severity, short6, truncate_json,
 };
+
+/// 读取任务快照；仓储错误视为缺失，供 UI gate 旁路快速失败。
+pub(super) async fn get_task_opt(store: &Store, task_id: &str) -> Option<TaskRecord> {
+    store.repos.tasks.get_task(task_id).await.ok().flatten()
+}
 
 pub(super) fn executable_available(exe: &str) -> bool {
     if exe.trim().is_empty() {

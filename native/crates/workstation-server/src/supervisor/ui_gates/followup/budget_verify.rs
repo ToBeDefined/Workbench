@@ -46,6 +46,8 @@ impl Supervisor {
         if choice == "continue_more" {
             let cur = state
                 .store
+                .repos
+                .tasks
                 .get_task(tid)
                 .await
                 .ok()
@@ -107,13 +109,16 @@ impl Supervisor {
                 .ok();
             state
                 .store
-                .append_task_done(
-                    tid,
+                .repos
+                .emit_event(
+                    Some(tid.to_string()),
                     None,
+                    workstation_protocol::event::TASK_DONE_KIND,
                     workstation_protocol::TaskDonePayload::new(
                         "人工在 verify_required 门禁明确确认接受未验证交付（未执行命令级验收）",
                     )
-                    .with_verification_kind("human_accepted_unverified"),
+                    .with_verification_kind("human_accepted_unverified")
+                    .to_value(),
                 )
                 .await
                 .ok();
@@ -172,7 +177,7 @@ impl Supervisor {
                     .ok();
                 return;
             }
-            let t = state.store.get_task(tid).await.ok().flatten();
+            let t = state.store.repos.tasks.get_task(tid).await.ok().flatten();
             let cwd = t
                 .as_ref()
                 .map(|x| x.effective_cwd.clone())

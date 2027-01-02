@@ -120,7 +120,7 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
     fn get_task_mobile_context(&self, task_id: &str) -> BoxFuture<'_, Option<MobileTaskContext>> {
         let tid = task_id.to_string();
         Box::pin(async move {
-            let Some(task) = self.store.get_task(&tid).await.map_err(app_err_from_rpc)? else {
+            let Some(task) = self.store.repos.tasks.get_task(&tid).await? else {
                 return Ok(None);
             };
             let mobile_spec = self
@@ -218,7 +218,17 @@ impl MobileVerifyPort for ServerMobileVerifyPort {
     fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> BoxFuture<'_, ()> {
         let tid = task_id.to_string();
         Box::pin(async move {
-            self.store.record_mobile_adhoc_done(&tid, passed).await.ok();
+            // 原 store.record_mobile_adhoc_done 薄封装，现直连 outbox emit。
+            self.store
+                .repos
+                .emit_event(
+                    Some(tid),
+                    None,
+                    "mobile_adhoc_done",
+                    serde_json::json!({ "passed": passed }),
+                )
+                .await
+                .ok();
             Ok(())
         })
     }

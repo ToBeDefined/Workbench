@@ -18,6 +18,8 @@ impl Supervisor {
         let choice = gate.choice.as_deref().unwrap_or("");
         let cur_status = state
             .store
+            .repos
+            .tasks
             .get_task(tid)
             .await
             .ok()

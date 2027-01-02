@@ -1,7 +1,9 @@
 use super::wait_gate_choice;
 use crate::drivers::UiResponder;
 use crate::supervisor::LoopCtx;
-use crate::supervisor::helpers::{build_choices_from_acp, command_sig, pick_acp_option};
+use crate::supervisor::helpers::{
+    build_choices_from_acp, command_sig, get_task_opt, pick_acp_option,
+};
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
 use serde_json::{Value, json};
@@ -25,7 +27,7 @@ impl Supervisor {
         let raw_id = params.get("rawId").cloned().unwrap_or(Value::Null);
         let p = params.get("path").and_then(Value::as_str).unwrap_or("");
         let content = params.get("content").and_then(Value::as_str).unwrap_or("");
-        let task_opt = state.store.get_task(task_id).await.ok().flatten();
+        let task_opt = get_task_opt(&state.store, task_id).await;
         if let Some(t) = &task_opt
             && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
         {
@@ -231,7 +233,7 @@ impl Supervisor {
             .and_then(|r| r.get("command"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let task_rec = state.store.get_task(task_id).await.ok().flatten();
+        let task_rec = get_task_opt(&state.store, task_id).await;
         let cwd = task_rec
             .as_ref()
             .map(|t| t.effective_cwd.clone())

@@ -1068,11 +1068,11 @@ def check_guard4_server(
             "(route callers via store.repos.tasks)"
         )
 
-    # Phase 3：Value→TaskPatch 解码已并入 store/tasks.rs 调用方，禁止回流独立 store 模块。
+    # Phase 3：Value→TaskPatch 解码已并入 store/mod.rs（与 status notify 旁路同文件），禁止回流独立 store 模块。
     if (srv / "store/task_patch.rs").is_file():
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/task_patch.rs must remain deleted "
-            "(decode helpers live next to callers in store/tasks.rs)"
+            "(decode helpers live next to Store::patch_task / transition_* in store/mod.rs)"
         )
 
     # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排留在 pool_reset。
@@ -1102,6 +1102,14 @@ def check_guard4_server(
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/workflows.rs must remain deleted "
             "(route callers via store.repos.workflows)"
+        )
+
+    # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch 的
+    # Value 解码与 TaskStatusPublisher 旁路保留在 store/mod.rs。
+    if (srv / "store/tasks.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/tasks.rs must remain deleted "
+            "(route callers via store.repos.tasks; Store keeps transition/patch notify)"
         )
 
     store_mod = srv / "store/mod.rs"

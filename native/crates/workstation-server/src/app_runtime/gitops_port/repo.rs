@@ -24,9 +24,10 @@ pub(super) fn repo_diff<'a>(
         } else if let Some(tid) = params.task_id.as_deref() {
             state
                 .store
+                .repos
+                .tasks
                 .get_task(tid)
-                .await
-                .map_err(app_err_from_rpc)?
+                .await?
                 .ok_or_else(|| AppError::not_found("task not found"))?
                 .effective_cwd
         } else {
@@ -187,9 +188,10 @@ pub(super) fn repo_apply_to_base<'a>(
         }
         let task = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
-            .await
-            .map_err(app_err_from_rpc)?
+            .await?
             .ok_or_else(|| AppError::not_found("task not found"))?;
         if task.workspace_mode != "worktree" {
             return Err(AppError::invalid_with_reason(

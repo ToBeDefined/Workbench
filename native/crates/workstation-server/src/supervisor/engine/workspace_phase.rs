@@ -285,7 +285,14 @@ mod tests {
             .await
             .unwrap();
         assert!(res.is_none());
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "paused");
     }
 

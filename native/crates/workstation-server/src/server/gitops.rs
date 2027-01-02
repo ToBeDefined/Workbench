@@ -545,7 +545,13 @@ mod tests {
             "isolationMode": "in-place"
         }))
         .unwrap();
-        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+        let (task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
 
         let local_auth = local_test_auth();
         let local_ctx = RpcContext::new(&state, &local_auth);

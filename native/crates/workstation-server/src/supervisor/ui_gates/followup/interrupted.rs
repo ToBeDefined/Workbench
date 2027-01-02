@@ -14,7 +14,7 @@ impl Supervisor {
         choice: &str,
     ) {
         if choice == "resume_interrupted" {
-            let t = state.store.get_task(tid).await.ok().flatten();
+            let t = state.store.repos.tasks.get_task(tid).await.ok().flatten();
             if let Some(t) = &t {
                 if t.mode == "workflow" {
                     let kids = state

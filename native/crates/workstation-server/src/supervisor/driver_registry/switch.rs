@@ -37,6 +37,8 @@ impl Supervisor {
         }
         let task = state
             .store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
@@ -156,6 +158,8 @@ impl Supervisor {
             .ok();
         state
             .store
+            .repos
+            .tasks
             .set_task_driver_kind(task_id, &new_driver_kind)
             .await?;
 

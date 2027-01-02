@@ -238,7 +238,14 @@ mod tests {
         .unwrap();
 
         assert_eq!(*order.lock(), vec!["a".to_string(), "b".to_string()]);
-        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, "done");
     }
 
@@ -284,7 +291,14 @@ mod tests {
             *attempts.lock(),
             vec![("a".into(), 1), ("a".into(), 2), ("b".into(), 1)]
         );
-        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, "done");
     }
 
@@ -341,7 +355,14 @@ mod tests {
         };
         assert_eq!(status_of("a"), "skipped");
         assert_eq!(status_of("b"), "done");
-        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, "done");
     }
 
@@ -385,7 +406,14 @@ mod tests {
         .unwrap();
 
         assert!(!ran_b.load(Ordering::SeqCst));
-        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, "failed");
     }
 
@@ -645,7 +673,14 @@ mod tests {
             .expect("timed out waiting for executor to observe cancellation")
             .unwrap();
         assert!(observed_cancel.load(Ordering::SeqCst));
-        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        let task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, "cancelled");
     }
 }

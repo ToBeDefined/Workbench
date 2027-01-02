@@ -137,6 +137,8 @@ impl Supervisor {
             rt.driver.lock().await.take();
             state
                 .store
+                .repos
+                .tasks
                 .finish_run(
                     &run_id,
                     "failed",
@@ -345,7 +347,14 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(outcome, TurnStepOutcome::ExitLoop));
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "budget_exhausted");
         let gates = state
             .store

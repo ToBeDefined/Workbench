@@ -156,7 +156,11 @@ impl Supervisor {
                 .await;
             worktree_cleanup = self.cleanup_task_worktree(store, &task, opts, true).await?;
         }
-        let updated = store.set_task_archived(task_id, archived).await?;
+        let updated = store
+            .repos
+            .tasks
+            .set_task_archived(task_id, archived)
+            .await?;
         let reason = if archived {
             "task_archived"
         } else {
@@ -186,6 +190,8 @@ impl Supervisor {
     ) -> RpcResult<Value> {
         // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let task = store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
@@ -198,7 +204,11 @@ impl Supervisor {
         let worktree_cleanup = self
             .cleanup_task_worktree(store, &task, opts, false)
             .await?;
-        store.archive_or_delete_task(task_id, true).await?;
+        store
+            .repos
+            .tasks
+            .archive_or_delete_task(task_id, true)
+            .await?;
         hub.publish_push(
             "overview",
             json!({ "reason": "task_deleted", "taskId": task_id }),

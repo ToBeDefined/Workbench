@@ -699,7 +699,12 @@ async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
         "cwd": nested.to_string_lossy().to_string(),
     }))
     .unwrap();
-    let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+    let (task, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "autonomy".into())
+        .await
+        .unwrap();
 
     const ITERS: usize = 50;
     // Warm up blocking thread pool and SQLite read pool.

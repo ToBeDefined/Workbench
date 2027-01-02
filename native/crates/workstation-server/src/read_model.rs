@@ -389,11 +389,22 @@ mod tests {
             "reasoningEffort": "high"
         }))
         .unwrap();
-        let (created, _) = store.create_task(&req, "autonomy").await.unwrap();
+        let (created, _) = store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
         assert_eq!(created.model.as_deref(), Some("gpt-5.3-codex"));
         assert_eq!(created.reasoning_effort.as_deref(), Some("high"));
 
-        let loaded = store.get_task(&created.id).await.unwrap().unwrap();
+        let loaded = store
+            .repos
+            .tasks
+            .get_task(&created.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded.model.as_deref(), Some("gpt-5.3-codex"));
         assert_eq!(loaded.reasoning_effort.as_deref(), Some("high"));
 
@@ -425,7 +436,12 @@ mod tests {
             "reasoningEffort": "   "
         }))
         .unwrap();
-        let (created_def, _) = store.create_task(&req_default, "autonomy").await.unwrap();
+        let (created_def, _) = store
+            .repos
+            .tasks
+            .create_task(req_default.clone(), "autonomy".into())
+            .await
+            .unwrap();
         assert_eq!(created_def.model, None);
         assert_eq!(created_def.reasoning_effort, None);
     }

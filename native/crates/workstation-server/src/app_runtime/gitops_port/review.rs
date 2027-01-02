@@ -47,13 +47,15 @@ pub(super) fn github_create_draft_pr<'a>(
                 .filter(|s| !s.is_empty());
             let _ = state
                 .store
+                .repos
+                .tasks
                 .set_task_pr_link(
                     task_id,
                     "github",
                     url,
                     number,
-                    head_sha.as_deref(),
-                    Some("pending"),
+                    head_sha,
+                    Some("pending".into()),
                 )
                 .await;
         }
@@ -97,7 +99,7 @@ pub(super) fn github_get_pr<'a>(
             .await?;
         if let GetReviewResponse::Github(pr) = &resp
             && let Some(ref task_id) = tid
-            && let Ok(Some(task)) = state.store.get_task(task_id).await
+            && let Ok(Some(task)) = state.store.repos.tasks.get_task(task_id).await
             && task.pr_provider.as_deref() == Some("github")
             && task.pr_number == Some(number)
             && !pr.ci_status.is_empty()
@@ -105,10 +107,12 @@ pub(super) fn github_get_pr<'a>(
         {
             let _ = state
                 .store
+                .repos
+                .tasks
                 .set_task_ci_status(
                     task_id,
                     &pr.ci_status,
-                    (!pr.head_sha.is_empty()).then_some(pr.head_sha.as_str()),
+                    (!pr.head_sha.is_empty()).then_some(pr.head_sha.clone()),
                 )
                 .await;
         }
@@ -151,12 +155,14 @@ pub(super) fn github_get_pr_checks<'a>(
             .get_review_checks(&target, number)
             .await?;
         if let Some(ref task_id) = tid
-            && let Ok(Some(task)) = state.store.get_task(task_id).await
+            && let Ok(Some(task)) = state.store.repos.tasks.get_task(task_id).await
             && task.pr_provider.as_deref() == Some("github")
             && task.pr_number == Some(number)
         {
             let _ = state
                 .store
+                .repos
+                .tasks
                 .set_task_ci_status(task_id, &resp.summary.ci_status, None)
                 .await;
         }

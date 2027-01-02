@@ -197,7 +197,7 @@ impl NodeHandler for AgentNodeHandler {
                 let mut fetched_task: Option<crate::types::TaskRecord> = None;
                 let status = if need_db_refresh || watched_status.is_empty() {
                     need_db_refresh = false;
-                    match state.store.get_task(&child_id).await {
+                    match state.store.repos.tasks.get_task(&child_id).await {
                         Ok(Some(t)) => {
                             let st = t.status.clone();
                             fetched_task = Some(t);
@@ -215,7 +215,14 @@ impl NodeHandler for AgentNodeHandler {
                 if status == "done" {
                     let t = match fetched_task {
                         Some(t) => Some(t),
-                        None => state.store.get_task(&child_id).await.ok().flatten(),
+                        None => state
+                            .store
+                            .repos
+                            .tasks
+                            .get_task(&child_id)
+                            .await
+                            .ok()
+                            .flatten(),
                     };
                     let (t_attempt, t_title) = t
                         .as_ref()
@@ -223,6 +230,8 @@ impl NodeHandler for AgentNodeHandler {
                         .unwrap_or((1, node.title.clone()));
                     let runs = state
                         .store
+                        .repos
+                        .tasks
                         .recent_runs(&child_id, 3)
                         .await
                         .unwrap_or_default();
@@ -256,7 +265,14 @@ impl NodeHandler for AgentNodeHandler {
                 if matches!(status.as_str(), "failed" | "cancelled") {
                     let t = match fetched_task {
                         Some(t) => Some(t),
-                        None => state.store.get_task(&child_id).await.ok().flatten(),
+                        None => state
+                            .store
+                            .repos
+                            .tasks
+                            .get_task(&child_id)
+                            .await
+                            .ok()
+                            .flatten(),
                     };
                     let (t_attempt, t_failure_sig) = t
                         .as_ref()
@@ -264,6 +280,8 @@ impl NodeHandler for AgentNodeHandler {
                         .unwrap_or((1, String::new()));
                     let runs = state
                         .store
+                        .repos
+                        .tasks
                         .recent_runs(&child_id, 2)
                         .await
                         .unwrap_or_default();

@@ -12,7 +12,9 @@ pub(crate) async fn build_worktree_inventory(
     use std::path::{Path, PathBuf};
 
     let tasks = store
-        .list_tasks_with_archive(
+        .repos
+        .tasks
+        .list_tasks(
             None,
             crate::store::ArchiveFilter::IncludeAll,
             200,

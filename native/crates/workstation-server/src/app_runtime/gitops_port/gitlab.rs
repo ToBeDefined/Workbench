@@ -55,14 +55,9 @@ pub(super) fn gitlab_create_draft_mr<'a>(
             let url = created.web_url.as_deref().unwrap_or("");
             let _ = state
                 .store
-                .set_task_pr_link(
-                    tid,
-                    "gitlab",
-                    url,
-                    created.iid,
-                    created.sha.as_deref(),
-                    None,
-                )
+                .repos
+                .tasks
+                .set_task_pr_link(tid, "gitlab", url, created.iid, created.sha.clone(), None)
                 .await;
         }
         Ok(created)

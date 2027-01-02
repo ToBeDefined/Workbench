@@ -124,7 +124,14 @@ pub async fn run_workflow_loop(
             .sum_child_spent(task_id)
             .await
             .unwrap_or(0.0);
-        let parent_task_now = state.store.get_task(task_id).await.ok().flatten();
+        let parent_task_now = state
+            .store
+            .repos
+            .tasks
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten();
         if let Some(pt) = &parent_task_now
             && (pt.spent_usd - child_spent).abs() > 1e-9
         {

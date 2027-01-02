@@ -1,5 +1,4 @@
 mod pool_reset;
-mod tasks;
 
 pub use pool_reset::{
     PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,
@@ -16,9 +15,70 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use workstation_application::ports::TaskPatch;
 use workstation_application::{EventBroadcaster, NoopTaskStatusPublisher, TaskStatusPublisher};
+use workstation_domain::TaskStatus;
 use workstation_infrastructure::SqliteRepositories;
 use workstation_protocol::CreateGateInput;
+
+/// 解码 `patch_task` 边界上的遗留 JSON；未知/类型错误字段忽略，显式 null 才清除可空字段。
+fn decode_task_patch(value: Value) -> RpcResult<TaskPatch> {
+    decode_patch(
+        value,
+        "task status cannot be mutated via patch_task; use Store::transition_task_status",
+    )
+}
+
+/// 解码 `transition_task_status_with_patch` 边界上的遗留 JSON；status 必须走 typed TaskStatus。
+fn decode_task_patch_for_transition(value: Value) -> RpcResult<TaskPatch> {
+    decode_patch(
+        value,
+        "task status must be passed as a typed TaskStatus, not inside patch JSON",
+    )
+}
+
+fn decode_patch(value: Value, status_error: &str) -> RpcResult<TaskPatch> {
+    if value.get("status").is_some() {
+        return Err(workstation_domain::DomainError::field_invalid("status", status_error).into());
+    }
+    let get = |key: &str| value.get(key);
+    let string = |v: &Value| v.as_str().map(str::to_owned);
+    let strings = |v: &Value| {
+        v.as_array()
+            .map(|items| items.iter().filter_map(string).collect())
+    };
+    Ok(TaskPatch {
+        effective_cwd: get("effectiveCwd").and_then(string),
+        workspace_mode: get("workspaceMode").and_then(string),
+        worktree_repo_root: nullable(get("worktreeRepoRoot"), string),
+        worktree_path: nullable(get("worktreePath"), string),
+        attempt: get("attempt").and_then(Value::as_i64),
+        spent_usd: get("spentUsd").and_then(Value::as_f64),
+        thread_id: nullable(get("threadId"), string),
+        active_run_id: nullable(get("activeRunId"), string),
+        pool_slot_id: nullable(get("poolSlotId"), string),
+        failure_sig: get("failureSig").and_then(string),
+        repeat_fail_count: get("repeatFailCount").and_then(Value::as_i64),
+        max_attempts: get("maxAttempts").and_then(Value::as_i64),
+        title: get("title").and_then(string),
+        verify_commands: get("verifyCommands").and_then(strings),
+        protected_paths: get("protectedPaths").and_then(strings),
+        budget_usd: nullable(get("budgetUsd"), Value::as_f64),
+        archived_at: nullable(get("archivedAt"), Value::as_i64),
+        plan_mode: get("planMode").and_then(Value::as_bool),
+        plan_phase: nullable(get("planPhase"), string),
+    })
+}
+
+fn nullable<T>(
+    value: Option<&Value>,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> Option<Option<T>> {
+    match value? {
+        Value::Null => Some(None),
+        other => parse(other).map(Some),
+    }
+}
 
 #[derive(Clone)]
 pub struct Store {
@@ -114,6 +174,55 @@ impl Store {
         Ok((g, deduped))
     }
 
+    /// 任务状态迁移：持久化走 repos.tasks，成功后经 TaskStatusPublisher 旁路发布。
+    pub async fn transition_task_status(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
+        let res = self
+            .repos
+            .tasks
+            .transition_task_status(id, to, emit_kind.map(str::to_string))
+            .await
+            .map_err(RpcError::from)?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
+    }
+
+    /// 带 Value→TaskPatch 解码的状态迁移；成功后旁路发布任务状态。
+    pub async fn transition_task_status_with_patch(
+        &self,
+        id: &str,
+        to: TaskStatus,
+        patch: Value,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
+        let res = self
+            .repos
+            .tasks
+            .transition_task_status_with_patch(
+                id,
+                to,
+                decode_task_patch_for_transition(patch)?,
+                emit_kind.map(str::to_string),
+            )
+            .await
+            .map_err(RpcError::from)?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
+    }
+
+    /// 元数据补丁：解码遗留 JSON 后转发 repos.tasks（不含 status 旁路）。
+    pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
+        self.repos
+            .tasks
+            .patch_task(id, decode_task_patch(patch)?)
+            .await
+            .map_err(RpcError::from)
+    }
+
     /// 纯 DB 恢复：Hub overview 推送与状态发布由装配层在接线后应用。
     pub async fn recover_after_restart(&self) -> RpcResult<RestartRecoverySummary> {
         self.repos
@@ -207,6 +316,27 @@ mod tests {
     use super::*;
     use serde_json::json;
     use workstation_infrastructure::extract_input_gate_metadata;
+
+    #[test]
+    fn task_patch_distinguishes_omission_clear_and_update() {
+        let patch = decode_task_patch(json!({
+            "budgetUsd": null,
+            "activeRunId": "run",
+            "threadId": false,
+            "protectedPaths": ["src", 42],
+            "planMode": false,
+            "archivedAt": 0
+        }))
+        .unwrap();
+        assert_eq!(patch.budget_usd, Some(None));
+        assert_eq!(patch.active_run_id, Some(Some("run".into())));
+        assert_eq!(patch.thread_id, None);
+        assert_eq!(patch.plan_phase, None);
+        assert_eq!(patch.protected_paths, Some(vec!["src".into()]));
+        assert_eq!(patch.archived_at, Some(Some(0)));
+        assert_eq!(patch.plan_mode, Some(false));
+        assert!(decode_task_patch(json!({"status": null})).is_err());
+    }
 
     #[test]
     fn extract_input_gate_metadata_handles_secret_editor_and_non_input_kinds() {
@@ -330,7 +460,12 @@ mod tests {
     async fn snapshots_and_db_stats_aggregate_task_data() {
         let (dir, store) = test_store().await;
         let (task, _) = store
-            .create_task(&test_launch_req("snapshot goal", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("snapshot goal", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         store
@@ -424,11 +559,16 @@ mod tests {
     async fn recover_after_restart_cancels_orphan_gates_and_pauses_running_tasks() {
         let (dir, store) = test_store().await;
         let (task, _) = store
-            .create_task(&test_launch_req("running task", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("running task", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         store
-            .transition_task_status(&task.id, workstation_domain::TaskStatus::Running, None)
+            .transition_task_status(&task.id, TaskStatus::Running, None)
             .await
             .unwrap();
         let (perm_gate, _) = store
@@ -465,7 +605,7 @@ mod tests {
         assert_eq!(cancelled.status, "cancelled");
 
         // 恢复门创建后会显式转入 waiting_gate，供装配层推送 overview。
-        let recovered_task = store.get_task(&task.id).await.unwrap().unwrap();
+        let recovered_task = store.repos.tasks.get_task(&task.id).await.unwrap().unwrap();
         assert_eq!(recovered_task.status, "waiting_gate");
 
         let open_gates = store

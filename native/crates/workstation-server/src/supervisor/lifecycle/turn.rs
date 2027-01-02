@@ -13,9 +13,9 @@ impl Supervisor {
             ));
         }
         let task_opt = if let Some(tid) = &req.task_id {
-            state.store.get_task(tid).await?
+            state.store.repos.tasks.get_task(tid).await?
         } else if let Some(th) = &req.thread_id {
-            state.store.get_task_by_thread(th).await?
+            state.store.repos.tasks.get_task_by_thread(th).await?
         } else {
             None
         };

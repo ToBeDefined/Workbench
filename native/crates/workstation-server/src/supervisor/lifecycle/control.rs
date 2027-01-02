@@ -86,6 +86,8 @@ impl Supervisor {
             json!({ "reason": "task_cancelled", "taskId": task_id }),
         );
         store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))
@@ -100,6 +102,8 @@ impl Supervisor {
     ) -> RpcResult<Value> {
         // 仅依赖 store/hub，Port 层可直接注入细粒度句柄。
         let task = store
+            .repos
+            .tasks
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
