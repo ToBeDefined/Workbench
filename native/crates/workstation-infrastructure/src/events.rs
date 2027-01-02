@@ -1,5 +1,4 @@
 use crate::db::Db;
-use crate::outbox::emit_event_tx;
 use crate::util::map_repo_anyhow;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -413,77 +412,40 @@ pub fn search_tasks_and_events_conn(
 
 pub struct SqliteEventRepo {
     pub db: Db,
-    pub bus: Arc<dyn EventBroadcaster>,
+    uow: Arc<crate::SqliteUnitOfWork>,
 }
 
 impl SqliteEventRepo {
     pub fn new(db: Db, bus: Arc<dyn EventBroadcaster>) -> Arc<Self> {
-        Arc::new(Self { db, bus })
+        Self::with_uow(crate::SqliteUnitOfWork::new(db, bus))
+    }
+
+    pub(crate) fn with_uow(uow: Arc<crate::SqliteUnitOfWork>) -> Arc<Self> {
+        Arc::new(Self {
+            db: uow.db.clone(),
+            uow,
+        })
     }
 }
 
 impl EventRepository for SqliteEventRepo {
-    fn append_event(
-        &self,
-        task_id: Option<String>,
-        run_id: Option<String>,
-        kind: &str,
-        payload: Value,
-    ) -> BoxFuture<'_, EventEnvelope> {
-        let db = self.db.clone();
-        let bus = self.bus.clone();
-        let k = kind.to_string();
-        Box::pin(async move {
-            let ev = db
-                .run(move |conn| -> anyhow::Result<EventEnvelope> {
-                    let tx = conn.transaction()?;
-                    let ev =
-                        emit_event_tx(&tx, task_id.as_deref(), run_id.as_deref(), &k, payload)?;
-                    tx.commit()?;
-                    Ok(ev)
-                })
-                .await
-                .map_err(map_repo_anyhow)?;
-            bus.broadcast(&ev);
-            Ok(ev)
-        })
-    }
-
     fn append_events_batch(
         &self,
         events: Vec<OutboxEvent>,
         broadcast: bool,
     ) -> BoxFuture<'_, Vec<EventEnvelope>> {
-        let db = self.db.clone();
-        let bus = self.bus.clone();
+        if events.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        let commit = self.uow.commit_outbox(broadcast, move |_, outbox| {
+            *outbox = events;
+            Ok(())
+        });
         Box::pin(async move {
-            if events.is_empty() {
-                return Ok(Vec::new());
-            }
-            let envelopes = db
-                .run(move |conn| -> anyhow::Result<Vec<EventEnvelope>> {
-                    let tx = conn.transaction()?;
-                    let mut out = Vec::with_capacity(events.len());
-                    for ev in events {
-                        out.push(emit_event_tx(
-                            &tx,
-                            ev.task_id.as_deref(),
-                            ev.run_id.as_deref(),
-                            &ev.kind,
-                            ev.payload,
-                        )?);
-                    }
-                    tx.commit()?;
-                    Ok(out)
-                })
+            commit
                 .await
-                .map_err(map_repo_anyhow)?;
-            if broadcast {
-                for ev in &envelopes {
-                    bus.broadcast(ev);
-                }
-            }
-            Ok(envelopes)
+                .map(|(_, envelopes)| envelopes)
+                .map_err(map_repo_anyhow)
         })
     }
 

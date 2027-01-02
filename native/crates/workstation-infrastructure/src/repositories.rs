@@ -30,14 +30,15 @@ pub struct SqliteRepositories {
 
 impl SqliteRepositories {
     pub fn new(db: Db, broadcaster: Arc<dyn EventBroadcaster>) -> Self {
+        let uow = SqliteUnitOfWork::new(db.clone(), broadcaster.clone());
         Self {
-            uow: SqliteUnitOfWork::new(db.clone(), broadcaster.clone()),
-            tasks: SqliteTaskRepo::new(db.clone(), broadcaster.clone()),
+            uow: uow.clone(),
+            tasks: SqliteTaskRepo::with_uow(uow.clone()),
             gates: SqliteGateRepo::new(db.clone(), broadcaster.clone()),
             leases: SqliteLeaseRepo::new(db.clone()),
             workflows: SqliteWorkflowRepo::new(db.clone(), broadcaster.clone()),
-            checkpoints: SqliteCheckpointRepo::new(db.clone(), broadcaster.clone()),
-            events: SqliteEventRepo::new(db.clone(), broadcaster),
+            checkpoints: SqliteCheckpointRepo::new(db.clone(), broadcaster),
+            events: SqliteEventRepo::with_uow(uow),
             policy_rules: SqlitePolicyRuleRepo::new(db.clone()),
             templates: SqliteTemplateRepo::new(db.clone()),
             auth: SqliteAuthRepo::new(db.clone()),

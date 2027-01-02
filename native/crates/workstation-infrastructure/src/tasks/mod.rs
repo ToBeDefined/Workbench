@@ -20,12 +20,19 @@ pub use rows::*;
 
 pub struct SqliteTaskRepo {
     pub db: Db,
-    pub bus: Arc<dyn EventBroadcaster>,
+    uow: Arc<crate::SqliteUnitOfWork>,
 }
 
 impl SqliteTaskRepo {
     pub fn new(db: Db, bus: Arc<dyn EventBroadcaster>) -> Arc<Self> {
-        Arc::new(Self { db, bus })
+        Self::with_uow(crate::SqliteUnitOfWork::new(db, bus))
+    }
+
+    pub(crate) fn with_uow(uow: Arc<crate::SqliteUnitOfWork>) -> Arc<Self> {
+        Arc::new(Self {
+            db: uow.db.clone(),
+            uow,
+        })
     }
 }
 

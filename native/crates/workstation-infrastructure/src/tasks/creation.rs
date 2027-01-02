@@ -30,7 +30,7 @@ impl super::SqliteTaskRepo {
         mode: String,
     ) -> BoxFuture<'_, (TaskRecord, bool)> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         Box::pin(async move {
             let (t, dedup, ev) = db
                 .run(
@@ -136,7 +136,7 @@ impl super::SqliteTaskRepo {
         bundle: LaunchTaskBundle,
     ) -> BoxFuture<'_, (TaskRecord, bool)> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         Box::pin(async move {
             let (t, dedup, ev) = db
                 .run(
@@ -367,7 +367,7 @@ impl super::SqliteTaskRepo {
             tree_oid,
         } = args;
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         let eff = effective_cwd.to_string();
         let repo_root = worktree_repo_root.to_string();

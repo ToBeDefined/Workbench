@@ -251,7 +251,7 @@ impl super::SqliteTaskRepo {
     ) -> BoxFuture<'_, Vec<(String, String, bool)>> {
         type RestartRecoveryOutcome = (Vec<(String, String, bool)>, Vec<EventEnvelope>);
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         Box::pin(async move {
             let now = now_ms();
             let (interrupted, evs) = db

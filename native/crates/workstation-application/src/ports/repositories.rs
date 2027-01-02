@@ -337,13 +337,6 @@ pub trait CheckpointRepository: Send + Sync {
 }
 
 pub trait EventRepository: Send + Sync {
-    fn append_event(
-        &self,
-        task_id: Option<String>,
-        run_id: Option<String>,
-        kind: &str,
-        payload: Value,
-    ) -> BoxFuture<'_, EventEnvelope>;
     fn append_events_batch(
         &self,
         events: Vec<OutboxEvent>,

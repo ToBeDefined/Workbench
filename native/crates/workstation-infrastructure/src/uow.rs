@@ -65,40 +65,58 @@ impl UnitOfWork for SqliteUnitOfWork {
                 + 'static,
         >,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, AppError>> + Send>> {
+        let commit = self.commit_outbox(true, move |tx, outbox| {
+            let mut ctx = SqliteTx { tx };
+            work(&mut ctx, outbox).map_err(anyhow::Error::new)
+        });
+        Box::pin(async move { commit.await.map(|(out, _)| out).map_err(map_uow_anyhow) })
+    }
+}
+
+impl SqliteUnitOfWork {
+    /// Execute repository writes and persist their ordered outbox on the same
+    /// connection. No observer sees an envelope until the transaction commits.
+    pub(crate) fn commit_outbox<T: Send + 'static, F>(
+        &self,
+        broadcast: bool,
+        work: F,
+    ) -> impl Future<Output = anyhow::Result<(T, Vec<EventEnvelope>)>> + Send + use<T, F>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>, &mut Vec<OutboxEvent>) -> anyhow::Result<T>
+            + Send
+            + 'static,
+    {
         let db = self.db.clone();
         let bus = self.bus.clone();
         let clock = self.clock.clone();
-        Box::pin(async move {
-            let (out, envelopes): (T, Vec<EventEnvelope>) = db
+        async move {
+            let (out, envelopes) = db
                 .run(move |conn| {
                     let tx = conn.transaction()?;
-                    let mut outbox: Vec<OutboxEvent> = Vec::new();
-                    let out = {
-                        let mut ctx = SqliteTx { tx: &tx };
-                        work(&mut ctx, &mut outbox).map_err(anyhow::Error::new)?
-                    };
+                    let mut outbox = Vec::new();
+                    let out = work(&tx, &mut outbox)?;
                     let mut envelopes = Vec::with_capacity(outbox.len());
-                    for ev in &outbox {
+                    for ev in outbox {
                         envelopes.push(emit_event_tx_with_clock(
                             &tx,
                             clock.as_ref(),
                             ev.task_id.as_deref(),
                             ev.run_id.as_deref(),
                             &ev.kind,
-                            ev.payload.clone(),
+                            ev.payload,
                         )?);
                     }
                     tx.commit()?;
                     Ok((out, envelopes))
                 })
-                .await
-                .map_err(map_uow_anyhow)?;
-
-            for ev in &envelopes {
-                bus.broadcast(ev);
+                .await?;
+            if broadcast {
+                for ev in &envelopes {
+                    bus.broadcast(ev);
+                }
             }
-            Ok(out)
-        })
+            Ok((out, envelopes))
+        }
     }
 }
 
@@ -562,6 +580,40 @@ mod tests {
                 ..
             } if code == "INTERNAL_ERROR"
         ));
+    }
+
+    #[tokio::test]
+    async fn silent_batches_commit_in_order_without_notifying_subscribers() {
+        use workstation_application::EventRepository;
+        let db = Db::open_in_memory().await.unwrap();
+        let bus = RecordingBus::new();
+        let uow = SqliteUnitOfWork::with_clock(db, bus.clone(), Arc::new(FixedClock(1234)));
+        let repo = crate::SqliteEventRepo::with_uow(uow);
+        let event = |kind: &str| OutboxEvent {
+            task_id: None,
+            run_id: None,
+            kind: kind.into(),
+            payload: json!({}),
+        };
+        let batch = repo
+            .append_events_batch(vec![event("first"), event("second")], false)
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(batch[0].seq < batch[1].seq);
+        assert_eq!(batch[1].ts, 1234);
+        assert!(bus.events().is_empty());
+        let live = repo
+            .append_events_batch(vec![event("live")], true)
+            .await
+            .unwrap();
+        assert_eq!(bus.events().len(), 1);
+        assert_eq!(bus.events()[0].seq, live[0].seq);
+        let (rows, _) = repo.events_after_page(None, 0, 10).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.kind.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "live"]
+        );
     }
 
     #[tokio::test]

@@ -1,13 +1,12 @@
 use super::rows::{TASK_COLS, task_from_row};
-use crate::outbox::{emit_event_tx, now_ms};
+use crate::outbox::now_ms;
 use crate::util::map_repo_anyhow;
 use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
-use workstation_application::BoxFuture;
 use workstation_application::ports::TaskPatch;
+use workstation_application::{BoxFuture, OutboxEvent};
 use workstation_domain::model::truncate_chars;
 use workstation_domain::{DomainError, TaskStatus, validate_task_status_transition};
-use workstation_protocol::{EventEnvelope, TaskRecord};
+use workstation_protocol::TaskRecord;
 
 impl super::SqliteTaskRepo {
     pub(super) fn transition_task_status_impl(
@@ -16,13 +15,11 @@ impl super::SqliteTaskRepo {
         to: TaskStatus,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord> {
-        let db = self.db.clone();
-        let bus = self.bus.clone();
+        let uow = self.uow.clone();
         let id = id.to_string();
         Box::pin(async move {
-            let (t, emitted) = db
-                .run(move |conn| -> anyhow::Result<(TaskRecord, Option<EventEnvelope>)> {
-                    let tx = conn.transaction()?;
+            let (t, _) = uow
+                .commit_outbox(true, move |tx, outbox| {
                     let cur_status: Option<String> = tx
                         .query_row(
                             "SELECT status FROM tasks WHERE id = ?",
@@ -45,24 +42,18 @@ impl super::SqliteTaskRepo {
                         params![id],
                         task_from_row,
                     )?;
-                    let mut emitted = None;
                     if let Some(kind) = emit_kind {
-                        emitted = Some(emit_event_tx(
-                            &tx,
-                            Some(&id),
-                            t.active_run_id.as_deref(),
-                            &kind,
-                            serde_json::to_value(&t).unwrap_or(Value::Null),
-                        )?);
+                        outbox.push(OutboxEvent {
+                            task_id: Some(id),
+                            run_id: t.active_run_id.clone(),
+                            kind,
+                            payload: serde_json::to_value(&t)?,
+                        });
                     }
-                    tx.commit()?;
-                    Ok((t, emitted))
+                    Ok(t)
                 })
                 .await
                 .map_err(map_repo_anyhow)?;
-            if let Some(e) = emitted {
-                bus.broadcast(&e);
-            }
             Ok(t)
         })
     }
@@ -74,13 +65,11 @@ impl super::SqliteTaskRepo {
         patch: TaskPatch,
         emit_kind: Option<String>,
     ) -> BoxFuture<'_, TaskRecord> {
-        let db = self.db.clone();
-        let bus = self.bus.clone();
+        let uow = self.uow.clone();
         let id = id.to_string();
         Box::pin(async move {
-            let (t, emitted) = db
-                .run(move |conn| -> anyhow::Result<(TaskRecord, Option<EventEnvelope>)> {
-                    let tx = conn.transaction()?;
+            let (t, _) = uow
+                .commit_outbox(true, move |tx, outbox| {
                     let cur: Option<TaskRecord> = tx
                         .query_row(
                             &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
@@ -128,24 +117,18 @@ impl super::SqliteTaskRepo {
                         params![id],
                         task_from_row,
                     )?;
-                    let mut emitted = None;
                     if let Some(kind) = emit_kind {
-                        emitted = Some(emit_event_tx(
-                            &tx,
-                            Some(&id),
-                            t.active_run_id.as_deref(),
-                            &kind,
-                            serde_json::to_value(&t).unwrap_or(Value::Null),
-                        )?);
+                        outbox.push(OutboxEvent {
+                            task_id: Some(id),
+                            run_id: t.active_run_id.clone(),
+                            kind,
+                            payload: serde_json::to_value(&t)?,
+                        });
                     }
-                    tx.commit()?;
-                    Ok((t, emitted))
+                    Ok(t)
                 })
                 .await
                 .map_err(map_repo_anyhow)?;
-            if let Some(e) = emitted {
-                bus.broadcast(&e);
-            }
             Ok(t)
         })
     }

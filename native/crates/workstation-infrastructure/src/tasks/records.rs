@@ -161,7 +161,7 @@ impl super::SqliteTaskRepo {
         evidence: &str,
     ) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         let hid = id.to_string();
         let st = truncate_chars(statement, 2048);
@@ -280,7 +280,7 @@ impl super::SqliteTaskRepo {
 
     pub(super) fn save_verification_impl(&self, v: VerificationRecord) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         Box::pin(async move {
             let ev_tx = db
                 .run(move |conn| -> anyhow::Result<EventEnvelope> {
@@ -340,7 +340,7 @@ impl super::SqliteTaskRepo {
         archived: bool,
     ) -> BoxFuture<'_, TaskRecord> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             let (t, ev_tx) = db
@@ -389,7 +389,7 @@ impl super::SqliteTaskRepo {
         ci_status: Option<String>,
     ) -> BoxFuture<'_, Option<TaskRecord>> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         let prov = provider.trim().to_string();
         let pr_url = url.trim().to_string();
@@ -458,7 +458,7 @@ impl super::SqliteTaskRepo {
         head_sha: Option<String>,
     ) -> BoxFuture<'_, bool> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         let ci = ci_status.trim().to_string();
         let sha = head_sha
@@ -510,7 +510,7 @@ impl super::SqliteTaskRepo {
         delete: bool,
     ) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
-        let bus = self.bus.clone();
+        let bus = self.uow.bus.clone();
         let tid = task_id.to_string();
         Box::pin(async move {
             let ev_opt = db
