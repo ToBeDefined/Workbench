@@ -32,13 +32,12 @@
 - [数据模型、SQLite 存储与防巨型表设计](./architecture/data-model-and-storage-bloat-guard.md) — SQLite PRAGMA、复合/部分索引、游标分页与自动清理
 - [远程安全模型与本机 macOS 安装运行手册](./architecture/remote-security-and-macos-setup.md) — Fail-closed 传输、DPoP、TOTP 提权与 launchd 部署
 
-## 4. `design/` — 品牌标识、v2 视觉体系与离线交互原型
+## 4. `design/` — 品牌标识与设计资产（UI 重设计中）
 
-- [设计交付索引](./design/README.md) — 离线 HTML 设计稿、可点击交互原型、品牌矢量资产与 PNG 预览
-- [品牌标识、视觉体系与交互规范（v2）](./design/workstation-v2-design-system.md) — 经纬织梭 W 品牌规范、7 套主题色系统与组件视觉说明
+- [设计资产索引](./design/README.md) — 品牌矢量标识、设计令牌入口、保留的架构可视化图与新设计归档约定
+- 旧 v2 UI 视觉设计稿与交互原型已随视觉重设计退役清理（可从 Git 历史追溯）
 
 ## 5. `screenshots/` — 真实运行时像素截图与验证证据
 
-- [NSH 原生桌面实拍画廊（37 张主图）](./screenshots/nsh/gallery.html) — 离屏 AppKit 宿主对真实 `workstation-server` 渲染截取
-- [NSH 主题色皮肤画廊（3 白肤 + 4 暗肤，12 张）](./screenshots/nsh/themes/index.html) — 明暗切换、浅色 Diff 与持久化实拍
-- [`screenshots/mobile-live/`](./screenshots/mobile-live/) — 本机真实 iOS / Android 无头模拟器验证截图与 JSON 原始结果
+- [`screenshots/mobile-live/`](./screenshots/mobile-live/) — 本机真实 iOS / Android 模拟器移动验证截图与 JSON 原始结果
+- 旧版 NSH UI 归档截图（`screenshots/nsh/`）已随视觉重设计清理；实时 UI 截图通过 `make e2e` 生成至 `/tmp/workstation-nsh-gallery`（CI 上传为 `desktop-e2e-gallery` 构件）

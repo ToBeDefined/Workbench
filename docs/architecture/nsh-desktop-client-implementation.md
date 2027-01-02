@@ -181,41 +181,16 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/workstation-nsh-gallery
 ```
 覆盖 6 个阶段：① `workstation-server` 构建；② `native` 全 workspace Rust 测试；③ NSH 客户端纯度检查（零 QuickJS / 零 `web_view(`）+ 全部 `cargo test`；④ 打包 `dist/desktop/Workstation.app`、签名校验、`otool -L` 原生框架断言与 `--self-test`；⑤ `workstation` CLI 冒烟与 Schema 导出；⑥ Tern Luau 插件单元/冒烟/类型检查。通过时输出 `ALL_OFFLINE_VERIFICATION_PASSED`。
 
-### 7.3 精选真实像素截图（运行实拍，非设计稿）
+### 7.3 运行时像素截图与实时获取方式
 
-- 任务工作台 + 跨标签置顶高危 Gate 横幅：
+旧版 NSH UI 归档截图（原 `docs/screenshots/nsh/` 主画廊与主题画廊）已随 UI 视觉重设计退役清理。需要查看当前客户端的真实渲染像素时，请运行实时 E2E 截取：
 
-  ![任务工作台与置顶 Gate](../screenshots/nsh/01-task-session-gate.png)
+```bash
+bash apps/desktop/scripts/verify-e2e.sh   # 或 make e2e
+# 截图输出目录：/tmp/workstation-nsh-gallery（可通过 SHOTS_OUT 指定），含主画廊与 themes/ 主题图
+```
 
-- 原生 `DiffView`（并排模式、Swift 词级高亮、Gate 横幅跨标签置顶）：
-
-  ![DiffView 与置顶 Gate](../screenshots/nsh/02-diff-with-pinned-gate.png)
-
-- 自修复时间线（失败工具卡、红色独立验收未通过、自修复重试、Markdown 回复）：
-
-  ![自修复时间线](../screenshots/nsh/05-selfheal-timeline.png)
-
-- 新建任务弹窗（窗口内覆盖层、原生输入框与分段选项）：
-
-  ![新建任务弹窗](../screenshots/nsh/07-composer-modal-filled.png)
-
-- 内嵌真 PTY 交互式终端：
-
-  ![内嵌终端](../screenshots/nsh/09-embedded-pty-terminal.png)
-
-- 代码浏览（NSH `Editor` Swift 语法高亮、行号与缩进参考线）：
-
-  ![代码浏览器](../screenshots/nsh/12-code-browser-editor.png)
-
-- 独立原生 Diff 窗口与独立终端窗口（共享同一 Store）：
-
-  ![独立 Diff 窗口](../screenshots/nsh/16-detached-diff-window.png)
-
-  ![独立终端窗口](../screenshots/nsh/17-detached-terminal-window.png)
-
-### 7.4 全部 17 张截图与本地画廊页
-
-全部 17 张运行实拍截图已随分支提交在 `docs/screenshots/nsh/` 下，也可直接用浏览器打开 [`docs/screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) 网格翻阅（纯本地静态页，不联网）。
+该流程会对真实 `workstation-server` 渲染并断言全部截图非空，输出 `ALL_NSH_VERIFICATION_PASSED`；CI 也会将 `/tmp/workstation-nsh-gallery` 作为 `desktop-e2e-gallery` 构件上传。
 
 ### 7.5 实测性能与体积指标（本机 Apple Silicon，macOS 27）
 
@@ -298,9 +273,7 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/workstation-nsh-gallery
 - **界面重构**：标题栏去重复状态胶囊与后缀，Omni 改为搜索框外观触发器，`+ 新建任务` 只保留顶部主按钮；侧栏改为等宽通栏分段筛选、任务行按优先级排序并仅对 `waiting_gate` 显示琥珀胶囊（其余显示相对时间）；工作台头部去卡片盒化，新增**四阶段 Pipeline 轨道**（`store_logic::mission_pipeline` 纯函数 + 4 组单元测试），子标签改为下划线激活样式；Gate 审批卡改为单一琥珀主按钮 + 暖灰次选项 + 珊瑚拒绝与深井命令块；时间线 Agent 消息去框、验收结论改为圆形图标徽章、底部插话 Dock 悬浮化。
 - **测试断言兼容**：保留了全部 E2E 与 Headless 测试依赖的 `test_id` 与精确文本（如 `Workstation`、`批准一次`、`◆ N 个门禁待你裁决 · 一键聚焦` / `显示全部`）；顺带修复 `workstation_e2e.test.tsx` 截图目录原先硬编码 `/tmp/workstation-nsh-gallery` 的问题（现读 `WORKSTATION_NSH_SHOTS` 环境变量，已在 `nsh.json` 白名单声明，`verify-e2e.sh` 任意输出目录均可完整通过）。
 - **交付物索引**：
-  - 高保真 UI 设计稿 HTML：[`../../docs/design/workstation-v2-ui-design.html`](../../docs/design/workstation-v2-ui-design.html)（7 张 1480×940 像素稿已导出至 `docs/design/ui-previews-v2/`）。
-  - 可点击交互稿 HTML：[`../../docs/design/workstation-v2-interactive.html`](../../docs/design/workstation-v2-interactive.html)（内嵌状态机模拟、一键自动闭环演示、TOTP/目录池互斥/胶囊/终端/多窗口交互；内嵌 `?selftest=1` 浏览器自测 8 组 24 条断言已全部通过）。
-  - 规范文档：[`../../docs/design/workstation-v2-design-system.md`](../../docs/design/workstation-v2-design-system.md)。
+  - 旧 v2 高保真设计稿、交互原型与 v2 视觉规范文档已随 UI 视觉重设计退役清理；当前保留的品牌矢量资产、设计令牌与重设计归档约定见 [`docs/design/README.md`](../design/README.md)。
 
 
 ---

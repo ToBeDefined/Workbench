@@ -1,6 +1,6 @@
 # Workstation 架构与工程约束规范（总纲）
 
-> **地位**：本目录（`docs/standards/`）是 **Workstation** 仓库最高优先级的工程与架构约束规范。当 [`docs/architecture/`](../architecture/layered-architecture-and-data-flow-design.md) 或 [`docs/design/`](../design/workstation-v2-design-system.md) 中的历史设计记录、阶段性总结与本规范存在冲突时，一律以本规范及自动化守卫 [`scripts/architecture_guard.py`](../../scripts/architecture_guard.py) 为准。
+> **地位**：本目录（`docs/standards/`）是 **Workstation** 仓库最高优先级的工程与架构约束规范。当 [`docs/architecture/`](../architecture/layered-architecture-and-data-flow-design.md) 或 [`docs/design/`](../design/README.md) 中的历史设计记录、阶段性总结与本规范存在冲突时，一律以本规范及自动化守卫 [`scripts/architecture_guard.py`](../../scripts/architecture_guard.py) 为准。
 
 ---
 

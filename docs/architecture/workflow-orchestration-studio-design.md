@@ -2,7 +2,7 @@
 
 > **日期**：2026-12-31  
 > **状态**：✅ 已实现并通过全量离线验证与真实 AppKit E2E 验证（2026-12-31）  
-> **HTML 设计稿 / 交互稿**：[`../design/workflow-studio-design.html`](../design/workflow-studio-design.html)（可点击/拖拽/连线/编辑/保存草稿/发布/回滚交互画布，`?selftest=1` 内置自检，已实测 31 组断言全过；`?embed=studio` 纯画布预览；[`预览 PNG`](../design/workflow-studio-prototype-preview.png)）  
+> **HTML 设计稿 / 交互稿**：旧 v2 视觉交互原型已随 UI 重设计退役清理；保留的品牌与设计资产见 [`docs/design/README.md`](../design/README.md)。  
 > **前置与规范文档**：
 > - 后端分层与协议约束：[`../standards/01-backend-and-protocol-constraints.md`](../standards/01-backend-and-protocol-constraints.md)
 > - 桌面端 MVI 与切片约束：[`../standards/02-desktop-mvi-and-feature-slices.md`](../standards/02-desktop-mvi-and-feature-slices.md)
