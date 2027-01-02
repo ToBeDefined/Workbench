@@ -35,15 +35,40 @@ pub struct WorkflowNodesSnapshotResponse {
     pub graph_version: i64,
 }
 
+/// 工作流图变更（apply/mutate/rollback）统一结果。
+///
+/// 核心控制字段已提升为具名字段；diff/mutation/nodes/preflight 等扩展
+/// 仍走 `extra` flatten，避免一次性膨胀协议面。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowMutationResponse {
+    /// 幂等快照可能缺省；反序列化后由调用方补齐。
+    #[serde(default)]
     pub task_id: String,
+    #[serde(default)]
     pub graph_version: i64,
+    #[serde(default)]
     pub previous_version: i64,
+    #[serde(default)]
     pub spec: Value,
+    #[serde(default)]
     pub layout: Value,
+    #[serde(default)]
     pub idempotent_replay: bool,
+    #[serde(default)]
+    pub parent_should_run: bool,
+    #[serde(default)]
+    pub should_start_loop: bool,
+    #[serde(default)]
+    pub rewired_edges: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub cancel_running_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noop: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied: Option<bool>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

@@ -270,7 +270,7 @@ async fn uow_outbox_broadcasts_after_commit_and_envelope_has_schema_version() {
         )
         .await
         .unwrap();
-    assert_eq!(ok_out.result["graphVersion"], json!(2));
+    assert_eq!(ok_out.result.graph_version, 2);
 
     // Outbox event is both persisted in DB and broadcast after commit with schemaVersion=1.
     let ev: std::sync::Arc<EventEnvelope> =
@@ -328,7 +328,7 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
         expected_graph_version: Some(1), idempotency_key: Some("durable-idem-1".into()),
         actor: Some("local-user".into()), reason: None,
     }, &actor).await.unwrap();
-    assert_eq!(first.result["graphVersion"], json!(2));
+    assert_eq!(first.result.graph_version, 2);
 
     // Perform 110 more distinct mutations to push v2 out of the 100-version retention window.
     for i in 0..110 {
@@ -338,7 +338,7 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
             expected_graph_version: None, idempotency_key: None,
             actor: Some("local-user".into()), reason: None,
         }, &actor).await.unwrap();
-        assert!(!out.result["idempotentReplay"].as_bool().unwrap());
+        assert!(!out.result.idempotent_replay);
     }
 
     let versions = store.list_workflow_graph_history(&tid, 200).await.unwrap();
@@ -361,8 +361,8 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
         expected_graph_version: Some(999), idempotency_key: Some("durable-idem-1".into()),
         actor: Some("local-user".into()), reason: None,
     }, &actor).await.unwrap();
-    assert_eq!(replay.result["idempotentReplay"], json!(true));
-    assert_eq!(replay.result["graphVersion"], json!(2));
+    assert!(replay.result.idempotent_replay);
+    assert_eq!(replay.result.graph_version, 2);
     assert_eq!(
         store
             .repos
@@ -711,7 +711,7 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
         )
         .await
         .unwrap();
-    assert_eq!(applied.result["graphVersion"], json!(2));
+    assert_eq!(applied.result.graph_version, 2);
 
     // Remote actor must NOT be able to roll back to v1 because v1 contains `command` nodes.
     let err = svc
@@ -756,7 +756,7 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
         )
         .await
         .unwrap();
-    assert_eq!(rolled.result["graphVersion"], json!(3));
+    assert_eq!(rolled.result.graph_version, 3);
     assert_eq!(
         store
             .repos

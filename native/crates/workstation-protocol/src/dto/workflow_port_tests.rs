@@ -121,18 +121,20 @@ fn get_graph_response_roundtrips_supported_and_unsupported() {
 
 #[test]
 fn mutation_response_roundtrips_optional_and_null_extra_keys() {
+    // 核心控制字段已提升为具名字段，最小样本也需带上默认值以保持 JSON 无损 roundtrip。
     let mut replay = json!({
         "taskId": "wf-1", "graphVersion": 5, "previousVersion": 4,
         "spec": canonical_spec_json(), "layout": layout_sample(),
-        "idempotentReplay": true
+        "idempotentReplay": true,
+        "parentShouldRun": false,
+        "shouldStartLoop": false,
+        "rewiredEdges": [],
+        "warnings": [],
+        "cancelRunningNodeIds": []
     });
     assert_roundtrip::<WorkflowMutationResponse>(replay.clone());
 
     if let Some(obj) = replay.as_object_mut() {
-        obj.insert("parentShouldRun".into(), json!(false));
-        obj.insert("shouldStartLoop".into(), json!(false));
-        obj.insert("rewiredEdges".into(), json!([]));
-        obj.insert("warnings".into(), json!([]));
         obj.insert("noop".into(), json!(true));
         obj.insert("diff".into(), Value::Null);
         obj.insert("applied".into(), json!(true));

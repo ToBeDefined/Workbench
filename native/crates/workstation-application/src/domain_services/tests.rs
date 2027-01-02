@@ -166,8 +166,8 @@ fn instance_graph_rollback_enforces_remote_override_guards_and_applies_snapshot(
         &local_actor,
     ))
     .expect("local rollback should succeed");
-    assert_eq!(out.result["graphVersion"], json!(3));
-    assert_eq!(out.result["previousVersion"], json!(2));
+    assert_eq!(out.result.graph_version, 3);
+    assert_eq!(out.result.previous_version, 2);
     let snap = uow.snapshot();
     assert_eq!(snap.inserted_versions.last().unwrap().actor, "rollback");
 }

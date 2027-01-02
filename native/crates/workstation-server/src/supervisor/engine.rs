@@ -646,7 +646,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert_eq!(res["parentShouldRun"], true);
+            assert!(res.parent_should_run);
             wait_done(state.clone(), task.id.clone(), nid).await;
         }
 

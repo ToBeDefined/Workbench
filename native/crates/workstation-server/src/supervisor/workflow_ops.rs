@@ -3,6 +3,7 @@ use super::Supervisor;
 use crate::types::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use workstation_protocol::WorkflowMutationResponse;
 
 impl Supervisor {
     pub(crate) async fn cancel_running_workflow_nodes(&self, task_id: &str, node_ids: &[String]) {
@@ -26,7 +27,7 @@ impl Supervisor {
         state: &LoopCtx,
         graph: &crate::app_runtime::GraphService,
         req: workstation_protocol::WorkflowMutateRequest,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<WorkflowMutationResponse> {
         let task_id = req.task_id.clone();
         let actor = workstation_application::ActorContext::from_actor_id(
             req.actor.as_deref().unwrap_or("local-user"),
@@ -36,17 +37,7 @@ impl Supervisor {
         let cancel_child_task_ids = out.cancel_child_task_ids;
         let should_spawn = out.should_spawn;
 
-        let cancel_node_ids: Vec<String> = res
-            .get("cancelRunningNodeIds")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(|s| s.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.cancel_running_workflow_nodes(&task_id, &cancel_node_ids)
+        self.cancel_running_workflow_nodes(&task_id, &res.cancel_running_node_ids)
             .await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(&state.store, &state.hub, cid).await.ok();
@@ -89,18 +80,26 @@ impl Supervisor {
             .child_runtime_map(&task_id)
             .await
             .unwrap_or_default();
-        let merged_nodes = res
-            .get("spec")
-            .cloned()
-            .and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
-            .map(|sp| {
-                crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)
-            })
-            .unwrap_or(runtime_rows);
-        if let Some(obj) = res.as_object_mut() {
-            obj.insert("nodes".into(), Value::Array(merged_nodes));
-        }
-        state.hub.publish_push("overview", json!({ "reason": "workflow_graph_mutated", "taskId": task_id, "graphVersion": res.get("graphVersion") }));
+        let merged_nodes =
+            serde_json::from_value::<crate::workflow::WorkflowSpec>(res.spec.clone())
+                .ok()
+                .map(|sp| {
+                    crate::workflow::merge_workflow_nodes_with_children(
+                        &sp,
+                        &runtime_rows,
+                        &child_map,
+                    )
+                })
+                .unwrap_or(runtime_rows);
+        res.extra.insert("nodes".into(), Value::Array(merged_nodes));
+        state.hub.publish_push(
+            "overview",
+            json!({
+                "reason": "workflow_graph_mutated",
+                "taskId": task_id,
+                "graphVersion": res.graph_version
+            }),
+        );
         Ok(res)
     }
 
@@ -109,7 +108,7 @@ impl Supervisor {
         state: &LoopCtx,
         graph: &crate::app_runtime::GraphService,
         cmd: workstation_protocol::ApplyGraphRequest,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<WorkflowMutationResponse> {
         let task_id = cmd.task_id.clone();
         let start = cmd.start;
         let fallback_spec = Some(cmd.spec.clone());
@@ -130,7 +129,7 @@ impl Supervisor {
         graph: &crate::app_runtime::GraphService,
         req: workstation_application::WorkflowRollbackRequest,
         actor: &workstation_application::ActorContext,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<WorkflowMutationResponse> {
         let task_id = req.task_id.clone();
         let start = req.start;
         let out = graph.rollback(req, actor).await.map_err(RpcError::from)?;
@@ -145,22 +144,12 @@ impl Supervisor {
         start: bool,
         fallback_spec: Option<crate::workflow::WorkflowSpec>,
         out: workstation_application::ApplyGraphOutcome,
-    ) -> RpcResult<Value> {
+    ) -> RpcResult<WorkflowMutationResponse> {
         let mut res = out.result;
         let cancel_child_task_ids = out.cancel_child_task_ids;
         let should_start_loop = out.should_spawn;
 
-        let cancel_node_ids: Vec<String> = res
-            .get("cancelRunningNodeIds")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(|s| s.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids)
+        self.cancel_running_workflow_nodes(task_id, &res.cancel_running_node_ids)
             .await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(&state.store, &state.hub, cid).await.ok();
@@ -180,17 +169,16 @@ impl Supervisor {
             &task_now.effective_cwd,
         ))
         .await;
-        let preflight_spec = res
-            .get("spec")
-            .cloned()
-            .and_then(|v| serde_json::from_value::<crate::workflow::WorkflowSpec>(v).ok())
-            .or(fallback_spec)
-            .unwrap_or(crate::workflow::WorkflowSpec {
-                name: None,
-                max_parallel: None,
-                graph_version: 0,
-                nodes: vec![],
-            });
+        let preflight_spec =
+            serde_json::from_value::<crate::workflow::WorkflowSpec>(res.spec.clone())
+                .ok()
+                .or(fallback_spec)
+                .unwrap_or(crate::workflow::WorkflowSpec {
+                    name: None,
+                    max_parallel: None,
+                    graph_version: 0,
+                    nodes: vec![],
+                });
         let preflight = crate::workflow_validate::validate_workflow_spec(
             &preflight_spec,
             &crate::workflow_validate::ValidateContext {
@@ -258,22 +246,30 @@ impl Supervisor {
             .child_runtime_map(task_id)
             .await
             .unwrap_or_default();
-        let merged_nodes = res
-            .get("spec")
-            .cloned()
-            .and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
-            .map(|sp| {
-                crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)
-            })
-            .unwrap_or(runtime_rows);
-        if let Some(obj) = res.as_object_mut() {
-            obj.insert("nodes".into(), Value::Array(merged_nodes));
-            obj.insert(
-                "preflight".into(),
-                serde_json::to_value(&preflight).unwrap_or(Value::Null),
-            );
-        }
-        state.hub.publish_push("overview", json!({ "reason": "workflow_graph_mutated", "taskId": task_id, "graphVersion": res.get("graphVersion") }));
+        let merged_nodes =
+            serde_json::from_value::<crate::workflow::WorkflowSpec>(res.spec.clone())
+                .ok()
+                .map(|sp| {
+                    crate::workflow::merge_workflow_nodes_with_children(
+                        &sp,
+                        &runtime_rows,
+                        &child_map,
+                    )
+                })
+                .unwrap_or(runtime_rows);
+        res.extra.insert("nodes".into(), Value::Array(merged_nodes));
+        res.extra.insert(
+            "preflight".into(),
+            serde_json::to_value(&preflight).unwrap_or(Value::Null),
+        );
+        state.hub.publish_push(
+            "overview",
+            json!({
+                "reason": "workflow_graph_mutated",
+                "taskId": task_id,
+                "graphVersion": res.graph_version
+            }),
+        );
         Ok(res)
     }
 }
