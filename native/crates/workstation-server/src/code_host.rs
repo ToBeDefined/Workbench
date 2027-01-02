@@ -1,12 +1,21 @@
 use crate::app_runtime::app_err_from_rpc;
 use crate::gitlab::GitlabClient;
-use crate::types::GithubCreateDraftPrRequest;
-use serde_json::{Value, json};
+use crate::types::{
+    DiffFileEntry, GithubCreateDraftPrRequest, GithubCreateDraftPrResponse, GithubPrCheckItem,
+    GithubPrChecksResponse, GithubPrCommentItem, GithubPrItem,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 use workstation_application::{
     AppError, BoxFuture, CodeHostCapabilities, CodeHostPort, CodeHostRegistry, CodeHostTarget,
-    CreateDraftReviewRequest,
+    CreateDraftReviewRequest, CreateDraftReviewResponse, GetReviewResponse,
+    GithubCreateReviewResponse, GithubListReviewsResponse, GithubReviewItem,
+    GitlabCreateReviewResponse, GitlabListReviewsResponse, GitlabReviewDetail,
+    ListProjectsResponse, ListReviewsResponse, ReviewCheckItem, ReviewChecksResponse,
+    ReviewChecksSummary, ReviewCommentItem, ReviewCommentsResponse, ReviewDiffResponse,
+    ReviewDiffSummary, TestConnectionResponse,
 };
 
 fn require_cwd<'a>(target: &'a CodeHostTarget, provider: &str) -> Result<&'a Path, AppError> {
@@ -25,6 +34,98 @@ fn require_project_id<'a>(target: &'a CodeHostTarget, provider: &str) -> Result<
             "code host '{provider}' requires project_id"
         ))),
     }
+}
+
+fn decode_dto<T: DeserializeOwned>(v: Value) -> Result<T, AppError> {
+    serde_json::from_value(v).map_err(|e| AppError::internal(e.to_string()))
+}
+
+fn diff_response(
+    files: Vec<DiffFileEntry>,
+    patch: String,
+    summary: Value,
+) -> Result<ReviewDiffResponse, AppError> {
+    let summary: ReviewDiffSummary = decode_dto(summary)?;
+    Ok(ReviewDiffResponse {
+        count: files.len(),
+        files,
+        patch,
+        summary,
+    })
+}
+
+fn review_item(p: GithubPrItem) -> GithubReviewItem {
+    GithubReviewItem {
+        iid: p.iid,
+        number: p.number,
+        title: p.title,
+        state: p.state,
+        source_branch: p.source_branch,
+        target_branch: p.target_branch,
+        web_url: p.web_url,
+        author: p.author,
+        draft: p.draft,
+        description: p.description,
+        head_sha: p.head_sha,
+        updated_at: p.updated_at,
+        ci_status: p.ci_status,
+        checks_passed: p.checks_passed,
+        checks_failed: p.checks_failed,
+        checks_pending: p.checks_pending,
+        checks_total: p.checks_total,
+    }
+}
+
+fn check_item(c: GithubPrCheckItem) -> ReviewCheckItem {
+    ReviewCheckItem {
+        name: c.name,
+        status: c.status,
+        raw_state: c.raw_state,
+        workflow: c.workflow,
+        description: c.description,
+        link: c.link,
+        started_at: c.started_at,
+        completed_at: c.completed_at,
+    }
+}
+
+fn checks_response(r: GithubPrChecksResponse) -> ReviewChecksResponse {
+    ReviewChecksResponse {
+        number: r.number,
+        checks: r.checks.into_iter().map(check_item).collect(),
+        summary: ReviewChecksSummary {
+            total: r.summary.total,
+            passed: r.summary.passed,
+            failed: r.summary.failed,
+            pending: r.summary.pending,
+            ci_status: r.summary.ci_status,
+        },
+    }
+}
+
+fn comment_item(c: GithubPrCommentItem) -> ReviewCommentItem {
+    ReviewCommentItem {
+        id: c.id,
+        kind: c.kind,
+        author: c.author,
+        body: c.body,
+        path: c.path,
+        line: c.line,
+        created_at: c.created_at,
+        url: c.url,
+    }
+}
+
+fn draft_response(r: GithubCreateDraftPrResponse) -> CreateDraftReviewResponse {
+    CreateDraftReviewResponse::Github(GithubCreateReviewResponse {
+        number: r.number,
+        url: r.url,
+        draft: r.draft,
+        source_branch: r.source_branch,
+        target_branch: r.target_branch,
+        title: r.title,
+        policy_note: r.policy_note,
+    })
 }
 
 /// Built-in GitHub code-host adapter backed by `gh` CLI (`crate::gitops`).
@@ -50,7 +151,7 @@ impl CodeHostPort for GithubCodeHost {
         target: &CodeHostTarget,
         state: Option<&str>,
         limit: Option<i64>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, ListReviewsResponse> {
         let target = target.clone();
         let pr_state = state.map(str::to_string);
         Box::pin(async move {
@@ -58,34 +159,36 @@ impl CodeHostPort for GithubCodeHost {
             let resp = crate::gitops::github_list_prs(cwd, pr_state.as_deref(), limit)
                 .await
                 .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(ListReviewsResponse::Github(GithubListReviewsResponse {
+                prs: resp.prs.into_iter().map(review_item).collect(),
+                repo: resp.repo,
+            }))
         })
     }
 
-    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, GetReviewResponse> {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
             let resp = crate::gitops::github_get_pr(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(GetReviewResponse::Github(review_item(resp)))
         })
     }
 
-    fn get_review_diff(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_diff(
+        &self,
+        target: &CodeHostTarget,
+        number: i64,
+    ) -> BoxFuture<'_, ReviewDiffResponse> {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
             let (files, patch, summary) = crate::gitops::github_get_pr_diff(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
-            Ok(json!({
-                "files": files,
-                "count": files.len(),
-                "patch": patch,
-                "summary": summary,
-            }))
+            diff_response(files, patch, summary)
         })
     }
 
@@ -93,7 +196,7 @@ impl CodeHostPort for GithubCodeHost {
         &self,
         target: &CodeHostTarget,
         req: CreateDraftReviewRequest,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, CreateDraftReviewResponse> {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
@@ -111,29 +214,40 @@ impl CodeHostPort for GithubCodeHost {
             let resp = crate::gitops::github_create_draft_pr(cwd, &gh_req)
                 .await
                 .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(draft_response(resp))
         })
     }
 
-    fn get_review_checks(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_checks(
+        &self,
+        target: &CodeHostTarget,
+        number: i64,
+    ) -> BoxFuture<'_, ReviewChecksResponse> {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
             let resp = crate::gitops::github_get_pr_checks(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(checks_response(resp))
         })
     }
 
-    fn get_review_comments(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_comments(
+        &self,
+        target: &CodeHostTarget,
+        number: i64,
+    ) -> BoxFuture<'_, ReviewCommentsResponse> {
         let target = target.clone();
         Box::pin(async move {
             let cwd = require_cwd(&target, "github")?;
             let resp = crate::gitops::github_get_pr_comments(cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
-            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+            Ok(ReviewCommentsResponse {
+                number: resp.number,
+                comments: resp.comments.into_iter().map(comment_item).collect(),
+            })
         })
     }
 }
@@ -169,30 +283,40 @@ impl CodeHostPort for GitlabCodeHost {
         target: &CodeHostTarget,
         state: Option<&str>,
         _limit: Option<i64>,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, ListReviewsResponse> {
         let target = target.clone();
         let state = state.map(str::to_string);
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
-            self.client
+            let raw = self
+                .client
                 .list_mrs(pid, state.as_deref())
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            let list: GitlabListReviewsResponse = decode_dto(raw)?;
+            Ok(ListReviewsResponse::Gitlab(list))
         })
     }
 
-    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, GetReviewResponse> {
         let target = target.clone();
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
-            self.client
+            let raw = self
+                .client
                 .get_mr(pid, number)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            let detail: GitlabReviewDetail = decode_dto(raw)?;
+            Ok(GetReviewResponse::Gitlab(detail))
         })
     }
 
-    fn get_review_diff(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_diff(
+        &self,
+        target: &CodeHostTarget,
+        number: i64,
+    ) -> BoxFuture<'_, ReviewDiffResponse> {
         let target = target.clone();
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
@@ -201,12 +325,7 @@ impl CodeHostPort for GitlabCodeHost {
                 .get_mr_diff(pid, number)
                 .await
                 .map_err(app_err_from_rpc)?;
-            Ok(json!({
-                "files": files,
-                "count": files.len(),
-                "patch": patch,
-                "summary": summary,
-            }))
+            diff_response(files, patch, summary)
         })
     }
 
@@ -214,35 +333,42 @@ impl CodeHostPort for GitlabCodeHost {
         &self,
         target: &CodeHostTarget,
         req: CreateDraftReviewRequest,
-    ) -> BoxFuture<'_, Value> {
+    ) -> BoxFuture<'_, CreateDraftReviewResponse> {
         let target = target.clone();
         Box::pin(async move {
             let pid = require_project_id(&target, "gitlab")?;
             let src = req.head.unwrap_or_default();
             let tgt = req.base.unwrap_or_default();
-            self.client
+            let raw = self
+                .client
                 .create_draft_mr(pid, &src, &tgt, &req.title, &req.body)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            let created: GitlabCreateReviewResponse = decode_dto(raw)?;
+            Ok(CreateDraftReviewResponse::Gitlab(created))
         })
     }
 
-    fn list_projects(&self, search: Option<&str>) -> BoxFuture<'_, Value> {
+    fn list_projects(&self, search: Option<&str>) -> BoxFuture<'_, ListProjectsResponse> {
         let search = search.map(str::to_string);
         Box::pin(async move {
-            self.client
+            let raw = self
+                .client
                 .list_projects(search.as_deref())
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_dto(raw)
         })
     }
 
-    fn test_connection(&self) -> BoxFuture<'_, Value> {
+    fn test_connection(&self) -> BoxFuture<'_, TestConnectionResponse> {
         Box::pin(async move {
-            self.client
+            let raw = self
+                .client
                 .test_connection()
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            decode_dto(raw)
         })
     }
 }
@@ -291,5 +417,25 @@ mod tests {
         let gl = reg.get("gitlab").expect("gitlab registered");
         assert!(gl.capabilities().supports_project_list);
         assert!(!gl.capabilities().supports_checks);
+    }
+
+    #[test]
+    fn github_and_gitlab_dto_adapters_preserve_json() {
+        let gh_json = serde_json::json!({
+            "number": 12, "url": "https://github.com/o/r/pull/12", "draft": true,
+            "sourceBranch": "feat/a", "targetBranch": "main", "title": "t",
+            "policyNote": "note"
+        });
+        let gh: GithubCreateReviewResponse = decode_dto(gh_json.clone()).unwrap();
+        let encoded = serde_json::to_value(CreateDraftReviewResponse::Github(gh)).unwrap();
+        assert_eq!(encoded, gh_json);
+
+        let gl_json = serde_json::json!({
+            "iid": 3, "webUrl": null, "state": "opened", "draft": null, "sha": null,
+            "policyNote": "policy"
+        });
+        let gl: GitlabCreateReviewResponse = decode_dto(gl_json.clone()).unwrap();
+        let encoded = serde_json::to_value(CreateDraftReviewResponse::Gitlab(gl)).unwrap();
+        assert_eq!(encoded, gl_json);
     }
 }

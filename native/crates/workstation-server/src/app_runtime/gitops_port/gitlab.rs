@@ -1,7 +1,12 @@
 use super::super::app_err_from_rpc;
 use super::ServerGitOpsPort;
+use serde::Serialize;
 use serde_json::Value;
-use workstation_application::{BoxFuture, CodeHostTarget};
+use workstation_application::{AppError, BoxFuture, CodeHostTarget};
+
+fn to_rpc_json<T: Serialize>(resp: T) -> Result<Value, AppError> {
+    serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+}
 
 pub(super) fn gitlab_list_mrs<'a>(
     state: &'a ServerGitOpsPort,
@@ -10,11 +15,12 @@ pub(super) fn gitlab_list_mrs<'a>(
 ) -> BoxFuture<'a, Value> {
     let pid = project_id.to_string();
     Box::pin(async move {
-        state
+        let resp = state
             .hosts
             .require("gitlab")?
             .list_reviews(&CodeHostTarget::Project(pid), state_filter.as_deref(), None)
-            .await
+            .await?;
+        to_rpc_json(resp)
     })
 }
 
@@ -25,11 +31,12 @@ pub(super) fn gitlab_get_mr_diff<'a>(
 ) -> BoxFuture<'a, Value> {
     let target = CodeHostTarget::Project(project_id.to_owned());
     Box::pin(async move {
-        state
+        let resp = state
             .hosts
             .require("gitlab")?
             .get_review_diff(&target, iid)
-            .await
+            .await?;
+        to_rpc_json(resp)
     })
 }
 
@@ -93,7 +100,7 @@ pub(super) fn gitlab_set_config<'a>(
 pub(super) fn gitlab_test_connection<'a>(state: &'a ServerGitOpsPort) -> BoxFuture<'a, Value> {
     Box::pin(async move {
         let host = state.hosts.require("gitlab")?;
-        host.test_connection().await
+        to_rpc_json(host.test_connection().await?)
     })
 }
 
@@ -103,7 +110,7 @@ pub(super) fn gitlab_list_projects<'a>(
 ) -> BoxFuture<'a, Value> {
     Box::pin(async move {
         let host = state.hosts.require("gitlab")?;
-        host.list_projects(search.as_deref()).await
+        to_rpc_json(host.list_projects(search.as_deref()).await?)
     })
 }
 
@@ -116,6 +123,6 @@ pub(super) fn gitlab_get_mr<'a>(
     Box::pin(async move {
         let host = state.hosts.require("gitlab")?;
         let target = CodeHostTarget::Project(pid);
-        host.get_review(&target, iid).await
+        to_rpc_json(host.get_review(&target, iid).await?)
     })
 }

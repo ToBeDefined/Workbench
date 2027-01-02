@@ -1,9 +1,17 @@
 use super::BoxFuture;
 use crate::error::AppError;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+pub use workstation_protocol::{
+    CodeHostProjectItem, CreateDraftReviewResponse, GetReviewResponse, GithubCreateReviewResponse,
+    GithubListReviewsResponse, GithubReviewItem, GitlabCreateReviewResponse,
+    GitlabListReviewsResponse, GitlabReviewDetail, GitlabReviewSummary, ListProjectsResponse,
+    ListReviewsResponse, ReviewCheckItem, ReviewChecksResponse, ReviewChecksSummary,
+    ReviewCommentItem, ReviewCommentsResponse, ReviewDiffResponse, ReviewDiffSummary,
+    TestConnectionResponse,
+};
 
 /// Target repository or remote project coordinates passed to a `CodeHostPort` provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,19 +55,27 @@ pub trait CodeHostPort: Send + Sync {
         target: &CodeHostTarget,
         state: Option<&str>,
         limit: Option<i64>,
-    ) -> BoxFuture<'_, Value>;
+    ) -> BoxFuture<'_, ListReviewsResponse>;
 
-    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value>;
+    fn get_review(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, GetReviewResponse>;
 
-    fn get_review_diff(&self, target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value>;
+    fn get_review_diff(
+        &self,
+        target: &CodeHostTarget,
+        number: i64,
+    ) -> BoxFuture<'_, ReviewDiffResponse>;
 
     fn create_draft_review(
         &self,
         target: &CodeHostTarget,
         req: CreateDraftReviewRequest,
-    ) -> BoxFuture<'_, Value>;
+    ) -> BoxFuture<'_, CreateDraftReviewResponse>;
 
-    fn get_review_checks(&self, _target: &CodeHostTarget, _number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_checks(
+        &self,
+        _target: &CodeHostTarget,
+        _number: i64,
+    ) -> BoxFuture<'_, ReviewChecksResponse> {
         let id = self.id();
         Box::pin(async move {
             Err(AppError::invalid(format!(
@@ -68,7 +84,11 @@ pub trait CodeHostPort: Send + Sync {
         })
     }
 
-    fn get_review_comments(&self, _target: &CodeHostTarget, _number: i64) -> BoxFuture<'_, Value> {
+    fn get_review_comments(
+        &self,
+        _target: &CodeHostTarget,
+        _number: i64,
+    ) -> BoxFuture<'_, ReviewCommentsResponse> {
         let id = self.id();
         Box::pin(async move {
             Err(AppError::invalid(format!(
@@ -77,7 +97,7 @@ pub trait CodeHostPort: Send + Sync {
         })
     }
 
-    fn list_projects(&self, _search: Option<&str>) -> BoxFuture<'_, Value> {
+    fn list_projects(&self, _search: Option<&str>) -> BoxFuture<'_, ListProjectsResponse> {
         let id = self.id();
         Box::pin(async move {
             Err(AppError::invalid(format!(
@@ -86,7 +106,7 @@ pub trait CodeHostPort: Send + Sync {
         })
     }
 
-    fn test_connection(&self) -> BoxFuture<'_, Value> {
+    fn test_connection(&self) -> BoxFuture<'_, TestConnectionResponse> {
         let id = self.id();
         Box::pin(async move {
             Err(AppError::invalid(format!(
@@ -128,7 +148,6 @@ impl CodeHostRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     struct StubHost;
 
@@ -152,24 +171,54 @@ mod tests {
             _target: &CodeHostTarget,
             _state: Option<&str>,
             _limit: Option<i64>,
-        ) -> BoxFuture<'_, Value> {
-            Box::pin(async { Ok(json!([])) })
+        ) -> BoxFuture<'_, ListReviewsResponse> {
+            Box::pin(async {
+                Ok(ListReviewsResponse::Github(GithubListReviewsResponse {
+                    prs: Vec::new(),
+                    repo: None,
+                }))
+            })
         }
 
-        fn get_review(&self, _target: &CodeHostTarget, number: i64) -> BoxFuture<'_, Value> {
-            Box::pin(async move { Ok(json!({ "number": number })) })
+        fn get_review(
+            &self,
+            _target: &CodeHostTarget,
+            number: i64,
+        ) -> BoxFuture<'_, GetReviewResponse> {
+            Box::pin(async move {
+                Ok(GetReviewResponse::Github(GithubReviewItem {
+                    number,
+                    ..GithubReviewItem::default()
+                }))
+            })
         }
 
-        fn get_review_diff(&self, _target: &CodeHostTarget, _number: i64) -> BoxFuture<'_, Value> {
-            Box::pin(async { Ok(json!({ "files": [] })) })
+        fn get_review_diff(
+            &self,
+            _target: &CodeHostTarget,
+            _number: i64,
+        ) -> BoxFuture<'_, ReviewDiffResponse> {
+            Box::pin(async { Ok(ReviewDiffResponse::default()) })
         }
 
         fn create_draft_review(
             &self,
             _target: &CodeHostTarget,
             req: CreateDraftReviewRequest,
-        ) -> BoxFuture<'_, Value> {
-            Box::pin(async move { Ok(json!({ "title": req.title })) })
+        ) -> BoxFuture<'_, CreateDraftReviewResponse> {
+            Box::pin(async move {
+                Ok(CreateDraftReviewResponse::Github(
+                    GithubCreateReviewResponse {
+                        number: None,
+                        url: String::new(),
+                        draft: true,
+                        source_branch: String::new(),
+                        target_branch: String::new(),
+                        title: req.title,
+                        policy_note: String::new(),
+                    },
+                ))
+            })
         }
     }
 
@@ -186,5 +235,19 @@ mod tests {
         assert_eq!(caps.len(), 1);
         assert_eq!(caps[0].id, "stub");
         assert!(!caps[0].supports_checks);
+    }
+
+    #[test]
+    fn typed_dtos_default_and_construct_cleanly() {
+        let review = GetReviewResponse::Github(GithubReviewItem {
+            number: 5,
+            ..GithubReviewItem::default()
+        });
+        assert!(matches!(review, GetReviewResponse::Github(ref item) if item.number == 5));
+        let reviews = ListReviewsResponse::Github(GithubListReviewsResponse {
+            prs: vec![],
+            repo: None,
+        });
+        assert!(matches!(reviews, ListReviewsResponse::Github(_)));
     }
 }

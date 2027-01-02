@@ -1,3 +1,4 @@
+mod code_host;
 mod gate;
 mod launch;
 mod task;
@@ -7,6 +8,14 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
+pub use code_host::{
+    CodeHostProjectItem, CreateDraftReviewResponse, GetReviewResponse, GithubCreateReviewResponse,
+    GithubListReviewsResponse, GithubReviewItem, GitlabCreateReviewResponse,
+    GitlabListReviewsResponse, GitlabReviewDetail, GitlabReviewSummary, ListProjectsResponse,
+    ListReviewsResponse, ReviewCheckItem, ReviewChecksResponse, ReviewChecksSummary,
+    ReviewCommentItem, ReviewCommentsResponse, ReviewDiffResponse, ReviewDiffSummary,
+    TestConnectionResponse,
+};
 pub use gate::{CreateGateInput, GateChoice, GateRecord, GateResolveRequest, PolicyRuleRecord};
 pub use launch::{
     CapsuleInputs, LaunchRequest, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,

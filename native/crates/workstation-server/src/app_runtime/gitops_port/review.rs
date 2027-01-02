@@ -1,10 +1,15 @@
 use super::super::auth_from_actor;
 use super::{ServerGitOpsPort, parse_pr_number, resolve_gitops_target};
 use crate::types::*;
+use serde::Serialize;
 use serde_json::Value;
 use workstation_application::{
-    ActorContext, AppError, BoxFuture, CodeHostTarget, CreateDraftReviewRequest,
+    ActorContext, AppError, BoxFuture, CodeHostTarget, CreateDraftReviewRequest, GetReviewResponse,
 };
+
+fn to_rpc_json<T: Serialize>(resp: T) -> Result<Value, AppError> {
+    serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+}
 
 pub(super) fn github_create_draft_pr<'a>(
     state: &'a ServerGitOpsPort,
@@ -33,8 +38,8 @@ pub(super) fn github_create_draft_pr<'a>(
             )
             .await?;
         if let Some(ref task_id) = tid {
-            let url = resp.get("url").and_then(Value::as_str).unwrap_or_default();
-            let number = resp.get("number").and_then(Value::as_i64);
+            let url = resp.url().unwrap_or_default();
+            let number = resp.number();
             let (code, head_out, _) =
                 crate::gitops::run_git(&canon_cwd, &["rev-parse", "HEAD"], 5_000).await;
             let head_sha = (code == 0)
@@ -52,7 +57,7 @@ pub(super) fn github_create_draft_pr<'a>(
                 )
                 .await;
         }
-        Ok(resp)
+        to_rpc_json(resp)
     })
 }
 
@@ -68,7 +73,7 @@ pub(super) fn github_list_prs<'a>(
         let limit = params.get("limit").and_then(Value::as_i64);
         let host = state.hosts.require("github")?;
         let target = CodeHostTarget::Workspace(canon_cwd);
-        host.list_reviews(&target, pr_state, limit).await
+        to_rpc_json(host.list_reviews(&target, pr_state, limit).await?)
     })
 }
 
@@ -86,9 +91,8 @@ pub(super) fn github_get_pr<'a>(
             .require("github")?
             .get_review(&CodeHostTarget::Workspace(canon_cwd), number)
             .await?;
-        let pr: GithubPrItem =
-            serde_json::from_value(resp.clone()).map_err(|e| AppError::internal(e.to_string()))?;
-        if let Some(ref task_id) = tid
+        if let GetReviewResponse::Github(pr) = &resp
+            && let Some(ref task_id) = tid
             && let Ok(Some(task)) = state.store.get_task(task_id).await
             && task.pr_provider.as_deref() == Some("github")
             && task.pr_number == Some(number)
@@ -104,7 +108,7 @@ pub(super) fn github_get_pr<'a>(
                 )
                 .await;
         }
-        Ok(resp)
+        to_rpc_json(resp)
     })
 }
 
@@ -119,7 +123,7 @@ pub(super) fn github_get_pr_diff<'a>(
         let number = parse_pr_number(&params)?;
         let host = state.hosts.require("github")?;
         let target = CodeHostTarget::Workspace(canon_cwd);
-        host.get_review_diff(&target, number).await
+        to_rpc_json(host.get_review_diff(&target, number).await?)
     })
 }
 
@@ -137,8 +141,6 @@ pub(super) fn github_get_pr_checks<'a>(
             .require("github")?
             .get_review_checks(&CodeHostTarget::Workspace(canon_cwd), number)
             .await?;
-        let checks: GithubPrChecksResponse =
-            serde_json::from_value(resp.clone()).map_err(|e| AppError::internal(e.to_string()))?;
         if let Some(ref task_id) = tid
             && let Ok(Some(task)) = state.store.get_task(task_id).await
             && task.pr_provider.as_deref() == Some("github")
@@ -146,10 +148,10 @@ pub(super) fn github_get_pr_checks<'a>(
         {
             let _ = state
                 .store
-                .set_task_ci_status(task_id, &checks.summary.ci_status, None)
+                .set_task_ci_status(task_id, &resp.summary.ci_status, None)
                 .await;
         }
-        Ok(resp)
+        to_rpc_json(resp)
     })
 }
 
@@ -167,5 +169,6 @@ pub(super) fn github_get_pr_comments<'a>(
             .require("github")?
             .get_review_comments(&CodeHostTarget::Workspace(canon_cwd), number)
             .await
+            .and_then(to_rpc_json)
     })
 }
