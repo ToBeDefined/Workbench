@@ -454,7 +454,8 @@ CREATE TABLE IF NOT EXISTS steer_items (
     mode TEXT NOT NULL,
     status TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    consumed_at INTEGER
+    consumed_at INTEGER,
+    attachments_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_steer_queued ON steer_items(task_id, created_at ASC) WHERE status = 'queued';
 
@@ -671,6 +672,12 @@ COMMIT;
         "TEXT NOT NULL DEFAULT '{}'",
     )?;
     ensure_column(conn, "gates", "consumed_at", "INTEGER")?;
+    ensure_column(
+        conn,
+        "steer_items",
+        "attachments_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
     conn.execute("UPDATE gates SET consumed_at=COALESCE(resolved_at, 0) WHERE consumed_at IS NULL AND status != 'open'", [])?;
     conn.execute_batch(
         "

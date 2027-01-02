@@ -1,3 +1,4 @@
+use crate::attachments::{ResolvedAttachment, format_context_attachments_for_text};
 use crate::tail_buffer::TailBuffer;
 use crate::types::{RpcError, RpcResult, new_id, now_ms};
 use base64::Engine;
@@ -193,20 +194,33 @@ pub enum AgentEvent {
         error: Option<String>,
         prompt_id: Option<String>,
     },
+    SystemNotice {
+        kind: String,
+        message: String,
+        metadata: Value,
+    },
     Exited {
         code: i64,
         stderr_tail: String,
     },
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AcpPromptCapabilities {
+    pub image: bool,
+    pub embedded_context: bool,
+}
+
 pub enum DriverCmd {
     Prompt {
         id: String,
         text: String,
+        attachments: Vec<ResolvedAttachment>,
         reply: oneshot::Sender<RpcResult<Value>>,
     },
     Steer {
         text: String,
+        attachments: Vec<ResolvedAttachment>,
         reply: oneshot::Sender<RpcResult<bool>>,
     },
     Interrupt {
@@ -239,11 +253,21 @@ pub struct DriverHandle {
 
 impl DriverHandle {
     pub async fn prompt(&self, id: &str, text: &str) -> RpcResult<Value> {
+        self.prompt_with_attachments(id, text, Vec::new()).await
+    }
+
+    pub async fn prompt_with_attachments(
+        &self,
+        id: &str,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<Value> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(DriverCmd::Prompt {
                 id: id.to_string(),
                 text: text.to_string(),
+                attachments,
                 reply: tx,
             })
             .map_err(|_| RpcError::new("DRIVER_EXITED", "agent driver is closed"))?;
@@ -253,11 +277,20 @@ impl DriverHandle {
             .map_err(|_| RpcError::new("DRIVER_EXITED", "prompt reply dropped"))?
     }
 
-    pub async fn steer(&self, text: &str) -> RpcResult<bool> {
+    pub fn cmd_sender(&self) -> mpsc::UnboundedSender<DriverCmd> {
+        self.tx.clone()
+    }
+
+    pub async fn send_steer_via_tx(
+        cmd_tx: &mpsc::UnboundedSender<DriverCmd>,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<bool> {
         let (tx, rx) = oneshot::channel();
-        self.tx
+        cmd_tx
             .send(DriverCmd::Steer {
                 text: text.to_string(),
+                attachments,
                 reply: tx,
             })
             .map_err(|_| RpcError::new("DRIVER_EXITED", "agent driver is closed"))?;
@@ -265,6 +298,18 @@ impl DriverHandle {
             .await
             .map_err(|_| RpcError::new("TIMEOUT", "steer rpc timed out"))?
             .map_err(|_| RpcError::new("DRIVER_EXITED", "steer reply dropped"))?
+    }
+
+    pub async fn steer(&self, text: &str) -> RpcResult<bool> {
+        self.steer_with_attachments(text, Vec::new()).await
+    }
+
+    pub async fn steer_with_attachments(
+        &self,
+        text: &str,
+        attachments: Vec<ResolvedAttachment>,
+    ) -> RpcResult<bool> {
+        Self::send_steer_via_tx(&self.tx, text, attachments).await
     }
 
     pub async fn interrupt(&self) -> RpcResult<()> {
@@ -1176,9 +1221,19 @@ where
     tokio::spawn(async move {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
-                DriverCmd::Prompt { id, text, reply } => {
+                DriverCmd::Prompt {
+                    id,
+                    text,
+                    attachments,
+                    reply,
+                } => {
                     turn_epoch_w.fetch_add(1, Ordering::SeqCst);
-                    let f = json!({ "type": "prompt", "id": id, "message": text });
+                    let message = format_context_attachments_for_text(&text, &attachments);
+                    let images = build_omp_images_array(&attachments);
+                    let mut f = json!({ "type": "prompt", "id": id, "message": message });
+                    if !images.is_empty() {
+                        f["images"] = Value::Array(images);
+                    }
                     let r = call_rpc(&stdin_w, &pending_w, f, 30_000).await;
                     match r {
                         Ok(v) if v.get("success").and_then(Value::as_bool) == Some(false) => {
@@ -1210,8 +1265,17 @@ where
                         }
                     }
                 }
-                DriverCmd::Steer { text, reply } => {
-                    let f = json!({ "type": "steer", "message": text });
+                DriverCmd::Steer {
+                    text,
+                    attachments,
+                    reply,
+                } => {
+                    let message = format_context_attachments_for_text(&text, &attachments);
+                    let images = build_omp_images_array(&attachments);
+                    let mut f = json!({ "type": "steer", "message": message });
+                    if !images.is_empty() {
+                        f["images"] = Value::Array(images);
+                    }
                     let r = call_rpc(&stdin_w, &pending_w, f, 10_000).await;
                     let injected = r
                         .as_ref()
@@ -1652,6 +1716,7 @@ where
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DriverCmd>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
+    let ev_tx_w = ev_tx.clone();
     let active_prompt: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let parent_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let acp_usage_baseline = Arc::new(Mutex::new(AcpUsageBaseline::default()));
@@ -1880,7 +1945,7 @@ where
         });
     });
 
-    let (thread_id, session_result): (String, Value) = async {
+    let (thread_id, session_result, prompt_caps): (String, Value, AcpPromptCapabilities) = async {
         let init = json!({ "jsonrpc": "2.0", "method": "initialize", "params": {
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "terminal": false }
@@ -1889,20 +1954,34 @@ where
         if let Some(err) = init_r.get("error") {
             return Err(RpcError::new("INFRA_ERROR", format!("ACP initialize failed: {}", err)));
         }
+        let caps_val = init_r
+            .get("result")
+            .and_then(|r| r.get("agentCapabilities"))
+            .and_then(|c| c.get("promptCapabilities"));
+        let prompt_caps = AcpPromptCapabilities {
+            image: caps_val
+                .and_then(|p| p.get("image"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            embedded_context: caps_val
+                .and_then(|p| p.get("embeddedContext"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
 
-        if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
+        let (sid, session_result) = if let Some(sid) = resume_thread_id.filter(|s| !s.is_empty()) {
             let load = json!({ "jsonrpc": "2.0", "method": "session/load", "params": { "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers } });
             match call_rpc(&stdin_shared, &pending, load, 30_000).await {
                 Ok(r) if r.get("error").is_none() => {
                     let result = r.get("result").cloned().unwrap_or(Value::Null);
-                    Ok((sid, result))
+                    (sid, result)
                 }
                 _ => {
                     let new_s = json!({ "jsonrpc": "2.0", "method": "session/new", "params": { "cwd": cwd, "mcpServers": mcp_servers } });
                     let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
                     let result = r.get("result").cloned().unwrap_or(Value::Null);
                     let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
-                    Ok((sid, result))
+                    (sid, result)
                 }
             }
         } else {
@@ -1910,8 +1989,9 @@ where
             let r = call_rpc(&stdin_shared, &pending, new_s, 30_000).await?;
             let result = r.get("result").cloned().unwrap_or(Value::Null);
             let sid = result.get("sessionId").and_then(Value::as_str).unwrap_or(&new_id("acp_sess")).to_string();
-            Ok((sid, result))
-        }
+            (sid, result)
+        };
+        Ok((sid, session_result, prompt_caps))
     }.await?;
     *parent_session_id.lock().await = Some(thread_id.clone());
 
@@ -1933,9 +2013,27 @@ where
         tokio::spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
                 match cmd {
-                    DriverCmd::Prompt { text, reply, .. } => {
+                    DriverCmd::Prompt {
+                        text,
+                        attachments,
+                        reply,
+                        ..
+                    } => {
                         let rid = Value::String(new_id("acp_p"));
-                        let mut f_c = json!({ "jsonrpc": "2.0", "method": "session/prompt", "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] } });
+                        let (blocks, downgrade_notes) =
+                            build_acp_content_blocks(&text, &attachments, prompt_caps);
+                        if !downgrade_notes.is_empty() {
+                            let _ = ev_tx_w.send(AgentEvent::SystemNotice {
+                                kind: "acp_capability_downgrade".into(),
+                                message: downgrade_notes.join("; "),
+                                metadata: json!({
+                                    "imageSupported": prompt_caps.image,
+                                    "embeddedContextSupported": prompt_caps.embedded_context,
+                                    "notes": downgrade_notes,
+                                }),
+                            });
+                        }
+                        let mut f_c = json!({ "jsonrpc": "2.0", "method": "session/prompt", "params": { "sessionId": session_id, "prompt": blocks } });
                         f_c.as_object_mut()
                             .unwrap()
                             .insert("id".into(), rid.clone());
@@ -1952,7 +2050,11 @@ where
                             }
                         }
                     }
-                    DriverCmd::Steer { text: _, reply } => {
+                    DriverCmd::Steer {
+                        text: _,
+                        attachments: _,
+                        reply,
+                    } => {
                         // ACP v1 has no mid-turn steer primitive; do NOT write a duplicate session/prompt here.
                         // Return Ok(false) so Supervisor enqueues the message as a follow-up prompt for the next turn.
                         let _ = reply.send(Ok(false));
@@ -2135,6 +2237,119 @@ async fn apply_acp_initial_model_and_thinking<W: AsyncWrite + Unpin>(
             }
         }
     }
+}
+
+fn build_omp_images_array(attachments: &[ResolvedAttachment]) -> Vec<Value> {
+    attachments
+        .iter()
+        .filter_map(|att| match att {
+            ResolvedAttachment::Image {
+                data, mime_type, ..
+            } => Some(json!({
+                "type": "image",
+                "data": data,
+                "mimeType": mime_type,
+            })),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn build_acp_content_blocks(
+    text: &str,
+    attachments: &[ResolvedAttachment],
+    caps: AcpPromptCapabilities,
+) -> (Vec<Value>, Vec<String>) {
+    let mut blocks = Vec::new();
+    let mut downgrade_notes = Vec::new();
+    if !text.is_empty() || attachments.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    for att in attachments {
+        match att {
+            ResolvedAttachment::Image {
+                name,
+                mime_type,
+                data,
+                byte_size,
+            } => {
+                if caps.image {
+                    blocks.push(json!({
+                        "type": "image",
+                        "data": data,
+                        "mimeType": mime_type,
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support image attachments; downgraded '{}' ({}, {} bytes) to text summary",
+                        name, mime_type, byte_size
+                    );
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Image attachment omitted: {} ({}, {} bytes) — agent lacks image capability]", name, mime_type, byte_size),
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+            ResolvedAttachment::File {
+                path,
+                name,
+                uri,
+                mime_type,
+                content,
+                ..
+            } => {
+                if caps.embedded_context {
+                    blocks.push(json!({
+                        "type": "resource",
+                        "resource": {
+                            "uri": uri,
+                            "mimeType": mime_type,
+                            "text": content,
+                        }
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support embeddedContext; downgraded '{}' to resource_link",
+                        path
+                    );
+                    blocks.push(json!({
+                        "type": "resource_link",
+                        "uri": uri,
+                        "name": name,
+                        "mimeType": mime_type,
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+            ResolvedAttachment::Diff {
+                label, uri, patch, ..
+            } => {
+                if caps.embedded_context {
+                    blocks.push(json!({
+                        "type": "resource",
+                        "resource": {
+                            "uri": uri,
+                            "mimeType": "text/x-diff",
+                            "text": patch,
+                        }
+                    }));
+                } else {
+                    let note = format!(
+                        "ACP agent does not support embeddedContext; downgraded diff '{}' to text summary",
+                        label
+                    );
+                    let preview = crate::types::truncate_chars(patch, 2000);
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Diff attachment summary: {}]\n{}", label, preview),
+                    }));
+                    downgrade_notes.push(note);
+                }
+            }
+        }
+    }
+    (blocks, downgrade_notes)
 }
 
 pub fn read_workspace_file(root_cwd: &str, req_path: &str) -> Result<String, String> {

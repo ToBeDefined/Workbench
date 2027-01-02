@@ -588,7 +588,7 @@ mod tests {
             driver_kind: "omp-rpc".into(),
             closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        let mut ctx = TurnContext::from_task(&task, None);
+        let mut ctx = TurnContext::from_task(&task, None, Vec::new());
         let turn = CompletedTurn {
             run_id: "run_test".into(),
             attempt: 1,

@@ -1035,6 +1035,7 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             mcp_servers: vec![],
             template_version: None,
             workflow_layout: None,
+            attachments: vec![],
         };
         let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
         if i < 5 {
