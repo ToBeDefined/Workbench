@@ -480,7 +480,7 @@ fn DiffA11yRoot() -> impl IntoElement {
     let layout = signal("unified".to_string());
     let loading = signal(false);
     let error = signal(String::new());
-    st.diff_mutating.set(true);
+    st.diff.diff_mutating.set(true);
     diff_panel(
         files,
         patch,
@@ -543,10 +543,14 @@ fn ShellA11yRoot() -> impl IntoElement {
     let st = Store::with_transport(Arc::new(A11yMockTransport));
     st.set_connection_state(workstation_desktop_core::ConnectionState::Disconnected);
     st.set_notice("Saved policy rule", "ok");
-    st.ledger_state.set(LoadState::Error("boom".to_string()));
-    st.step_up_open.set(true);
-    st.step_up_error.set("验证码无效".to_string());
-    st.policy_rule_status.set("已添加 1 条规则".to_string());
+    st.mission
+        .ledger_state
+        .set(LoadState::Error("boom".to_string()));
+    st.settings.step_up_open.set(true);
+    st.settings.step_up_error.set("验证码无效".to_string());
+    st.settings
+        .policy_rule_status
+        .set("已添加 1 条规则".to_string());
     app_shell(st)
 }
 

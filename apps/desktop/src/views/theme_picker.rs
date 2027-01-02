@@ -7,11 +7,11 @@ pub fn theme_modal(st: Store) -> AnyElement {
     let st_dismiss = st.clone();
     let st_close = st.clone();
     k::modal_card(
-        st.theme_modal_open,
+        st.conn.theme_modal_open,
         "modal-theme",
         780.0,
         620.0,
-        move || st_dismiss.theme_modal_open.set(false),
+        move || st_dismiss.conn.theme_modal_open.set(false),
         move || {
             let st_c = st_close.clone();
             let st_list = st_close.clone();
@@ -23,14 +23,14 @@ pub fn theme_modal(st: Store) -> AnyElement {
                     "主题色设计",
                     "四套完整色板共享「琥珀金 = 门禁待裁决」语义；主行动色可换，拍板直觉不变",
                     move || {
-                        st_c.theme_modal_open.set(false);
+                        st_c.conn.theme_modal_open.set(false);
                     },
                     "btn-close-theme",
                 ))
                 .child(
                     view().px(px(18.0)).pt(px(12.0)).child(
                         text(move || {
-                            let tid = st_cur_lbl.theme_id.get();
+                            let tid = st_cur_lbl.conn.theme_id.get();
                             let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
                             k::sh(format!("当前主题：{name}"))
                         })
@@ -205,7 +205,7 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
     k::interactive_row(&format!("theme-preset-{}", p.id), move || {
         st_press.set_theme_preset(&pid_press);
         if close_on_select {
-            st_press.theme_modal_open.set(false);
+            st_press.conn.theme_modal_open.set(false);
         }
     })
     .w_full()
@@ -266,13 +266,13 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
             ),
     )
     .child(when(
-        move || st_active_txt.theme_id.get() == pid_txt,
+        move || st_active_txt.conn.theme_id.get() == pid_txt,
         move || k::pill("使用中", "ok").into_element(),
     ))
 }
 
 fn st_active_bg_id(st: &Store, pid: &str) -> bool {
-    st.theme_id.get() == pid
+    st.conn.theme_id.get() == pid
 }
 
 fn swatch_dot(hex: u32) -> View {

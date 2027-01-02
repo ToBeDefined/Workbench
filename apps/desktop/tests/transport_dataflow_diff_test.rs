@@ -344,8 +344,8 @@ fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
     run_on_store(&mut app, |st| {
         let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
         let stale_gen = current_gen.saturating_sub(1);
-        assert!(st.connected.get());
-        assert!(st.last_conn_error.get().is_empty());
+        assert!(st.conn.connected.get());
+        assert!(st.conn.last_conn_error.get().is_empty());
 
         st.infra
             .tagged_push_tx
@@ -382,15 +382,15 @@ fn stale_generation_push_and_lifecycle_events_are_ignored_by_store() {
 
         st.tick_pushes();
         assert!(
-            st.connected.get(),
+            st.conn.connected.get(),
             "stale disconnect must not flip connected"
         );
         assert!(
-            st.last_conn_error.get().is_empty(),
+            st.conn.last_conn_error.get().is_empty(),
             "stale error must not overwrite last_conn_error"
         );
         assert!(
-            st.stream_text.get().is_empty(),
+            st.mission.stream_text.get().is_empty(),
             "stale stream delta must not leak into stream_text"
         );
         assert!(
@@ -412,12 +412,12 @@ fn local_uds_switch_to_missing_socket_shows_connecting_then_failure_never_ok() {
     run_on_store(&mut app, move |st| {
         st.connect_local(&sock_c);
         assert_eq!(
-            st.notice_tone.get(),
+            st.conn.notice_tone.get(),
             "info",
             "connect_local must show connecting info notice instead of premature ok toast"
         );
         assert!(
-            !st.connected.get(),
+            !st.conn.connected.get(),
             "connected must stay false until socket actually opens"
         );
     });
@@ -427,9 +427,9 @@ fn local_uds_switch_to_missing_socket_shows_connecting_then_failure_never_ok() {
         let flag = Arc::clone(&saw_error);
         run_on_store(&mut app, move |st| {
             st.tick_pushes();
-            if !st.last_conn_error.get().is_empty() {
+            if !st.conn.last_conn_error.get().is_empty() {
                 assert_ne!(
-                    st.notice_tone.get(),
+                    st.conn.notice_tone.get(),
                     "ok",
                     "failed local UDS switch must never show ok toast"
                 );
@@ -487,7 +487,7 @@ fn hundred_stream_deltas_trigger_zero_snapshot_rpcs() {
     }
 
     run_on_store(&mut app, |st| {
-        let txt = st.stream_text.get();
+        let txt = st.mission.stream_text.get();
         assert!(
             txt.contains("t0 ") && txt.contains("t98 "),
             "text_delta chunks should accumulate in stream_text"
@@ -560,8 +560,8 @@ fn incremental_timeline_uses_after_seq_and_pairs_tools() {
         assert_eq!(first_ev_call.1["tail"], json!(true));
     }
     run_on_store(&mut app, |st| {
-        assert_eq!(st.timeline.get().len(), 1);
-        assert_eq!(st.timeline.get()[0].state, "running");
+        assert_eq!(st.mission.timeline.get().len(), 1);
+        assert_eq!(st.mission.timeline.get()[0].state, "running");
     });
 
     let finished_ev = json!({
@@ -600,7 +600,7 @@ fn incremental_timeline_uses_after_seq_and_pairs_tools() {
     ];
     let expected = build_timeline(&expected_events);
     run_on_store(&mut app, move |st| {
-        let actual = st.timeline.get();
+        let actual = st.mission.timeline.get();
         assert_eq!(actual.len(), expected.len());
         assert_eq!(actual[0].state, expected[0].state);
         assert_eq!(actual[0].text, expected[0].text);
@@ -636,11 +636,11 @@ fn select_task_and_resolve_gate_omit_gate_list_mobile_runs_and_duplicate_flush()
     );
     run_on_store(&mut app, |st| {
         assert_eq!(
-            st.mobile_runs.get().len(),
+            st.mobile.mobile_runs.get().len(),
             1,
             "mobile_runs should be hydrated from Mission.mobile_runs"
         );
-        assert_eq!(st.mobile_runs.get()[0].id, "mrun_task_1");
+        assert_eq!(st.mobile.mobile_runs.get()[0].id, "mrun_task_1");
     });
 
     app.state.lock().unwrap().calls.clear();
@@ -673,8 +673,8 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
     run_on_store(&mut app, |st| st.select_task("task_1"));
     pump(&mut app, 5, 80);
     run_on_store(&mut app, |st| {
-        assert_eq!(st.detail_tab.get(), "session");
-        assert!(!st.diff_window_open.get());
+        assert_eq!(st.mission.detail_tab.get(), "session");
+        assert!(!st.windows.diff_window_open.get());
     });
     assert_eq!(app.count_calls("repo.diff"), 0);
 
@@ -689,14 +689,14 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
     pump(&mut app, 5, 80);
     assert_eq!(app.count_calls("repo.diff"), 1);
     run_on_store(&mut app, |st| {
-        assert_eq!(st.diff_files.get().len(), 1);
-        assert_eq!(st.diff_files.get()[0].path, "src/task_1.rs");
+        assert_eq!(st.diff.diff_files.get().len(), 1);
+        assert_eq!(st.diff.diff_files.get()[0].path, "src/task_1.rs");
     });
 
     run_on_store(&mut app, |st| {
         st.select_task("task_2");
         assert!(
-            st.diff_files.get().is_empty(),
+            st.diff.diff_files.get().is_empty(),
             "stale diff_files must clear immediately on task switch"
         );
     });
@@ -711,9 +711,9 @@ fn lazy_diff_loads_only_when_diff_surface_is_visible_and_clears_stale_on_switch(
     pump(&mut app, 5, 80);
     assert_eq!(app.count_calls("repo.diff"), 2);
     run_on_store(&mut app, |st| {
-        assert!(st.diff_window_open.get());
-        assert_eq!(st.diff_files.get().len(), 1);
-        assert_eq!(st.diff_files.get()[0].path, "src/task_2.rs");
+        assert!(st.windows.diff_window_open.get());
+        assert_eq!(st.diff.diff_files.get().len(), 1);
+        assert_eq!(st.diff.diff_files.get()[0].path, "src/task_2.rs");
     });
 
     run_on_store(&mut app, |st| st.refresh_all());
@@ -728,8 +728,8 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
 
     // 1) Initial load uses mode="summary" and fetches selected file lazily via repo.diffFile.
     run_on_store(&mut app, |st| {
-        st.selected_id.set("task_multi".to_string());
-        st.diff_all_files.set(false);
+        st.nav.selected_id.set("task_multi".to_string());
+        st.diff.diff_all_files.set(false);
         st.load_diff();
     });
     pump(&mut app, 6, 80);
@@ -750,7 +750,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
         "initial summary load with unloaded first file should call repo.diffFile once"
     );
     run_on_store(&mut app, |st| {
-        let files = st.diff_files.get();
+        let files = st.diff.diff_files.get();
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].old_content, "old:src/a.rs\n");
         assert_eq!(
@@ -764,7 +764,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
     pump(&mut app, 5, 80);
     assert_eq!(app.count_calls("repo.diffFile"), 2);
     run_on_store(&mut app, |st| {
-        assert_eq!(st.diff_files.get()[1].new_content, "new:src/b.rs\n");
+        assert_eq!(st.diff.diff_files.get()[1].new_content, "new:src/b.rs\n");
     });
 
     // Re-selecting already loaded file 0 does NOT call repo.diffFile again.
@@ -782,7 +782,7 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
         "staging must preserve cached file contents without re-fetching repo.diffFile"
     );
     run_on_store(&mut app, |st| {
-        assert_eq!(st.diff_files.get()[1].new_content, "new:src/b.rs\n");
+        assert_eq!(st.diff.diff_files.get()[1].new_content, "new:src/b.rs\n");
     });
 
     // 4) Toggling to all-files triggers repo.diff with mode="patch".
@@ -797,14 +797,14 @@ fn summary_first_diff_fetches_file_and_patch_lazily_and_preserves_cache_on_stage
         "toggling all-files must call repo.diff with mode=patch"
     );
     run_on_store(&mut app, |st| {
-        assert!(st.diff_patch.get().contains("diff --git a/src/a.rs"));
+        assert!(st.diff.diff_patch.get().contains("diff --git a/src/a.rs"));
     });
 
     // 5) Non-interactive MR signals do not trigger repo.diffFile.
     let diff_file_before_mr = app.count_calls("repo.diffFile");
     run_on_store(&mut app, |st| {
-        st.mr_all_files.set(false);
-        st.mr_diff_sel.set(0);
+        st.mr.mr_all_files.set(false);
+        st.mr.mr_diff_sel.set(0);
     });
     pump(&mut app, 3, 50);
     assert_eq!(app.count_calls("repo.diffFile"), diff_file_before_mr);

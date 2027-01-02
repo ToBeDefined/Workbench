@@ -1,3 +1,4 @@
+use crate::rpc::RpcError;
 use crate::types::GateChoice;
 use crate::ui_kit::BtnKind;
 
@@ -559,6 +560,98 @@ pub fn partition_gate_choices(
     }
 }
 
+pub fn transport_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "uds" => "本地 UDS",
+        "wss" => "远程 WSS",
+        _ => "未知连接",
+    }
+}
+
+pub fn format_connection_error(raw: &str) -> String {
+    if raw == "TLS_KEY_CONFIG_ERROR" {
+        return "TLS/DPoP 密钥配置错误（敏感内容已隐藏）".to_string();
+    }
+    if raw == "UDS_DISCONNECTED" {
+        return "UDS 连接已断开".to_string();
+    }
+    if raw == "CLIENT_CLOSED" {
+        return "客户端已关闭".to_string();
+    }
+    if let Some(rest) = raw.strip_prefix("UDS_CONNECT_FAILED ") {
+        return format!("UDS 连接失败 {rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("CA_PEM_PARSE_ERROR: ") {
+        return format!("解析 CA PEM 失败: {rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("INVALID_CA_CERT: ") {
+        return format!("无效 CA 证书: {rest}");
+    }
+    raw.to_string()
+}
+
+pub fn format_rpc_error(err: &RpcError) -> String {
+    let method = err
+        .details
+        .get("method")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let detail_err = err
+        .details
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let socket = err
+        .details
+        .get("socket")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+
+    match (err.code.as_str(), err.reason_code.as_str()) {
+        ("DECODE_ERROR", "RESPONSE_DECODE_FAILED") if !method.is_empty() => {
+            format!("{method} 响应解析失败: {detail_err}")
+        }
+        ("BRIDGE_EXIT", "CONNECTION_CLOSED") => "连接已断开".to_string(),
+        ("CLOSED", "CLIENT_CLOSED") if !method.is_empty() => format!("{method}: 客户端已关闭"),
+        ("CLOSED", "CLIENT_CLOSED") => "客户端已关闭".to_string(),
+        ("CLOSED", "WSS_WORKER_EXITED") => "WSS 工作线程已退出".to_string(),
+        ("BRIDGE_UNAVAILABLE", "UDS_NOT_CONNECTED") if !socket.is_empty() => {
+            format!("无法连接 Core Server ({socket})")
+        }
+        ("BRIDGE_UNAVAILABLE", "SERVER_NOT_CONNECTED") => "未连接到 Server".to_string(),
+        ("BRIDGE_UNAVAILABLE", "WSS_RECONNECTING") if !method.is_empty() => {
+            format!("{method}: WSS 尚未连接或正在重连")
+        }
+        ("BRIDGE_UNAVAILABLE", "WSS_NOT_AUTHENTICATED") if !method.is_empty() => {
+            format!("{method}: WSS 尚未连接或未完成鉴权")
+        }
+        ("BRIDGE_UNAVAILABLE", "WSS_AUTHENTICATING") if !method.is_empty() => {
+            format!("{method}: WSS 鉴权中")
+        }
+        ("TIMEOUT", "REQUEST_TIMEOUT") if !method.is_empty() => {
+            format!("请求 {method} 超时")
+        }
+        ("TIMEOUT", "WSS_TIMEOUT_OR_DISCONNECTED") if !method.is_empty() => {
+            format!("{method} 请求超时或未连接")
+        }
+        ("INVALID_URL", "INVALID_WS_SCHEME") => "地址必须以 wss:// 或 ws:// 开头".to_string(),
+        ("INVALID_URL", "INVALID_DPOP_HTU") => "无法从连接地址推导合法的 DPoP htu".to_string(),
+        ("STEP_UP_FAILED", "EMPTY_STEP_UP_TOKEN") => "auth.stepUp 返回空 token".to_string(),
+        ("BRIDGE_WRITE_FAILED", "WSS_SEND_FAILED") => "WSS 发送失败".to_string(),
+        ("DISCONNECTED", "WSS_DISCONNECTED") => "WSS 连接已断开".to_string(),
+        ("UNKNOWN_ERROR", _) if err.message.is_empty() => "未知错误".to_string(),
+        _ => {
+            if !err.message.is_empty() {
+                err.message.clone()
+            } else if !err.code.is_empty() {
+                err.code.clone()
+            } else {
+                "未知错误".to_string()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +768,84 @@ mod tests {
         assert_eq!(risk_class_label("critical"), "严重风险操作");
         assert_eq!(risk_class_label("medium"), "中风险操作");
         assert_eq!(risk_class_label("low"), "低风险操作");
+    }
+
+    #[test]
+    fn format_rpc_error_maps_all_transport_codes_to_chinese() {
+        use serde_json::json;
+
+        let e_decode = RpcError::transport(
+            "DECODE_ERROR",
+            "RESPONSE_DECODE_FAILED",
+            json!({"method": "system.health", "error": "eof"}),
+        );
+        assert_eq!(
+            format_rpc_error(&e_decode),
+            "system.health 响应解析失败: eof"
+        );
+
+        let e_closed = RpcError::transport("CLOSED", "CLIENT_CLOSED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_closed), "客户端已关闭");
+
+        let e_worker = RpcError::transport("CLOSED", "WSS_WORKER_EXITED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_worker), "WSS 工作线程已退出");
+
+        let e_uds = RpcError::transport(
+            "BRIDGE_UNAVAILABLE",
+            "UDS_NOT_CONNECTED",
+            json!({"socket": "/tmp/ws.sock"}),
+        );
+        assert_eq!(
+            format_rpc_error(&e_uds),
+            "无法连接 Core Server (/tmp/ws.sock)"
+        );
+
+        let e_timeout =
+            RpcError::transport("TIMEOUT", "REQUEST_TIMEOUT", json!({"method": "task.list"}));
+        assert_eq!(format_rpc_error(&e_timeout), "请求 task.list 超时");
+
+        let e_scheme =
+            RpcError::transport("INVALID_URL", "INVALID_WS_SCHEME", serde_json::Value::Null);
+        assert_eq!(
+            format_rpc_error(&e_scheme),
+            "地址必须以 wss:// 或 ws:// 开头"
+        );
+
+        let e_htu = RpcError::transport("INVALID_URL", "INVALID_DPOP_HTU", serde_json::Value::Null);
+        assert_eq!(
+            format_rpc_error(&e_htu),
+            "无法从连接地址推导合法的 DPoP htu"
+        );
+
+        let e_step_up = RpcError::transport(
+            "STEP_UP_FAILED",
+            "EMPTY_STEP_UP_TOKEN",
+            serde_json::Value::Null,
+        );
+        assert_eq!(format_rpc_error(&e_step_up), "auth.stepUp 返回空 token");
+
+        let e_disc =
+            RpcError::transport("DISCONNECTED", "WSS_DISCONNECTED", serde_json::Value::Null);
+        assert_eq!(format_rpc_error(&e_disc), "WSS 连接已断开");
+
+        assert_eq!(transport_kind_label("uds"), "本地 UDS");
+        assert_eq!(transport_kind_label("wss"), "远程 WSS");
+        assert_eq!(
+            format_connection_error("TLS_KEY_CONFIG_ERROR"),
+            "TLS/DPoP 密钥配置错误（敏感内容已隐藏）"
+        );
+        assert_eq!(
+            format_connection_error("CA_PEM_PARSE_ERROR: bad pem"),
+            "解析 CA PEM 失败: bad pem"
+        );
+        assert_eq!(
+            format_connection_error("INVALID_CA_CERT: bad der"),
+            "无效 CA 证书: bad der"
+        );
+        assert_eq!(
+            format_connection_error("UDS_CONNECT_FAILED (/tmp/a.sock): refused"),
+            "UDS 连接失败 (/tmp/a.sock): refused"
+        );
     }
 
     #[test]

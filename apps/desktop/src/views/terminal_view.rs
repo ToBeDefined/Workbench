@@ -127,10 +127,10 @@ pub fn resolve_terminal_cwd_state(
     cwd_override: Option<&str>,
     force_home: bool,
 ) -> TerminalCwdState {
-    let selected_id = st.selected_id.get();
-    let ledger = st.ledger.get();
-    let ledger_state = st.ledger_state.get();
-    let overview = st.overview.get();
+    let selected_id = st.nav.selected_id.get();
+    let ledger = st.mission.ledger.get();
+    let ledger_state = st.mission.ledger_state.get();
+    let overview = st.nav.overview.get();
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
     resolve_terminal_cwd_from_parts(
         cwd_override,
@@ -252,7 +252,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .child(
                             k::status_badge_dynamic(
                                 move || {
-                                    let sel = st_badge_tone.selected_id.get();
+                                    let sel = st_badge_tone.nav.selected_id.get();
                                     let fh = !sel.is_empty() && force_home_task.get() == sel;
                                     match resolve_terminal_cwd_state(
                                         &st_badge_tone,
@@ -265,7 +265,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                     }
                                 },
                                 move || {
-                                    let sel = st_badge_lbl.selected_id.get();
+                                    let sel = st_badge_lbl.nav.selected_id.get();
                                     let fh = !sel.is_empty() && force_home_task.get() == sel;
                                     match resolve_terminal_cwd_state(
                                         &st_badge_lbl,
@@ -289,7 +289,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         ))
                         .child(
                             text(move || {
-                                let sel = st_title.selected_id.get();
+                                let sel = st_title.nav.selected_id.get();
                                 let fh = !sel.is_empty() && force_home_task.get() == sel;
                                 let label = match resolve_terminal_cwd_state(
                                     &st_title,
@@ -330,7 +330,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 .p(px(4.0))
                 .child(when(
                     move || {
-                        let sel = st_load_cond.selected_id.get();
+                        let sel = st_load_cond.nav.selected_id.get();
                         let fh = !sel.is_empty() && force_home_task.get() == sel;
                         matches!(
                             resolve_terminal_cwd_state(&st_load_cond, cwd_for_load.as_deref(), fh),
@@ -341,7 +341,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 ))
                 .child(when(
                     move || {
-                        let sel = st_err_cond.selected_id.get();
+                        let sel = st_err_cond.nav.selected_id.get();
                         let fh = !sel.is_empty() && force_home_task.get() == sel;
                         matches!(
                             resolve_terminal_cwd_state(
@@ -353,7 +353,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         )
                     },
                     move || {
-                        let sel = st_err_body.selected_id.get();
+                        let sel = st_err_body.nav.selected_id.get();
                         let fh = !sel.is_empty() && force_home_task.get() == sel;
                         let msg = match resolve_terminal_cwd_state(
                             &st_err_body,
@@ -401,7 +401,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                                                 k::BtnKind::Ghost,
                                                 "btn-term-cwd-home",
                                                 move || {
-                                                    let tid = st_home.selected_id.get();
+                                                    let tid = st_home.nav.selected_id.get();
                                                     force_home_task.set(tid);
                                                 },
                                             )),
@@ -412,7 +412,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 ))
                 .child(view().flex_1().h_full().overflow_hidden().child(each(
                     move || {
-                        let sel = st_sess_items.selected_id.get();
+                        let sel = st_sess_items.nav.selected_id.get();
                         let fh = !sel.is_empty() && force_home_task.get() == sel;
                         match resolve_terminal_cwd_state(
                             &st_sess_items,
@@ -437,7 +437,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .test_id("term-exit-live")
                         .child(when(
                             move || {
-                                let sel = st_banner_cond.selected_id.get();
+                                let sel = st_banner_cond.nav.selected_id.get();
                                 let fh = !sel.is_empty() && force_home_task.get() == sel;
                                 matches!(
                                     resolve_terminal_cwd_state(
