@@ -2,7 +2,6 @@ mod events;
 mod gates;
 mod leases;
 mod pool_reset;
-mod task_patch;
 mod tasks;
 mod workflows;
 
