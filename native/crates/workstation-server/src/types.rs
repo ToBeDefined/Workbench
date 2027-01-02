@@ -18,8 +18,9 @@ pub use workstation_application::policy::{action_digest, canonical_json, sha256_
 pub use workstation_domain::model::truncate_chars;
 
 pub use workstation_protocol::{
-    CheckpointRecord, DeviceLease, GateChoice, MobileRunResult, MobileStepResult, PolicyRuleRecord,
-    PromptAttachment, TaskRecord,
+    CheckpointRecord, DecisionRecord, DeviceLease, DiffFileEntry, GateChoice, GateRecord,
+    HypothesisRecord, MobileRunResult, MobileStepResult, PolicyRuleRecord, PoolSlot,
+    PromptAttachment, RepoBranchInfo, TaskRecord, VerificationRecord, WorkUnitRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -45,92 +46,6 @@ pub struct RunRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct HypothesisRecord {
-    pub id: String,
-    pub task_id: String,
-    pub statement: String,
-    pub status: String,
-    pub evidence: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DecisionRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub rationale: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkUnitRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub status: String,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VerificationRecord {
-    pub id: String,
-    pub task_id: String,
-    pub run_id: Option<String>,
-    pub attempt: i64,
-    pub status: String,
-    pub commands: Vec<String>,
-    pub tree_hash: String,
-    pub baseline_tree_hash: String,
-    pub protected_violations: Vec<String>,
-    pub log_digest: Value,
-    pub log_artifact_id: Option<String>,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateRecord {
-    pub id: String,
-    pub task_id: Option<String>,
-    pub kind: String,
-    pub status: String,
-    pub title: String,
-    pub summary: String,
-    pub risk_class: String,
-    pub action_digest: String,
-    pub choices: Vec<GateChoice>,
-    pub recommended: Option<String>,
-    pub revision: i64,
-    pub choice: Option<String>,
-    pub created_at: i64,
-    pub resolved_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_secret: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefill: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multiline: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PoolSlot {
-    pub id: String,
-    pub root_path: String,
-    pub label: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-    pub project_mode: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct WorktreeEntry {
     pub path: String,
     pub repo_root: Option<String>,
@@ -148,41 +63,6 @@ pub struct WorktreeEntry {
 }
 
 pub use workstation_protocol::event::EventEnvelope;
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffFileEntry {
-    pub path: String,
-    pub old_path: Option<String>,
-    pub status: String,
-    pub old_content: String,
-    pub new_content: String,
-    pub additions: i64,
-    pub deletions: i64,
-    #[serde(default)]
-    pub staged: bool,
-    #[serde(default)]
-    pub unstaged: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoBranchInfo {
-    pub is_git_repo: bool,
-    pub branch: Option<String>,
-    pub detached: bool,
-    pub default_target_branch: String,
-    pub dirty_count: i64,
-    pub staged_count: i64,
-    pub unstaged_count: i64,
-    pub ahead: i64,
-    pub behind: i64,
-    pub remote_name: Option<String>,
-    pub remote_url: Option<String>,
-    pub provider: String,
-    pub repo_slug: Option<String>,
-    pub suggested_branch: Option<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

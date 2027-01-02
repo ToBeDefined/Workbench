@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use workstation_desktop::rpc::{RpcError, RpcTransport};
 use workstation_desktop::state::{LoadState, Store};
 use workstation_desktop::theme;
-use workstation_desktop::types::DiffFile;
+use workstation_desktop::types::DiffFileEntry;
 use workstation_desktop::ui_kit as k;
 use workstation_desktop::views::diff_panel::diff_panel;
 use workstation_desktop::views::shell::app_shell;
@@ -462,9 +462,9 @@ fn workflow_studio_ports_chips_and_timeout_validation_meet_a11y_requirements() {
 #[component]
 fn DiffA11yRoot() -> impl IntoElement {
     let st = Store::with_transport(Arc::new(A11yMockTransport));
-    let files = signal(Arc::new(vec![Arc::new(DiffFile {
+    let files = signal(Arc::new(vec![Arc::new(DiffFileEntry {
         path: "src/main.rs".to_string(),
-        old_path: String::new(),
+        old_path: None,
         status: "modified".to_string(),
         additions: 3,
         deletions: 1,

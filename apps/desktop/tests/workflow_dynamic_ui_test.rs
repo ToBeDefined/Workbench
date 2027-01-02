@@ -30,13 +30,15 @@ impl Default for WfMock {
             nodes: vec![
                 json!({
                     "nodeId": "impl", "id": "impl", "title": "实现模块", "kind": "command", "kindLabel": "命令验证",
-                    "status": "done", "childTaskId": null, "attempt": 1, "summary": "实现文件已生成",
-                    "dependsOn": [], "command": "echo impl > impl.txt", "goal": null, "locked": false, "origin": "builtin"
+                    "status": "done", "childTaskId": null, "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": 1, "summary": "实现文件已生成", "updatedAt": 1000,
+                    "dependsOn": [], "command": "echo impl > impl.txt", "goal": null, "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "builtin"
                 }),
                 json!({
                     "nodeId": "verify", "id": "verify", "title": "独立复验", "kind": "command", "kindLabel": "命令验证",
-                    "status": "pending", "childTaskId": null, "attempt": 0, "summary": "",
-                    "dependsOn": ["impl"], "command": "test -f impl.txt", "goal": null, "locked": false, "origin": "builtin"
+                    "status": "pending", "childTaskId": null, "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": 0, "summary": "", "updatedAt": 1000,
+                    "dependsOn": ["impl"], "command": "test -f impl.txt", "goal": null, "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "builtin"
                 }),
             ],
             mutations: Vec::new(),
@@ -100,15 +102,17 @@ impl RpcTransport for WfMockTransport {
                 let wf_nodes: Vec<Value> = st.nodes.iter().map(|n| json!({
                     "nodeId": n["nodeId"], "id": n["id"], "title": n["title"], "kind": n["kind"],
                     "kindLabel": n["kindLabel"], "status": n["status"], "childTaskId": n["childTaskId"],
-                    "attempt": n["attempt"], "summary": n["summary"], "updatedAt": 1000
+                    "childStatus": null, "childOpenGates": 0, "blockedByChildGate": false,
+                    "attempt": n["attempt"], "summary": n["summary"], "updatedAt": 1000,
+                    "dependsOn": n["dependsOn"], "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": []
                 })).collect();
                 Ok(json!({
                     "task": {
                         "id": "task_wf_ui", "title": "动态工作流演示任务", "objective": "演示动态 DAG",
                         "status": "running", "mode": "workflow", "driverKind": "omp-rpc",
-                        "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "isolationMode": "in-place",
+                        "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "workspaceMode": "git", "isolationMode": "in-place",
                         "verifyCommands": [], "protectedPaths": [], "spentUsd": 0.0, "attempt": 0, "maxAttempts": 4,
-                        "createdAt": 900, "updatedAt": 1000
+                        "lastSeq": 0, "createdAt": 900, "updatedAt": 1000, "failureSig": "", "repeatFailCount": 0
                     },
                     "mode": "workflow", "phaseText": "实现中",
                     "openGates": open_gates, "childOpenGates": child_open_gates,
@@ -129,7 +133,9 @@ impl RpcTransport for WfMockTransport {
                 Ok(json!({
                     "taskId": "task_wf_ui", "mode": "workflow", "supported": true,
                     "graphVersion": st.version, "maxParallel": mp,
+                    "name": "mock-wf", "verifyCommands": [], "cwd": "/tmp", "hasParentMobile": false,
                     "spec": { "name": "mock-wf", "maxParallel": mp, "graphVersion": st.version, "nodes": st.nodes },
+                    "layout": {}, "sourceTemplateId": null, "sourceTemplateVersion": null,
                     "nodes": st.nodes, "layers": layers
                 }))
             }
@@ -167,8 +173,9 @@ impl RpcTransport for WfMockTransport {
                             st.nodes.push(json!({
                                 "nodeId": id, "id": id, "title": n["title"], "kind": n["kind"],
                                 "kindLabel": "命令验证", "status": "pending", "childTaskId": Value::Null,
-                                "attempt": 0, "summary": "", "dependsOn": deps, "command": n["command"],
-                                "goal": n["goal"], "locked": false, "origin": "human"
+                                "childStatus": Value::Null, "childOpenGates": 0, "blockedByChildGate": false,
+                                "attempt": 0, "summary": "", "updatedAt": 1000, "dependsOn": deps, "command": n["command"],
+                                "goal": n["goal"], "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [], "origin": "human"
                             }));
                         }
                         "removeNode" => {

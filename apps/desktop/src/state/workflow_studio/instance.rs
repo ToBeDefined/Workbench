@@ -21,7 +21,7 @@ impl Store {
         self.wf_studio.busy.set(true);
         let my_seq = self.infra.studio_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let tid = task_id.to_string();
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": task_id }),
             20,
@@ -49,7 +49,7 @@ impl Store {
         self.refresh_studio_graph_history();
     }
 
-    pub fn apply_instance_graph_resp(&self, g: &WfGraphResp, reset_view: bool) {
+    pub fn apply_instance_graph_resp(&self, g: &GetGraphResp, reset_view: bool) {
         let s = &self.wf_studio;
         s.mode.set("instance".into());
         s.instance_task_id.set(g.task_id.clone());
@@ -137,7 +137,7 @@ impl Store {
             return;
         }
         let my_seq = self.infra.studio_rt_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
@@ -787,7 +787,7 @@ impl Store {
             self.set_notice("请先选择要另存为模板的任务", "warn");
             return;
         }
-        self.rpc_silent::<WfGraphResp, _>(
+        self.rpc_silent::<GetGraphResp, _>(
             "workflow.getGraph",
             json!({ "taskId": tid }),
             15,
