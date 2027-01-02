@@ -16,7 +16,7 @@ fn mr_ci_checks_card(st: Store) -> View {
     card()
         .test_id("mr-ci-checks-panel")
         .flex_1()
-        .max_h(px(185.0))
+        .max_h(Metric::HeightMrMeta.points())
         .p(Metric::InsetField.points())
         .flex_col()
         .gap(k::Space::Sm.to_points())
@@ -154,7 +154,7 @@ fn mr_review_comments_card(st: Store) -> View {
     card()
         .test_id("mr-review-comments-panel")
         .flex_1()
-        .max_h(px(185.0))
+        .max_h(Metric::HeightMrMeta.points())
         .p(Metric::InsetField.points())
         .flex_col()
         .gap(k::Space::Sm.to_points())
@@ -272,7 +272,7 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
     let st_gh_comments = st.clone();
 
     let detail_card = card()
-        .max_h(px(145.0))
+        .max_h(Metric::HeightMrFiles.points())
         .p(k::Space::Lg.to_points())
         .flex_col()
         .gap(k::Space::Sm.to_points())
@@ -339,7 +339,7 @@ pub(super) fn mr_detail_diff(st: Store) -> View {
                 ),
         )
         .child(
-            scroll().max_h(px(80.0)).child(
+            scroll().max_h(Metric::HeightMrScroll.points()).child(
                 text_view()
                     .w_full()
                     .markdown(move || k::some_sh(st_desc.mr_detail().get().description))

@@ -1,5 +1,4 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::types::GateRecord;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
@@ -92,7 +91,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
 
     card()
         .w_full()
-        .bg(t::gate_card_bg())
+        .bg(Paint::GatePanel.color())
         .border_color(Paint::Warning.color().opacity(0.36))
         .p(Metric::InsetSection.points())
         .flex_col()
@@ -123,7 +122,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<GateRecord>) -> View {
                                     t
                                 })
                             })
-                            .text_size(px(13.5))
+                            .text_size(Metric::TypeLead.points())
                             .font_weight(FontWeight::BOLD)
                             .text_color(Paint::Body.color()),
                         ),

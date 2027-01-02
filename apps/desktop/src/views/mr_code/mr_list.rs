@@ -117,7 +117,7 @@ fn mr_header(st: Store) -> View {
                             "input-mr-project",
                             34.0,
                         )
-                        .w(px(210.0))
+                        .w(Metric::WidthMrFilter.points())
                         .into_element()
                     },
                 ))
@@ -282,8 +282,8 @@ fn mr_body(st: Store) -> View {
         .gap(Metric::InsetField.points())
         .child(
             card()
-                .w(px(310.0))
-                .min_w(px(310.0))
+                .w(Metric::WidthMrSidebar.points())
+                .min_w(Metric::WidthMrSidebar.points())
                 .h_full()
                 .flex_col()
                 .child(

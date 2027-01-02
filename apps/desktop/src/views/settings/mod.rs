@@ -72,8 +72,8 @@ pub fn settings_view(st: Store) -> View {
 
     let left_rail = card()
         .test_id("settings-nav-rail")
-        .w(px(204.0))
-        .min_w(px(204.0))
+        .w(Metric::WidthSettingsRail.points())
+        .min_w(Metric::WidthSettingsRail.points())
         .p(Metric::InsetField.points())
         .flex_col()
         .gap(k::Space::Xs.to_points())

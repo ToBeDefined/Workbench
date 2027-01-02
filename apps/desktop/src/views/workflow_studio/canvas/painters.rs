@@ -1,23 +1,14 @@
 use crate::state::Store;
 use crate::studio_model as m;
-use crate::theme as t;
-use crate::ui_kit::{Metric, Space};
+use crate::ui_kit::{
+    Metric, Space, accent_fill, accent_ink, active_palette, edge_color, edge_selection_glow,
+    grid_line,
+};
 use nsh_core::prelude::*;
-
-fn edge_color_for_node(pal: &t::Palette, from_status: &str, is_selected: bool) -> Hsla {
-    if is_selected {
-        return t::hsla(pal.accent);
-    }
-    match from_status {
-        "done" => t::hsla_op(pal.ok, 0.78),
-        "waiting_gate" => t::hsla_op(pal.warn, 0.85),
-        "failed" => t::hsla_op(pal.bad, 0.85),
-        _ => t::hsla_op(pal.accent, 0.52),
-    }
-}
+use workstation_ui_kit::tokens::Palette;
 
 fn paint_one_edge(
-    pal: &t::Palette,
+    pal: &Palette,
     p_in: Painter,
     from: (f64, f64),
     to: (f64, f64),
@@ -37,7 +28,7 @@ fn paint_one_edge(
         x2,
         y2 + m::NODE_H * 0.5,
     );
-    let col = edge_color_for_node(pal, from_status, is_sel);
+    let col = edge_color(pal, from_status, is_sel);
 
     if is_sel {
         p = p
@@ -48,7 +39,7 @@ fn paint_one_edge(
                 point(px(c2.0 as f32), px(c2.1 as f32)),
                 point(px(tx), px(ty)),
             )
-            .stroke_color(t::hsla_op(pal.accent, 0.2))
+            .stroke_color(edge_selection_glow(pal))
             .line_width(10.0)
             .stroke();
     }
@@ -94,7 +85,7 @@ fn paint_one_edge(
 
 pub(super) fn studio_grid_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
-    let pal = t::current();
+    let pal = active_palette();
     let vp = s.viewport.get();
     let pan_x = vp.pan_x;
     let pan_y = vp.pan_y;
@@ -109,11 +100,9 @@ pub(super) fn studio_grid_painter(st: Store) -> Painter {
     let ox = (pan_x as f32).rem_euclid(step);
     let oy = (pan_y as f32).rem_euclid(step);
 
+    // 动态 dash 间距依赖缩放步进，保留运行时计算值。
     let mut p = Painter::new()
-        .stroke_color(t::hsla_op(
-            pal.border,
-            if pal.is_light { 0.85 } else { 0.9 },
-        ))
+        .stroke_color(grid_line(&pal))
         .line_width(2.0)
         .line_dash(&[Metric::StrokeFocus.points(), px(step - 2.0)]);
 
@@ -130,7 +119,7 @@ pub(super) fn studio_grid_painter(st: Store) -> Painter {
 
 pub(super) fn studio_edges_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
-    let pal = t::current();
+    let pal = active_palette();
     let vp = s.viewport.get();
     let pan_x = vp.pan_x;
     let pan_y = vp.pan_y;
@@ -189,14 +178,14 @@ pub(super) fn studio_edges_painter(st: Store) -> Painter {
                 point(px(ex), px(ey)),
             )
             .line_dash(&[Space::Sm.to_points(), Space::Xs.to_points()])
-            .stroke_color(t::hsla(pal.accent))
+            .stroke_color(accent_ink(&pal))
             .line_width(2.2)
             .stroke()
             .line_dash(&[]);
         p = p
             .begin_path()
             .arc(ex, ey, 5.0, 0.0, std::f32::consts::TAU)
-            .fill_color(t::hsla(pal.accent))
+            .fill_color(accent_ink(&pal))
             .fill();
     }
 
@@ -205,7 +194,7 @@ pub(super) fn studio_edges_painter(st: Store) -> Painter {
 
 pub(super) fn minimap_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
-    let pal = t::current();
+    let pal = active_palette();
     let positions = s.positions.get();
     let _ = s.topology_epoch.get();
     let nodes = s.nodes.get_untracked();
@@ -228,7 +217,7 @@ pub(super) fn minimap_painter(st: Store) -> Painter {
     let off_x = (136.0 - (bw as f32) * sc) * 0.5 - (min_x as f32) * sc;
     let off_y = (76.0 - (bh as f32) * sc) * 0.5 - (min_y as f32) * sc;
 
-    p = p.fill_color(t::hsla_op(pal.accent, 0.55));
+    p = p.fill_color(accent_fill(&pal, 0.55));
     for n in &nodes {
         if let Some(&(x, y)) = positions.get(&n.id) {
             let rx = x as f32 * sc + off_x;

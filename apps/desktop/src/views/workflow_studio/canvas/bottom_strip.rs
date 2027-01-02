@@ -8,7 +8,7 @@ pub(super) fn canvas_bottom_strip(st: Store) -> View {
     let s = st.wf_studio.clone();
     view()
         .w_full()
-        .h(px(36.0))
+        .h(Metric::HeightCanvasStrip.points())
         .flex_none()
         .flex_row()
         .items_center()

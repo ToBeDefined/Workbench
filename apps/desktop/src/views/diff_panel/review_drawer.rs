@@ -35,8 +35,8 @@ pub(super) fn review_drawer(
     let p_clr_confirm = prefix_s.clone();
 
     card()
-        .w(px(312.0))
-        .min_w(px(312.0))
+        .w(Metric::WidthReviewDrawer.points())
+        .min_w(Metric::WidthReviewDrawer.points())
         .h_full()
         .p(k::Space::Lg.to_points())
         .flex_col()

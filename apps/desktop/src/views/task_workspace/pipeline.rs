@@ -84,7 +84,7 @@ pub(super) fn pipeline_rail(st: Store) -> View {
             let st_conn = st.clone();
             row = row.child(
                 view()
-                    .w(px(26.0))
+                    .w(Metric::HeightStatusStrip.points())
                     .h(k::Space::Xxs.to_points())
                     .rounded_full()
                     .mx(k::Space::Md.to_points())

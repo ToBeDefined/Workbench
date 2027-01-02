@@ -222,7 +222,7 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     k::interactive_row("btn-omni", move || {
         st_press.dispatch(DesktopIntent::OpenOmni);
     })
-    .w(px(196.0))
+    .w(Metric::WidthTitlebarControl.points())
     .flex_row()
     .items_center()
     .gap(Metric::InsetRowPlus.points())

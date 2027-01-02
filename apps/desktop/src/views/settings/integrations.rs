@@ -1,5 +1,4 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use crate::ui_kit::{Metric, Paint};
@@ -80,8 +79,7 @@ pub(super) fn appearance_card(st: Store) -> View {
                 .child(
                     text(move || {
                         let tid = st_cur_t.theme_id().get();
-                        let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
-                        k::sh(format!("当前主题：{name}"))
+                        k::sh(format!("当前主题：{}", k::theme_display_name(&tid)))
                     })
                     .text_size(Metric::TypeLabel.points())
                     .font_weight(FontWeight::SEMIBOLD)

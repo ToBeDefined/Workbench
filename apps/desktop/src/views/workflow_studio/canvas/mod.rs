@@ -1,6 +1,5 @@
 use crate::state::Store;
 use crate::studio_model as m;
-use crate::theme as t;
 use crate::types::status_tone;
 use crate::ui_kit as k;
 use crate::ui_kit::{Metric, Paint};
@@ -163,7 +162,7 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
         .h_full()
         .flex_col()
         .overflow_hidden()
-        .bg(t::bg())
+        .bg(Paint::Canvas.color())
         .child(
             view()
                 .flex_1()
@@ -320,8 +319,8 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                 .label(k::sh("工作流缩略图与节点跳转"))
                                 .child(
                                     view()
-                                        .w(px(112.0))
-                                        .h(px(76.0))
+                                        .w(Metric::WidthMinimapCompact.points())
+                                        .h(Metric::HeightMinimap.points())
                                         .flex_col()
                                         .gap(k::Space::Xxs.to_points())
                                         .overflow_hidden()
@@ -448,8 +447,8 @@ pub(in super::super) fn canvas_area(st: Store) -> View {
                                 )
                                 .child(
                                     canvas(move || minimap_painter(st_cv.clone()))
-                                        .w(px(136.0))
-                                        .h(px(76.0))
+                                        .w(Metric::WidthMinimap.points())
+                                        .h(Metric::HeightMinimap.points())
                                         .cursor_pointer()
                                         .test_id("studio-minimap")
                                         .role(AccessibilityRole::Image)

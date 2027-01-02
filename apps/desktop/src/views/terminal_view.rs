@@ -190,14 +190,14 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         let st_home = st_err_body.clone();
                         view()
                             .flex_1()
-                            .min_h(px(160.0))
+                            .min_h(Metric::HeightTerminalMin.points())
                             .items_center()
                             .justify_center()
                             .p(k::Space::Xxl.to_points())
                             .test_id("term-cwd-error")
                             .child(
                                 view()
-                                    .max_w(px(480.0))
+                                    .max_w(Metric::WidthTerminalHint.points())
                                     .p(k::Space::Xl.to_points())
                                     .rounded(Metric::CornerCard.points())
                                     .bg(Paint::Error.color().opacity(0.08))

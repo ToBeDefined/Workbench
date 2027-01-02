@@ -323,7 +323,7 @@ fn mini_badge(label: &str, tone: &str) -> View {
         .flex_none()
         .child(
             text(label.to_string())
-                .text_size(px(9.2))
+                .text_size(Metric::TypeTiny.points())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || Paint::Status(&tone_fg).color())
                 .number_of_lines(1),
@@ -354,7 +354,7 @@ pub(super) fn row_action_btn(
         .test_id(test_id)
         .child(
             text(label.to_string())
-                .text_size(px(9.8))
+                .text_size(Metric::TypeDense.points())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || Paint::Status(&tone_fg).color())
                 .number_of_lines(1),

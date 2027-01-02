@@ -298,7 +298,7 @@ pub(super) fn wf_remove_modal(st: Store) -> AnyElement {
                             text(move || {
                                 k::sh(format!("目标节点：{}", st_t1.wf_remove_target_id().get()))
                             })
-                            .text_size(px(13.5))
+                            .text_size(Metric::TypeLead.points())
                             .font_weight(FontWeight::BOLD)
                             .text_color(Paint::Body.color()),
                         )

@@ -1,5 +1,4 @@
 use crate::state::{Store, node_status_zh};
-use crate::theme as t;
 use crate::types::{NodeViewDto, status_tone};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
@@ -302,7 +301,7 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
     }
 
     let mut card_v = view()
-        .p(px(13.0))
+        .p(Metric::InsetCard.points())
         .rounded(Metric::InsetPanel.points())
         .border(Metric::StrokeOutline.points())
         .border_color(Paint::Outline.color())
@@ -347,7 +346,11 @@ fn dag_node_card(st: Store, n: NodeViewDto) -> View {
                 .py(k::Space::Sm.to_points())
                 .rounded(Metric::CornerButton.points())
                 .bg(Paint::Recessed.color())
-                .child(k::mono_label(format!("$ {}", cmd), 11.0, t::code_fg())),
+                .child(k::mono_label(
+                    format!("$ {}", cmd),
+                    11.0,
+                    Paint::Code.color(),
+                )),
         );
     } else if has_goal {
         card_v = card_v.child(k::text_label(

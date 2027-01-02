@@ -17,7 +17,6 @@ use steer::steer_composer;
 use timeline::timeline_scroll;
 
 use crate::state::{DiffTarget, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use crate::ui_kit::{Metric, Paint};
@@ -32,7 +31,7 @@ pub fn task_workspace(st: Store) -> View {
         .flex_1()
         .h_full()
         .flex_col()
-        .bg(t::bg())
+        .bg(Paint::Canvas.color())
         .child(when(
             move || !st_has_sel.selected_id().get().trim().is_empty(),
             move || {
@@ -76,7 +75,7 @@ fn empty_workspace_onboarding(st: Store) -> View {
         .p(Metric::InsetEmpty.points())
         .child(
             card()
-                .max_w(px(560.0))
+                .max_w(Metric::WidthToast.points())
                 .w_full()
                 .p(Metric::InsetEmpty.points())
                 .flex_col()

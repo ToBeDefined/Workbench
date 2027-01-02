@@ -38,8 +38,8 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
 
                         let leading: AnyElement = match (att.kind, att.preview_uri.clone()) {
                             (ComposerAttachmentKind::Image, Some(uri)) => view()
-                                .w(px(26.0))
-                                .h(px(26.0))
+                                .w(Metric::HeightStatusStrip.points())
+                                .h(Metric::HeightStatusStrip.points())
                                 .rounded(Metric::CornerChip.points())
                                 .overflow_hidden()
                                 .bg(Paint::Panel.color())
@@ -47,8 +47,8 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
                                 .border_color(Paint::Divider.color())
                                 .child(
                                     image(move || ImageSrc::from(uri.clone()))
-                                        .w(px(26.0))
-                                        .h(px(26.0))
+                                        .w(Metric::HeightStatusStrip.points())
+                                        .h(Metric::HeightStatusStrip.points())
                                         .object_fit(ResizeMode::Cover),
                                 )
                                 .into_element(),

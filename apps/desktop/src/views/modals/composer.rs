@@ -392,7 +392,11 @@ pub(super) fn option_row(label: &str, control: View) -> View {
         .items_center()
         .justify_between()
         .gap(k::Space::Lg.to_points())
-        .child(k::field_label(label.to_string()).w(px(86.0)).flex_none())
+        .child(
+            k::field_label(label.to_string())
+                .w(Metric::WidthFieldLabel.points())
+                .flex_none(),
+        )
         .child(
             view()
                 .flex_1()

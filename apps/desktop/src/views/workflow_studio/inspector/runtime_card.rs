@@ -93,7 +93,7 @@ pub(super) fn runtime_node_card(st: Store, window_id: &str) -> View {
         .child(
             text(summary_text)
                 .text_size(Metric::TypeTimestamp.points())
-                .line_height(px(15.0))
+                .line_height(Metric::LineSupport.points())
                 .text_color(Paint::Secondary.color())
                 .number_of_lines(4),
         )

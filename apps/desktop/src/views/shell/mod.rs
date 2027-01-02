@@ -1,5 +1,4 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use crate::ui_kit::{Metric, Paint};
@@ -99,7 +98,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         .w_full()
         .h_full()
         .flex_col()
-        .bg(t::bg())
+        .bg(Paint::Canvas.color())
         .child(
             view()
                 .w_full()
@@ -144,7 +143,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         .w_full()
         .h_full()
         .overflow_hidden()
-        .bg(t::bg())
+        .bg(Paint::Canvas.color())
         .child(main_col);
 
     for m in super::modals::all_modals(st.clone()) {
@@ -341,7 +340,7 @@ pub(crate) fn capability_unavailable_card(
         .child(
             card()
                 .test_id("capability-unavailable-card")
-                .max_w(px(520.0))
+                .max_w(Metric::WidthCapabilityCard.points())
                 .w_full()
                 .p(k::Space::Xxxl.to_points())
                 .flex_col()
@@ -352,7 +351,7 @@ pub(crate) fn capability_unavailable_card(
                     text(feature.unavailable_description_zh())
                         .text_size(Metric::TypeControl.points())
                         .text_color(Paint::Secondary.color())
-                        .line_height(px(19.0)),
+                        .line_height(Metric::LineHeading.points()),
                 )
                 .child(
                     view()

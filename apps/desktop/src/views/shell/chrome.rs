@@ -216,7 +216,7 @@ pub(super) fn status_strip(st: Store) -> View {
     let st_diag_body = st.clone();
     view()
         .w_full()
-        .h(px(26.0))
+        .h(Metric::HeightStatusStrip.points())
         .flex_row()
         .items_center()
         .justify_between()
@@ -311,7 +311,7 @@ pub(super) fn status_strip(st: Store) -> View {
                         s.conn_endpoint().get()
                     ))
                 })
-                .text_size(px(10.2))
+                .text_size(Metric::TypeTimestamp.points())
                 .font_family("SF Mono, Menlo, monospace")
                 .text_color(Paint::Hint.color())
                 .test_id("status-dev-endpoint")
@@ -333,16 +333,16 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
             if st_top.effective_connection_state()
                 == workstation_desktop_core::ConnectionState::Disconnected
             {
-                px(148.0)
+                Metric::OffsetToastBanner.points()
             } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task") {
-                px(164.0)
+                Metric::OffsetToastStudio.points()
             } else {
-                px(54.0)
+                Metric::OffsetToastDefault.points()
             }
         })
         .right(k::Space::Xxl.to_points())
         .z_index(3000)
-        .max_w(px(560.0))
+        .max_w(Metric::WidthToast.points())
         .test_id("toast-live-region")
         .child(when(
             move || st_cond.toast_visible().get(),
@@ -356,7 +356,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                 let st_badge_col = st_col.clone();
                 let m = motion().entering(MotionPreset::SlideInDown);
                 view()
-                    .max_w(px(560.0))
+                    .max_w(Metric::WidthToast.points())
                     .test_id("toast-overlay")
                     .bind_motion(&m)
                     .child(
@@ -409,7 +409,7 @@ pub(super) fn toast_overlay(st: Store) -> AnyElement {
                                 text(move || k::sh(st_t.notice().get()))
                                     .text_size(Metric::TypeLabel.points())
                                     .text_color(Paint::Body.color())
-                                    .max_w(px(400.0)),
+                                    .max_w(Metric::WidthToastBody.points()),
                             )
                             .child(k::icon_button(
                                 Some(

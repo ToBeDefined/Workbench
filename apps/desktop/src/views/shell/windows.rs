@@ -1,9 +1,8 @@
 use super::capability_unavailable_card;
 use super::chrome::toast_overlay;
 use crate::state::{DesktopIntent, DiffTarget, Store};
-use crate::theme as t;
 use crate::ui_kit as k;
-use crate::ui_kit::Metric;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
@@ -32,7 +31,10 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                 app_window()
                     .id("nsh-detached-diff")
                     .title("Workstation · 独立 Diff 审阅")
-                    .default_size(size(px(1240.0), px(840.0)))
+                    .default_size(size(
+                        Metric::WidthWindowDiff.points(),
+                        Metric::HeightWindowDiff.points(),
+                    ))
                     .open(true)
                     .on_open_change({
                         let s = st_d_sync.clone();
@@ -47,7 +49,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                             let st_s = st_d_body_local.clone();
                             view()
                                 .flex_1()
-                                .bg(t::bg())
+                                .bg(Paint::Canvas.color())
                                 .p(k::Space::Lg.to_points())
                                 .child(crate::views::diff_panel::diff_panel(
                                     st_s.diff_files(),
@@ -79,7 +81,10 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                 app_window()
                     .id("nsh-detached-term")
                     .title("Workstation · 交互式终端")
-                    .default_size(size(px(1000.0), Metric::WidthDialog.points()))
+                    .default_size(size(
+                        Metric::WidthWindowTerm.points(),
+                        Metric::WidthDialog.points(),
+                    ))
                     .open(true)
                     .on_open_change({
                         let s = st_t_sync.clone();
@@ -90,7 +95,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                         move || {
                             view()
                                 .flex_1()
-                                .bg(t::bg())
+                                .bg(Paint::Canvas.color())
                                 .p(Metric::InsetField.points())
                                 .child(crate::views::terminal_view::terminal_panel(
                                     st_b.clone(),
@@ -109,7 +114,10 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                 app_window()
                     .id("nsh-detached-board")
                     .title("Workstation · 任务看板")
-                    .default_size(size(px(1080.0), px(780.0)))
+                    .default_size(size(
+                        Metric::WidthWindowBoard.points(),
+                        Metric::HeightWindowBoard.points(),
+                    ))
                     .open(true)
                     .on_open_change({
                         let s = st_b_sync.clone();
@@ -120,7 +128,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                         move || {
                             view()
                                 .flex_1()
-                                .bg(t::bg())
+                                .bg(Paint::Canvas.color())
                                 .p(Metric::InsetSection.points())
                                 .child(crate::views::board::board_view(st_bb.clone()))
                                 .into_element()
@@ -141,7 +149,10 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                     app_window()
                         .id("nsh-detached-studio")
                         .title("Workstation · 工作流编排工坊")
-                        .default_size(size(px(1460.0), px(920.0)))
+                        .default_size(size(
+                            Metric::WidthWindowStudio.points(),
+                            Metric::HeightWindowStudio.points(),
+                        ))
                         .open(true)
                         .on_open_change({
                             let s = c_sync.clone();
@@ -179,7 +190,7 @@ pub(super) fn detached_windows(st: Store) -> AnyElement {
                                     .flex_1()
                                     .w_full()
                                     .h_full()
-                                    .bg(t::bg())
+                                    .bg(Paint::Canvas.color())
                                     .child(when(
                                         move || {
                                             sb_cap_c.supports_feature(

@@ -1,5 +1,4 @@
 use crate::state::{DesktopIntent, Store};
-use crate::theme as t;
 use crate::types::{AttentionItem, TaskSummary, status_label_zh};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
@@ -59,24 +58,21 @@ pub fn board_view(st: Store) -> View {
 }
 
 fn stat_cards_row(st: Store) -> View {
-    type StatCardSpec<'a> = (
-        &'a str,
-        fn(&crate::types::OverviewStats) -> i64,
-        fn(&crate::theme::Palette) -> u32,
-    );
+    // 统计卡数字色走语义 Status tone，避免视图直接摸色板字段。
+    type StatCardSpec<'a> = (&'a str, fn(&crate::types::OverviewStats) -> i64, &'a str);
     let cards: [StatCardSpec<'_>; 4] = [
-        ("进行中任务", |s| s.active_tasks, |p| p.accent_soft),
-        ("待裁决门禁", |s| s.open_gates, |p| p.warn),
-        ("已完成交付", |s| s.done_tasks, |p| p.ok_soft),
+        ("进行中任务", |s| s.active_tasks, "accent"),
+        ("待裁决门禁", |s| s.open_gates, "warn"),
+        ("已完成交付", |s| s.done_tasks, "ok"),
         (
             "失败/需关注",
             |s| s.failed_tasks.max(s.attention_count),
-            |p| p.bad_soft,
+            "bad",
         ),
     ];
     let mut row = view().flex_row().gap(Metric::InsetField.points());
     let mut kids: Vec<AnyElement> = Vec::new();
-    for (title, getter, col_sel) in cards {
+    for (title, getter, tone) in cards {
         let st_s = st.clone();
         kids.push(
             card()
@@ -89,7 +85,7 @@ fn stat_cards_row(st: Store) -> View {
                     text(move || k::sh(getter(&st_s.overview().get().stats).to_string()))
                         .text_size(k::Space::Xxxl.to_points())
                         .font_weight(FontWeight::BOLD)
-                        .text_color(t::ac(col_sel(&t::current()))),
+                        .text_color(Paint::Status(tone).color()),
                 )
                 .into_element(),
         );
@@ -107,7 +103,7 @@ fn attention_section(st: Store) -> AnyElement {
         move || {
             let st_cnt_inner = st_cnt.clone();
             card()
-                .p(px(13.0))
+                .p(Metric::InsetCard.points())
                 .border_color(Paint::Warning.color().opacity(0.4))
                 .bg(Paint::StatusSurface("warn").color())
                 .flex_col()
@@ -209,7 +205,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                     text(move || k::sh(item.get().title))
                         .text_size(Metric::TypeControl.points())
                         .text_color(Paint::Body.color())
-                        .line_height(px(12.5 * 1.38)),
+                        .line_height(Metric::LineBody.points()),
                 )
                 .child(
                     text(move || {
@@ -221,7 +217,7 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                     })
                     .text_size(Metric::TypeAnnotation.points())
                     .text_color(Paint::Secondary.color())
-                    .line_height(px(11.2 * 1.38)),
+                    .line_height(Metric::LineCompact.points()),
                 ),
         )
         .child(
@@ -434,7 +430,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                     text(move || k::sh(item.get().title))
                         .text_size(Metric::TypeBody.points())
                         .text_color(Paint::Body.color())
-                        .line_height(px(13.0 * 1.38)),
+                        .line_height(Metric::LineReading.points()),
                 )
                 .child(
                     text(move || {

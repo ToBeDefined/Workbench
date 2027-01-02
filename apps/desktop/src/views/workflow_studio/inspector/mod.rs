@@ -26,8 +26,8 @@ pub(in super::super) fn right_inspector(st: Store, window_id: &str) -> View {
     );
 
     view()
-        .w(px(296.0))
-        .min_w(px(296.0))
+        .w(Metric::WidthInspectorWide.points())
+        .min_w(Metric::WidthInspectorWide.points())
         .h_full()
         .flex_col()
         .bg(Paint::Sidebar.color())

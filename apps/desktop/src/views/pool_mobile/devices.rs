@@ -97,7 +97,7 @@ pub(super) fn devices_section(st: Store) -> View {
         )
         .child(
             card()
-                .max_h(px(230.0))
+                .max_h(Metric::HeightDeviceList.points())
                 .p(Metric::InsetField.points())
                 .child(
                     scroll()
