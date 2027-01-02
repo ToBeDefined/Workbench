@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod attachments;
 mod builder;
 mod connection;
 mod diff_code;
@@ -144,6 +145,7 @@ pub struct StoreInfra {
     pub diff_patch_loaded: AtomicBool,
     pub diff_req_seq: AtomicU64,
     pub diff_file_req_seq: AtomicU64,
+    pub mention_loaded_key: Mutex<String>,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_autosave_due_ms: AtomicU64,
@@ -203,6 +205,11 @@ pub struct Store {
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub steer_text: Signal<String>,
     steer_mode: Signal<String>,
+    steer_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    steer_mention_open: Signal<bool>,
+    mention_files: Signal<Vec<String>>,
+    mention_diffs: Signal<Vec<String>>,
+    mention_loading: Signal<bool>,
 
     busy_gate: Signal<String>,
     focused_gate_id: Signal<String>,
@@ -301,6 +308,8 @@ pub struct Store {
     pub launch_goal: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_cwd: Signal<String>,
+    launch_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    launch_mention_open: Signal<bool>,
     recent_repos: Signal<Vec<String>>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub launch_verify: Signal<String>,
@@ -328,6 +337,8 @@ pub struct Store {
     pub omni_goal: Signal<String>,
     omni_mode: Signal<String>,
     omni_warroom: Signal<bool>,
+    omni_attachments: Signal<Vec<workstation_desktop_core::ComposerAttachment>>,
+    omni_mention_open: Signal<bool>,
 
     mr_provider: Signal<String>,
     mr_gh_repo: Signal<String>,
@@ -510,6 +521,11 @@ readonly_signal_getters! {
     stream_text: String,
     stream_thought: String,
     steer_mode: String,
+    steer_attachments: Vec<workstation_desktop_core::ComposerAttachment>,
+    steer_mention_open: bool,
+    mention_files: Vec<String>,
+    mention_diffs: Vec<String>,
+    mention_loading: bool,
 
     busy_gate: String,
     focused_gate_id: String,
@@ -584,6 +600,8 @@ readonly_signal_getters! {
 
     composer_open: bool,
     composer_advanced_open: bool,
+    launch_attachments: Vec<workstation_desktop_core::ComposerAttachment>,
+    launch_mention_open: bool,
     recent_repos: Vec<String>,
     launch_mode: String,
     launch_tpl_choice: String,
@@ -597,6 +615,8 @@ readonly_signal_getters! {
     omni_open: bool,
     omni_mode: String,
     omni_warroom: bool,
+    omni_attachments: Vec<workstation_desktop_core::ComposerAttachment>,
+    omni_mention_open: bool,
 
     mr_provider: String,
     mr_gh_repo: String,

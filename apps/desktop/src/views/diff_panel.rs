@@ -1056,6 +1056,7 @@ fn review_drawer(
     let st_list = st.clone();
     let st_rem = st.clone();
     let st_clear = st.clone();
+    let st_clear_cancel = st.clone();
     let st_clear_cond = st.clone();
     let st_clear_cond2 = st.clone();
     let st_clear_dis = st.clone();
@@ -1197,7 +1198,7 @@ fn review_drawer(
                             },
                             move || {
                                 let st_c = st_clear.clone();
-                                let st_cancel = st_clear.clone();
+                                let st_cancel = st_clear_cancel.clone();
                                 view()
                                     .flex_row()
                                     .items_center()
