@@ -39,6 +39,19 @@ pub trait EventBroadcaster: Send + Sync {
     fn broadcast(&self, ev: &EventEnvelope);
 }
 
+/// 任务状态旁路发布 Port：Store 在状态变更时通知运行时（如 Supervisor 状态频道）。
+/// 由装配层在构造期注入，禁止 Store 反向持有 late-bound Weak 钩子槽。
+pub trait TaskStatusPublisher: Send + Sync {
+    fn publish_task_status(&self, task_id: &str, status: &str);
+}
+
+/// 测试与未接线场景的空实现。
+pub struct NoopTaskStatusPublisher;
+
+impl TaskStatusPublisher for NoopTaskStatusPublisher {
+    fn publish_task_status(&self, _task_id: &str, _status: &str) {}
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskHeader {
     pub id: String,

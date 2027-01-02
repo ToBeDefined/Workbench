@@ -6,7 +6,6 @@ mod mcp_meta;
 mod policy_rules;
 mod pool_reset;
 mod reads;
-mod status_hook;
 mod task_patch;
 mod tasks;
 mod workflows;
@@ -14,8 +13,6 @@ mod workflows;
 pub use pool_reset::{
     PoolResetRunner, SharedPoolResetRunner, noop_pool_reset_runner, verify_pool_reset_runner,
 };
-pub use status_hook::{StatusChangeHook, StatusHookSlot};
-
 pub use workstation_protocol::{
     ArchiveFilter, CapsuleInputs, LaunchTaskBundle, LaunchWorkflowNodeSeed, MissionSnapshot,
     OverviewSnapshot, RestartRecoverySummary, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
@@ -27,14 +24,15 @@ use crate::types::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use workstation_application::EventBroadcaster;
+use workstation_application::{EventBroadcaster, NoopTaskStatusPublisher, TaskStatusPublisher};
 use workstation_infrastructure::SqliteRepositories;
 
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
     pub(crate) repos: Arc<SqliteRepositories>,
-    status_hook: StatusHookSlot,
+    /// 构造期注入的任务状态发布 Port（测试默认 noop）。
+    status_publisher: Arc<dyn TaskStatusPublisher>,
     pool_roots_generation: Arc<AtomicU64>,
     /// 池槽位 reset 命令执行器（生产为 verify；测试默认 noop）。
     pub(crate) pool_reset: SharedPoolResetRunner,
@@ -42,11 +40,12 @@ pub struct Store {
 
 impl Store {
     /// 由装配层注入 EventBroadcaster（通常为 HubEventBroadcaster）；Store 不再持有 Hub。
+    /// 状态发布默认 noop，生产装配应再链式 `with_status_publisher`。
     pub fn with_broadcaster(db: Db, broadcaster: Arc<dyn EventBroadcaster>) -> Self {
         Self {
             repos: Arc::new(SqliteRepositories::new(db.clone(), broadcaster)),
             db,
-            status_hook: StatusHookSlot::default(),
+            status_publisher: Arc::new(NoopTaskStatusPublisher),
             pool_roots_generation: Arc::new(AtomicU64::new(0)),
             pool_reset: noop_pool_reset_runner(),
         }
@@ -55,6 +54,12 @@ impl Store {
     /// 测试与装配便捷入口：瞬时包装 Hub 为 broadcaster，不把 Hub 留在 Store 上。
     pub fn new(db: Db, hub: Arc<Hub>) -> Self {
         Self::with_broadcaster(db, Arc::new(HubEventBroadcaster(hub)))
+    }
+
+    /// 覆盖任务状态发布 Port（服务端启动时接入 SupervisorStatusPublisher）。
+    pub fn with_status_publisher(mut self, publisher: Arc<dyn TaskStatusPublisher>) -> Self {
+        self.status_publisher = publisher;
+        self
     }
 
     /// 覆盖池槽位 reset 执行器（服务端启动时接入 verify 实现）。
@@ -71,15 +76,12 @@ impl Store {
         self.pool_roots_generation.fetch_add(1, Ordering::Release);
     }
 
-    pub(crate) fn set_status_hook(&self, hook: StatusChangeHook) {
-        self.status_hook.set(hook);
-    }
-
+    /// 经构造期注入的 TaskStatusPublisher 旁路发布任务状态。
     pub(crate) fn notify_status_change(&self, task_id: &str, status: &str) {
-        self.status_hook.notify(task_id, status);
+        self.status_publisher.publish_task_status(task_id, status);
     }
 
-    /// 纯 DB 恢复：Hub overview 推送与 Supervisor 状态钩子由装配层在接线后应用。
+    /// 纯 DB 恢复：Hub overview 推送与状态发布由装配层在接线后应用。
     pub async fn recover_after_restart(&self) -> RpcResult<RestartRecoverySummary> {
         self.repos
             .recover_after_restart()

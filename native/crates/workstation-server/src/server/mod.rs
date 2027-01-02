@@ -75,8 +75,13 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     let hub = Arc::new(Hub::new());
     let db = crate::db::Db::open(&config.home.join("workstation-server.db")).await?;
-    // 装配层注入 EventBroadcaster；Store 不再持有 Hub。
+    // Supervisor 先于 Store 创建，以便构造期注入 TaskStatusPublisher（无 late-bound 钩子）。
+    let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
+    // 装配层注入 EventBroadcaster + TaskStatusPublisher；Store 不再持有 Hub / status_hook。
     let store = Store::with_broadcaster(db, Arc::new(crate::hub::HubEventBroadcaster(hub.clone())))
+        .with_status_publisher(Arc::new(crate::supervisor::SupervisorStatusPublisher(
+            Arc::downgrade(&supervisor),
+        )))
         .with_pool_reset_runner(crate::store::verify_pool_reset_runner());
     store.reconcile_leases().await.ok();
     let recovery = match store.recover_after_restart().await {
@@ -96,16 +101,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         );
     }
 
-    let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
-    {
-        let sup_weak = Arc::downgrade(&supervisor);
-        store.set_status_hook(Arc::new(move |task_id, status| {
-            if let Some(sup) = sup_weak.upgrade() {
-                sup.publish_task_status(task_id, status);
-            }
-        }));
-    }
-    // Hub / Supervisor 旁路在接线后再应用，避免恢复推送落在空钩子上。
+    // Hub overview 推送与状态发布在恢复完成后由装配层显式应用。
     if let Some(summary) = recovery.as_ref() {
         for push in &summary.overview_pushes {
             hub.publish_push(

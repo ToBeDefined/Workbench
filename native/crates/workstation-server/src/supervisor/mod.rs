@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, broadcast, watch};
-use workstation_application::policy;
+use workstation_application::{TaskStatusPublisher, policy};
 
 pub struct Supervisor {
     pub runtimes: Mutex<HashMap<String, Arc<TaskRuntime>>>,
@@ -194,6 +194,17 @@ impl Supervisor {
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))
+    }
+}
+
+/// Supervisor → TaskStatusPublisher 适配器；装配层构造期注入 Store，避免 late-bound 钩子。
+pub struct SupervisorStatusPublisher(pub Weak<Supervisor>);
+
+impl TaskStatusPublisher for SupervisorStatusPublisher {
+    fn publish_task_status(&self, task_id: &str, status: &str) {
+        if let Some(sup) = self.0.upgrade() {
+            sup.publish_task_status(task_id, status);
+        }
     }
 }
 
