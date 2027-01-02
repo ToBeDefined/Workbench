@@ -1018,7 +1018,8 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
         if i < 5 {
             for j in 0..1000 {
                 store
-                    .record_domain_event(
+                    .repos
+                    .emit_event(
                         Some(t.id.clone()),
                         None,
                         "bulk_probe",
@@ -1064,9 +1065,12 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     let mut found_high = false;
     for t in &tid0 {
         if store
-            .events_after(Some(t.id.clone()), 0, 500)
+            .repos
+            .events
+            .events_after_page(Some(t.id.clone()), 0, 500)
             .await
             .unwrap()
+            .0
             .len()
             == 500
         {

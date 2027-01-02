@@ -206,13 +206,15 @@ impl Store {
         run_id: Option<String>,
         payload: workstation_protocol::TaskDonePayload,
     ) -> RpcResult<EventEnvelope> {
-        self.record_domain_event(
-            Some(task_id.to_string()),
-            run_id,
-            workstation_protocol::event::TASK_DONE_KIND,
-            payload.to_value(),
-        )
-        .await
+        self.repos
+            .emit_event(
+                Some(task_id.to_string()),
+                run_id,
+                workstation_protocol::event::TASK_DONE_KIND,
+                payload.to_value(),
+            )
+            .await
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn record_mobile_adhoc_done(
@@ -220,13 +222,15 @@ impl Store {
         task_id: &str,
         passed: bool,
     ) -> RpcResult<EventEnvelope> {
-        self.record_domain_event(
-            Some(task_id.to_string()),
-            None,
-            "mobile_adhoc_done",
-            json!({ "passed": passed }),
-        )
-        .await
+        self.repos
+            .emit_event(
+                Some(task_id.to_string()),
+                None,
+                "mobile_adhoc_done",
+                json!({ "passed": passed }),
+            )
+            .await
+            .map_err(RpcError::from)
     }
 
     pub(crate) async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {

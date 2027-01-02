@@ -330,13 +330,15 @@ impl Supervisor {
             };
             state
                 .store
+                .repos
                 .record_task_event(
                     task_id,
                     None,
                     "policy_auto_allowed",
                     json!({ "title": title, "policy": policy_reason }),
                 )
-                .await;
+                .await
+                .ok();
             return;
         }
 

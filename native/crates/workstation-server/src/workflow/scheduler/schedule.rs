@@ -78,6 +78,7 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
                 status_map.insert(n.id.clone(), ("failed".into(), new_attempt));
                 state
                     .store
+                    .repos
                     .record_task_event(
                         task_id,
                         None,
@@ -89,7 +90,8 @@ pub(in crate::workflow) async fn schedule_ready_nodes(
                             "attempt": new_attempt
                         }),
                     )
-                    .await;
+                    .await
+                    .ok();
                 continue;
             }
         };

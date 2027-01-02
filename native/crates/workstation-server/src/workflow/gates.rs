@@ -130,6 +130,7 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(
                                 task_id,
                                 None,
@@ -142,16 +143,19 @@ pub(super) async fn process_resolved_gates(
                                     "summary": "人工审批门禁已通过"
                                 }),
                             )
-                            .await;
+                            .await
+                            .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(
                                 task_id,
                                 None,
                                 "workflow_gate_consumed",
                                 json!({ "gateId": g.id, "nodeId": nid, "action": "approve" }),
                             )
-                            .await;
+                            .await
+                            .ok();
                         state
                             .store
                             .mark_gates_consumed(std::slice::from_ref(&g.id))
@@ -176,13 +180,15 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(
                                 task_id,
                                 None,
                                 "workflow_gate_consumed",
                                 json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" }),
                             )
-                            .await;
+                            .await
+                            .ok();
                         state
                             .store
                             .mark_gates_consumed(std::slice::from_ref(&g.id))
@@ -234,13 +240,15 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(
                                 task_id,
                                 None,
                                 "workflow_gate_consumed",
                                 json!({ "gateId": g.id, "nodeId": nid, "action": "retry_node" }),
                             )
-                            .await;
+                            .await
+                            .ok();
                         state
                             .store
                             .mark_gates_consumed(std::slice::from_ref(&g.id))
@@ -265,13 +273,15 @@ pub(super) async fn process_resolved_gates(
                             .ok();
                         state
                             .store
+                            .repos
                             .record_task_event(
                                 task_id,
                                 None,
                                 "workflow_gate_consumed",
                                 json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" }),
                             )
-                            .await;
+                            .await
+                            .ok();
                         state
                             .store
                             .mark_gates_consumed(std::slice::from_ref(&g.id))
@@ -314,13 +324,15 @@ pub(super) async fn process_resolved_gates(
                         if record_consumed_event {
                             state
                                 .store
+                                .repos
                                 .record_task_event(
                                     task_id,
                                     None,
                                     "workflow_gate_consumed",
                                     json!({ "gateId": g.id, "nodeId": nid, "action": "abort" }),
                                 )
-                                .await;
+                                .await
+                                .ok();
                         }
                         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
                         rt.set_cancel(true);

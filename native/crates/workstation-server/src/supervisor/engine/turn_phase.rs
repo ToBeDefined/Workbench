@@ -120,8 +120,10 @@ impl Supervisor {
                 Err(e) => {
                     state
                         .store
+                        .repos
                         .record_attachment_error(task_id, &run_id, &e.message)
-                        .await;
+                        .await
+                        .ok();
                     Vec::new()
                 }
             }

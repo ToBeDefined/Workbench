@@ -1038,7 +1038,8 @@ def check_guard4_server(
         raise SystemExit("\n".join(app_bridge_errors))
 
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
-    for pure_rel in ("supervisor", *workflow_sources, "store/events.rs"):
+    # （store/events.rs 已删除并由下方 ratchet 锁定，不再列入 rusqlite 扫描面）
+    for pure_rel in ("supervisor", *workflow_sources):
         for pure_file in _rs_files(srv / pure_rel):
             if "rusqlite" in pure_file.read_text(encoding="utf-8"):
                 raise SystemExit(
@@ -1079,6 +1080,13 @@ def check_guard4_server(
         raise SystemExit(
             "ARCH_GUARD_FAIL: store/leases.rs must remain deleted "
             "(route callers via store.repos.leases / store.release_pool_slot)"
+        )
+
+    # Phase 3：events 薄门面已删除，调用方经 store.repos.events / repos.emit_event|record_*。
+    if (srv / "store/events.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/events.rs must remain deleted "
+            "(route callers via store.repos.events / store.repos.emit_event|record_*)"
         )
 
     store_mod = srv / "store/mod.rs"

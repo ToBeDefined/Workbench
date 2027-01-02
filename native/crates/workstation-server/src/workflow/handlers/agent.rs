@@ -227,8 +227,12 @@ impl NodeHandler for AgentNodeHandler {
                     let ver = runs.first().map(|r| r.summary.clone()).unwrap_or_default();
                     let last_msg = state
                         .store
+                        .repos
+                        .events
                         .last_agent_message(&child_id)
                         .await
+                        .ok()
+                        .flatten()
                         .unwrap_or(t_title);
                     let summary = format!(
                         "子任务 {} 完成（{} 轮，验收：{}）。产出：{}",

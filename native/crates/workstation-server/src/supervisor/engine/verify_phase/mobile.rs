@@ -23,13 +23,15 @@ pub(super) async fn run_if_needed(
     {
         state
             .store
+            .repos
             .record_task_event(
                 task_id,
                 None,
                 "mobile_verify_started",
                 json!({ "platform": m_spec.platform, "attempt": attempt }),
             )
-            .await;
+            .await
+            .ok();
         let tools = crate::app_runtime::mobile_tool_bins(&state.config);
         let m_res = crate::app_runtime::mobile_run_verify(
             &state.store,

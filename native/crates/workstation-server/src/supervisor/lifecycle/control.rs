@@ -31,8 +31,9 @@ impl Supervisor {
                 None,
             )
             .await?;
-        state
+        let _ = state
             .store
+            .repos
             .record_task_event(
                 task_id,
                 None,

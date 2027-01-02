@@ -447,9 +447,11 @@ pub(super) async fn execute_workstation_launch(
     }
     let mut started = false;
     if !req.attachments.is_empty() {
-        state
+        let att_summary = crate::attachments::summarize_attachments_for_event(&req.attachments);
+        let _ = state
             .store
-            .record_prompt_submitted(&task.id, &req.goal, &req.attachments)
+            .repos
+            .record_prompt_submitted(&task.id, &req.goal, att_summary)
             .await;
     }
     if req.auto_start {

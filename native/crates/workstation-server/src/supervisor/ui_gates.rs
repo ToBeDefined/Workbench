@@ -23,8 +23,10 @@ impl Supervisor {
     ) {
         state
             .store
+            .repos
             .record_task_event(task_id, None, kind, payload)
-            .await;
+            .await
+            .ok();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -821,7 +823,14 @@ mod tests {
 
         let updated = ctx.store.get_task(&task.id).await.unwrap().unwrap();
         assert_eq!(updated.title, "Renamed Unit Task");
-        let events = ctx.store.recent_events(&task.id, 20).await;
+        let events = ctx
+            .store
+            .repos
+            .events
+            .recent_events_page(Some(task.id.to_string()), None, 20)
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
+            .0;
         assert!(events.iter().any(|e| e.kind == "agent_open_url"));
 
         // Auto-cancelled dialogs (form, ask) and unknown method fallback.
@@ -849,7 +858,14 @@ mod tests {
                 other => panic!("expected ReplyUi, got {:?}", std::mem::discriminant(&other)),
             }
         }
-        let events = ctx.store.recent_events(&task.id, 30).await;
+        let events = ctx
+            .store
+            .repos
+            .events
+            .recent_events_page(Some(task.id.to_string()), None, 30)
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
+            .0;
         assert_eq!(
             events
                 .iter()
@@ -1504,7 +1520,14 @@ mod tests {
             ctx.store.get_task(&t1.id).await.unwrap().unwrap().status,
             "done"
         );
-        let evs = ctx.store.recent_events(&t1.id, 10).await;
+        let evs = ctx
+            .store
+            .repos
+            .events
+            .recent_events_page(Some(t1.id.to_string()), None, 10)
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
+            .0;
         assert!(
             evs.iter()
                 .any(|e| e.kind == workstation_protocol::event::TASK_DONE_KIND)

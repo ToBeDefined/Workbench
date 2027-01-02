@@ -150,7 +150,7 @@ impl Supervisor {
                             if cost_usd.is_finite() && cost_usd > 0.0 {
                                 fallback_msg_cost += cost_usd;
                             }
-                            state.store.record_agent_message(task_id, &text).await;
+                            state.store.repos.record_agent_message(task_id, &text).await.ok();
                             emit_stream_end("assistant_message");
                         }
                         AgentEvent::Usage {
@@ -208,10 +208,10 @@ impl Supervisor {
                         }
                         AgentEvent::ToolStart { id, name, args } => {
                             let short_args = truncate_json(&args, 800);
-                            state.store.record_tool_started(task_id, &id, &name, short_args).await;
+                            state.store.repos.record_tool_started(task_id, &id, &name, short_args).await.ok();
                         }
                         AgentEvent::ToolEnd { id, name, is_error, preview } => {
-                            state.store.record_tool_finished(task_id, &id, &name, is_error, &preview).await;
+                            state.store.repos.record_tool_finished(task_id, &id, &name, is_error, &preview).await.ok();
                         }
                         AgentEvent::PlanUpdated { items } => {
                             if let Some(arr) = items.as_array() {
@@ -252,8 +252,8 @@ impl Supervisor {
                         AgentEvent::SystemNotice { kind, message, metadata } => {
                             state
                                 .store
-                                .record_system_notice(task_id, &kind, &message, metadata)
-                                .await;
+                                .repos.record_system_notice(task_id, &kind, &message, metadata)
+                                .await.ok();
                         }
                         AgentEvent::Exited { code, stderr_tail } => {
                             drop(dialog_fut.take());
