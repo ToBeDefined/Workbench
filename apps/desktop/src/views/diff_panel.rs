@@ -50,7 +50,7 @@ pub fn diff_panel(
     let cref_exp = cref;
     let cref_col = cref;
     let on_refresh = std::rc::Rc::new(on_refresh);
-    let file_list_open = signal(true);
+    let file_list_open = k::DisclosureState::new(true);
 
     let prefix = id_prefix.to_string();
     let mut right_tools: Vec<AnyElement> = Vec::new();
@@ -58,15 +58,15 @@ pub fn diff_panel(
     right_tools.push(
         k::toggle_btn(
             move || {
-                if file_list_open.get() {
+                if file_list_open.is_open() {
                     "隐藏文件"
                 } else {
                     "显示文件"
                 }
             },
-            move || file_list_open.get(),
+            move || file_list_open.is_open(),
             &format!("{prefix}btn-toggle-diff-files"),
-            move || file_list_open.set(!file_list_open.get()),
+            move || file_list_open.toggle(),
         )
         .into_element(),
     );
@@ -583,7 +583,7 @@ pub fn diff_panel(
                 .flex_row()
                 .gap(px(10.0))
                 .child(when(
-                    move || file_list_open.get(),
+                    move || file_list_open.is_open(),
                     move || {
                         let st_rows2 = st_list.clone();
                         let st_all_row2 = st_list.clone();

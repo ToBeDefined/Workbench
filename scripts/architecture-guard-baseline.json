@@ -1,8 +1,5 @@
 {
-  "guard3_view_signal_mutations": {
-    "diff_panel.rs": 1,
-    "task_workspace.rs": 5
-  },
+  "guard3_view_signal_mutations": {},
   "guard4_oversized_rpc_arms": {},
   "guard4_non_server_append_event": {
     "app_runtime.rs": 1,
