@@ -326,6 +326,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     idempotency_key TEXT,
     workflow_graph_version INTEGER NOT NULL DEFAULT 1,
     archived_at INTEGER,
+    model TEXT,
+    reasoning_effort TEXT,
     pr_provider TEXT,
     pr_url TEXT,
     pr_number INTEGER,
@@ -659,6 +661,8 @@ COMMIT;
         "INTEGER NOT NULL DEFAULT 1",
     )?;
     ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    ensure_column(conn, "tasks", "model", "TEXT")?;
+    ensure_column(conn, "tasks", "reasoning_effort", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_repo_root", "TEXT")?;
     ensure_column(conn, "tasks", "worktree_path", "TEXT")?;
     ensure_column(conn, "tasks", "pr_provider", "TEXT")?;
@@ -900,6 +904,8 @@ mod tests {
         let task_cols = table_columns(&conn, "tasks");
         assert!(task_cols.contains("workflow_graph_version"));
         assert!(task_cols.contains("archived_at"));
+        assert!(task_cols.contains("model"));
+        assert!(task_cols.contains("reasoning_effort"));
         assert!(task_cols.contains("worktree_repo_root"));
         assert!(task_cols.contains("worktree_path"));
         assert!(task_cols.contains("pr_provider"));
@@ -916,15 +922,17 @@ mod tests {
         let gate_cols = table_columns(&conn, "gates");
         assert!(gate_cols.contains("consumed_at"));
 
-        let (gv, archived_at): (i64, Option<i64>) = conn
+        let (gv, archived_at, model, reasoning_effort): (i64, Option<i64>, Option<String>, Option<String>) = conn
             .query_row(
-                "SELECT workflow_graph_version, archived_at FROM tasks WHERE id = 't1'",
+                "SELECT workflow_graph_version, archived_at, model, reasoning_effort FROM tasks WHERE id = 't1'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .expect("query migrated task");
         assert_eq!(gv, 1);
         assert_eq!(archived_at, None);
+        assert_eq!(model, None);
+        assert_eq!(reasoning_effort, None);
 
         let layout_json: String = conn
             .query_row(

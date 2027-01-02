@@ -1,11 +1,10 @@
 use super::ConnAuth;
-use crate::drivers;
 use crate::hub::has_scope;
+#[cfg(test)]
 use crate::types::{RpcError, RpcResult};
 
-pub(super) use workstation_application::security_policy::is_readable_setting_key;
 #[cfg(test)]
-use workstation_application::security_policy::is_writable_setting_key;
+use workstation_application::security_policy::{is_readable_setting_key, is_writable_setting_key};
 
 pub(super) fn event_visibility_flags(auth: &ConnAuth) -> (bool, bool) {
     (
@@ -19,280 +18,79 @@ pub(super) fn event_visible_to_auth(
     include_gates: bool,
     include_evidence: bool,
 ) -> bool {
-    match kind {
-        "gate_opened" | "gate_resolved" | "gate_cancelled" | "workflow_approval_requested" => {
-            include_gates
-        }
-        "mobile_verify_completed" => include_evidence,
-        _ => true,
-    }
-}
-
-pub(super) fn check_writable_setting_key(auth: &ConnAuth, k: &str) -> RpcResult<()> {
-    workstation_application::security_policy::check_writable_setting_key(auth.full, k).map_err(
-        |v| {
-            let err = RpcError::forbidden(v.message);
-            match v.reason {
-                Some(r) => err.with_reason(r),
-                None => err,
-            }
-        },
+    workstation_application::security_policy::event_visible_to_flags(
+        kind,
+        include_gates,
+        include_evidence,
     )
 }
 
-pub(super) fn reject_remote_driver_overrides(
+#[cfg(test)]
+fn actor_from_test_auth(auth: &ConnAuth) -> workstation_application::ActorContext {
+    workstation_application::ActorContext::from_transport(
+        &auth.principal,
+        auth.full,
+        auth.scopes.clone(),
+    )
+}
+
+#[cfg(test)]
+fn reject_remote_driver_overrides(
     auth: &ConnAuth,
     driver_kind: Option<&str>,
     driver_command: Option<&str>,
 ) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    if driver_command
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return Err(RpcError::forbidden(
-            "custom driverCommand is not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    if let Some(dk) = driver_kind.map(str::trim).filter(|s| !s.is_empty())
-        && !drivers::is_allowlisted_driver_kind(dk)
-    {
-        return Err(RpcError::forbidden(format!(
-            "custom driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
-            dk
-        ))
-        .with_reason("local_only"));
-    }
-    Ok(())
+    let actor = actor_from_test_auth(auth);
+    workstation_application::security_policy::reject_remote_driver_overrides(
+        &actor,
+        driver_kind,
+        driver_command,
+    )
+    .map_err(RpcError::from)
 }
 
-fn reject_remote_relative_subpath(raw: &str, label: &str) -> RpcResult<()> {
-    workstation_application::driver_policy::validate_relative_subpath(raw, label).map_err(|err| {
-        match err {
-            workstation_application::DriverPolicyError::Invalid(msg) => RpcError::invalid(msg),
-            workstation_application::DriverPolicyError::Forbidden { reason, message } => {
-                RpcError::forbidden(message).with_reason(reason)
-            }
-        }
-    })
-}
-
-pub(super) fn reject_remote_mobile_build_override(
+#[cfg(test)]
+fn reject_remote_mobile_build_override(
     auth: &ConnAuth,
     spec: &workstation_domain::MobileVerifySpec,
 ) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    if spec
-        .build_command
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return Err(RpcError::forbidden(
-            "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    if let Some(ws) = spec.workspace.as_deref() {
-        reject_remote_relative_subpath(ws, "mobile.workspace")?;
-    }
-    if let Some(pr) = spec.project.as_deref() {
-        reject_remote_relative_subpath(pr, "mobile.project")?;
-    }
-    if let Some(app_path) = spec.app_path.as_deref() {
-        reject_remote_relative_subpath(app_path, "mobile.appPath")?;
-    }
-    if let Some(apk_path) = spec.apk_path.as_deref() {
-        reject_remote_relative_subpath(apk_path, "mobile.apkPath")?;
-    }
-    Ok(())
+    let actor = actor_from_test_auth(auth);
+    workstation_application::security_policy::reject_remote_mobile_build_override(&actor, spec)
+        .map_err(RpcError::from)
 }
 
-pub(super) fn reject_remote_workflow_node_overrides(
+#[cfg(test)]
+fn reject_remote_workflow_node_overrides(
     auth: &ConnAuth,
     node: &workstation_domain::WorkflowNodeSpec,
 ) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    if let Some(cwd) = node.cwd.as_deref() {
-        reject_remote_relative_subpath(cwd, "workflow node cwd")?;
-    }
-    if let Some(dk) = node
-        .driver_kind
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        && !drivers::is_allowlisted_driver_kind(dk)
-    {
-        return Err(RpcError::forbidden(format!(
-            "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
-            dk
-        ))
-        .with_reason("local_only"));
-    }
-    if node
-        .command
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return Err(RpcError::forbidden(
-            "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    if !node.verify_commands.is_empty() {
-        return Err(RpcError::forbidden(
-            "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    if let Some(ms) = node.mobile.as_ref() {
-        reject_remote_mobile_build_override(auth, ms)?;
-    }
-    Ok(())
+    let actor = actor_from_test_auth(auth);
+    workstation_application::security_policy::reject_remote_workflow_node_overrides(&actor, node)
+        .map_err(RpcError::from)
 }
 
-pub(super) fn reject_remote_workflow_spec_overrides(
+#[cfg(test)]
+fn reject_remote_workflow_spec_overrides(
     auth: &ConnAuth,
     spec: &crate::workflow::WorkflowSpec,
 ) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    for node in &spec.nodes {
-        reject_remote_workflow_node_overrides(auth, node)?;
-    }
-    Ok(())
+    let actor = actor_from_test_auth(auth);
+    workstation_application::security_policy::reject_remote_workflow_spec_overrides(&actor, spec)
+        .map_err(RpcError::from)
 }
 
-pub(super) fn reject_remote_workflow_mutate_overrides(
+#[cfg(test)]
+fn reject_remote_workflow_mutate_overrides(
     auth: &ConnAuth,
     req: &workstation_protocol::WorkflowMutateRequest,
 ) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    for op in &req.ops {
-        match op {
-            workstation_domain::GraphOp::AddNode { node, .. } => {
-                reject_remote_workflow_node_overrides(auth, node)?;
-            }
-            workstation_domain::GraphOp::UpdateNode { patch, .. } => {
-                let node_patch: workstation_domain::NodePatch =
-                    serde_json::from_value(patch.clone()).map_err(|e| {
-                        RpcError::invalid(format!("updateNode.patch 格式错误: {}", e))
-                    })?;
-                if let Some(cwd) = node_patch.cwd.as_deref() {
-                    reject_remote_relative_subpath(cwd, "workflow node cwd")?;
-                }
-                if node_patch
-                    .command
-                    .as_deref()
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false)
-                {
-                    return Err(RpcError::forbidden(
-                        "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
-                    )
-                    .with_reason("local_only"));
-                }
-                if node_patch
-                    .verify_commands
-                    .as_ref()
-                    .map(|a| !a.is_empty())
-                    .unwrap_or(false)
-                {
-                    return Err(RpcError::forbidden(
-                        "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
-                    )
-                    .with_reason("local_only"));
-                }
-                if let Some(dk) = node_patch
-                    .driver_kind
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    && !drivers::is_allowlisted_driver_kind(dk)
-                {
-                    return Err(RpcError::forbidden(format!(
-                        "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
-                        dk
-                    ))
-                    .with_reason("local_only"));
-                }
-                if let Some(workstation_domain::FieldPatch::Set { value: ms }) =
-                    node_patch.mobile.as_ref()
-                {
-                    reject_remote_mobile_build_override(auth, ms)?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    let actor = actor_from_test_auth(auth);
+    workstation_application::security_policy::reject_remote_workflow_mutate_overrides(&actor, req)
+        .map_err(RpcError::from)
 }
 
-pub(super) fn reject_remote_pool_reset_cmd(
-    auth: &ConnAuth,
-    reset_cmd: Option<&str>,
-) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    if reset_cmd.map(|s| !s.trim().is_empty()).unwrap_or(false) {
-        return Err(RpcError::forbidden(
-            "custom pool resetCmd is not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    Ok(())
-}
-
-pub(super) fn reject_remote_mcp_stdio(
-    auth: &ConnAuth,
-    transport: &str,
-    command: Option<&str>,
-) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    let is_stdio = transport.trim().eq_ignore_ascii_case("stdio")
-        || command.map(|s| !s.trim().is_empty()).unwrap_or(false);
-    if is_stdio {
-        return Err(RpcError::forbidden(
-            "stdio MCP server configuration is not allowed on remote sessions (requires local UDS auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    Ok(())
-}
-
-pub(super) fn reject_remote_launch_mcp_stdio(
-    auth: &ConnAuth,
-    mcp_servers: &[serde_json::Value],
-) -> RpcResult<()> {
-    if auth.full {
-        return Ok(());
-    }
-    for entry in mcp_servers {
-        if crate::mcp::is_stdio_acp_entry(entry) {
-            return Err(RpcError::forbidden(
-                "stdio mcpServers overrides are not allowed on remote sessions (requires local UDS auth.full)",
-            )
-            .with_reason("local_only"));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn check_remote_verify_commands(
+#[cfg(test)]
+fn check_remote_verify_commands(
     auth: &ConnAuth,
     commands: &[String],
     cwd: &str,
