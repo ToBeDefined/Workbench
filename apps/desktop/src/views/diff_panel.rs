@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{DiffFile, DiffReviewComment};
+use crate::types::{ApplyToBaseFeedback, DiffFile, DiffReviewComment};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
@@ -176,6 +176,28 @@ pub fn diff_panel(
                 move || st_rev_act.diff_review_open.get(),
                 &format!("{prefix}btn-toggle-review"),
                 move || st_rev_tog.toggle_diff_review(),
+            )
+            .into_element(),
+        );
+
+        let st_apply_vis = st.clone();
+        let st_apply_act = st.clone();
+        let p_apply = prefix.clone();
+        right_tools.push(
+            when(
+                move || st_apply_vis.is_active_task_worktree(),
+                move || {
+                    let st_c = st_apply_act.clone();
+                    k::btn_small_loading(
+                        "Apply to Local",
+                        "Applying…",
+                        st_c.diff_apply_busy,
+                        k::BtnKind::Secondary,
+                        &format!("{p_apply}btn-apply-to-local"),
+                        move || st_c.apply_worktree_to_base(),
+                    )
+                    .into_element()
+                },
             )
             .into_element(),
         );
@@ -474,6 +496,9 @@ pub fn diff_panel(
         ));
 
     let st_list = st.clone();
+    let st_fb_cond = st.clone();
+    let st_fb_body = st.clone();
+    let prefix_fb = prefix.clone();
     let mut root = view()
         .relative()
         .flex_1()
@@ -481,6 +506,10 @@ pub fn diff_panel(
         .flex_col()
         .gap(px(10.0))
         .child(toolbar)
+        .child(when(
+            move || interactive && st_fb_cond.diff_apply_feedback.get().is_some(),
+            move || apply_feedback_banner(st_fb_body.clone(), &prefix_fb).into_element(),
+        ))
         .child(
             view()
                 .flex_1()
@@ -577,6 +606,110 @@ pub fn diff_panel(
         root = root.child(discard_confirm_modal(st, &prefix));
     }
     root
+}
+
+fn apply_feedback_banner(st: Store, id_prefix: &str) -> View {
+    let st_msg = st.clone();
+    let st_act_lbl = st.clone();
+    let st_act_click = st.clone();
+    let st_dismiss = st.clone();
+    let st_tone_border = st.clone();
+    let st_tone_text = st.clone();
+    let prefix = id_prefix.to_string();
+
+    view()
+        .w_full()
+        .px(px(12.0))
+        .py(px(7.0))
+        .rounded(px(9.0))
+        .bg(t::card_alt())
+        .border(px(1.0))
+        .border_color(move || match st_tone_border.diff_apply_feedback.get() {
+            Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+            _ => t::bad(),
+        })
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .test_id(&format!("{prefix}apply-feedback-banner"))
+        .child(
+            text(move || match st_msg.diff_apply_feedback.get() {
+                Some(ApplyToBaseFeedback::Success {
+                    file_count,
+                    additions,
+                    deletions,
+                    base_path,
+                    worktree_kept,
+                }) => {
+                    let kept = if worktree_kept {
+                        " · Worktree kept intact"
+                    } else {
+                        ""
+                    };
+                    k::sh(format!(
+                        "✓ Applied {file_count} files (+{additions} -{deletions}) to local checkout {base_path}{kept}"
+                    ))
+                }
+                Some(ApplyToBaseFeedback::Error { message, .. }) => k::sh(format!("✕ {message}")),
+                None => k::sh(""),
+            })
+            .text_size(px(11.8))
+            .text_color(move || match st_tone_text.diff_apply_feedback.get() {
+                Some(ApplyToBaseFeedback::Success { .. }) => t::ok(),
+                _ => t::bad(),
+            })
+            .flex_shrink(1.0),
+        )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    k::interactive_row(&format!("{prefix}btn-apply-open-target"), move || {
+                        match st_act_click.diff_apply_feedback.get() {
+                            Some(ApplyToBaseFeedback::Success { base_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&base_path);
+                            }
+                            Some(ApplyToBaseFeedback::Error { worktree_path, .. }) => {
+                                st_act_click.open_path_in_preferred_editor(&worktree_path);
+                            }
+                            None => {}
+                        }
+                    })
+                    .px(px(8.0))
+                    .py(px(3.5))
+                    .rounded(px(6.0))
+                    .bg(t::btn_sec())
+                    .hover(|s| s.bg(t::btn_sec_hover()))
+                    .child(
+                        text(move || {
+                            let ed = st_act_lbl.preferred_editor_label();
+                            match st_act_lbl.diff_apply_feedback.get() {
+                                Some(ApplyToBaseFeedback::Success { .. }) => {
+                                    k::sh(format!("Open Base Repo in {ed} ↗"))
+                                }
+                                Some(ApplyToBaseFeedback::Error { .. }) => {
+                                    k::sh(format!("Open Worktree in {ed} ↗"))
+                                }
+                                None => k::sh(""),
+                            }
+                        })
+                        .text_size(px(11.2))
+                        .text_color(t::accent_soft()),
+                    ),
+                )
+                .child(k::icon_button(
+                    Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                    "关闭",
+                    "关闭应用状态提示",
+                    k::BtnKind::Ghost,
+                    &format!("{prefix}btn-apply-dismiss"),
+                    move || st_dismiss.clear_apply_feedback(),
+                )),
+        )
 }
 
 fn file_row(
@@ -1012,11 +1145,7 @@ fn review_drawer(
                                     "清空",
                                     k::BtnKind::Ghost,
                                     &format!("{p_clr}btn-clear-review"),
-                                    move || {
-                                        if !st_ck.diff_review_queue.get().is_empty() {
-                                            st_ck.set_diff_review_confirm_clear(true);
-                                        }
-                                    },
+                                    move || st_ck.request_clear_diff_review_comments(),
                                 )
                                 .disabled(move || st_dis.diff_review_queue.get().is_empty())
                                 .opacity(move || {
@@ -1054,7 +1183,7 @@ fn review_drawer(
                                         k::BtnKind::Ghost,
                                         &format!("{p_clr_confirm}btn-clear-review-cancel"),
                                         move || {
-                                            st_cancel.set_diff_review_confirm_clear(false);
+                                            st_cancel.cancel_clear_diff_review_comments();
                                         },
                                     ))
                                     .into_element()
