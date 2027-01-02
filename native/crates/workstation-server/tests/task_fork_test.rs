@@ -181,9 +181,17 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
         .unwrap();
 
     // Mark source task as running to ensure task.fork never interrupts or alters source status
+    let src_id_for_update = src_id.clone();
     srv.state
         .store
-        .patch_task(&src_id, json!({ "status": "running", "attempt": 2 }))
+        .db
+        .run(move |conn| {
+            conn.execute(
+                "UPDATE tasks SET status = 'running', attempt = 2 WHERE id = ?1",
+                [&src_id_for_update],
+            )?;
+            Ok(())
+        })
         .await
         .unwrap();
 
