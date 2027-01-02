@@ -5,25 +5,32 @@ use crate::server::ConnAuth;
 use crate::store::Store;
 use crate::types::*;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+use workstation_application::MobileToolBins;
 use workstation_application::{
-    ActorContext, AppError, BackgroundJob, BackgroundJobPort, BoxFuture, CommandOutcome,
-    EventBroadcaster, GitOpsAppService, InstanceGraphAppService, MobileDeviceLeaseStore,
-    MobileRunPersistence, MobileShellRunner, MobileToolBins, MobileVerifyAppService, PortFuture,
-    SystemOpsAppService, TaskGateAppService, TemplateAppService, WorkflowAppService,
+    ActorContext, AppError, BackgroundJob, BackgroundJobPort, EventBroadcaster, GitOpsAppService,
+    InstanceGraphAppService, MobileVerifyAppService, SystemOpsAppService, TaskGateAppService,
+    TemplateAppService, WorkflowAppService,
 };
 use workstation_domain::MobileVerifySpec;
 use workstation_infrastructure::mobile::{self as infra_mobile, MobileToolBinsExt};
 use workstation_infrastructure::{SqliteUnitOfWork, SystemClock};
-use workstation_protocol::{DeviceLease, EventEnvelope, MobileRunResult};
+use workstation_protocol::EventEnvelope;
+use workstation_protocol::MobileRunResult;
 
 mod gitops_port;
 mod launch_ops;
+mod mobile_adapters;
 mod mobile_port;
 mod system_port;
 mod task_gate_port;
 mod workflow_port;
+
+pub use mobile_adapters::*;
+pub use workstation_infrastructure::mobile::{
+    run_tool as mobile_run_tool, to_value as mobile_to_value,
+};
 
 #[cfg(test)]
 pub(crate) use launch_ops::doctor_payload;
@@ -158,146 +165,12 @@ pub(super) fn check_remote_verify_commands_app(
     Ok(())
 }
 
-pub struct StoreMobileAdapter {
-    pub store: Store,
-}
-
-impl MobileDeviceLeaseStore for StoreMobileAdapter {
-    fn list_devices(&self) -> PortFuture<'_, Vec<DeviceLease>> {
-        let store = self.store.clone();
-        Box::pin(async move { store.list_devices().await })
-    }
-
-    fn acquire_device<'a>(
-        &'a self,
-        device_id: &'a str,
-        task_id: &'a str,
-        ttl_ms: i64,
-    ) -> BoxFuture<'a, DeviceLease> {
-        let store = self.store.clone();
-        let did = device_id.to_string();
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .acquire_device(&did, &tid, ttl_ms)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-
-    fn release_device<'a>(&'a self, device_id: &'a str, task_id: &'a str) -> BoxFuture<'a, ()> {
-        let store = self.store.clone();
-        let did = device_id.to_string();
-        let tid = task_id.to_string();
-        Box::pin(async move {
-            store
-                .release_device(&did, &tid)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-
-    fn upsert_devices(&self, devices: Vec<DeviceLease>) -> BoxFuture<'_, Vec<DeviceLease>> {
-        let store = self.store.clone();
-        Box::pin(async move {
-            store
-                .upsert_devices(devices)
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-}
-
-impl MobileRunPersistence for StoreMobileAdapter {
-    fn artifacts_dir(&self) -> PathBuf {
-        self.store.artifacts_dir()
-    }
-
-    fn insert_mobile_run<'a>(
-        &'a self,
-        run: &'a MobileRunResult,
-        evidence: &'a Value,
-    ) -> BoxFuture<'a, ()> {
-        let store = self.store.clone();
-        let id = run.id.clone();
-        let task_id = run.task_id.clone();
-        let platform = run.platform.clone();
-        let device_id = run.device_id.clone();
-        let status = run.status.clone();
-        let summary = run.summary.clone();
-        let evidence = evidence.clone();
-        Box::pin(async move {
-            store
-                .insert_mobile_run(
-                    &id, &task_id, &platform, &device_id, &status, &summary, &evidence,
-                )
-                .await
-                .map_err(app_err_from_rpc)
-        })
-    }
-
-    fn append_mobile_event<'a>(
-        &'a self,
-        task_id: Option<String>,
-        run_id: Option<String>,
-        kind: &'a str,
-        payload: Value,
-    ) -> BoxFuture<'a, ()> {
-        let store = self.store.clone();
-        let kind = kind.to_string();
-        Box::pin(async move {
-            store
-                .record_domain_event(task_id, run_id, &kind, payload)
-                .await
-                .map(|_| ())
-                .map_err(app_err_from_rpc)
-        })
-    }
-}
-
-pub struct VerifyMobileShellRunner;
-
-impl MobileShellRunner for VerifyMobileShellRunner {
-    fn run_shell_with_policy<'a>(
-        &'a self,
-        command: &'a str,
-        cwd: &'a Path,
-        timeout_ms: u64,
-        autonomy_profile: &'a str,
-    ) -> PortFuture<'a, CommandOutcome> {
-        Box::pin(crate::verify::run_shell_capture_with_policy(
-            command,
-            cwd,
-            timeout_ms,
-            None,
-            autonomy_profile,
-        ))
-    }
-}
-
-pub fn mobile_tool_bins(cfg: &ServerConfig) -> MobileToolBins {
-    MobileToolBins {
-        baguette: cfg.baguette_bin.clone(),
-        xcrun: cfg.xcrun_bin.clone(),
-        adb: cfg.adb_bin.clone(),
-        emulator: None,
-    }
-}
-
 pub fn mobile_resolve_xcrun_bin(tools: &MobileToolBins) -> String {
     tools.xcrun_bin()
 }
 
 pub fn mobile_resolve_adb_bin(tools: &MobileToolBins) -> String {
     tools.adb_bin()
-}
-
-pub async fn mobile_run_tool(
-    program: &str,
-    args: &[String],
-    timeout_ms: u64,
-) -> (i64, String, String, bool) {
-    infra_mobile::run_tool(program, args, timeout_ms).await
 }
 
 pub async fn mobile_list_devices(
@@ -366,10 +239,6 @@ pub async fn mobile_run_verify_with_policy(
         autonomy_profile,
     )
     .await
-}
-
-pub fn mobile_to_value(r: &MobileRunResult) -> Value {
-    infra_mobile::to_value(r)
 }
 
 #[cfg(test)]
