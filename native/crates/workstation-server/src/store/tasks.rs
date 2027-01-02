@@ -320,6 +320,54 @@ impl Store {
         }).await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_task_forked(
+        &self,
+        task_id: &str,
+        effective_cwd: &str,
+        worktree_repo_root: &str,
+        forked_from_task_id: &str,
+        forked_from_checkpoint_id: &str,
+        checkpoint_attempt: i64,
+        tree_oid: &str,
+    ) -> RpcResult<TaskRecord> {
+        let tid = task_id.to_string();
+        let eff = effective_cwd.to_string();
+        let repo_root = worktree_repo_root.to_string();
+        let src_tid = forked_from_task_id.to_string();
+        let src_cp = forked_from_checkpoint_id.to_string();
+        let oid = tree_oid.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let changed = tx.execute(
+                "UPDATE tasks SET effective_cwd = ?1, workspace_mode = 'worktree', isolation_mode = 'worktree', worktree_repo_root = ?2, worktree_path = ?1, forked_from_task_id = ?3, forked_from_checkpoint_id = ?4, updated_at = ?5 WHERE id = ?6",
+                params![eff, repo_root, src_tid, src_cp, now, tid],
+            )?;
+            if changed == 0 {
+                return Err(anyhow::anyhow!("NOT_FOUND:task not found"));
+            }
+            let t: TaskRecord = tx.query_row(
+                &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                params![tid],
+                task_from_row,
+            )?;
+            let payload = json!({
+                "taskId": t.id,
+                "forkedFromTaskId": src_tid,
+                "forkedFromCheckpointId": src_cp,
+                "worktreePath": eff,
+                "attempt": checkpoint_attempt,
+                "treeOid": oid,
+            });
+            let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_forked", payload)?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx);
+            Ok(t)
+        })
+        .await
+    }
+
     pub async fn create_launched_task_bundle(
         &self,
         bundle: LaunchTaskBundle,

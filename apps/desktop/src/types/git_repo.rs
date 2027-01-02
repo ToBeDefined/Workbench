@@ -1,28 +1,5 @@
-use super::null_to_default as nd;
+use super::DiffFileEntry;
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffFile {
-    #[serde(default, deserialize_with = "nd")]
-    pub path: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub old_path: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub status: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub old_content: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub new_content: String,
-    #[serde(default)]
-    pub additions: i64,
-    #[serde(default)]
-    pub deletions: i64,
-    #[serde(default)]
-    pub staged: bool,
-    #[serde(default)]
-    pub unstaged: bool,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +12,7 @@ pub struct DiffSummary {
     pub files: i64,
     #[serde(default)]
     pub is_git_repo: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub cwd: String,
 }
 
@@ -43,8 +20,8 @@ pub struct DiffSummary {
 #[serde(rename_all = "camelCase")]
 pub struct DiffResponse {
     #[serde(default)]
-    pub files: Vec<DiffFile>,
-    #[serde(default, deserialize_with = "nd")]
+    pub files: Vec<DiffFileEntry>,
+    #[serde(default)]
     pub patch: String,
     #[serde(default)]
     pub summary: DiffSummary,
@@ -55,11 +32,11 @@ pub struct DiffResponse {
 pub struct RepoApplyToBaseResp {
     #[serde(default)]
     pub ok: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub task_id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub worktree_path: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub base_path: String,
     #[serde(default)]
     pub applied_files: Vec<String>,
@@ -91,9 +68,9 @@ pub enum ApplyToBaseFeedback {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoEntry {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub path: String,
     #[serde(default)]
     pub is_dir: bool,
@@ -104,9 +81,9 @@ pub struct RepoEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoTree {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub cwd: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub subdir: String,
     #[serde(default)]
     pub parent: Option<String>,
@@ -117,9 +94,9 @@ pub struct RepoTree {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoFile {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub path: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub content: String,
     #[serde(default)]
     pub truncated: bool,
@@ -134,27 +111,27 @@ pub struct RepoFile {
 pub struct MRItem {
     #[serde(default, alias = "number")]
     pub iid: i64,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub title: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub state: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub source_branch: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub target_branch: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub web_url: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub author: String,
     #[serde(default)]
     pub draft: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub description: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub head_sha: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub updated_at: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub ci_status: String,
     #[serde(default)]
     pub checks_passed: i64,
@@ -178,21 +155,21 @@ pub struct MRListResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PrCheckItem {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub status: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub raw_state: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub workflow: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub description: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub link: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub started_at: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub completed_at: String,
 }
 
@@ -207,7 +184,7 @@ pub struct PrChecksSummary {
     pub failed: i64,
     #[serde(default)]
     pub pending: i64,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub ci_status: String,
 }
 
@@ -225,21 +202,21 @@ pub struct PrChecksResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PrCommentItem {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub id: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub kind: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub author: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub body: String,
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
     pub line: Option<i64>,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub created_at: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub url: String,
 }
 
@@ -257,11 +234,11 @@ pub struct PrCommentsResponse {
 pub struct GitLabProject {
     #[serde(default)]
     pub id: i64,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub name: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub path_with_namespace: String,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub web_url: String,
 }
 
@@ -275,43 +252,10 @@ pub struct GitLabProjectsResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GitLabConfig {
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub has_token: bool,
-    #[serde(default, deserialize_with = "nd")]
+    #[serde(default)]
     pub token_source: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoBranchInfo {
-    #[serde(default)]
-    pub is_git_repo: bool,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub detached: bool,
-    #[serde(default, deserialize_with = "nd")]
-    pub default_target_branch: String,
-    #[serde(default)]
-    pub dirty_count: i64,
-    #[serde(default)]
-    pub staged_count: i64,
-    #[serde(default)]
-    pub unstaged_count: i64,
-    #[serde(default)]
-    pub ahead: i64,
-    #[serde(default)]
-    pub behind: i64,
-    #[serde(default)]
-    pub remote_name: Option<String>,
-    #[serde(default)]
-    pub remote_url: Option<String>,
-    #[serde(default, deserialize_with = "nd")]
-    pub provider: String,
-    #[serde(default)]
-    pub repo_slug: Option<String>,
-    #[serde(default)]
-    pub suggested_branch: Option<String>,
 }

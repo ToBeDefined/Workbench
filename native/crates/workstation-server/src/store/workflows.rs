@@ -316,7 +316,7 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub(crate) async fn sum_child_spent(&self, parent_id: &str) -> f64 {
+    pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         let p = parent_id.to_string();
         self.db
             .read(move |conn| -> anyhow::Result<f64> {
@@ -565,8 +565,11 @@ pub(super) fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
         Ok(json!({
             "nodeId": r.get::<_, String>(0)?, "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
             "kind": kind, "kindLabel": kl, "status": r.get::<_, String>(3)?,
-            "childTaskId": r.get::<_, Option<String>>(4)?, "attempt": r.get::<_, i64>(5)?,
+            "childTaskId": r.get::<_, Option<String>>(4)?, "childStatus": Value::Null,
+            "childOpenGates": 0, "blockedByChildGate": false,
+            "attempt": r.get::<_, i64>(5)?,
             "summary": r.get::<_, String>(6)?, "updatedAt": r.get::<_, i64>(7)?,
+            "dependsOn": [], "verifyCommands": [], "optional": false, "locked": false, "protectedPaths": [],
         }))
     });
     match rows {

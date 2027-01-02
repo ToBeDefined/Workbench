@@ -280,6 +280,14 @@ pub struct WorktreeCleanupInput {
     pub keep_worktree: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ForkTaskInput {
+    pub title: Option<String>,
+    pub prompt: Option<String>,
+    pub driver_kind: Option<String>,
+    pub authorize_local: bool,
+}
+
 pub trait TaskGatePort: Send + Sync {
     fn list_tasks(&self, params: Value, include_gates: bool) -> BoxFuture<'_, Value>;
     fn search_tasks_and_events(
@@ -298,6 +306,12 @@ pub trait TaskGatePort: Send + Sync {
     fn retry_task(&self, task_id: &str) -> BoxFuture<'_, Value>;
     fn list_checkpoints(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Value>;
     fn rewind_task(&self, task_id: &str, checkpoint_id: &str) -> BoxFuture<'_, Value>;
+    fn fork_task(
+        &self,
+        task_id: &str,
+        checkpoint_id: &str,
+        input: ForkTaskInput,
+    ) -> BoxFuture<'_, Value>;
     fn archive_task(
         &self,
         task_id: &str,

@@ -18,6 +18,7 @@ fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
         wf_node_modal_open: st.wf_node_modal_open.get(),
         wf_remove_open: st.wf_remove_open.get(),
         rewind_modal_open: st.rewind_modal_open.get(),
+        fork_modal_open: st.fork_modal_open.get(),
         diff_discard_open: !st.diff_discard_target.get().is_empty(),
         workflow_studio_active: st.active_tab.get() == "workflow_studio",
         studio_blocking_modal: st.studio_has_blocking_modal_in_window("main"),
@@ -113,6 +114,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 EscapeAction::CloseWfNodeModal => st_esc.wf_node_modal_open.set(false),
                 EscapeAction::CancelWfRemove => st_esc.cancel_wf_remove(),
                 EscapeAction::CancelRewind => st_esc.cancel_rewind(),
+                EscapeAction::CancelFork => st_esc.cancel_fork(),
                 EscapeAction::CancelDiscardDiffFile => st_esc.cancel_discard_diff_file(),
                 EscapeAction::WorkflowStudio => {
                     st_esc.studio_escape_action_in_window("main");

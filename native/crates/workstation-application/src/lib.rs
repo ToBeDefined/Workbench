@@ -31,7 +31,7 @@ pub use policy::{
 };
 pub use ports::{
     BackgroundJob, BackgroundJobPort, BoxFuture, Clock, CommandOutcome, EngineControlPort,
-    EventBroadcaster, EventsHistoryQuery, GateInfo, GateResolveInput, GitOpsPort,
+    EventBroadcaster, EventsHistoryQuery, ForkTaskInput, GateInfo, GateResolveInput, GitOpsPort,
     GraphVersionInsert, IdempotencyRepository, MobileClock, MobileCommandRunner,
     MobileDeviceLeaseStore, MobileEnv, MobileRunPersistence, MobileShellRunner, MobileStore,
     MobileTaskContext, MobileToolBins, MobileVerifyExecRequest, MobileVerifyExecResult,
