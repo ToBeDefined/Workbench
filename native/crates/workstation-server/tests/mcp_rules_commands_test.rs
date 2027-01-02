@@ -142,7 +142,8 @@ async fn mcp_registry_crud_persistence_redaction_and_settings_isolation() {
 
     let db = Db::open(&home.join("workstation-server.db")).await.unwrap();
     let store = Store::new(db, Arc::new(Hub::new()));
-    let raw_servers = store.list_mcp_servers_raw().await;
+    let raw_servers =
+        workstation_server::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
     assert_eq!(raw_servers.len(), 2);
     let raw_stdio = raw_servers.iter().find(|s| s.id == stdio_id).unwrap();
     assert_eq!(

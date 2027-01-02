@@ -79,8 +79,8 @@ pub(super) fn context_instructions<'a>(
         let files = tokio::task::spawn_blocking(move || crate::mcp::discover_instructions(&cwd))
             .await
             .map_err(|e| AppError::internal(e.to_string()))?;
-        let registry = store.list_mcp_servers_raw().await;
-        let overrides = store.get_task_mcp_servers(&task.id).await;
+        let registry = crate::mcp::list_mcp_servers_raw(store.repos.meta.as_ref()).await;
+        let overrides = crate::mcp::get_task_mcp_servers(store.repos.meta.as_ref(), &task.id).await;
         let allow_custom = supervisor.is_local_trusted(&task.id);
 
         let mut mcp_servers: Vec<crate::mcp::McpServerSummary> = registry
