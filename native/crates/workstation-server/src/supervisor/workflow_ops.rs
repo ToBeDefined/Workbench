@@ -64,7 +64,7 @@ impl Supervisor {
             if !matches!(t.as_str(), "running" | "verifying" | "repairing") {
                 state
                     .store
-                    .patch_task(&task_id, json!({ "status": "ready" }))
+                    .transition_task_status(&task_id, workstation_domain::TaskStatus::Ready, None)
                     .await
                     .ok();
             }
@@ -201,7 +201,11 @@ impl Supervisor {
                 ) {
                     state
                         .store
-                        .patch_task(&task_id, json!({ "status": "ready" }))
+                        .transition_task_status(
+                            &task_id,
+                            workstation_domain::TaskStatus::Ready,
+                            None,
+                        )
                         .await
                         .ok();
                 }
