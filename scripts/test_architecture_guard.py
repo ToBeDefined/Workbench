@@ -131,9 +131,21 @@ def _make_minimal_server(
         srv / "store/mod.rs",
         "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
     )
-    _write(srv / "store/events.rs", "pub fn ev() {}\n")
-    _write(srv / "store/checkpoints.rs", "pub fn cp() {}\n")
-    _write(srv / "store/policy_rules.rs", "pub fn pr() {}\n")
+    # store/events.rs / store/workflows.rs / store/pool_reset.rs 已删除：fixture 不得再写出这些文件（否则触发 Phase 3 ratchet）。
+    # create_gate / transition|patch 编排在 crate 根 gates_ops.rs / task_status.rs（store/mod.rs 装配-only）。
+    _write(
+        srv / "gates_ops.rs",
+        "impl Store {\n"
+        "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+        "}\n",
+    )
+    _write(
+        srv / "task_status.rs",
+        "impl Store {\n"
+        "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+        "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+        "}\n",
+    )
     _write(
         srv / "types.rs",
         "impl RpcError {\n"
@@ -324,6 +336,59 @@ not-a-crate-line
             )
             ag.check_guard3_views(root, baseline)
 
+    def test_guard3_raw_px_ratchet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            # baseline empty => any raw px(digit) fails
+            _write(root / "apps/desktop/src/views/mod.rs", "pub fn v() { let _ = px(8.0); }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+            self.assertIn("raw px", str(ctx.exception))
+
+            # matching baseline passes; improvement must be locked in
+            baseline = {
+                "guard3_view_signal_mutations": {"modals.rs": 2},
+                "guard3_view_raw_px": {"mod.rs": 1},
+            }
+            ag.check_guard3_views(root, baseline)
+            _write(root / "apps/desktop/src/views/mod.rs", "pub fn v() {}\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, baseline)
+            self.assertIn("stale baseline entry", str(ctx.exception))
+
+    def test_guard3_direct_palette_ratchet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            # baseline empty => any direct t::*() fails
+            _write(
+                root / "apps/desktop/src/views/mod.rs",
+                "pub fn v() { let _ = t::text(); }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+            self.assertIn("direct palette", str(ctx.exception))
+
+            baseline = {
+                "guard3_view_signal_mutations": {"modals.rs": 2},
+                "guard3_view_direct_palette": {"mod.rs": 1},
+            }
+            ag.check_guard3_views(root, baseline)
+            _write(root / "apps/desktop/src/views/mod.rs", "pub fn v() {}\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard3_views(root, baseline)
+            self.assertIn("stale baseline entry", str(ctx.exception))
+
+    def test_studio_modal_children_inherit_presenter_checks(self) -> None:
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_views(root)
+            _write(root / "apps/desktop/src/views/studio_modals/child.rs", 'fn view() { banner.get().contains("x"); }')
+            with self.assertRaisesRegex(SystemExit, "branches banner visibility"):
+                ag.check_guard3_views(root, {"guard3_view_signal_mutations": {"modals.rs": 2}})
+
     def test_parse_rpc_arms_handles_single_and_multi_pattern_arms(self) -> None:
         sample = """
 fn dispatch(method: &str) {
@@ -443,6 +508,361 @@ fn dispatch(method: &str) {
                 ag.check_guard4_server(root, baseline)
             self.assertIn("lower 'workflow.rs' to 1", str(ctx.exception))
 
+    def test_application_ports_forbid_bare_value_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            ports = root / "native/crates/workstation-application/src/ports"
+            _write(ports / "gitops.rs", "pub trait Port { fn run(&self) -> FooDto; }\n")
+            ag.check_application_ports_typed(root)
+
+            _write(ports / "bad.rs", "use serde_json::Value;\npub trait Bad { fn run(&self) -> Value; }\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_application_ports_typed(root)
+            self.assertIn("bare Value", str(ctx.exception))
+
+            _write(ports / "bad.rs", "pub trait Bad { fn run(&self) -> Value; }\n")
+            with self.assertRaises(SystemExit):
+                ag.check_application_ports_typed(root)
+
+            _write(ports / "sub" / "typed.rs", "pub struct BoxedValueDto;\n")
+            (ports / "bad.rs").unlink()
+            ag.check_application_ports_typed(root)
+
+    def test_guard4_apply_graph_outcome_requires_typed_mutation_response(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            app_services = root / "native/crates/workstation-application/src/services.rs"
+            # store/mod.rs 装配-only；create_gate / patch 编排在 crate 根（与 Batch48 棘轮一致）。
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
+            )
+            _write(
+                srv / "gates_ops.rs",
+                "impl Store {\n"
+                "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n"
+                "fn apply_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n"
+                "fn rollback_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
+            )
+            # typed ApplyGraphOutcome：应通过
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: WorkflowMutationResponse,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # 裸 Value result：应失败
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: Value,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowMutationResponse", str(ctx.exception))
+
+            # supervisor 回流 RpcResult<Value>：应失败
+            _write(
+                app_services,
+                "pub struct ApplyGraphOutcome {\n"
+                "    pub result: WorkflowMutationResponse,\n"
+                "    pub cancel_child_task_ids: Vec<String>,\n"
+                "    pub should_spawn: bool,\n"
+                "}\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowMutationResponse", str(ctx.exception))
+
+    def test_guard4_batch49_typed_port_decode_ratchets(self) -> None:
+        """Batch49：task_gate/supervisor/auth/doctor/nodes snapshot 禁止 Value 回流。"""
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            _write(
+                srv / "store/mod.rs",
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n",
+            )
+            _write(
+                srv / "gates_ops.rs",
+                "impl Store {\n"
+                "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            _write(
+                root / "native/crates/workstation-application/src/services.rs",
+                "pub struct ApplyGraphOutcome { pub result: WorkflowMutationResponse, }\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
+            )
+            # typed Batch49 表面：应通过
+            _write(srv / "app_runtime/task_gate_port.rs", "pub struct ServerTaskGatePort;\n")
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<RewindTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/fork.rs",
+                "fn fork_task() -> RpcResult<ForkTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/worktree.rs",
+                "fn archive_task() -> RpcResult<ArchiveTaskResponse> { todo!() }\n"
+                "fn delete_task() -> RpcResult<DeleteTaskResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/lifecycle/turn.rs",
+                "fn submit_prompt() -> RpcResult<PromptSubmitResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "supervisor/driver_registry/switch.rs",
+                "fn switch_driver() -> RpcResult<SwitchDriverResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<CreateTokenResponse> { todo!() }\n",
+            )
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            _write(srv / "app_runtime/launch_ops.rs", "fn launch() {}\n")
+            _write(
+                root / "native/crates/workstation-protocol/src/dto/launch.rs",
+                "pub struct WorkflowNodesSnapshot { pub nodes: Vec<WorkflowNodeRowData>, }\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # decode_dto 回流 task_gate_port：应失败
+            _write(
+                srv / "app_runtime/task_gate_port.rs",
+                "fn decode_dto<T>(value: Value) -> Result<T, AppError> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("decode_dto", str(ctx.exception))
+            _write(srv / "app_runtime/task_gate_port.rs", "pub struct ServerTaskGatePort;\n")
+
+            # supervisor rewind 回流 Value：应失败
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("RewindTaskResponse", str(ctx.exception))
+            _write(
+                srv / "supervisor/lifecycle/control.rs",
+                "fn rewind_task() -> RpcResult<RewindTaskResponse> { todo!() }\n",
+            )
+
+            # auth.create_token 回流 Value：应失败
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<Value> { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("CreateTokenResponse", str(ctx.exception))
+            _write(
+                srv / "auth.rs",
+                "fn create_token() -> RpcResult<CreateTokenResponse> { todo!() }\n",
+            )
+
+            # doctor_payload / nodes snapshot 回流 Value：应失败
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> Value { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("DoctorResponse", str(ctx.exception))
+            _write(
+                srv / "app_runtime/system_port/meta.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            _write(
+                srv / "app_runtime/launch_ops.rs",
+                "fn doctor_payload() -> DoctorResponse { todo!() }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("system_port/meta.rs", str(ctx.exception))
+            _write(srv / "app_runtime/launch_ops.rs", "fn launch() {}\n")
+            _write(
+                root / "native/crates/workstation-protocol/src/dto/launch.rs",
+                "pub struct WorkflowNodesSnapshot { pub nodes: Vec<Value>, }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("WorkflowNodeRowData", str(ctx.exception))
+
+    def test_guard4_store_patch_apis_require_task_patch(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            assembly = (
+                "pub(crate) fn map_anyhow_err() { err.downcast_ref::<workstation_domain::DomainError>(); }\n"
+            )
+            # typed 编排在 crate::task_status / gates_ops：应通过
+            _write(srv / "store/mod.rs", assembly)
+            _write(
+                srv / "gates_ops.rs",
+                "impl Store {\n"
+                "    async fn create_gate(&self) { self.notify_status_change(tid, \"waiting_gate\"); }\n"
+                "}\n",
+            )
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            # 同步提供 typed ApplyGraphOutcome，避免本用例被 Batch47 ratchet 误伤。
+            _write(
+                root / "native/crates/workstation-application/src/services.rs",
+                "pub struct ApplyGraphOutcome { pub result: WorkflowMutationResponse, }\n",
+            )
+            _write(
+                srv / "supervisor/workflow_ops.rs",
+                "fn mutate_workflow_request() -> RpcResult<WorkflowMutationResponse> { todo!() }\n",
+            )
+            ag.check_guard4_server(root, baseline)
+
+            # create_gate / transition 回流 store/mod.rs：应失败
+            _write(
+                srv / "store/mod.rs",
+                assembly + "impl Store { async fn create_gate(&self) {} }\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("gates_ops", str(ctx.exception))
+            _write(srv / "store/mod.rs", assembly)
+
+            # 裸 Value patch：应失败
+            _write(
+                srv / "task_status.rs",
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: Value) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("TaskPatch", str(ctx.exception))
+
+            # Value→TaskPatch 解码回流：应失败
+            _write(
+                srv / "task_status.rs",
+                "fn decode_task_patch(value: Value) {}\n"
+                "impl Store {\n"
+                "    async fn patch_task(&self, id: &str, patch: TaskPatch) { self.notify_status_change(id, &s); }\n"
+                "    async fn transition_task_status_with_patch(&self, id: &str, to: TaskStatus, patch: TaskPatch, emit_kind: Option<&str>) { self.notify_status_change(id, &s); }\n"
+                "}\n",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn("decode helpers", str(ctx.exception))
+
+    def test_budget01_enforces_500_production_lines_and_exempts_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "native/crates/example/src"
+            _write(src / "ok.rs", "fn ok() {}\n" + "\n".join(f"// line {i}" for i in range(498)) + "\n")
+            _write(src / "tests.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(src / "tests/nested.rs", "\n".join(f"fn t{i}() {{}}" for i in range(600)) + "\n")
+            _write(
+                src / "with_tests.rs",
+                "\n".join(f"fn ok{i}() {{}}" for i in range(300))
+                + "\n#[cfg(test)]\nmod tests {\n"
+                + "\n".join(f"    fn t{i}() {{}}" for i in range(600))
+                + "\n}\n",
+            )
+            ag.check_file_budgets(root)
+
+            _write(src / "too_big.rs", "\n".join(f"fn f{i}() {{}}" for i in range(501)) + "\n")
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_file_budgets(root)
+            self.assertIn("BUDGET-01", str(ctx.exception))
+
+    def test_guard4_rejects_raw_git_spawn_outside_tests(self) -> None:
+        baseline = {
+            "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+            "guard4_non_server_append_event": {"workflow.rs": 2},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            srv = root / "native/crates/workstation-server/src"
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "gitops/tests.rs",
+                'fn t() { let _ = Command::new("git"); }\n',
+            )
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn ok() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = tokio::process::Command::new("git"); }\n}\n',
+            )
+            ag.check_guard4_server(root, baseline)
+
+            _write(
+                srv / "supervisor/mixed.rs",
+                'pub fn bad() { let _ = Command::new( "git" ); }\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n',
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                ag.check_guard4_server(root, baseline)
+            self.assertIn('Command::new("git")', str(ctx.exception))
+
     def test_workstation_server_rusqlite_and_db_run_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -467,6 +887,36 @@ fn dispatch(method: &str) {
                 with self.assertRaises(SystemExit) as ctx:
                     ag.check_guard2_pure_sources(root)
                 self.assertIn(token, str(ctx.exception))
+
+    def test_guard4_follows_split_modules_and_resumes_after_test_items(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _make_minimal_server(root, oversized_body_lines=22, workflow_append_events=2)
+            baseline = {
+                "guard4_oversized_rpc_arms": {"server/mod.rs::bridge.subscribe": 22},
+                "guard4_non_server_append_event": {"workflow.rs": 2},
+            }
+            child = root / "native/crates/workstation-server/src/workflow/handlers/nested.rs"
+            prefix = """#[cfg(test)]
+mod tests {
+    fn probe() { libc::kill(1, 0); }
+}
+#[cfg(test)]
+fn helper() {}
+"""
+            _write(child, prefix)
+            ag.check_guard4_server(root, baseline)
+            for token, reason in [
+                ('"task_done"', "hardcodes literal"),
+                ("rusqlite::Connection", "rusqlite"),
+                ("libc::kill(1, 0)", "libc::kill"),
+                ('"simctl"', "simctl"),
+                ("std::sync::Weak<crate::AppState>", "reverse callback"),
+            ]:
+                with self.subTest(token=token):
+                    _write(child, prefix + "fn production() { let _ = " + token + "; }")
+                    with self.assertRaisesRegex(SystemExit, reason):
+                        ag.check_guard4_server(root, baseline)
 
     def test_guard4_enforces_mobile_and_policy_extraction_boundaries(self) -> None:
         baseline = {
@@ -495,7 +945,7 @@ fn dispatch(method: &str) {
             (srv / "mobile/mod.rs").unlink()
             (srv / "mobile").rmdir()
 
-            # Direct libc::kill outside drivers.rs / verify.rs fails
+            # Direct libc::kill outside drivers/mod.rs / verify/runner.rs fails
             _write(srv / "extra.rs", "pub fn kill_it() { unsafe { libc::kill(1, 9); } }\n")
             with self.assertRaises(SystemExit) as ctx:
                 ag.check_guard4_server(root, baseline)

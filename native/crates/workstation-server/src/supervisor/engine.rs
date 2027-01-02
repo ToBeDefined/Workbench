@@ -1,25 +1,29 @@
+mod pump;
 mod turn_phase;
 mod verify_phase;
 mod workspace_phase;
 
-use super::helpers::{char_prefix_bytes, short6, tracing_eprintln, truncate_json};
+use super::helpers::tracing_eprintln;
 use super::{LoopGuard, Supervisor, TaskRuntime};
+#[cfg(test)]
 use crate::AppState;
-use crate::drivers::{AgentEvent, DriverHandle};
-use crate::tail_buffer::TailBuffer;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace;
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use turn_phase::{TurnContext, TurnStepOutcome};
 use verify_phase::VerifyStepOutcome;
+use workstation_application::ports::TaskPatch;
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
     pub(crate) async fn spawn_loop(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -29,7 +33,7 @@ impl Supervisor {
 
     pub async fn spawn_loop_with_attachments(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
         first_attachments: Vec<PromptAttachment>,
@@ -44,7 +48,8 @@ impl Supervisor {
             lc.pending_restart = None;
             rt.flags.loop_running.store(true, Ordering::SeqCst);
         }
-        self.spawn_loop_task(state, task_id, rt, first_prompt, first_attachments);
+        // 仅在真正拉起循环任务时 clone；调用方持有 &LoopCtx 即可，避免热路径反复 from_state。
+        self.spawn_loop_task(state.clone(), task_id, rt, first_prompt, first_attachments);
         Ok(true)
     }
 
@@ -54,7 +59,7 @@ impl Supervisor {
     /// released `loop_running`.
     pub(crate) async fn ensure_loop_running(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         first_prompt: Option<String>,
     ) -> RpcResult<bool> {
@@ -76,7 +81,8 @@ impl Supervisor {
         };
         rt.wf_notify.notify_waiters();
         if let Some((prompt, atts)) = spawn_prompt {
-            self.spawn_loop_task(state, task_id, rt, prompt, atts);
+            // 仅在真正拉起循环任务时 clone；已有运行中的 loop 只做 pending_restart 合并。
+            self.spawn_loop_task(state.clone(), task_id, rt, prompt, atts);
             Ok(true)
         } else {
             Ok(false)
@@ -85,7 +91,7 @@ impl Supervisor {
 
     fn spawn_loop_task(
         self: &Arc<Self>,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: &str,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
@@ -119,7 +125,7 @@ impl Supervisor {
                 {
                     let msg = e.to_string();
                     tracing_eprintln(&format!("task loop error: {}", msg));
-                    if let Ok(Some(cur)) = state.store.get_task(&tid).await
+                    if let Ok(Some(cur)) = state.store.repos.tasks.get_task(&tid).await
                         && !matches!(cur.status.as_str(), "done" | "cancelled" | "paused")
                     {
                         state
@@ -127,19 +133,18 @@ impl Supervisor {
                             .transition_task_status_with_patch(
                                 &tid,
                                 TaskStatus::Failed,
-                                json!({ "activeRunId": Value::Null }),
+                                TaskPatch {
+                                    active_run_id: Some(None),
+                                    ..Default::default()
+                                },
                                 None,
                             )
                             .await
                             .ok();
                         state
                             .store
-                            .append_event(
-                                Some(tid.clone()),
-                                None,
-                                "task_failed",
-                                json!({ "error": msg }),
-                            )
+                            .repos
+                            .record_task_event(&tid, None, "task_failed", json!({ "error": msg }))
                             .await
                             .ok();
                         state.hub.publish_push(
@@ -190,7 +195,7 @@ impl Supervisor {
 
     async fn run_loop(
         &self,
-        state: Arc<AppState>,
+        state: LoopCtx,
         task_id: String,
         rt: Arc<TaskRuntime>,
         first_prompt: Option<String>,
@@ -208,19 +213,23 @@ impl Supervisor {
         let hb_stop = self.spawn_lease_heartbeat(&state, &task_id, &ws_ref);
 
         if task.mode == "workflow" {
+            // LoopCtx 同时作为 store/hub 依赖与 WorkflowNodeExecutor。
+            let state_arc = Arc::new(state.clone());
             let wf_res = crate::workflow::run_workflow_loop(
                 self,
-                &state,
+                &state_arc,
                 &task_id,
                 &rt,
                 &ws_ref,
                 first_prompt,
-                state.clone(),
+                state_arc.clone(),
             )
             .await;
             hb_stop.store(true, Ordering::SeqCst);
             let final_st = state
                 .store
+                .repos
+                .tasks
                 .get_task(&task_id)
                 .await
                 .ok()
@@ -288,283 +297,18 @@ impl Supervisor {
         Ok(())
     }
 
-    pub(super) async fn cancel_task_open_gates(&self, state: &Arc<AppState>, task_id: &str) {
-        let open = state
-            .store
+    pub(super) async fn cancel_task_open_gates(&self, store: &crate::store::Store, task_id: &str) {
+        let open = store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task_id.to_string()), 200)
             .await
             .unwrap_or_default();
         for g in open {
-            if let Ok(Some(cg)) = state.store.cancel_gate_from_driver(&g.id).await {
+            if let Ok(Some(cg)) = store.repos.gates.cancel_gate_from_driver(&g.id).await {
                 self.notify_gate_resolved(cg);
             }
         }
-    }
-
-    async fn pump_turn(
-        &self,
-        state: &Arc<AppState>,
-        task_id: &str,
-        _run_id: &str,
-        handle: &mut DriverHandle,
-        rt: &Arc<TaskRuntime>,
-    ) -> PumpResult {
-        let mut out = PumpResult {
-            outcome: PumpOutcome::Settled {
-                status: "completed".into(),
-                error: None,
-            },
-            last_text: String::new(),
-            tokens: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            reasoning_tokens: 0,
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-            cost_usd: 0.0,
-            cost_known: false,
-            context_used: None,
-            context_size: None,
-        };
-        let prior_spent_usd = state
-            .store
-            .get_task(task_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|t| t.spent_usd)
-            .unwrap_or(0.0);
-        let prior_total_tokens = state.store.task_total_tokens(task_id).await;
-        let mut fallback_msg_tokens: i64 = 0;
-        let mut fallback_msg_cost: f64 = 0.0;
-        let mut saw_usage_event = false;
-        let mut text_tail = TailBuffer::new(32 * 1024);
-        let responder = handle.ui_responder();
-        let turn_deadline_ms = self.clock.monotonic_ms().saturating_add(30 * 60 * 1000);
-        let mut interrupt_sent_at_ms: Option<u64> = None;
-
-        // Active Gate-blocking dialog runs as a cancellable future so `pump_turn` stays responsive to:
-        // omp `method:"cancel"`, stream events, driver exit, user cancel/interrupt and turn timeout.
-        type DialogFut<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
-        let mut dialog_fut: Option<DialogFut<'_>> = None;
-        let mut pending_ui: std::collections::VecDeque<(String, String, Value)> =
-            std::collections::VecDeque::new();
-
-        let emit_stream_end = |reason: &str| {
-            state.hub.publish_push(
-                &format!("task_stream:{}", task_id),
-                json!({ "kind": "stream_end", "reason": reason }),
-            );
-        };
-
-        loop {
-            if rt.flags.cancel_requested.load(Ordering::SeqCst) {
-                self.cancel_task_open_gates(state, task_id).await;
-                emit_stream_end("cancelled");
-                out.outcome = PumpOutcome::Cancelled;
-                break;
-            }
-            if rt.flags.interrupt_requested.load(Ordering::SeqCst)
-                || rt.flags.pause_requested.load(Ordering::SeqCst)
-            {
-                let timeout_ms = if rt.flags.pause_requested.load(Ordering::SeqCst) {
-                    3_000
-                } else {
-                    8_000
-                };
-                if interrupt_sent_at_ms.is_none() {
-                    self.cancel_task_open_gates(state, task_id).await;
-                    handle.interrupt().await.ok();
-                    interrupt_sent_at_ms = Some(self.clock.monotonic_ms());
-                } else if interrupt_sent_at_ms
-                    .map(|t| self.clock.monotonic_ms().saturating_sub(t) >= timeout_ms)
-                    .unwrap_or(false)
-                {
-                    rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                    emit_stream_end("interrupted");
-                    out.outcome = PumpOutcome::Interrupted;
-                    break;
-                }
-            }
-
-            if self.clock.monotonic_ms() >= turn_deadline_ms {
-                emit_stream_end("timeout");
-                out.outcome = PumpOutcome::DriverDied {
-                    reason: "turn timed out after 30 minutes".into(),
-                };
-                handle.interrupt().await.ok();
-                break;
-            }
-
-            if dialog_fut.is_none()
-                && let Some((id, method, params)) = pending_ui.pop_front()
-            {
-                let st_c = state.clone();
-                let rt_c = rt.clone();
-                let resp_c = responder.clone();
-                let tid_c = task_id.to_string();
-                dialog_fut = Some(Box::pin(async move {
-                    self.handle_ui_request(&st_c, &tid_c, &resp_c, &rt_c, id, &method, params)
-                        .await;
-                }));
-            }
-
-            tokio::select! {
-                _ = self.clock.sleep(std::time::Duration::from_millis(200)) => {}
-                _ = async { if let Some(f) = dialog_fut.as_mut() { f.as_mut().await; } }, if dialog_fut.is_some() => {
-                    drop(dialog_fut.take());
-                }
-                maybe_ev = handle.events.recv() => {
-                    let Some(ev) = maybe_ev else {
-                        drop(dialog_fut.take());
-                        emit_stream_end("driver_closed");
-                        out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
-                        break;
-                    };
-                    match ev {
-                        AgentEvent::TextDelta(d) => {
-                            text_tail.push_str(&d);
-                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "text_delta", "text": d }));
-                        }
-                        AgentEvent::ThoughtDelta(d) => {
-                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "thought_delta", "text": d }));
-                        }
-                        AgentEvent::AssistantMessage { text, tokens, cost_usd } => {
-                            let tail = text_tail.as_tail();
-                            if tail.is_empty() || tail.ends_with(&text) || text.len() > tail.len() / 2 {
-                                let pfx = char_prefix_bytes(&text, 80);
-                                if pfx.is_empty() || !tail.contains(pfx) {
-                                    text_tail.push_str(&text);
-                                }
-                            }
-                            fallback_msg_tokens = fallback_msg_tokens.saturating_add(tokens.max(0));
-                            if cost_usd.is_finite() && cost_usd > 0.0 {
-                                fallback_msg_cost += cost_usd;
-                            }
-                            state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
-                            emit_stream_end("assistant_message");
-                        }
-                        AgentEvent::Usage {
-                            input_tokens,
-                            output_tokens,
-                            reasoning_tokens,
-                            cache_read_tokens,
-                            cache_write_tokens,
-                            total_tokens,
-                            cost_usd,
-                            cost_known,
-                            context_used,
-                            context_size,
-                        } => {
-                            saw_usage_event = true;
-                            out.input_tokens = out.input_tokens.saturating_add(input_tokens.max(0));
-                            out.output_tokens = out.output_tokens.saturating_add(output_tokens.max(0));
-                            out.reasoning_tokens = out.reasoning_tokens.saturating_add(reasoning_tokens.max(0));
-                            out.cache_read_tokens = out.cache_read_tokens.saturating_add(cache_read_tokens.max(0));
-                            out.cache_write_tokens = out.cache_write_tokens.saturating_add(cache_write_tokens.max(0));
-                            out.tokens = out.tokens.saturating_add(total_tokens.max(0));
-                            if cost_known {
-                                if let Some(c) = cost_usd.filter(|v| v.is_finite() && *v >= 0.0) {
-                                    out.cost_usd += c;
-                                }
-                                out.cost_known = true;
-                            }
-                            if context_used.is_some() {
-                                out.context_used = context_used;
-                            }
-                            if context_size.is_some() {
-                                out.context_size = context_size;
-                            }
-                            let cum_cost_known = out.cost_known || prior_spent_usd > 0.0;
-                            let cum_spent = prior_spent_usd + out.cost_usd;
-                            let cum_tokens = prior_total_tokens.saturating_add(out.tokens);
-                            state.hub.publish_push(
-                                &format!("task_stream:{}", task_id),
-                                json!({
-                                    "kind": "usage_update",
-                                    "tokens": out.tokens,
-                                    "totalTokens": cum_tokens,
-                                    "inputTokens": out.input_tokens,
-                                    "outputTokens": out.output_tokens,
-                                    "reasoningTokens": out.reasoning_tokens,
-                                    "cacheReadTokens": out.cache_read_tokens,
-                                    "cacheWriteTokens": out.cache_write_tokens,
-                                    "costUsd": if out.cost_known { Value::from(out.cost_usd) } else { Value::Null },
-                                    "spentUsd": if cum_cost_known { Value::from(cum_spent) } else { Value::Null },
-                                    "costKnown": cum_cost_known,
-                                    "contextUsed": out.context_used,
-                                    "contextSize": out.context_size,
-                                }),
-                            );
-                        }
-                        AgentEvent::ToolStart { id, name, args } => {
-                            let short_args = truncate_json(&args, 800);
-                            state.store.append_event(Some(task_id.to_string()), None, "tool_started", json!({ "id": id, "toolName": name, "args": short_args })).await.ok();
-                        }
-                        AgentEvent::ToolEnd { id, name, is_error, preview } => {
-                            state.store.append_event(Some(task_id.to_string()), None, "tool_finished", json!({ "id": id, "toolName": name, "isError": is_error, "preview": preview })).await.ok();
-                        }
-                        AgentEvent::PlanUpdated { items } => {
-                            if let Some(arr) = items.as_array() {
-                                for (i, it) in arr.iter().take(20).enumerate() {
-                                    let title = it.get("title").or_else(|| it.get("content")).and_then(Value::as_str).unwrap_or("步骤");
-                                    let st_raw = it.get("status").and_then(Value::as_str).unwrap_or("pending");
-                                    let st = if st_raw.contains("completed") || st_raw == "done" { "done" } else if st_raw.contains("progress") || st_raw == "running" { "running" } else { "pending" };
-                                    state.store.upsert_work_unit(task_id, &format!("wu_{}_{}", short6(task_id), i), title, st).await.ok();
-                                }
-                            }
-                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "plan", "items": items }));
-                        }
-                        AgentEvent::UiRequest { id, method, params } => {
-                            match method.as_str() {
-                                // Fast / non-blocking UI notifications & auto-cancelled dialogs are handled inline (never wait on a Gate).
-                                "cancel" | "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text" | "open_url" | "form" | "ask" => {
-                                    self.handle_ui_request(state, task_id, &responder, rt, id, &method, params).await;
-                                }
-                                // Gate-blocking dialogs are queued into the async dialog future slot so pump_turn never blocks on them.
-                                _ => {
-                                    pending_ui.push_back((id, method, params));
-                                }
-                            }
-                        }
-                        AgentEvent::TurnSettled { status, error, .. } => {
-                            drop(dialog_fut.take());
-                            if rt.flags.interrupt_requested.load(Ordering::SeqCst)
-                                || rt.flags.pause_requested.load(Ordering::SeqCst)
-                            {
-                                emit_stream_end("interrupted");
-                                out.outcome = PumpOutcome::Interrupted;
-                                break;
-                            }
-                            emit_stream_end("turn_settled");
-                            out.outcome = PumpOutcome::Settled { status, error };
-                            break;
-                        }
-                        AgentEvent::SystemNotice { kind, message, metadata } => {
-                            state
-                                .store
-                                .record_system_notice(task_id, &kind, &message, metadata)
-                                .await;
-                        }
-                        AgentEvent::Exited { code, stderr_tail } => {
-                            drop(dialog_fut.take());
-                            emit_stream_end("driver_exited");
-                            out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if !saw_usage_event {
-            out.tokens = fallback_msg_tokens;
-            out.cost_usd = fallback_msg_cost;
-            out.cost_known = fallback_msg_cost > 0.0;
-        } else if out.tokens == 0 && fallback_msg_tokens > 0 {
-            out.tokens = fallback_msg_tokens;
-        }
-        out.last_text = text_tail.into_tail_string();
-        out
     }
 }
 
@@ -658,12 +402,13 @@ mod tests {
             clock.clone(),
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("hello".into()),
@@ -674,7 +419,14 @@ mod tests {
 
         assert_eq!(prompt_calls.load(Ordering::SeqCst), 2);
         assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "ready");
         assert!(
             clock
@@ -726,16 +478,17 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         let sup_c = supervisor.clone();
-        let st_c = state.clone();
+        let ctx_c = ctx.clone();
         let tid_c = task.id.clone();
         let rt_c = rt.clone();
         let loop_handle = tokio::spawn(async move {
             sup_c
-                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
+                .run_loop(ctx_c, tid_c, rt_c, Some("long turn".into()), Vec::new())
                 .await
         });
 
@@ -743,7 +496,14 @@ mod tests {
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
 
         loop_handle.await.unwrap().unwrap();
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "cancelled");
     }
 
@@ -757,7 +517,8 @@ mod tests {
         let supervisor =
             Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
 
@@ -781,7 +542,7 @@ mod tests {
         };
 
         let res = supervisor
-            .pump_turn(&state, &task.id, "run_1", &mut handle, &rt)
+            .pump_turn(&ctx, &task.id, "run_1", &mut handle, &rt)
             .await;
         assert!(matches!(res.outcome, PumpOutcome::Interrupted));
         assert!(!clock.recorded_sleeps().is_empty());
@@ -795,7 +556,8 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         supervisor.authorize_local_task(&task.id);
 
         let initial_spec = json!({
@@ -806,11 +568,13 @@ mod tests {
         });
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&task.id, &initial_spec.to_string())
             .await
             .unwrap();
         supervisor
-            .ensure_loop_running(state.clone(), &task.id, None)
+            .ensure_loop_running(&ctx, &task.id, None)
             .await
             .unwrap();
 
@@ -819,6 +583,8 @@ mod tests {
             loop {
                 let t_done = st
                     .store
+                    .repos
+                    .tasks
                     .get_task(&tid)
                     .await
                     .unwrap()
@@ -826,12 +592,15 @@ mod tests {
                     .unwrap_or(false);
                 let n_done = st
                     .store
+                    .repos
+                    .workflows
                     .list_workflow_nodes(&tid)
                     .await
-                    .iter()
-                    .find(|n| n.get("nodeId").and_then(Value::as_str) == Some(target_node.as_str()))
-                    .and_then(|n| n.get("status").and_then(Value::as_str))
-                    == Some("done");
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|n| n.node_id == target_node)
+                    .map(|n| n.status == "done")
+                    == Some(true);
                 if t_done && n_done {
                     return;
                 }
@@ -864,7 +633,8 @@ mod tests {
             .unwrap();
             let res = supervisor
                 .mutate_workflow_request(
-                    &state,
+                    &ctx,
+                    &state.app_runtime.graph,
                     workstation_protocol::WorkflowMutateRequest {
                         task_id: task.id.clone(),
                         ops: vec![op],
@@ -876,7 +646,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert_eq!(res["parentShouldRun"], true);
+            assert!(res.parent_should_run);
             wait_done(state.clone(), task.id.clone(), nid).await;
         }
 
@@ -896,7 +666,8 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "workflow", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         {
@@ -906,13 +677,16 @@ mod tests {
         }
 
         let spawned = supervisor
-            .ensure_loop_running(state.clone(), &task.id, None)
+            .ensure_loop_running(&ctx, &task.id, None)
             .await
             .unwrap();
         assert!(!spawned, "must queue pending restart while loop is active");
         assert!(rt.has_pending_restart());
 
-        supervisor.cancel_task(&state, &task.id).await.unwrap();
+        supervisor
+            .cancel_task(&ctx.store, &state.hub, &task.id)
+            .await
+            .unwrap();
         assert!(
             !rt.has_pending_restart(),
             "cancel_task must clear pending_restart to prevent spurious relaunch"
@@ -931,18 +705,19 @@ mod tests {
         let clock = Arc::new(FakeClock::auto_advance(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock.clone());
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
-        let holder = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
-        let waiter = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let holder = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
+        let waiter = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
 
         // Hold the in-place workspace lease with `holder`.
-        let _prepared = workspace::prepare_workspace(&state.store, &holder, dir.path())
+        let _prepared = workspace::prepare_workspace(&ctx.store, &holder, dir.path())
             .await
             .unwrap();
 
         let rt = supervisor.get_or_create_rt(&waiter.id).await;
         let err = supervisor
-            .run_loop(state.clone(), waiter.id.clone(), rt, None, Vec::new())
+            .run_loop(ctx.clone(), waiter.id.clone(), rt, None, Vec::new())
             .await
             .unwrap_err();
         assert!(
@@ -951,9 +726,23 @@ mod tests {
             err
         );
 
-        let updated = state.store.get_task(&waiter.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&waiter.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "queued_lease");
-        let events = state.store.recent_events(&waiter.id, 50).await;
+        let events = state
+            .store
+            .repos
+            .events
+            .recent_events_page(Some(waiter.id.to_string()), None, 50)
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
+            .0;
         assert!(
             events.iter().any(|e| e.kind == "workspace_lease_queued"),
             "expected workspace_lease_queued event"
@@ -998,23 +787,38 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
 
         state
             .store
-            .enqueue_steer(&task.id, "normal follow-up guidance", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(
+                &task.id,
+                "normal follow-up guidance",
+                "user",
+                Vec::new(),
+            )
             .await
             .unwrap();
         state
             .store
-            .enqueue_steer(&task.id, "__INTERRUPT__urgent redirect", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(
+                &task.id,
+                "__INTERRUPT__urgent redirect",
+                "user",
+                Vec::new(),
+            )
             .await
             .unwrap();
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 task.id.clone(),
                 rt.clone(),
                 Some("initial".into()),
@@ -1026,12 +830,14 @@ mod tests {
         // Second run with only a normal steer queued verifies normal steer delivery.
         state
             .store
-            .enqueue_steer(&task.id, "only normal follow-up", "user")
+            .repos
+            .gates
+            .enqueue_steer_with_attachments(&task.id, "only normal follow-up", "user", Vec::new())
             .await
             .unwrap();
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("second".into()),
@@ -1073,8 +879,9 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -1085,13 +892,19 @@ mod tests {
         .await;
         state
             .store
-            .patch_task(&task.id, json!({ "attempt": 2 }))
+            .patch_task(
+                &task.id,
+                TaskPatch {
+                    attempt: Some(2),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
+            .run_loop(ctx.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
@@ -1100,10 +913,19 @@ mod tests {
             0,
             "driver must not spawn once attempt budget is exhausted"
         );
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "budget_exhausted");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();
@@ -1154,12 +976,13 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake.clone(), clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
 
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("recover".into()),
@@ -1169,9 +992,22 @@ mod tests {
             .unwrap();
 
         assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "ready");
-        let runs = state.store.recent_runs(&task.id, 10).await.unwrap();
+        let runs = state
+            .store
+            .repos
+            .tasks
+            .recent_runs(&task.id, 10)
+            .await
+            .unwrap();
         assert!(runs.iter().any(|r| r.failure_sig == "driver_exited"));
     }
 
@@ -1207,14 +1043,15 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         // 1. Pause requested before workspace acquisition exits cleanly with paused status.
-        let t_pause = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t_pause = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt_pause = supervisor.get_or_create_rt(&t_pause.id).await;
         rt_pause.flags.pause_requested.store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 t_pause.id.clone(),
                 rt_pause.clone(),
                 None,
@@ -1225,6 +1062,8 @@ mod tests {
         assert_eq!(
             state
                 .store
+                .repos
+                .tasks
                 .get_task(&t_pause.id)
                 .await
                 .unwrap()
@@ -1235,7 +1074,7 @@ mod tests {
         assert!(!rt_pause.flags.pause_requested.load(Ordering::SeqCst));
 
         // 2. Rewind requested after workspace acquisition exits cleanly before spawning driver.
-        let t_rewind = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let t_rewind = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt_rewind = supervisor.get_or_create_rt(&t_rewind.id).await;
         rt_rewind
             .flags
@@ -1243,7 +1082,7 @@ mod tests {
             .store(true, Ordering::SeqCst);
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 t_rewind.id.clone(),
                 rt_rewind.clone(),
                 None,
@@ -1289,8 +1128,9 @@ mod tests {
         let clock = Arc::new(FakeClock::instant_sleep(1_000));
         let supervisor = make_supervisor_with_driver_and_clock(dir.path(), fake, clock);
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
         let task = create_test_task_with(
-            &state,
+            &ctx,
             json!({
                 "mode": "task",
                 "cwd": ws_dir.to_string_lossy(),
@@ -1304,14 +1144,23 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt, None, Vec::new())
+            .run_loop(ctx.clone(), task.id.clone(), rt, None, Vec::new())
             .await
             .unwrap();
 
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "stagnated");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();
@@ -1501,11 +1350,14 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let ctx = LoopCtx::from_state(&state);
 
         let (task, _) = state
             .store
+            .repos
+            .tasks
             .create_task(
-                &crate::types::LaunchRequest {
+                crate::types::LaunchRequest {
                     goal: "Create hello.txt safely".into(),
                     title: None,
                     mode: Some("autonomy".into()),
@@ -1534,7 +1386,7 @@ mod tests {
                     reasoning_effort: None,
                     attachments: vec![],
                 },
-                &ws_dir.to_string_lossy(),
+                ws_dir.to_string_lossy().into_owned(),
             )
             .await
             .unwrap();
@@ -1543,7 +1395,7 @@ mod tests {
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
-            .run_loop(state.clone(), task.id.clone(), rt.clone(), None, Vec::new())
+            .run_loop(ctx.clone(), task.id.clone(), rt.clone(), None, Vec::new())
             .await
             .unwrap();
 
@@ -1586,7 +1438,14 @@ mod tests {
         }
 
         // Task paused at awaiting_plan_approval with open plan_approval gate
-        let after_p1 = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let after_p1 = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(after_p1.status, "waiting_gate");
         assert_eq!(
             after_p1.plan_phase.as_deref(),
@@ -1594,6 +1453,8 @@ mod tests {
         );
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 20)
             .await
             .unwrap();
@@ -1612,7 +1473,9 @@ mod tests {
         // Resolve with revise_plan + feedback -> runs second read-only planning turn
         let resolved_rev = state
             .store
-            .resolve_gate(&crate::types::GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(crate::types::GateResolveRequest {
                 gate_id: plan_gate.id.clone(),
                 choice: "revise_plan".into(),
                 note: Some("Add error handling".into()),
@@ -1621,17 +1484,27 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&state, &resolved_rev)
+            .handle_gate_resolved_followup(&ctx, &resolved_rev)
             .await;
 
         // Wait for revision turn to settle, re-open plan_approval gate, and exit loop
         let mut plan_gate2 = None;
         for _ in 0..200 {
-            let t = state.store.get_task(&task.id).await.unwrap().unwrap();
+            let t = state
+                .store
+                .repos
+                .tasks
+                .get_task(&task.id)
+                .await
+                .unwrap()
+                .unwrap();
             let gates2 = state
                 .store
+                .repos
+                .gates
                 .list_gates(Some("open".into()), Some(task.id.clone()), 20)
                 .await
                 .unwrap();
@@ -1668,7 +1541,9 @@ mod tests {
         // Resolve with approve_implement -> lifts write barrier and runs implementation turn
         let resolved_app = state
             .store
-            .resolve_gate(&crate::types::GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(crate::types::GateResolveRequest {
                 gate_id: plan_gate2.id.clone(),
                 choice: "approve_implement".into(),
                 note: None,
@@ -1677,9 +1552,10 @@ mod tests {
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
         supervisor
-            .handle_gate_resolved_followup(&state, &resolved_app)
+            .handle_gate_resolved_followup(&ctx, &resolved_app)
             .await;
 
         // Wait for implementation turn to write hello.txt
@@ -1690,7 +1566,14 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
 
-        let final_task = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let final_task = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(final_task.plan_phase.as_deref(), Some("implementing"));
         assert_eq!(
             std::fs::read_to_string(&target_file).unwrap(),
@@ -1745,14 +1628,15 @@ mod tests {
             clock,
         ));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "session", &ws_dir, "omp-rpc").await;
         assert!(!task.plan_mode);
         assert_eq!(task.plan_phase, None);
 
         let rt = supervisor.get_or_create_rt(&task.id).await;
         supervisor
             .run_loop(
-                state.clone(),
+                ctx.clone(),
                 task.id.clone(),
                 rt,
                 Some("hi".into()),
@@ -1763,6 +1647,8 @@ mod tests {
 
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(None, Some(task.id.clone()), 20)
             .await
             .unwrap();

@@ -2,7 +2,12 @@ use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
+use serde::Serialize;
 use serde_json::Value;
+
+fn encode_dto<T: Serialize>(value: T) -> RpcResult<Value> {
+    serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()))
+}
 
 pub(super) struct MobileCapability;
 
@@ -45,9 +50,10 @@ impl RpcCapabilityModule for MobileCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
+            // mobile 服务已在 AppHandles 上，无需回退 AppState.app_runtime。
+            let mobile = &ctx.handles.mobile;
             match method {
                 "mobile.devices" => {
                     need_scope(auth, "evidence:read")?;
@@ -55,12 +61,12 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("platform")
                         .and_then(Value::as_str)
                         .map(str::to_string);
-                    state
-                        .app_runtime
-                        .mobile
-                        .devices(platform, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        mobile
+                            .devices(platform, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "mobile.runs" => {
@@ -70,12 +76,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(20);
-                    state
-                        .app_runtime
-                        .mobile
-                        .runs(tid, lim)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.runs(tid, lim).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.artifact" => {
@@ -84,23 +85,13 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("path")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .artifact(path)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.artifact(path).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.verify" => {
                     need_scope(auth, "task:submit")?;
                     let req = parse_mobile_verify_request(&params)?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .verify(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.verify(req, &actor).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.boot" => {
@@ -109,12 +100,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .boot(dk)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.boot(dk).await.map_err(RpcError::from)?)
                 }
 
                 "mobile.shutdown" => {
@@ -123,12 +109,7 @@ impl RpcCapabilityModule for MobileCapability {
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    state
-                        .app_runtime
-                        .mobile
-                        .shutdown(dk)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(mobile.shutdown(dk).await.map_err(RpcError::from)?)
                 }
 
                 _ => Err(
@@ -181,18 +162,28 @@ mod tests {
     async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
         let (dir, state) = AppState::for_test().await;
         let ws = tempfile::tempdir().unwrap();
-        state
-            .store
-            .import_pool_slots(vec![ws.path().to_string_lossy().into_owned()], vec![], None)
-            .await
-            .unwrap();
+        crate::pool_reset::import_pool_slots(
+            &state.store,
+            vec![ws.path().to_string_lossy().into_owned()],
+            vec![],
+            None,
+        )
+        .await
+        .unwrap();
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("mobile rpc test", ws.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("mobile rpc test", ws.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         state
             .store
+            .repos
+            .workflows
             .insert_mobile_run(
                 "mr-1",
                 &task.id,
@@ -200,16 +191,13 @@ mod tests {
                 "sim-1",
                 "passed",
                 "all checks passed",
-                &json!({ "id": "mr-1", "screenshots": [] }),
+                serde_json::from_value(json!({ "id": "mr-1", "screenshots": [] })).unwrap(),
             )
             .await
             .unwrap();
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
 
         let runs = MOBILE_CAPABILITY
             .dispatch(&local_ctx, "mobile.runs", json!({ "taskId": task.id }))
@@ -248,10 +236,7 @@ mod tests {
 
         // Remote mobile.verify rejects inline buildCommand override.
         let remote_auth = remote_test_auth(&["task:submit"]);
-        let remote_ctx = RpcContext {
-            state: &state,
-            auth: &remote_auth,
-        };
+        let remote_ctx = RpcContext::new(&state, &remote_auth);
         let blocked = MOBILE_CAPABILITY
             .dispatch(
                 &remote_ctx,
@@ -345,7 +330,12 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("no mobile spec", ws.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("no mobile spec", ws.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
         let no_spec = dispatch_local(

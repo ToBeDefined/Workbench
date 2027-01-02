@@ -61,91 +61,29 @@ impl Store {
             }
         };
         let persisted = DesktopConfig::load_from_dir(&paths.config_dir);
-        let local_socket = if let Some(ov) = paths
-            .socket_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
-            ov.to_string()
-        } else if !persisted.local_socket_path.trim().is_empty() {
-            persisted.local_socket_path.clone()
-        } else {
-            paths.default_socket.clone()
-        };
+        let local_socket = workstation_desktop_core::resolve_local_socket(
+            paths.socket_override.as_deref(),
+            &persisted.local_socket_path,
+            &paths.default_socket,
+        );
         let dpop_jwk = dpop.public_jwk_json();
         let dpop_jkt = dpop.thumbprint();
         let infra = Arc::new(StoreInfra {
-            config_dir: paths.config_dir,
-            default_socket: paths.default_socket,
-            detected_editors_override: paths.detected_editors_override,
-            transport: Mutex::new(preset_transport),
-            local_client: Mutex::new(None),
-            local_socket: Mutex::new(local_socket.clone()),
-            dpop,
-            notifier,
-            notified_events: Mutex::new(EventDedup::default()),
-            push_tx,
-            push_rx: Mutex::new(push_rx),
-            tagged_push_tx,
-            tagged_push_rx: Mutex::new(tagged_push_rx),
-            dirty_overview: AtomicBool::new(true),
-            dirty_mission: AtomicBool::new(true),
-            dirty_timeline: AtomicBool::new(true),
-            dirty_resources: AtomicBool::new(false),
-            first_dirty_ms: AtomicU64::new(now_ms()),
-            last_dirty_ms: AtomicU64::new(now_ms()),
-            pending_connect_notice: AtomicBool::new(false),
-            toast_expire_ms: AtomicU64::new(0),
-            pending_gate: Mutex::new(None),
-            gate_note_signals: Mutex::new(std::collections::HashMap::new()),
-            wf_graph_req_seq: AtomicU64::new(0),
-            started: AtomicBool::new(false),
-            intervals_started: AtomicBool::new(false),
-            conn_epoch: AtomicU64::new(1),
-            transport_gen: AtomicU64::new(1),
-            domain_sub_epoch: AtomicU64::new(0),
-            domain_push_active_epoch: AtomicU64::new(0),
-            hub_push_active_epoch: AtomicU64::new(0),
-            stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
-            last_poll_ms: AtomicU64::new(0),
-            last_shot_req: Mutex::new(String::new()),
-            last_all_shot_req: Mutex::new(String::new()),
-            shot_req_seq: AtomicU64::new(0),
-            all_shot_req_seq: AtomicU64::new(0),
-            shot_path_cache: Mutex::new(std::collections::HashMap::new()),
-            last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
-            timeline_raw_events: Mutex::new(TimelineRawStore::new()),
-            timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
-            timeline_latest_seq: AtomicI64::new(0),
-            timeline_fallback_seq: AtomicI64::new(0),
-            timeline_req_seq: AtomicU64::new(0),
-            mission_req_seq: AtomicU64::new(0),
-            diff_loaded_task_id: Mutex::new(String::new()),
-            diff_loaded_paths: Mutex::new(std::collections::HashSet::new()),
-            diff_patch_loaded: AtomicBool::new(false),
-            diff_req_seq: AtomicU64::new(0),
-            diff_file_req_seq: AtomicU64::new(0),
-            mention_loaded_key: Mutex::new(String::new()),
-            studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
-            studio_drag: Mutex::new(None),
-            studio_autosave_due_ms: AtomicU64::new(0),
-            studio_layout_due_ms: AtomicU64::new(0),
-            studio_local_val_due_ms: AtomicU64::new(0),
-            studio_last_poll_ms: AtomicU64::new(0),
-            studio_last_val_edit_ms: AtomicU64::new(0),
-            studio_last_val_req_ms: AtomicU64::new(0),
-            studio_val_inflight: AtomicBool::new(false),
-            studio_val_dirty: AtomicBool::new(false),
-            studio_doc_epoch: AtomicU64::new(0),
-            studio_req_seq: AtomicU64::new(0),
-            studio_tpl_seq: AtomicU64::new(0),
-            studio_rt_seq: AtomicU64::new(0),
-            studio_history_seq: AtomicU64::new(0),
-            omni_search_due_ms: AtomicU64::new(0),
-            omni_search_req_seq: AtomicU64::new(0),
-            omni_last_sent_query: Mutex::new(String::new()),
-            mr_last_poll_ms: AtomicU64::new(0),
+            host: super::feature_runtime::HostConfig::new(
+                paths.config_dir,
+                paths.default_socket,
+                paths.detected_editors_override,
+            ),
+            transport: super::feature_runtime::TransportRuntime::new(
+                preset_transport,
+                local_socket.clone(),
+                push_tx,
+                push_rx,
+                tagged_push_tx,
+                tagged_push_rx,
+            ),
+            session: super::feature_runtime::SessionRuntime::new(dpop, notifier),
+            features: super::feature_runtime::FeatureRuntimes::startup(now_ms()),
         });
         let store = Self {
             infra,

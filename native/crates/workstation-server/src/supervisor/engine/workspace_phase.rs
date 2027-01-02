@@ -1,12 +1,12 @@
 use super::super::helpers::short6;
 use super::super::{Supervisor, TaskRuntime};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::workspace::{self, PreparedWorkspace};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 impl Supervisor {
@@ -17,7 +17,7 @@ impl Supervisor {
     /// the loop should exit cleanly (cancelled, paused, pool exhausted, or workspace setup failed).
     pub(super) async fn acquire_workspace(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         rt: &Arc<TaskRuntime>,
         task: &mut TaskRecord,
@@ -40,7 +40,10 @@ impl Supervisor {
                     .transition_task_status_with_patch(
                         task_id,
                         target_st,
-                        json!({ "activeRunId": Value::Null }),
+                        TaskPatch {
+                            active_run_id: Some(None),
+                            ..Default::default()
+                        },
                         None,
                     )
                     .await
@@ -65,8 +68,9 @@ impl Supervisor {
                             .ok();
                         state
                             .store
-                            .append_event(
-                                Some(task_id.to_string()),
+                            .repos
+                            .record_task_event(
+                                task_id,
                                 None,
                                 "workspace_lease_queued",
                                 json!({ "reason": e.message }),
@@ -133,8 +137,9 @@ impl Supervisor {
                         .ok();
                     state
                         .store
-                        .append_event(
-                            Some(task_id.to_string()),
+                        .repos
+                        .record_task_event(
+                            task_id,
                             None,
                             "workspace_failed",
                             json!({ "error": e.message }),
@@ -151,20 +156,22 @@ impl Supervisor {
             .transition_task_status_with_patch(
                 task_id,
                 TaskStatus::Ready,
-                json!({
-                    "effectiveCwd": prepared.effective_cwd,
-                    "workspaceMode": prepared.workspace_mode,
-                    "worktreeRepoRoot": prepared.worktree_repo_root,
-                    "worktreePath": prepared.worktree_path
-                }),
+                TaskPatch {
+                    effective_cwd: Some(prepared.effective_cwd.clone()),
+                    workspace_mode: Some(prepared.workspace_mode.clone()),
+                    worktree_repo_root: Some(prepared.worktree_repo_root.clone()),
+                    worktree_path: Some(prepared.worktree_path.clone()),
+                    ..Default::default()
+                },
                 None,
             )
             .await
             .ok();
         state
             .store
-            .append_event(
-                Some(task_id.to_string()),
+            .repos
+            .record_task_event(
+                task_id,
                 None,
                 "workspace_prepared",
                 json!({
@@ -184,7 +191,7 @@ impl Supervisor {
     /// Spawns a background lease-renewal heartbeat for `ws` until the returned flag is set.
     pub(super) fn spawn_lease_heartbeat(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         ws: &PreparedWorkspace,
     ) -> Arc<AtomicBool> {
@@ -209,9 +216,11 @@ impl Supervisor {
     }
 
     /// Seeds initial plan work units from acceptance criteria (or default 3-step plan) if none exist.
-    pub(super) async fn seed_initial_work_units(&self, state: &Arc<AppState>, task_id: &str) {
+    pub(super) async fn seed_initial_work_units(&self, state: &LoopCtx, task_id: &str) {
         let existing_wus = state
             .store
+            .repos
+            .tasks
             .list_work_units(task_id)
             .await
             .unwrap_or_default();
@@ -223,6 +232,8 @@ impl Supervisor {
             for (i, c) in criteria.iter().take(10).enumerate() {
                 state
                     .store
+                    .repos
+                    .tasks
                     .upsert_work_unit(
                         task_id,
                         &format!("wu_{}_{}", short6(task_id), i),
@@ -239,6 +250,8 @@ impl Supervisor {
             {
                 state
                     .store
+                    .repos
+                    .tasks
                     .upsert_work_unit(
                         task_id,
                         &format!("wu_{}_{}", short6(task_id), i),
@@ -265,17 +278,25 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let mut task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let mut task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
         let rt = supervisor.get_or_create_rt(&task.id).await;
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
 
         let task_id = task.id.clone();
         let res = supervisor
-            .acquire_workspace(&state, &task_id, &rt, &mut task)
+            .acquire_workspace(&ctx, &task_id, &rt, &mut task)
             .await
             .unwrap();
         assert!(res.is_none());
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "paused");
     }
 
@@ -287,10 +308,17 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&ctx, "task", &ws_dir, "omp-rpc").await;
 
-        supervisor.seed_initial_work_units(&state, &task.id).await;
-        let wus = state.store.list_work_units(&task.id).await.unwrap();
+        supervisor.seed_initial_work_units(&ctx, &task.id).await;
+        let wus = state
+            .store
+            .repos
+            .tasks
+            .list_work_units(&task.id)
+            .await
+            .unwrap();
         assert_eq!(wus.len(), 3);
         let by_title = |title: &str| {
             wus.iter()

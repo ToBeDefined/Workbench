@@ -322,7 +322,15 @@ async fn secret_input_request_delivers_in_memory_and_never_persists_in_sqlite_or
     );
 
     // SQLite gate_notes and events must NOT contain the secret value.
-    let stored_note = handle.state.store.get_gate_note(gate_id).await;
+    let stored_note = handle
+        .state
+        .store
+        .repos
+        .gates
+        .get_gate_note(gate_id)
+        .await
+        .ok()
+        .flatten();
     assert!(
         !stored_note.as_deref().unwrap_or("").contains(secret_value),
         "secret must never be persisted in gate_notes"
@@ -331,9 +339,12 @@ async fn secret_input_request_delivers_in_memory_and_never_persists_in_sqlite_or
     let event_count = handle
         .state
         .store
-        .events_after(None, 0, 5000)
+        .repos
+        .events
+        .events_after_page(None, 0, 5000)
         .await
         .unwrap()
+        .0
         .into_iter()
         .filter(|e| e.payload.to_string().contains(secret_value))
         .count();
@@ -1432,6 +1443,8 @@ async fn empty_gate_resolve_rejected_for_input_request_and_verify_required_witho
     let open_after = handle
         .state
         .store
+        .repos
+        .gates
         .list_gates(Some("open".into()), Some(tid2.clone()), 50)
         .await
         .unwrap();

@@ -6,11 +6,13 @@ pub mod geometry;
 pub mod mcp_commands;
 pub mod model;
 pub mod reducer;
+pub mod request_tracker;
 pub mod settings;
 pub mod store_helpers;
 pub mod store_logic;
 pub mod studio_bridge;
 pub mod task_state;
+pub mod timeline_seq;
 pub mod vm;
 pub mod workflow_apply;
 pub mod workflow_studio;
@@ -53,18 +55,21 @@ pub use model::{
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
 };
 pub use reducer::{StudioSessionState, reduce};
+pub use request_tracker::{RequestTicket, RequestTracker};
 pub use settings::{
     MintTokenOutcome, REMOTE_TOKEN_TTL_MS, build_mint_remote_token_payload,
     reduce_mint_remote_token_result, remote_token_scopes,
 };
 pub use store_helpers::{
-    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, EventDedup,
+    COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, CapsulePreviewVm, DirtyScope, EventDedup,
     FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS,
-    OverviewErrorResolution, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
+    OverviewErrorResolution, STUDIO_RUNTIME_POLL_INTERVAL_MS, STUDIO_SERVER_VAL_EDIT_GAP_MS,
+    STUDIO_SERVER_VAL_REQ_GAP_MS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
     collect_recent_repo_candidates, enrich_notification_body, format_capsule_preview,
     format_verify_run_notice, poll_fallback_interval_ms, resolve_effective_tab,
-    resolve_overview_error, should_flush_dirty_window, should_skip_fallback_ledger_poll,
-    toast_ttl_ms, truncate_chars,
+    resolve_local_socket, resolve_overview_error, should_flush_dirty_window,
+    should_poll_studio_runtime, should_request_studio_server_validation,
+    should_skip_fallback_ledger_poll, toast_ttl_ms, truncate_chars,
 };
 pub use store_logic::{
     ConnectionEvent, EnterAction, EscapeAction, PIPELINE_STAGE_LABELS, PushBatchOutcome,
@@ -88,6 +93,11 @@ pub use task_state::{
     mission_matches_sidebar_filter, mission_subtitle, model_presets_for_driver, select_auto_task,
     select_first_pending_gate_task, short_digest, should_auto_scroll_timeline, should_clear_stream,
     task_matches_filter, task_mode_label_zh, timeline_event_glyph,
+};
+pub use timeline_seq::{
+    TIMELINE_INCREMENTAL_LIMIT, TIMELINE_JUMP_WINDOW, TIMELINE_PAGE_LIMIT,
+    check_newer_stream_terminal_event, is_fresh_timeline_event_seq, min_event_seq,
+    should_load_older_timeline, should_update_timeline_has_more, timeline_jump_before_seq,
 };
 pub use vm::{
     BannerVm, StudioMergeRowVm, StudioViewModel, build_merge_rows, diff_summary_and_lines,

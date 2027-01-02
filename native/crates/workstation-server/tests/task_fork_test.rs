@@ -1,6 +1,8 @@
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use workstation_application::ports::TaskPatch;
+use workstation_protocol::ArchiveFilter;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
 use workstation_server::types::CheckpointRecord;
@@ -119,7 +121,9 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
     let cp1 = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_t1".into(),
             task_id: src_id.clone(),
             run_id: "run_t1".into(),
@@ -135,11 +139,15 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
     let r1 = srv
         .state
         .store
+        .repos
+        .tasks
         .insert_run("run_t1", &src_id, 1, "agent", "done")
         .await
         .unwrap();
     srv.state
         .store
+        .repos
+        .tasks
         .finish_run(
             &r1.id,
             "done",
@@ -147,7 +155,7 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
             "turn 1 done",
             &cp1_hash,
             "",
-            Some("passed"),
+            Some("passed".into()),
             0.0,
             0,
         )
@@ -161,11 +169,15 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
     let r2 = srv
         .state
         .store
+        .repos
+        .tasks
         .insert_run("run_t2", &src_id, 2, "agent", "done")
         .await
         .unwrap();
     srv.state
         .store
+        .repos
+        .tasks
         .finish_run(
             &r2.id,
             "done",
@@ -173,7 +185,7 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
             "turn 2 risky summary",
             "th2",
             "",
-            Some("failed"),
+            Some("failed".into()),
             0.0,
             0,
         )
@@ -186,7 +198,10 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
         .transition_task_status_with_patch(
             &src_id,
             workstation_domain::TaskStatus::Running,
-            json!({ "attempt": 2 }),
+            TaskPatch {
+                attempt: Some(2),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -255,13 +270,35 @@ async fn task_fork_creates_isolated_worktree_preserves_source_and_isolates_workf
         "risky\n"
     );
     assert!(!repo.join("turn1.txt").exists());
-    let src_after = srv.state.store.get_task(&src_id).await.unwrap().unwrap();
+    let src_after = srv
+        .state
+        .store
+        .repos
+        .tasks
+        .get_task(&src_id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(src_after.status, "running");
 
     // Verify isolation from workflow parent_task_id queries
-    let child_gates = srv.state.store.list_child_open_gates(&src_id).await;
+    let child_gates = srv
+        .state
+        .store
+        .repos
+        .workflows
+        .list_child_open_gates(&src_id)
+        .await
+        .unwrap_or_default();
     assert!(child_gates.is_empty());
-    let child_spent = srv.state.store.sum_child_spent(&src_id).await;
+    let child_spent = srv
+        .state
+        .store
+        .repos
+        .workflows
+        .sum_child_spent(&src_id)
+        .await
+        .unwrap_or(0.0);
     assert_eq!(child_spent, 0.0);
 
     // Verify task_forked event was recorded
@@ -347,7 +384,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let plain_cp = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_plain".into(),
             task_id: plain_id.clone(),
             run_id: "r1".into(),
@@ -400,7 +439,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let bad_cp = srv
         .state
         .store
-        .insert_checkpoint(&CheckpointRecord {
+        .repos
+        .checkpoints
+        .insert_checkpoint(CheckpointRecord {
             id: "cp_bad".into(),
             task_id: git_id.clone(),
             run_id: "r_bad".into(),
@@ -415,7 +456,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let tasks_before = srv
         .state
         .store
-        .list_tasks(None, 50, None, None)
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 50, None, None)
         .await
         .unwrap()
         .len();
@@ -431,7 +474,9 @@ async fn task_fork_rejects_non_git_repo_and_mismatched_checkpoint_and_rolls_back
     let tasks_after = srv
         .state
         .store
-        .list_tasks(None, 50, None, None)
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 50, None, None)
         .await
         .unwrap()
         .len();

@@ -2,7 +2,12 @@ use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
+use serde::Serialize;
 use serde_json::Value;
+
+fn encode_dto<T: Serialize>(value: T) -> RpcResult<Value> {
+    serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()))
+}
 
 pub(super) struct WorkflowCapability;
 
@@ -59,30 +64,34 @@ impl RpcCapabilityModule for WorkflowCapability {
         params: Value,
     ) -> RpcFuture<'a> {
         Box::pin(async move {
-            let state = ctx.state;
+            // 复用 RpcContext 已构造的 handles，避免每个 dispatch 再 from_state。
+            let workflow_ports =
+                crate::app_runtime::ServerWorkflowPort::from_handles(ctx.handles.clone());
             let auth = ctx.auth;
             let actor = actor_from_auth(auth);
             match method {
                 "workflow.nodes" => {
                     need_scope(auth, "task:read")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .nodes(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .nodes(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.getGraph" => {
                     need_scope(auth, "task:read")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .get_graph(tid)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .get_graph(tid)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.mutate" => {
@@ -91,12 +100,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e))
                         })?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .mutate(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .mutate(req, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.listTemplates" => {
@@ -105,23 +115,25 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .map_err(|e| {
                             RpcError::invalid(format!("listTemplates 参数格式错误: {}", e))
                         })?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .list_templates(q)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .list_templates(q)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.getTemplate" => {
                     need_scope(auth, "task:read")?;
                     let id = req_str_alt(&params, "id", "templateId", "模板 id required")?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .get_template(id)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .get_template(id)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.createTemplate" => {
@@ -130,12 +142,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .map_err(|e| {
                             RpcError::invalid(format!("createTemplate 参数格式错误: {}", e))
                         })?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .create_template(input, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .create_template(input, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.saveDraft" => {
@@ -146,12 +159,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .map(str::to_string);
                     let input: workstation_protocol::TemplateInput = serde_json::from_value(params)
                         .map_err(|e| RpcError::invalid(format!("saveDraft 参数格式错误: {e}")))?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .save_draft(input, req_actor.as_deref(), &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .save_draft(input, req_actor.as_deref(), &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.publishTemplate" => {
@@ -164,12 +178,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .map_err(|e| {
                             RpcError::invalid(format!("publishTemplate 参数格式错误: {e}"))
                         })?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .publish_template(input, req_actor.as_deref(), &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .publish_template(input, req_actor.as_deref(), &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.listTemplateVersions" => {
@@ -177,12 +192,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                     let tid = req_str_alt(&params, "templateId", "id", "templateId required")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(30);
                     let offset = params.get("offset").and_then(Value::as_i64).unwrap_or(0);
-                    state
-                        .app_runtime
-                        .workflow
-                        .list_template_versions(tid, limit, offset)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .list_template_versions(tid, limit, offset)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.getTemplateVersion" => {
@@ -192,12 +208,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .get("version")
                         .and_then(Value::as_i64)
                         .ok_or_else(|| RpcError::invalid("version required"))?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .get_template_version(tid, ver)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .get_template_version(tid, ver)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.rollbackTemplate" => {
@@ -205,12 +222,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                     let tid = req_str_alt(&params, "templateId", "id", "templateId required")?;
                     let ver = params.get("version").and_then(Value::as_i64);
                     let input = parse_rollback_template_input(tid, ver, &params);
-                    state
-                        .app_runtime
-                        .workflow
-                        .rollback_template(input, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .rollback_template(input, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.duplicateTemplate" => {
@@ -221,12 +239,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     let ver = params.get("version").and_then(Value::as_i64);
-                    state
-                        .app_runtime
-                        .workflow
-                        .duplicate_template(id, name, ver)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .duplicate_template(id, name, ver)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.archiveTemplate" => {
@@ -236,12 +255,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .get("archived")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
-                    state
-                        .app_runtime
-                        .workflow
-                        .archive_template(id, archived)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .archive_template(id, archived)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.validate" => {
@@ -249,23 +269,20 @@ impl RpcCapabilityModule for WorkflowCapability {
                     let req: workstation_protocol::WorkflowValidateRequest =
                         serde_json::from_value(params)
                             .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .validate(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .validate(req, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.diff" => {
                     need_scope(auth, "task:read")?;
                     let q = parse_diff_query(params)?;
-                    state
-                        .app_runtime
-                        .graph
-                        .diff(q)
-                        .await
-                        .map_err(RpcError::from)
+                    // graph 已在 AppHandles 上，无需回退 AppState。
+                    ctx.handles.graph.diff(q).await.map_err(RpcError::from)
                 }
 
                 "workflow.saveLayout" => {
@@ -274,8 +291,8 @@ impl RpcCapabilityModule for WorkflowCapability {
                         serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("layout 参数格式错误: {}", e))
                         })?;
-                    let resp = state
-                        .app_runtime
+                    let resp = ctx
+                        .handles
                         .graph
                         .save_layout(req)
                         .await
@@ -287,12 +304,13 @@ impl RpcCapabilityModule for WorkflowCapability {
                     need_scope(auth, "task:read")?;
                     let tid = req_str(&params, "taskId", "taskId required")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(30);
-                    state
-                        .app_runtime
-                        .workflow
-                        .history(tid, limit)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .history(tid, limit)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.getVersion" => {
@@ -303,8 +321,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .or_else(|| params.get("version"))
                         .and_then(Value::as_i64)
                         .ok_or_else(|| RpcError::invalid("graphVersion required"))?;
-                    state
-                        .app_runtime
+                    ctx.handles
                         .graph
                         .get_version_with_diff(tid, gv)
                         .await
@@ -317,23 +334,25 @@ impl RpcCapabilityModule for WorkflowCapability {
                         serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("applySpec 参数格式错误: {}", e))
                         })?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .apply_spec(cmd, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .apply_spec(cmd, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 "workflow.rollback" => {
                     need_scope(auth, "task:submit")?;
                     let req = parse_rollback_request(&params)?;
-                    state
-                        .app_runtime
-                        .workflow
-                        .rollback(req, &actor)
-                        .await
-                        .map_err(RpcError::from)
+                    encode_dto(
+                        workflow_ports
+                            .service()
+                            .rollback(req, &actor)
+                            .await
+                            .map_err(RpcError::from)?,
+                    )
                 }
 
                 _ => Err(
@@ -434,20 +453,27 @@ mod tests {
         let (dir, state) = AppState::for_test().await;
         let (wf_task, _) = state
             .store
-            .create_task(&test_launch_req("wf rpc test", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("wf rpc test", dir.path()),
+                "workflow".into(),
+            )
             .await
             .unwrap();
         let (auto_task, _) = state
             .store
-            .create_task(&test_launch_req("autonomy task", dir.path()), "autonomy")
+            .repos
+            .tasks
+            .create_task(
+                test_launch_req("autonomy task", dir.path()),
+                "autonomy".into(),
+            )
             .await
             .unwrap();
 
         let local_auth = local_test_auth();
-        let local_ctx = RpcContext {
-            state: &state,
-            auth: &local_auth,
-        };
+        let local_ctx = RpcContext::new(&state, &local_auth);
 
         let non_wf = WORKFLOW_CAPABILITY
             .dispatch(
@@ -473,10 +499,7 @@ mod tests {
 
         // Remote session attempting command override via workflow.mutate is blocked.
         let remote_auth = remote_test_auth(&["task:submit"]);
-        let remote_ctx = RpcContext {
-            state: &state,
-            auth: &remote_auth,
-        };
+        let remote_ctx = RpcContext::new(&state, &remote_auth);
         let err = WORKFLOW_CAPABILITY
             .dispatch(
                 &remote_ctx,
@@ -711,13 +734,17 @@ mod tests {
         // Workflow instance graph happy paths: nodes, validate, diff, saveLayout, history, getVersion, applySpec, rollback.
         let (wf_task, _) = state
             .store
-            .create_task(&test_launch_req("wf ops", dir.path()), "workflow")
+            .repos
+            .tasks
+            .create_task(test_launch_req("wf ops", dir.path()), "workflow".into())
             .await
             .unwrap();
         let initial_spec: crate::workflow::WorkflowSpec =
             serde_json::from_value(cmd_spec.clone()).unwrap();
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&wf_task.id, &cmd_spec.to_string())
             .await
             .unwrap();

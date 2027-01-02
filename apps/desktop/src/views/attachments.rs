@@ -1,6 +1,6 @@
 use crate::state::Store;
-use crate::theme as t;
 use crate::ui_kit as k;
+use crate::ui_kit::{Metric, Paint};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use workstation_desktop_core::{
@@ -22,7 +22,7 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
                 .w_full()
                 .flex_row()
                 .flex_wrap()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .test_id(&format!("attachments-strip-{prefix}"))
                 .child(each(
                     move || st_list.attachments_signal(target).get(),
@@ -38,58 +38,58 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
 
                         let leading: AnyElement = match (att.kind, att.preview_uri.clone()) {
                             (ComposerAttachmentKind::Image, Some(uri)) => view()
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded(px(5.0))
+                                .w(Metric::HeightStatusStrip.points())
+                                .h(Metric::HeightStatusStrip.points())
+                                .rounded(Metric::CornerChip.points())
                                 .overflow_hidden()
-                                .bg(t::card())
-                                .border(px(1.0))
-                                .border_color(t::hairline())
+                                .bg(Paint::Panel.color())
+                                .border(Metric::StrokeOutline.points())
+                                .border_color(Paint::Divider.color())
                                 .child(
                                     image(move || ImageSrc::from(uri.clone()))
-                                        .w(px(26.0))
-                                        .h(px(26.0))
+                                        .w(Metric::HeightStatusStrip.points())
+                                        .h(Metric::HeightStatusStrip.points())
                                         .object_fit(ResizeMode::Cover),
                                 )
                                 .into_element(),
                             (ComposerAttachmentKind::File, _) => text("@")
-                                .text_size(px(11.0))
+                                .text_size(Metric::TypeCaption.points())
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(t::accent_soft())
+                                .text_color(Paint::ActionSurface.color())
                                 .into_element(),
                             (ComposerAttachmentKind::Diff, _) => text("±")
-                                .text_size(px(11.5))
+                                .text_size(Metric::TypeSmall.points())
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(t::warn())
+                                .text_color(Paint::Warning.color())
                                 .into_element(),
                             (ComposerAttachmentKind::Image, None) => text("IMG")
-                                .text_size(px(9.5))
+                                .text_size(Metric::InsetLabel.points())
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(t::ok())
+                                .text_color(Paint::Success.color())
                                 .into_element(),
                         };
 
                         let mut chip = view()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(8.0))
-                            .bg(t::card_alt())
-                            .border(px(1.0))
-                            .border_color(t::border())
+                            .gap(k::Space::Sm.to_points())
+                            .px(k::Space::Md.to_points())
+                            .py(k::Space::Xs.to_points())
+                            .rounded(Metric::CornerControl.points())
+                            .bg(Paint::AlternatePanel.color())
+                            .border(Metric::StrokeOutline.points())
+                            .border_color(Paint::Outline.color())
                             .test_id(&chip_tid)
                             .child(leading)
                             .child(
                                 view()
                                     .flex_col()
-                                    .gap(px(1.0))
+                                    .gap(Metric::StrokeOutline.points())
                                     .child(
                                         text(att.label.clone())
-                                            .text_size(px(11.0))
+                                            .text_size(Metric::TypeCaption.points())
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(t::text())
+                                            .text_color(Paint::Body.color())
                                             .number_of_lines(1),
                                     )
                                     .child(
@@ -98,9 +98,9 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
                                         } else {
                                             att.detail.clone()
                                         })
-                                        .text_size(px(9.5))
+                                        .text_size(Metric::InsetLabel.points())
                                         .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::text_muted())
+                                        .text_color(Paint::Hint.color())
                                         .number_of_lines(1),
                                     ),
                             );
@@ -109,17 +109,17 @@ pub fn composer_attachment_chips(st: Store, target: ComposerTarget) -> AnyElemen
                             k::interactive_row(&rm_tid, move || {
                                 st_btn.remove_attachment(target, &att_id);
                             })
-                            .w(px(18.0))
-                            .h(px(18.0))
+                            .w(Metric::InsetBlock.points())
+                            .h(Metric::InsetBlock.points())
                             .rounded_full()
                             .items_center()
                             .justify_center()
-                            .hover(|s| s.bg(t::bad().opacity(0.18)))
+                            .hover(|s| s.bg(Paint::Error.color().opacity(0.18)))
                             .child(
                                 text("×")
-                                    .text_size(px(12.0))
+                                    .text_size(Metric::TypeLabel.points())
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(t::text_muted()),
+                                    .text_color(Paint::Hint.color()),
                             ),
                         );
 
@@ -159,12 +159,12 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
             view()
                 .w_full()
                 .flex_col()
-                .gap(px(5.0))
-                .p(px(8.0))
-                .rounded(px(9.0))
-                .bg(t::card())
-                .border(px(1.0))
-                .border_color(t::accent().opacity(0.45))
+                .gap(Metric::InsetDense.points())
+                .p(k::Space::Md.to_points())
+                .rounded(Metric::CornerInput.points())
+                .bg(Paint::Panel.color())
+                .border(Metric::StrokeOutline.points())
+                .border_color(Paint::Action.color().opacity(0.45))
                 .test_id(&format!("mention-picker-{prefix}"))
                 .child(
                     view()
@@ -174,27 +174,27 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                         .child(k::text_label(
                             "@ 引用仓库文件或 Git Diff（点击附加到上下文）",
                             10.8,
-                            t::accent_soft(),
+                            Paint::ActionSurface.color(),
                         ))
                         .child(
                             k::interactive_row(&format!("btn-close-mention-{prefix}"), move || {
                                 st_close.close_mention_picker(target);
                             })
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(5.0))
-                            .hover(|s| s.bg(t::card_alt()))
+                            .px(k::Space::Sm.to_points())
+                            .py(k::Space::Xxs.to_points())
+                            .rounded(Metric::CornerChip.points())
+                            .hover(|s| s.bg(Paint::AlternatePanel.color()))
                             .child(k::text_label(
                                 "收起",
                                 10.5,
-                                t::text_muted(),
+                                Paint::Hint.color(),
                             )),
                         ),
                 )
                 .child(when(
                     move || st_load.mention_loading().get(),
                     || {
-                        k::text_label("正在加载仓库文件与 Diff 列表…", 10.8, t::text_muted())
+                        k::text_label("正在加载仓库文件与 Diff 列表…", 10.8, Paint::Hint.color())
                             .into_element()
                     },
                 ))
@@ -216,86 +216,97 @@ pub fn composer_mention_picker(st: Store, target: ComposerTarget) -> AnyElement 
                         k::text_label(
                             "暂无匹配的文件或 Diff（请先选择工程目录）",
                             10.8,
-                            t::text_muted(),
+                            Paint::Hint.color(),
                         )
                         .into_element()
                     },
                 ))
-                .child(view().w_full().flex_col().gap(px(3.0)).child(each(
-                    move || {
-                        let q = detect_at_mention(&st_list.composer_text_signal(target).get())
-                            .unwrap_or_default();
-                        filter_mention_candidates(
-                            &st_list.mention_files().get(),
-                            &st_list.mention_diffs().get(),
-                            &q,
-                        )
-                    },
-                    |cand: &MentionCandidate| format!("{:?}:{}", cand.kind, cand.label),
-                    move |cand_sig: ReadSignal<MentionCandidate>,
-                          _idx: ReadSignal<usize>|
-                          -> AnyElement {
-                        let cand = cand_sig.get();
-                        let cand_click = cand.clone();
-                        let st_click = st_pick.clone();
-                        let slug = match cand.kind {
-                            MentionCandidateKind::DiffAll => "diff-all".to_string(),
-                            MentionCandidateKind::Diff => {
-                                format!("diff-{}", cand.path.replace(['/', '.', ' '], "-"))
-                            }
-                            MentionCandidateKind::File => {
-                                format!("file-{}", cand.path.replace(['/', '.', ' '], "-"))
-                            }
-                        };
-                        let tid = format!("mention-item-{prefix}-{slug}");
-                        let badge = match cand.kind {
-                            MentionCandidateKind::File => "@",
-                            MentionCandidateKind::Diff | MentionCandidateKind::DiffAll => "±",
-                        };
-                        let badge_color = match cand.kind {
-                            MentionCandidateKind::File => t::accent_soft(),
-                            MentionCandidateKind::Diff | MentionCandidateKind::DiffAll => t::warn(),
-                        };
-                        k::interactive_row(&tid, move || {
-                            st_click.select_mention_candidate(target, &cand_click);
-                        })
+                .child(
+                    view()
                         .w_full()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .hover(|s| s.bg(t::card_alt()))
-                        .child(
-                            view()
-                                .flex_1()
+                        .flex_col()
+                        .gap(Metric::InsetCompact.points())
+                        .child(each(
+                            move || {
+                                let q =
+                                    detect_at_mention(&st_list.composer_text_signal(target).get())
+                                        .unwrap_or_default();
+                                filter_mention_candidates(
+                                    &st_list.mention_files().get(),
+                                    &st_list.mention_diffs().get(),
+                                    &q,
+                                )
+                            },
+                            |cand: &MentionCandidate| format!("{:?}:{}", cand.kind, cand.label),
+                            move |cand_sig: ReadSignal<MentionCandidate>,
+                                  _idx: ReadSignal<usize>|
+                                  -> AnyElement {
+                                let cand = cand_sig.get();
+                                let cand_click = cand.clone();
+                                let st_click = st_pick.clone();
+                                let slug = match cand.kind {
+                                    MentionCandidateKind::DiffAll => "diff-all".to_string(),
+                                    MentionCandidateKind::Diff => {
+                                        format!("diff-{}", cand.path.replace(['/', '.', ' '], "-"))
+                                    }
+                                    MentionCandidateKind::File => {
+                                        format!("file-{}", cand.path.replace(['/', '.', ' '], "-"))
+                                    }
+                                };
+                                let tid = format!("mention-item-{prefix}-{slug}");
+                                let badge = match cand.kind {
+                                    MentionCandidateKind::File => "@",
+                                    MentionCandidateKind::Diff | MentionCandidateKind::DiffAll => {
+                                        "±"
+                                    }
+                                };
+                                let badge_color = match cand.kind {
+                                    MentionCandidateKind::File => Paint::ActionSurface.color(),
+                                    MentionCandidateKind::Diff | MentionCandidateKind::DiffAll => {
+                                        Paint::Warning.color()
+                                    }
+                                };
+                                k::interactive_row(&tid, move || {
+                                    st_click.select_mention_candidate(target, &cand_click);
+                                })
+                                .w_full()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
+                                .justify_between()
+                                .gap(k::Space::Md.to_points())
+                                .px(k::Space::Md.to_points())
+                                .py(Metric::InsetDense.points())
+                                .rounded(Metric::CornerCompact.points())
+                                .hover(|s| s.bg(Paint::AlternatePanel.color()))
                                 .child(
-                                    text(badge)
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(badge_color),
+                                    view()
+                                        .flex_1()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(k::Space::Sm.to_points())
+                                        .child(
+                                            text(badge)
+                                                .text_size(Metric::TypeCaption.points())
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(badge_color),
+                                        )
+                                        .child(
+                                            text(cand.label.clone())
+                                                .text_size(Metric::TypeAnnotation.points())
+                                                .font_family("SF Mono, Menlo, monospace")
+                                                .text_color(Paint::Body.color())
+                                                .number_of_lines(1),
+                                        ),
                                 )
                                 .child(
-                                    text(cand.label.clone())
-                                        .text_size(px(11.2))
-                                        .font_family("SF Mono, Menlo, monospace")
-                                        .text_color(t::text())
-                                        .number_of_lines(1),
-                                ),
-                        )
-                        .child(
-                            text(cand.subtitle.clone())
-                                .text_size(px(10.0))
-                                .text_color(t::text_muted()),
-                        )
-                        .into_element()
-                    },
-                )))
+                                    text(cand.subtitle.clone())
+                                        .text_size(Metric::TypeMicro.points())
+                                        .text_color(Paint::Hint.color()),
+                                )
+                                .into_element()
+                            },
+                        )),
+                )
                 .into_element()
         },
     )
@@ -315,14 +326,14 @@ pub fn composer_attachment_toolbar(st: Store, target: ComposerTarget) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(k::Space::Md.to_points())
         .test_id(&format!("attachment-toolbar-{prefix}"))
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
-                .gap(px(6.0))
+                .gap(k::Space::Sm.to_points())
                 .child(k::btn_small(
                     "@ 文件",
                     k::BtnKind::Ghost,
@@ -357,7 +368,7 @@ pub fn composer_attachment_toolbar(st: Store, target: ComposerTarget) -> View {
                     k::sh(format!("已附加 {n}/{MAX_COMPOSER_ATTACHMENTS}"))
                 }
             })
-            .text_size(px(10.5))
-            .text_color(t::text_muted()),
+            .text_size(Metric::TypeBadge.points())
+            .text_color(Paint::Hint.color()),
         )
 }

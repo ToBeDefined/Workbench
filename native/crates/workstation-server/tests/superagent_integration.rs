@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use workstation_protocol::ArchiveFilter;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
 use workstation_server::{ServerConfig, types::*};
@@ -669,22 +670,17 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
     let arr = slots["slots"].as_array().unwrap();
     assert_eq!(arr.len(), 2);
 
-    // Direct lease contention & release ownership test via store calls
-    let s_a = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    // Direct lease contention & release ownership test via repos.leases / Store 编排
+    let store = &env.handle.as_ref().unwrap().state.store;
+    let s_a = store
+        .repos
+        .leases
         .acquire_pool_slot(&ta, None, 60_000)
         .await
         .unwrap();
-    let s_b = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    let s_b = store
+        .repos
+        .leases
         .acquire_pool_slot(&tb, None, 60_000)
         .await
         .unwrap();
@@ -693,44 +689,28 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
         "two concurrent tasks must get DIFFERENT directory slots"
     );
     // Third task fails with WORKSPACE_BUSY (pool exhausted, no shared slot clobbering)
-    let busy = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    let busy = store
+        .repos
+        .leases
         .acquire_pool_slot("task_third", None, 60_000)
-        .await;
+        .await
+        .map_err(workstation_server::types::RpcError::from);
     assert!(busy.is_err());
     assert_eq!(busy.unwrap_err().code, "WORKSPACE_BUSY");
 
     // Task B cannot release Task A's slot
-    let wrong_rel = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
-        .release_pool_slot(&s_a.id, &tb, false)
-        .await;
+    let wrong_rel =
+        workstation_server::pool_reset::release_pool_slot(store, &s_a.id, &tb, false).await;
     assert!(wrong_rel.is_err());
     assert_eq!(s_a.holder_task_id.as_deref(), Some(ta.as_str()));
 
     // Correct holders release -> third now succeeds
-    env.handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
-        .release_pool_slot(&s_a.id, &ta, false)
+    workstation_server::pool_reset::release_pool_slot(store, &s_a.id, &ta, false)
         .await
         .unwrap();
-    let s_c = env
-        .handle
-        .as_ref()
-        .unwrap()
-        .state
-        .store
+    let s_c = store
+        .repos
+        .leases
         .acquire_pool_slot("task_third", None, 60_000)
         .await
         .unwrap();
@@ -745,7 +725,13 @@ async fn directory_pool_parallel_mutex_and_wrong_holder_release_blocked() {
     let wt_task1 = wt1["taskId"].as_str().unwrap().to_string();
     let repo_clone = env.repo.clone();
     let store_c = env.handle.as_ref().unwrap().state.store.clone();
-    let t_rec = store_c.get_task(&wt_task1).await.unwrap().unwrap();
+    let t_rec = store_c
+        .repos
+        .tasks
+        .get_task(&wt_task1)
+        .await
+        .unwrap()
+        .unwrap();
     let ws1 = workstation_server::workspace::prepare_workspace(&store_c, &t_rec, &env.home)
         .await
         .unwrap();
@@ -1038,11 +1024,17 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             plan_mode: false,
             attachments: vec![],
         };
-        let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
+        let (t, _) = store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
         if i < 5 {
             for j in 0..1000 {
                 store
-                    .append_event(
+                    .repos
+                    .emit_event(
                         Some(t.id.clone()),
                         None,
                         "bulk_probe",
@@ -1060,7 +1052,15 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     let mut cursor_id: Option<String> = None;
     loop {
         let page = store
-            .list_tasks(None, 17, cursor_ts, cursor_id.clone())
+            .repos
+            .tasks
+            .list_tasks(
+                None,
+                ArchiveFilter::ActiveOnly,
+                17,
+                cursor_ts,
+                cursor_id.clone(),
+            )
             .await
             .unwrap();
         if page.is_empty() {
@@ -1084,13 +1084,21 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     );
 
     // Per-task cursor query via index bounded limit
-    let tid0 = store.list_tasks(None, 60, None, None).await.unwrap();
+    let tid0 = store
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 60, None, None)
+        .await
+        .unwrap();
     let mut found_high = false;
     for t in &tid0 {
         if store
-            .events_after(Some(t.id.clone()), 0, 500)
+            .repos
+            .events
+            .events_after_page(Some(t.id.clone()), 0, 500)
             .await
             .unwrap()
+            .0
             .len()
             == 500
         {
@@ -1101,13 +1109,13 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
     assert!(found_high, "high-volume task has >=500 indexed events");
 
     // Retention sweep caps per-task events and deletes in bounded batches
-    let deleted = store.sweep_storage(200).await.unwrap();
+    let deleted = store.repos.sweep_storage_and_unlink(200).await.unwrap();
     assert!(
         deleted > 1000,
         "sweep should prune excess per-task events, deleted={}",
         deleted
     );
-    let stats = store.db_stats().await;
+    let stats = store.repos.maintenance.db_stats().await.unwrap().to_value();
     assert!(
         stats["dbFileBytes"].as_u64().unwrap_or(0) < 64 * 1024 * 1024,
         "DB must stay compact, got {:?}",

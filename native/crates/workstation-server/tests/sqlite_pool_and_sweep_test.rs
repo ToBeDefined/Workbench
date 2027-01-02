@@ -26,17 +26,20 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let gitlab = GitlabClient::from_env();
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store,
         hub,
         supervisor,
-        gitlab: GitlabClient::from_env(),
+        gitlab,
         auth,
         workspace_roots_cache,
         started_at: now_ms(),
@@ -55,10 +58,17 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         "cwd": dir.path().to_string_lossy().to_string(),
     }))
     .unwrap();
-    let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+    let (task, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "autonomy".into())
+        .await
+        .unwrap();
 
     // Populate hypotheses, decisions, work units, runs, verifications, steer items, mobile runs.
     store
+        .repos
+        .tasks
         .upsert_hypothesis(
             &task.id,
             "hyp_1",
@@ -69,6 +79,8 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .upsert_hypothesis(
             &task.id,
             "hyp_2",
@@ -79,18 +91,26 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .add_decision(&task.id, "Use WAL", "Allows concurrent readers")
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .upsert_work_unit(&task.id, "wu_1", "Implement read pool", "done")
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .insert_run("run_1", &task.id, 1, "agent", "done")
         .await
         .unwrap();
     store
+        .repos
+        .tasks
         .finish_run(
             "run_1",
             "done",
@@ -98,14 +118,16 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             "completed run",
             "tree1",
             "",
-            Some("passed"),
+            Some("passed".into()),
             0.12,
             0,
         )
         .await
         .unwrap();
     store
-        .save_verification(&VerificationRecord {
+        .repos
+        .tasks
+        .save_verification(VerificationRecord {
             id: "ver_1".into(),
             task_id: task.id.clone(),
             run_id: Some("run_1".into()),
@@ -122,10 +144,14 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
         .await
         .unwrap();
     store
-        .enqueue_steer(&task.id, "focus on perf", "next")
+        .repos
+        .gates
+        .enqueue_steer_with_attachments(&task.id, "focus on perf", "next", Vec::new())
         .await
         .unwrap();
     store
+        .repos
+        .workflows
         .insert_mobile_run(
             "mrun_1",
             &task.id,
@@ -133,7 +159,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             "sim-1",
             "passed",
             "ok",
-            &json!({ "id": "mrun_1", "status": "passed" }),
+            serde_json::from_value(json!({ "id": "mrun_1", "status": "passed" })).unwrap(),
         )
         .await
         .unwrap();
@@ -182,7 +208,9 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             .await
             .unwrap();
         store
-            .resolve_gate(&GateResolveRequest {
+            .repos
+            .gates
+            .resolve_gate_with_transition(GateResolveRequest {
                 gate_id: g.id,
                 choice: "ok".into(),
                 note: None,
@@ -191,11 +219,14 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
                 idempotency_key: None,
             })
             .await
+            .map(|(g, _)| g)
             .unwrap();
     }
 
     // Verify build_mission snapshot matches individual queries + SQL open-gate filter.
-    let mission = build_mission(&state, &task.id, true).await.unwrap();
+    let mission = build_mission(&state.store, &state.supervisor, &task.id, true)
+        .await
+        .unwrap();
     assert_eq!(mission["task"]["id"], task.id);
     assert_eq!(mission["hypotheses"].as_array().unwrap().len(), 2);
     assert_eq!(mission["decisions"].as_array().unwrap().len(), 1);
@@ -210,7 +241,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
     assert_eq!(open_gates[0]["id"], open_gate.id);
 
     // Verify build_overview snapshot returns task and open gate.
-    let overview = build_overview(&state, 50, true).await;
+    let overview = build_overview(&state.store, 50, true).await;
     assert_eq!(overview["missions"].as_array().unwrap().len(), 1);
     assert_eq!(overview["openGates"].as_array().unwrap().len(), 1);
     assert_eq!(overview["openGates"][0]["id"], open_gate.id);
@@ -222,10 +253,15 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
             task_id: Some(task.id.clone()),
             run_id: None,
             kind: "agent_message".into(),
-            payload: json!({}),
+            payload: json!({}).into(),
         })
         .collect();
-    store.append_events_batch(batch, false).await.unwrap();
+    store
+        .repos
+        .events
+        .append_events_batch(batch, false)
+        .await
+        .unwrap();
 
     let cap = build_capsule(store, &task, "acp-v1").await;
     // 500 capped events - 40 kept = 460 omitted

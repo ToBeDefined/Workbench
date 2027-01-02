@@ -113,9 +113,12 @@ async fn real_omp_local_slash_prompt_completes_without_model_via_supervisor() {
     let cnt = handle
         .state
         .store
-        .events_after(None, 0, 500)
+        .repos
+        .events
+        .events_after_page(None, 0, 500)
         .await
         .unwrap()
+        .0
         .into_iter()
         .filter(|e| {
             e.kind == "agent_message" && e.payload.to_string().contains("Workspace directories")

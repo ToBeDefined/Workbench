@@ -7,7 +7,7 @@ mod toolbar;
 pub use canvas::StudioCardItem;
 
 use crate::state::Store;
-use crate::theme as t;
+use crate::ui_kit::Paint;
 use nsh_core::prelude::*;
 
 pub(crate) fn format_min_sec(sec: u64) -> String {
@@ -31,7 +31,7 @@ pub fn studio_root_in_window(st: Store, window_id: &str) -> AnyElement {
         .w_full()
         .h_full()
         .flex_col()
-        .bg(t::bg())
+        .bg(Paint::Canvas.color())
         .child(toolbar::studio_toolbar_in_window(st.clone(), window_id))
         .child(when(
             {

@@ -1,7 +1,9 @@
 use super::wait_gate_choice;
-use crate::AppState;
 use crate::drivers::UiResponder;
-use crate::supervisor::helpers::{build_choices_from_acp, command_sig, pick_acp_option};
+use crate::supervisor::LoopCtx;
+use crate::supervisor::helpers::{
+    build_choices_from_acp, command_sig, get_task_opt, pick_acp_option,
+};
 use crate::supervisor::{Supervisor, TaskRuntime};
 use crate::types::*;
 use serde_json::{Value, json};
@@ -15,7 +17,7 @@ use workstation_domain::TaskStatus;
 impl Supervisor {
     pub(super) async fn handle_acp_fs_write(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,
@@ -25,7 +27,7 @@ impl Supervisor {
         let raw_id = params.get("rawId").cloned().unwrap_or(Value::Null);
         let p = params.get("path").and_then(Value::as_str).unwrap_or("");
         let content = params.get("content").and_then(Value::as_str).unwrap_or("");
-        let task_opt = state.store.get_task(task_id).await.ok().flatten();
+        let task_opt = get_task_opt(&state.store, task_id).await;
         if let Some(t) = &task_opt
             && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
         {
@@ -212,7 +214,7 @@ impl Supervisor {
 
     pub(super) async fn handle_acp_permission(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task_id: &str,
         responder: &UiResponder,
         rt: &Arc<TaskRuntime>,
@@ -231,7 +233,7 @@ impl Supervisor {
             .and_then(|r| r.get("command"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let task_rec = state.store.get_task(task_id).await.ok().flatten();
+        let task_rec = get_task_opt(&state.store, task_id).await;
         let cwd = task_rec
             .as_ref()
             .map(|t| t.effective_cwd.clone())
@@ -256,10 +258,13 @@ impl Supervisor {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        // 经 repos 规范化读取 active policy rules。
         let active_rules = state
             .store
-            .list_active_policy_rules_for_workspace(&ws_root)
-            .await;
+            .repos
+            .list_active_policy_rules_for_workspace_normalized(&ws_root)
+            .await
+            .unwrap_or_default();
         let eval_target = if command.is_empty() { title } else { command };
         if let Some(t) = &task_rec
             && supervisor_policy::is_plan_write_blocked(t.plan_mode, t.plan_phase.as_deref())
@@ -327,8 +332,9 @@ impl Supervisor {
             };
             state
                 .store
-                .append_event(
-                    Some(task_id.to_string()),
+                .repos
+                .record_task_event(
+                    task_id,
                     None,
                     "policy_auto_allowed",
                     json!({ "title": title, "policy": policy_reason }),
@@ -425,23 +431,22 @@ impl Supervisor {
             )
             .await
             {
-                let ctx = state.store.get_gate_context(&g.id).await;
+                #[rustfmt::skip]
+                let ctx = state.store.repos.gates.get_gate_context(&g.id).await.unwrap_or_default();
                 let choice_id = res.choice.as_deref().unwrap_or("");
-                if let Some(ent) = ctx.get("choiceMap").and_then(|m| m.get(choice_id)) {
-                    let is_allow = ent.get("isAllow").and_then(Value::as_bool).unwrap_or(false);
-                    let kind_l = ent
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_lowercase();
+                if let Some(ent) = ctx.choices.get(choice_id) {
+                    let is_allow = ent.is_allow;
+                    let kind_l = ent.kind.to_lowercase();
                     if is_allow && decide.risk_class != "high" && decide.risk_class != "critical" {
                         if choice_id == "allow_workspace" {
                             for (prog, prefix_tokens) in
                                 policy::extract_rule_specs_from_command(command)
                             {
+                                // allow_workspace：经 repos 校验后写入 policy rule。
                                 let _ = state
                                     .store
-                                    .add_policy_rule(
+                                    .repos
+                                    .add_policy_rule_validated(
                                         "workspace",
                                         Some(&ws_root),
                                         &prog,
@@ -462,7 +467,7 @@ impl Supervisor {
                             rt.allowed_signatures.lock().insert(s.clone());
                         }
                     }
-                    if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
+                    if let Some(opt) = ent.option_id.as_deref() {
                         responder.reply_acp(
                             raw_id.clone(),
                             json!({ "outcome": { "outcome": "selected", "optionId": opt } }),

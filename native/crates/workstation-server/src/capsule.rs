@@ -25,6 +25,8 @@ pub async fn build_capsule_at_attempt(
     diff_cwd: Option<&std::path::Path>,
 ) -> CapsuleBuild {
     let mut inputs = store
+        .repos
+        .tasks
         .get_capsule_inputs(&task.id)
         .await
         .unwrap_or_else(|_| crate::store::CapsuleInputs {
@@ -421,13 +423,22 @@ mod tests {
             mcp_servers: vec![],
             attachments: vec![],
         };
-        let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+        let (task, _) = store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
 
         let r1 = store
+            .repos
+            .tasks
             .insert_run("run_1", &task.id, 1, "agent", "done")
             .await
             .unwrap();
         store
+            .repos
+            .tasks
             .finish_run(
                 &r1.id,
                 "done",
@@ -435,17 +446,21 @@ mod tests {
                 "turn 1 summary",
                 "th1",
                 "",
-                Some("passed"),
+                Some("passed".into()),
                 0.0,
                 0,
             )
             .await
             .unwrap();
         let r2 = store
+            .repos
+            .tasks
             .insert_run("run_2", &task.id, 2, "agent", "done")
             .await
             .unwrap();
         store
+            .repos
+            .tasks
             .finish_run(
                 &r2.id,
                 "done",
@@ -453,7 +468,7 @@ mod tests {
                 "turn 2 summary",
                 "th2",
                 "",
-                Some("failed"),
+                Some("failed".into()),
                 0.0,
                 0,
             )
@@ -461,7 +476,9 @@ mod tests {
             .unwrap();
 
         store
-            .save_verification(&VerificationRecord {
+            .repos
+            .tasks
+            .save_verification(VerificationRecord {
                 id: "ver_1".into(),
                 task_id: task.id.clone(),
                 run_id: Some("run_1".into()),
@@ -478,7 +495,9 @@ mod tests {
             .await
             .unwrap();
         store
-            .save_verification(&VerificationRecord {
+            .repos
+            .tasks
+            .save_verification(VerificationRecord {
                 id: "ver_2".into(),
                 task_id: task.id.clone(),
                 run_id: Some("run_2".into()),

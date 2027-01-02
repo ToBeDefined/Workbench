@@ -527,6 +527,8 @@ async fn settings_set_blocks_gitlab_base_url_and_gitlab_client_blocks_cross_orig
     handle
         .state
         .store
+        .repos
+        .meta
         .meta_set("gitlab.baseUrl", "http://evil.example.com")
         .await
         .unwrap();
@@ -595,38 +597,44 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
     let cwd_str = repo_dir.to_string_lossy().to_string();
 
     let (parent_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Parent task with open gate",
                 "cwd": cwd_str,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
 
     let (child_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Child task with open gate",
                 "cwd": cwd_str,
                 "parentTaskId": parent_task.id,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
 
     let (stagnated_task, _) = store
+        .repos
+        .tasks
         .create_task(
-            &serde_json::from_value::<LaunchRequest>(json!({
+            serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Stagnated task without gate",
                 "cwd": cwd_str,
             }))
             .unwrap(),
-            "task",
+            "task".into(),
         )
         .await
         .unwrap();
@@ -688,7 +696,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         .unwrap();
 
     // Direct read_model unit assertions
-    let ov_no_gates = build_overview(&handle.state, 50, false).await;
+    let ov_no_gates = build_overview(&handle.state.store, 50, false).await;
     assert_eq!(ov_no_gates["openGates"].as_array().unwrap().len(), 0);
     assert_eq!(ov_no_gates["stats"]["openGates"], 0);
     assert_eq!(ov_no_gates["stats"]["attentionCount"], 0);
@@ -698,21 +706,31 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
     assert_eq!(att_no_gates[0]["kind"], "stagnation");
     assert_eq!(att_no_gates[0]["taskId"], stagnated_task.id);
 
-    let ov_with_gates = build_overview(&handle.state, 50, true).await;
+    let ov_with_gates = build_overview(&handle.state.store, 50, true).await;
     assert_eq!(ov_with_gates["openGates"].as_array().unwrap().len(), 2);
     assert_eq!(ov_with_gates["stats"]["openGates"], 2);
     assert_eq!(ov_with_gates["stats"]["attentionCount"], 2);
     assert_eq!(ov_with_gates["attention"]["total"], 3);
 
-    let m_no_gates = build_mission(&handle.state, &parent_task.id, false)
-        .await
-        .unwrap();
+    let m_no_gates = build_mission(
+        &handle.state.store,
+        &handle.state.supervisor,
+        &parent_task.id,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(m_no_gates["openGates"].as_array().unwrap().len(), 0);
     assert_eq!(m_no_gates["childOpenGates"].as_array().unwrap().len(), 0);
 
-    let m_with_gates = build_mission(&handle.state, &parent_task.id, true)
-        .await
-        .unwrap();
+    let m_with_gates = build_mission(
+        &handle.state.store,
+        &handle.state.supervisor,
+        &parent_task.id,
+        true,
+    )
+    .await
+    .unwrap();
     assert_eq!(m_with_gates["openGates"].as_array().unwrap().len(), 1);
     assert_eq!(m_with_gates["openGates"][0]["id"], parent_gate.id);
     assert_eq!(m_with_gates["childOpenGates"].as_array().unwrap().len(), 1);
@@ -991,14 +1009,17 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     let (task, _) = handle
         .state
         .store
-        .create_task(&req, "workflow")
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
         .await
         .unwrap();
 
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "agent_message",
@@ -1039,7 +1060,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "workflow_approval_requested",
@@ -1051,7 +1073,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "gate_cancelled",
@@ -1063,7 +1086,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "mobile_verify_completed",
@@ -1083,7 +1107,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "agent_message",
@@ -1466,7 +1491,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "mobile_verify_completed",
@@ -1486,7 +1512,8 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     handle
         .state
         .store
-        .append_event(
+        .repos
+        .emit_event(
             Some(task.id.clone()),
             None,
             "agent_message",

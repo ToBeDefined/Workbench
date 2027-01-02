@@ -551,7 +551,7 @@ def check_guard3_views(
     studio_view_files = sorted(studio_view_dir.rglob("*.rs"))
     if not studio_view_files:
         raise SystemExit(f"ARCH_GUARD_FAIL: no .rs files found in {studio_view_dir}")
-    pure_view_files = studio_view_files + [views / "studio_modals.rs"]
+    pure_view_files = studio_view_files + [views / "studio_modals.rs"] + sorted((views / "studio_modals").rglob("*.rs"))
     pure_view_set = set(pure_view_files)
 
     for f in pure_view_files:
@@ -655,13 +655,59 @@ def check_guard3_views(
     if ratchet_errors:
         raise SystemExit("\n".join(ratchet_errors))
 
+    # 裸 px(数字…) 视觉耦合棘轮：只减不增，逼业务视图改用 Space / Metric。
+    raw_px_re = re.compile(r"px\(\d")
+    raw_px_counts: dict[str, int] = {}
+    for f in all_view_files:
+        rel = str(f.relative_to(views))
+        txt = f.read_text(encoding="utf-8")
+        count = len(raw_px_re.findall(txt))
+        if count > 0:
+            raw_px_counts[rel] = count
+
+    raw_px_errors = evaluate_ratchet(
+        raw_px_counts,
+        baseline.get("guard3_view_raw_px", {}),
+        section="guard3_view_raw_px",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="raw px(digit) literals",
+    )
+    if raw_px_errors:
+        raise SystemExit("\n".join(raw_px_errors))
+
+    # 直接调色板取色 t::foo(…) 棘轮：只减不增，逼业务视图改用 Paint / SurfaceTone。
+    direct_palette_re = re.compile(r"\bt::[A-Za-z_][A-Za-z0-9_]*\s*\(")
+    direct_palette_counts: dict[str, int] = {}
+    for f in all_view_files:
+        rel = str(f.relative_to(views))
+        txt = f.read_text(encoding="utf-8")
+        count = len(direct_palette_re.findall(txt))
+        if count > 0:
+            direct_palette_counts[rel] = count
+
+    direct_palette_errors = evaluate_ratchet(
+        direct_palette_counts,
+        baseline.get("guard3_view_direct_palette", {}),
+        section="guard3_view_direct_palette",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="direct palette t::*() calls",
+    )
+    if direct_palette_errors:
+        raise SystemExit("\n".join(direct_palette_errors))
+
     non_studio_total = sum(non_studio_counts.values())
     non_studio_files_count = len(all_view_files) - len(pure_view_files)
+    raw_px_total = sum(raw_px_counts.values())
+    direct_palette_total = sum(direct_palette_counts.values())
     print(
         f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs pure MVI; "
         f"all {len(all_view_files)} desktop views clean of raw nsh_base::input, unlabeled glyph buttons, "
         f"and RPC/IO/domain/business-Signal mutations ({non_studio_files_count} non-studio views "
-        f"ratcheted at {non_studio_total} Signal mutations)"
+        f"ratcheted at {non_studio_total} Signal mutations); "
+        f"raw px(digit) ratcheted at {raw_px_total} across {len(raw_px_counts)} files; "
+        f"direct palette t::*() ratcheted at {direct_palette_total} across {len(direct_palette_counts)} files"
     )
 
 
@@ -745,6 +791,51 @@ def _rs_files(path: pathlib.Path) -> list[pathlib.Path]:
     return [path]
 
 
+def _without_test_modules(source: str) -> str:
+    """Skip only rustfmt-style test modules, never the rest of a mixed file."""
+    return re.sub(r"(?ms)^#\[cfg\(test\)\]\s*mod \w+ \{\n.*?^\}$", "", source)
+
+
+def check_application_ports_typed(repo: pathlib.Path) -> None:
+    """Phase 3 exit gate: internal application ports never expose bare serde_json::Value contracts."""
+    ports_dir = repo / "native/crates/workstation-application/src/ports"
+    if not ports_dir.is_dir():
+        return
+    for f in sorted(ports_dir.rglob("*.rs")):
+        txt = f.read_text(encoding="utf-8")
+        if "serde_json" in txt or re.search(r"\bValue\b", txt):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {f.relative_to(repo)} references bare Value/serde_json in application port "
+                "(use concrete protocol/domain DTOs; wrap dynamic JSON payloads in typed protocol envelopes)"
+            )
+
+
+FILE_BUDGET_MAX_LINES = 500
+
+
+def check_file_budgets(repo: pathlib.Path) -> None:
+    """BUDGET-01: production .rs files under src/ stay <= 500 non-test-module lines."""
+    src_roots = (
+        sorted(repo.glob("native/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/crates/*/src"))
+        + sorted(repo.glob("apps/desktop/src"))
+    )
+    for src_root in src_roots:
+        if not src_root.is_dir():
+            continue
+        for f in sorted(src_root.rglob("*.rs")):
+            if f.name == "tests.rs" or "tests" in f.relative_to(src_root).parts[:-1]:
+                continue
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
+            n = len(prod_txt.splitlines())
+            if n > FILE_BUDGET_MAX_LINES:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {f.relative_to(repo)} has {n} production lines "
+                    f"(> {FILE_BUDGET_MAX_LINES} BUDGET-01 limit); split into cohesive submodules "
+                    "(unit tests belong in tests.rs or #[cfg(test)] mod blocks)"
+                )
+
+
 def check_guard4_server(
     repo: pathlib.Path,
     baseline: dict[str, dict[str, int]],
@@ -753,7 +844,11 @@ def check_guard4_server(
 ) -> None:
     srv = repo / "native/crates/workstation-server/src"
 
-    for rel in ("server", "workflow.rs", "supervisor", "store"):
+    workflow_sources = ["workflow.rs"]
+    if (srv / "workflow").is_dir():
+        workflow_sources.append("workflow")
+    guarded_sources = ("server", *workflow_sources, "supervisor", "store")
+    for rel in guarded_sources:
         for f in _rs_files(srv / rel):
             txt = f.read_text(encoding="utf-8")
             if '"task_done"' in txt:
@@ -776,12 +871,24 @@ def check_guard4_server(
                 "(RPC transport must delegate to Store/AppService)"
             )
 
-    allowed_infra_files = {"app_runtime.rs", "db.rs", "store/mod.rs"}
+    # gitops/mod.rs：本地 Git 引擎薄再导出；types.rs：GitError/请求 DTO 与 infra 对齐。
+    allowed_infra_files = {
+        "app_runtime/mod.rs",
+        "db.rs",
+        "gitops/mod.rs",
+        "store/mod.rs",
+        "types.rs",
+    }
     non_server_append_event: dict[str, int] = {}
     server_dir = srv / "server"
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
         txt = f.read_text(encoding="utf-8")
+        if re.search(r"\bWeak\s*<\s*(?:\w+::)*AppState\s*>", txt):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} holds Weak<AppState> "
+                "(inject the required dependencies instead of a reverse callback)"
+            )
         if "workstation_infrastructure" in txt and rel not in allowed_infra_files:
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} imports workstation_infrastructure directly "
@@ -819,19 +926,33 @@ def check_guard4_server(
                 "of workstation_application::policy"
             )
 
-    allowed_libc_kill_files = {"drivers.rs", "verify.rs"}
+    allowed_libc_kill_files = {"drivers/mod.rs", "verify/runner.rs"}
     for f in sorted(srv.rglob("*.rs")):
         rel = str(f.relative_to(srv))
-        prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
-        if "libc::kill" in prod_txt and rel not in allowed_libc_kill_files:
+        prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
+        if (
+            "libc::kill" in prod_txt
+            and rel not in allowed_libc_kill_files
+            and f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+        ):
             raise SystemExit(
                 f"ARCH_GUARD_FAIL: {rel} calls libc::kill directly in production code "
                 "(process-group teardown for mobile belongs in workstation-infrastructure)"
             )
+        if (
+            f.name != "tests.rs"
+            and "tests" not in f.relative_to(srv).parts[:-1]
+            and re.search(r'Command::new\(\s*"git"\s*\)', prod_txt)
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {rel} spawns git via Command::new(\"git\") in production code "
+                "(build git subprocesses through workstation-git-cmd HardenedGitCommand)"
+            )
 
-    for mobile_cli_rel in ("server", "supervisor", "workflow.rs", "store"):
+    for mobile_cli_rel in guarded_sources:
         for f in _rs_files(srv / mobile_cli_rel):
-            prod_txt = f.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+            prod_txt = _without_test_modules(f.read_text(encoding="utf-8"))
             for forbidden in ("uiautomator", "baguette", "simctl"):
                 if forbidden in prod_txt:
                     raise SystemExit(
@@ -872,8 +993,14 @@ def check_guard4_server(
                 f"ARCH_GUARD_FAIL: expected exactly 1 RPC arm for '{delegated_arm}' under server/, found {len(matches)}"
             )
         arm = matches[0]
+        # RequestPorts 拆除后，RPC arm 可能经 ports.service() / ctx.handles(.graph) 等委托。
+        # 注意：多行链式调用会把 `ctx.handles.graph` 拆开，故同时认 `.handles`。
         if (
             "app_runtime" not in arm.body
+            and "workflow_ports" not in arm.body
+            and "task_ports" not in arm.body
+            and "system_ports" not in arm.body
+            and ".handles" not in arm.body
             and "state.supervisor." not in arm.body
             and "handle_workstation_launch" not in arm.body
         ):
@@ -892,14 +1019,135 @@ def check_guard4_server(
     if arm_ratchet_errors:
         raise SystemExit("\n".join(arm_ratchet_errors))
 
+    # AppHandles.app 过渡桥棘轮：只减不增，逼 Port 改吃细粒度依赖。
+    app_bridge_counts: dict[str, int] = {}
+    for f in sorted(srv.rglob("*.rs")):
+        rel = str(f.relative_to(srv))
+        count = f.read_text(encoding="utf-8").count("handles.app")
+        if count > 0:
+            app_bridge_counts[rel] = count
+    app_bridge_errors = evaluate_ratchet(
+        app_bridge_counts,
+        baseline.get("guard4_app_handles_app_bridge", {}),
+        section="guard4_app_handles_app_bridge",
+        baseline_rel=baseline_rel,
+        floor=0,
+        unit="handles.app bridge refs",
+    )
+    if app_bridge_errors:
+        raise SystemExit("\n".join(app_bridge_errors))
+
     # Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
-    for pure_rel in ("supervisor", "workflow.rs", "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
+    # （store/events.rs 已删除并由下方 ratchet 锁定，不再列入 rusqlite 扫描面）
+    for pure_rel in ("supervisor", *workflow_sources):
         for pure_file in _rs_files(srv / pure_rel):
             if "rusqlite" in pure_file.read_text(encoding="utf-8"):
                 raise SystemExit(
                     f"ARCH_GUARD_FAIL: {pure_file.relative_to(srv)} must not reference rusqlite directly "
                     "(SQL offloaded to workstation-infrastructure / Store)"
                 )
+
+    # Phase 3：checkpoint 薄门面已删除，调用方经 store.repos.checkpoints / infrastructure。
+    if (srv / "store/checkpoints.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/checkpoints.rs must remain deleted "
+            "(route callers via store.repos.checkpoints)"
+        )
+
+    # Phase 3：policy_rules 薄门面已删除，调用方经 store.repos / repositories::policy。
+    if (srv / "store/policy_rules.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/policy_rules.rs must remain deleted "
+            "(route callers via store.repos policy helpers)"
+        )
+
+    # Phase 3：task_mission 薄门面已删除，调用方经 store.repos.tasks / infrastructure。
+    if (srv / "store/task_mission.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/task_mission.rs must remain deleted "
+            "(route callers via store.repos.tasks)"
+        )
+
+    # Phase 3：Store 任务补丁已 typed 为 TaskPatch；禁止回流独立 store/task_patch 解码模块。
+    if (srv / "store/task_patch.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/task_patch.rs must remain deleted "
+            "(callers construct workstation_application::ports::TaskPatch directly)"
+        )
+
+    # Phase 3：leases 薄门面已删除，调用方经 store.repos.leases；reset 编排在 crate::pool_reset。
+    if (srv / "store/leases.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/leases.rs must remain deleted "
+            "(route callers via store.repos.leases / crate::pool_reset)"
+        )
+
+    # Phase 3：store/pool_reset.rs 已删除；runner + import/release 编排在 crate::pool_reset，
+    # Store 仅保留 runner 注入与 pool_roots_generation bump。
+    if (srv / "store/pool_reset.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/pool_reset.rs must remain deleted "
+            "(runner + import/release live in crate::pool_reset; Store keeps injection/generation)"
+        )
+
+    # Phase 3：events 薄门面已删除，调用方经 store.repos.events / repos.emit_event|record_*。
+    if (srv / "store/events.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/events.rs must remain deleted "
+            "(route callers via store.repos.events / store.repos.emit_event|record_*)"
+        )
+
+    # Phase 3：gates 薄门面已删除；纯转发经 store.repos.gates，create_gate notify
+    # 编排在 crate::gates_ops（禁止回流 store/gates.rs）。
+    if (srv / "store/gates.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/gates.rs must remain deleted "
+            "(route callers via store.repos.gates; create_gate notify lives in crate::gates_ops)"
+        )
+
+    # Phase 3：workflows 薄门面已删除，调用方经 store.repos.workflows。
+    if (srv / "store/workflows.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/workflows.rs must remain deleted "
+            "(route callers via store.repos.workflows)"
+        )
+
+    # Phase 3 Batch50：AppState 禁止回流便利方法；acceptance/max_attempts 在 LoopCtx，
+    # maintenance 在 crate::spawn_maintenance，RPC 能力走 AppHandles。
+    appstate_lib = srv / "lib.rs"
+    if appstate_lib.is_file():
+        appstate_src = appstate_lib.read_text(encoding="utf-8")
+        impl_chunks = re.findall(
+            r"impl\s+AppState\s*\{.*?^\}",
+            appstate_src,
+            flags=re.S | re.M,
+        )
+        for banned, hint in (
+            (
+                "fn acceptance_criteria(",
+                "use LoopCtx::acceptance_criteria",
+            ),
+            (
+                "fn max_attempts(",
+                "use LoopCtx::max_attempts",
+            ),
+            (
+                "fn spawn_maintenance(",
+                "use crate::spawn_maintenance(store, shutdown_tx)",
+            ),
+        ):
+            if any(banned in chunk for chunk in impl_chunks):
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: AppState must not regain {banned.strip()} ({hint})"
+                )
+
+    # Phase 3：tasks 薄门面已删除；纯转发经 store.repos.tasks，transition/patch notify
+    # 编排在 crate::task_status（禁止回流 store/tasks.rs）。
+    if (srv / "store/tasks.rs").is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: store/tasks.rs must remain deleted "
+            "(route callers via store.repos.tasks; transition/patch notify lives in crate::task_status)"
+        )
 
     store_mod = srv / "store/mod.rs"
     if not store_mod.is_file():
@@ -910,6 +1158,205 @@ def check_guard4_server(
     if "downcast_ref::<workstation_domain::DomainError>()" not in store_txt:
         raise SystemExit(
             "ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback"
+        )
+    # Phase 3：ApplyGraphOutcome.result 必须为 WorkflowMutationResponse（禁止回流裸 Value）。
+    services_rs = repo / "native/crates/workstation-application/src/services.rs"
+    if services_rs.is_file():
+        services_txt = services_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"struct\s+ApplyGraphOutcome\s*\{[^}]*\bresult:\s*(?:serde_json::)?Value\b",
+            services_txt,
+            re.S,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: ApplyGraphOutcome.result must not be bare serde_json::Value "
+                "(use workstation_protocol::WorkflowMutationResponse)"
+            )
+        if "result: WorkflowMutationResponse" not in services_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: ApplyGraphOutcome.result must stay typed as WorkflowMutationResponse"
+            )
+    workflow_ops = srv / "supervisor/workflow_ops.rs"
+    if workflow_ops.is_file():
+        ops_txt = workflow_ops.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+(?:mutate_workflow_request|apply_workflow_request|rollback_workflow_request)\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*Value\s*>",
+            ops_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: supervisor workflow_*_request must return RpcResult<WorkflowMutationResponse> "
+                "(not bare Value); keep Value→DTO decode out of the mutation path"
+            )
+
+    # Phase 3 Batch49：高流量 Port/Supervisor 路径禁止回流 Value→DTO decode。
+    task_gate_port_rs = srv / "app_runtime/task_gate_port.rs"
+    if task_gate_port_rs.is_file():
+        tgp_txt = task_gate_port_rs.read_text(encoding="utf-8")
+        if re.search(r"\bfn\s+decode_dto\s*<", tgp_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: app_runtime/task_gate_port.rs decode_dto helper must stay deleted "
+                "(supervisor lifecycle/switch already return typed DTOs; mission decode stays local to queries.rs)"
+            )
+
+    lifecycle_checks = (
+        ("supervisor/lifecycle/control.rs", "rewind_task", "RewindTaskResponse"),
+        ("supervisor/lifecycle/fork.rs", "fork_task", "ForkTaskResponse"),
+        ("supervisor/lifecycle/worktree.rs", "archive_task", "ArchiveTaskResponse"),
+        ("supervisor/lifecycle/worktree.rs", "delete_task", "DeleteTaskResponse"),
+        ("supervisor/lifecycle/turn.rs", "submit_prompt", "PromptSubmitResponse"),
+        ("supervisor/driver_registry/switch.rs", "switch_driver", "SwitchDriverResponse"),
+    )
+    for rel, fn_name, dto_name in lifecycle_checks:
+        path = srv / rel
+        if not path.is_file():
+            continue
+        txt = path.read_text(encoding="utf-8")
+        if re.search(
+            rf"fn\s+{fn_name}\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*Value\s*>",
+            txt,
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: Supervisor::{fn_name} must return RpcResult<{dto_name}> "
+                "(not bare Value); keep Value→DTO decode out of task_gate_port"
+            )
+        if not re.search(
+            rf"fn\s+{fn_name}\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*{dto_name}\s*>",
+            txt,
+        ):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: Supervisor::{fn_name} must stay typed as RpcResult<{dto_name}>"
+            )
+
+    auth_rs = srv / "auth.rs"
+    if auth_rs.is_file():
+        auth_txt = auth_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+create_token\s*\([\s\S]*?\)\s*->\s*RpcResult<\s*(?:serde_json::)?Value\s*>",
+            auth_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: AuthManager::create_token must return RpcResult<CreateTokenResponse> "
+                "(not bare Value)"
+            )
+        if "CreateTokenResponse" not in auth_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: AuthManager::create_token must stay typed as CreateTokenResponse"
+            )
+
+    doctor_rs = srv / "app_runtime/system_port/meta.rs"
+    if doctor_rs.is_file():
+        doctor_txt = doctor_rs.read_text(encoding="utf-8")
+        if re.search(
+            r"fn\s+doctor_payload\s*\([\s\S]*?\)\s*->\s*(?:serde_json::)?Value\b",
+            doctor_txt,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must return DoctorResponse (not bare Value)"
+            )
+        if not re.search(r"fn\s+doctor_payload\s*\([\s\S]*?\)\s*->\s*.*DoctorResponse\b", doctor_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must stay typed as DoctorResponse"
+            )
+    # 禁止 doctor_payload 回流到 launch_ops 并以 Value 返回。
+    launch_ops = srv / "app_runtime/launch_ops.rs"
+    if launch_ops.is_file():
+        launch_txt = launch_ops.read_text(encoding="utf-8")
+        if re.search(r"\bfn\s+doctor_payload\s*\(", launch_txt):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: doctor_payload must stay in app_runtime/system_port/meta.rs "
+                "(keep launch_ops under BUDGET-01)"
+            )
+
+    nodes_snap = repo / "native/crates/workstation-protocol/src/dto/launch.rs"
+    if nodes_snap.is_file():
+        snap_txt = nodes_snap.read_text(encoding="utf-8")
+        if re.search(
+            r"struct\s+WorkflowNodesSnapshot\s*\{[^}]*nodes:\s*Vec<\s*(?:serde_json::)?Value\s*>",
+            snap_txt,
+            re.S,
+        ):
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: WorkflowNodesSnapshot.nodes must not be Vec<Value> "
+                "(use Vec<WorkflowNodeRowData>; map to WorkflowNodeSnapshotItem in workflow_port)"
+            )
+        if "nodes: Vec<WorkflowNodeRowData>" not in snap_txt:
+            raise SystemExit(
+                "ARCH_GUARD_FAIL: WorkflowNodesSnapshot.nodes must stay typed as Vec<WorkflowNodeRowData>"
+            )
+
+    # Phase 3：store/mod.rs 保持装配-only；create_gate / transition / patch 不得回流。
+    if re.search(r"\bfn\s+create_gate\s*\(", store_txt):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::create_gate must stay in crate::gates_ops "
+            "(store/mod.rs is assembly-only)"
+        )
+    if re.search(
+        r"\bfn\s+(?:transition_task_status(?:_with_patch)?|patch_task)\s*\(",
+        store_txt,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store transition/patch helpers must stay in crate::task_status "
+            "(store/mod.rs is assembly-only)"
+        )
+    if "fn decode_task_patch" in store_txt or "fn decode_task_patch_for_transition" in store_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Value→TaskPatch decode helpers must stay deleted from store/mod.rs"
+        )
+
+    gates_ops = srv / "gates_ops.rs"
+    if not gates_ops.is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: missing crate::gates_ops "
+            "(Store::create_gate notify orchestration must live outside store/)"
+        )
+    gates_ops_txt = gates_ops.read_text(encoding="utf-8")
+    if not re.search(r"\bfn\s+create_gate\s*\(", gates_ops_txt):
+        raise SystemExit("ARCH_GUARD_FAIL: crate::gates_ops must define Store::create_gate")
+    if "notify_status_change" not in gates_ops_txt or "waiting_gate" not in gates_ops_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::gates_ops::create_gate must keep waiting_gate status notify"
+        )
+
+    task_status = srv / "task_status.rs"
+    if not task_status.is_file():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: missing crate::task_status "
+            "(Store transition/patch notify orchestration must live outside store/)"
+        )
+    task_status_txt = task_status.read_text(encoding="utf-8")
+    # Phase 3 反回归：patch/transition_with_patch 必须吃 TaskPatch（禁止裸 Value / 解码回流）。
+    if re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*Value\b",
+        task_status_txt,
+        re.S,
+    ) or re.search(r"fn\s+patch_task\s*\([^)]*patch:\s*Value\b", task_status_txt, re.S):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Store::patch_task / transition_task_status_with_patch must take TaskPatch "
+            "(not serde_json::Value); construct typed patches at call sites"
+        )
+    if "fn decode_task_patch" in task_status_txt or "fn decode_task_patch_for_transition" in task_status_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: Value→TaskPatch decode helpers must stay deleted from crate::task_status"
+        )
+    if not re.search(
+        r"fn\s+transition_task_status_with_patch\s*\([^)]*patch:\s*TaskPatch\b",
+        task_status_txt,
+        re.S,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::task_status::transition_task_status_with_patch must keep TaskPatch params"
+        )
+    if not re.search(
+        r"fn\s+patch_task\s*\([^)]*patch:\s*TaskPatch\b",
+        task_status_txt,
+        re.S,
+    ):
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::task_status::patch_task must keep TaskPatch params"
+        )
+    if "notify_status_change" not in task_status_txt:
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: crate::task_status transitions must keep TaskStatusPublisher notify"
         )
 
     types_txt = (srv / "types.rs").read_text(encoding="utf-8")
@@ -931,7 +1378,12 @@ def check_guard4_server(
     for needle in ("StudioIntent::SaveDraft", "StudioIntent::Apply", "StudioEvent::Intent(StudioIntent::SaveLayout)"):
         if needle not in ws:
             raise SystemExit(f"ARCH_GUARD_FAIL: desktop Studio state not wired through Reducer intent {needle}")
-    core_reducer = (repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs").read_text(encoding="utf-8")
+    core_reducer_rs = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs"
+    core_reducer_parts = [core_reducer_rs.read_text(encoding="utf-8")] if core_reducer_rs.is_file() else []
+    core_reducer_dir = repo / "apps/desktop/crates/workstation-desktop-core/src/reducer"
+    if core_reducer_dir.is_dir():
+        core_reducer_parts.extend(f.read_text(encoding="utf-8") for f in sorted(core_reducer_dir.rglob("*.rs")))
+    core_reducer = "\n".join(core_reducer_parts)
     if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not in core_reducer:
         raise SystemExit(
             "ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks"
@@ -940,13 +1392,19 @@ def check_guard4_server(
     oversized_count = len(baseline.get("guard4_oversized_rpc_arms", {}))
     thin_count = len(all_arms) - oversized_count
     total_non_server_ae = sum(non_server_append_event.values())
+    total_app_bridge = sum(app_bridge_counts.values())
     print(
         f"  OK: {len(all_arms)} server RPC arms covered ({thin_count} thin <= {RPC_ARM_MAX_LINES} lines, "
         f"{oversized_count} ratcheted), {total_non_server_ae} non-server append_event() calls ratcheted "
-        f"across {len(non_server_append_event)} files, zero rusqlite in server/supervisor/workflow/offloaded store, "
+        f"across {len(non_server_append_event)} files, AppHandles.app bridge ratcheted at {total_app_bridge} "
+        f"across {len(app_bridge_counts)} files, zero rusqlite in server/supervisor/workflow/offloaded store, "
         "workstation_infrastructure isolated, zero literal task_done, DomainError downcast, "
         "retryable=false default, Reducer save/apply/merge wiring"
     )
+    check_file_budgets(repo)
+    print("  OK: BUDGET-01 all src/ production .rs files <= 500 non-test lines")
+    check_application_ports_typed(repo)
+    print("  OK: application ports are typed (zero bare Value/serde_json contracts)")
 
 
 def main(argv: list[str] | None = None) -> int:

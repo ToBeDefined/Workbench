@@ -75,14 +75,25 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     let hub = Arc::new(Hub::new());
     let db = crate::db::Db::open(&config.home.join("workstation-server.db")).await?;
-    let store = Store::new(db, hub.clone());
-    store.reconcile_leases().await.ok();
-    if let Err(e) = store.recover_after_restart().await {
-        eprintln!(
-            "[workstation-server] recover_after_restart warning: {}",
-            e.message
-        );
-    }
+    // Supervisor 先于 Store 创建，以便构造期注入 TaskStatusPublisher（无 late-bound 钩子）。
+    let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
+    // 装配层注入 EventBroadcaster + TaskStatusPublisher；Store 不再持有 Hub / status_hook。
+    let store = Store::with_broadcaster(db, Arc::new(crate::hub::HubEventBroadcaster(hub.clone())))
+        .with_status_publisher(Arc::new(crate::supervisor::SupervisorStatusPublisher(
+            Arc::downgrade(&supervisor),
+        )))
+        .with_pool_reset_runner(crate::pool_reset::verify_pool_reset_runner());
+    store.repos.leases.reconcile_leases().await.ok();
+    let recovery = match store.recover_after_restart().await {
+        Ok(summary) => Some(summary),
+        Err(e) => {
+            eprintln!(
+                "[workstation-server] recover_after_restart warning: {}",
+                e.message
+            );
+            None
+        }
+    };
     if let Err(e) = store.seed_builtin_templates().await {
         eprintln!(
             "[workstation-server] seed_builtin_templates warning: {}",
@@ -90,43 +101,53 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         );
     }
 
-    let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
-    {
-        let sup_weak = Arc::downgrade(&supervisor);
-        store.set_status_hook(Arc::new(move |task_id, status| {
-            if let Some(sup) = sup_weak.upgrade() {
-                sup.publish_task_status(task_id, status);
-            }
-        }));
+    // Hub overview 推送与状态发布在恢复完成后由装配层显式应用。
+    if let Some(summary) = recovery.as_ref() {
+        for push in &summary.overview_pushes {
+            hub.publish_push(
+                "overview",
+                json!({
+                    "reason": "recovery_gate_opened",
+                    "taskId": push.task_id,
+                    "gateId": push.gate_id,
+                }),
+            );
+            store.notify_status_change(&push.task_id, "waiting_gate");
+        }
     }
-    for tid in store.list_local_trusted_task_ids().await {
+    for tid in store
+        .repos
+        .meta
+        .list_local_trusted_task_ids()
+        .await
+        .unwrap_or_default()
+    {
         supervisor.authorize_local_task(&tid);
     }
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), config.home.clone());
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
 
-    let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&config);
-    let state = Arc::new_cyclic(|weak| {
-        let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
-            weak.clone(),
-            store.clone(),
-            hub.clone(),
-        ));
-        AppState {
-            config: config.clone(),
-            store,
-            hub,
-            supervisor,
-            gitlab,
-            auth,
-            app_runtime,
-            workspace_roots_cache,
-            started_at: now_ms(),
-            shutdown_tx,
-        }
+    let workspace_roots_cache = Arc::new(crate::workspace::WorkspaceRootsCache::new(&config));
+    let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
+        &config,
+        &gitlab,
+        workspace_roots_cache.clone(),
+        store.clone(),
+    ));
+    let state = Arc::new(AppState {
+        config: config.clone(),
+        store,
+        hub,
+        supervisor,
+        gitlab,
+        auth,
+        app_runtime,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
     });
-    state.spawn_maintenance();
+    crate::spawn_maintenance(state.store.clone(), &state.shutdown_tx);
 
     if config.socket_path.exists() {
         if UnixStream::connect(&config.socket_path).await.is_ok() {
@@ -250,597 +271,13 @@ fn load_key(p: &Path) -> anyhow::Result<rustls::pki_types::PrivateKeyDer<'static
     })
 }
 
-fn split_origin_and_path(normalized_uri: &str) -> Option<(&str, &str)> {
-    let pos = normalized_uri.find("://")?;
-    let after = &normalized_uri[pos + 3..];
-    let slash = after.find('/')?;
-    let split_idx = pos + 3 + slash;
-    Some((&normalized_uri[..split_idx], &normalized_uri[split_idx..]))
-}
+mod session;
+mod ws;
 
-fn derive_expected_htu(
-    public_base_url: Option<&str>,
-    is_tls: bool,
-    host_header: Option<&str>,
-    bound_addr: &str,
-    req_path: &str,
-) -> Option<String> {
-    let clean_path = req_path
-        .split(['?', '#'])
-        .next()
-        .filter(|p| !p.is_empty() && p.starts_with('/'))
-        .unwrap_or("/");
-
-    if let Some(base) = public_base_url.map(str::trim).filter(|s| !s.is_empty()) {
-        let norm_base = crate::auth::normalize_htu(base)?;
-        if let Some((scheme_host, base_path)) = split_origin_and_path(&norm_base) {
-            if base_path == "/" {
-                return crate::auth::normalize_htu(&format!("{scheme_host}{clean_path}"));
-            }
-            return Some(norm_base);
-        }
-        return Some(norm_base);
-    }
-
-    let scheme = if is_tls { "https" } else { "http" };
-    let host = host_header
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(bound_addr);
-    if host.is_empty() {
-        return None;
-    }
-    crate::auth::normalize_htu(&format!("{scheme}://{host}{clean_path}"))
-}
-
-async fn handle_ws_auth_login(
-    state: &Arc<AppState>,
-    peer: &str,
-    params: &Value,
-    expected_htu: Option<&str>,
-) -> Result<(Vec<String>, String), (&'static str, &'static str, &'static str)> {
-    let token = params.get("token").and_then(Value::as_str).unwrap_or("");
-    let proof = params.get("dpop").and_then(Value::as_str).unwrap_or("");
-    let rate_key = peer.strip_prefix("ws:").unwrap_or(peer);
-    if state.auth.is_ip_locked(rate_key) {
-        return Err(("RATE_LIMITED", "too many failed auth attempts", "locked"));
-    }
-    let Some(expected_htu) = expected_htu else {
-        state.auth.record_auth_failure(rate_key);
-        return Err((
-            "UNAUTHENTICATED",
-            "invalid token or DPoP proof",
-            "bad_credentials",
-        ));
-    };
-    if let Some((sc, pid, Some(expected_jkt))) = state.auth.verify_token(token).await
-        && !proof.is_empty()
-        && let Ok(jwk) = state.auth.dpop_verify(proof, "WS", expected_htu).await
-        && crate::auth::constant_time_eq(
-            crate::auth::jwk_thumbprint(&jwk).as_bytes(),
-            expected_jkt.as_bytes(),
-        )
-    {
-        state.auth.record_auth_success(rate_key);
-        return Ok((sc, pid));
-    }
-    state.auth.record_auth_failure(rate_key);
-    Err((
-        "UNAUTHENTICATED",
-        "invalid token or DPoP proof",
-        "bad_credentials",
-    ))
-}
-
-async fn handle_ws_tcp(
-    state: Arc<AppState>,
-    tcp: TcpStream,
-    acceptor: Option<tokio_rustls::TlsAcceptor>,
-    peer: SocketAddr,
-    bound_addr: String,
-) {
-    let peer_ip = peer.ip().to_string();
-    if state.auth.is_ip_locked(&peer_ip) {
-        return;
-    }
-    let is_tls = acceptor.is_some();
-    let bio = if let Some(acc) = acceptor {
-        match acc.accept(tcp).await {
-            Ok(tls) => BoxedIo::Tls(Box::new(tls)),
-            Err(_) => return,
-        }
-    } else {
-        BoxedIo::Plain(tcp)
-    };
-
-    let state2 = state.clone();
-    let captured_host: Arc<StdMutex<Option<String>>> = Arc::new(StdMutex::new(None));
-    let captured_path: Arc<StdMutex<String>> = Arc::new(StdMutex::new("/".to_string()));
-    let host_slot = captured_host.clone();
-    let path_slot = captured_path.clone();
-    let res = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio_tungstenite::accept_hdr_async(
-            bio,
-            move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
-                  resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
-                if let Some(h) = req
-                    .headers()
-                    .get("host")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    *host_slot.lock() = Some(h.to_string());
-                }
-                let p = req.uri().path();
-                if !p.is_empty() {
-                    *path_slot.lock() = p.to_string();
-                }
-                Ok(resp)
-            },
-        ),
-    )
-    .await;
-
-    let Ok(Ok(ws)) = res else { return };
-
-    let host_hdr = captured_host.lock().clone();
-    let req_path = captured_path.lock().clone();
-    let expected_htu = derive_expected_htu(
-        state2.config.public_base_url.as_deref(),
-        is_tls,
-        host_hdr.as_deref(),
-        &bound_addr,
-        &req_path,
-    );
-
-    // Authenticate after HTTP upgrade via first message (keeps single universal ACP/WS wire) OR header pre-check:
-    // For stronger security we require headers OR immediate first-message auth within 5s; run session with unauthenticated until auth RPC:
-    let (w, r) = ws.split();
-    run_session_with_mode(
-        state2,
-        WsR { r },
-        WsW { w },
-        vec![],
-        false,
-        "pending-auth".into(),
-        format!("ws:{}", peer_ip),
-        true,
-        expected_htu,
-    )
-    .await;
-}
-
-async fn run_session<R: WireRead + 'static, W: WireWrite + 'static>(
-    state: Arc<AppState>,
-    r: R,
-    w: W,
-    scopes: Vec<String>,
-    full: bool,
-    principal: String,
-    peer: String,
-) {
-    run_session_with_mode(state, r, w, scopes, full, principal, peer, false, None).await;
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
-    state: Arc<AppState>,
-    mut r: R,
-    mut w: W,
-    mut scopes: Vec<String>,
-    mut full: bool,
-    mut principal: String,
-    peer: String,
-    require_auth_first: bool,
-    expected_htu: Option<String>,
-) {
-    if *state.shutdown_tx.borrow() {
-        return;
-    }
-
-    let (rpc_tx, mut rpc_rx) = mpsc::channel::<Value>(SESSION_RPC_QUEUE_CAP);
-    let (push_tx, mut push_rx) = mpsc::channel::<Value>(SESSION_PUSH_QUEUE_CAP);
-    let mut writer_task = tokio::spawn(async move {
-        let mut rpc_closed = false;
-        let mut push_closed = false;
-        loop {
-            let frame = if !rpc_closed && !push_closed {
-                tokio::select! {
-                    biased;
-                    v = rpc_rx.recv() => match v {
-                        Some(v) => v,
-                        None => {
-                            rpc_closed = true;
-                            continue;
-                        }
-                    },
-                    v = push_rx.recv() => match v {
-                        Some(v) => v,
-                        None => {
-                            push_closed = true;
-                            continue;
-                        }
-                    },
-                }
-            } else if !rpc_closed {
-                match rpc_rx.recv().await {
-                    Some(v) => v,
-                    None => break,
-                }
-            } else if !push_closed {
-                match push_rx.recv().await {
-                    Some(v) => v,
-                    None => break,
-                }
-            } else {
-                break;
-            };
-            if w.send_value(frame).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    let client_id = state.hub.register(
-        rpc_tx.clone(),
-        scopes.clone(),
-        principal.clone(),
-        peer.clone(),
-        full,
-    );
-    let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
-    let (stop_tx, stop_rx) = watch::channel(false);
-
-    // Subscription forwarder: filter-first before JSON allocation, non-blocking push_tx,
-    // and coalesced SQLite catch-up when ev_rx lags or push_tx overflows.
-    {
-        let state_c = state.clone();
-        let subs_c = subs.clone();
-        let push_out = push_tx.clone();
-        let mut ev_rx = state.hub.event_tx.subscribe();
-        let mut hub_push_rx = state.hub.push_tx.subscribe();
-        let mut stop_c = stop_rx.clone();
-        tokio::spawn(async move {
-            'fwd: loop {
-                tokio::select! {
-                    _ = crate::wait_for_true(&mut stop_c) => { break; }
-                    ev_res = ev_rx.recv() => {
-                        match ev_res {
-                            Ok(ev) => {
-                                let targets: Vec<(EventSubTarget, bool)> = {
-                                    let map = subs_c.lock();
-                                    map.iter()
-                                        .filter(|(_, s)| {
-                                            s.kind == "events"
-                                                && s.task_id
-                                                    .as_deref()
-                                                    .map(|t| ev.task_id.as_deref() == Some(t))
-                                                    .unwrap_or(true)
-                                        })
-                                        .map(|(k, s)| {
-                                            let visible = event_visible_to_auth(
-                                                &ev.kind,
-                                                s.include_gates,
-                                                s.include_evidence,
-                                            );
-                                            (
-                                                EventSubTarget {
-                                                    sub_key: k.clone(),
-                                                    channel: s.channel.clone(),
-                                                    task_filter: s.task_id.clone(),
-                                                    ev_state: s.ev_state.clone(),
-                                                    include_gates: s.include_gates,
-                                                    include_evidence: s.include_evidence,
-                                                },
-                                                visible,
-                                            )
-                                        })
-                                        .collect()
-                                };
-                                if targets.is_empty() {
-                                    continue;
-                                }
-                                let data = if targets.iter().any(|(_, visible)| *visible) {
-                                    Some(event_envelope_to_json(&ev))
-                                } else {
-                                    None
-                                };
-                                for (target, visible) in targets {
-                                    let mut trigger_catchup = false;
-                                    {
-                                        let mut guard = target.ev_state.lock();
-                                        let last = guard.last_seq;
-                                        if !visible {
-                                            if guard.pending.is_none() && ev.seq > last {
-                                                guard.last_seq = ev.seq;
-                                            }
-                                            continue;
-                                        }
-                                        let ev_json = data
-                                            .as_ref()
-                                            .expect("visible target ensures serialized event");
-                                        if let Some(ref mut pending) = guard.pending {
-                                            if ev.seq > last {
-                                                if pending.len() < MAX_PENDING_EVENTS_BUFFER {
-                                                    pending.push((ev.seq, ev_json.clone()));
-                                                } else {
-                                                    pending.clear();
-                                                    guard.needs_catchup = true;
-                                                }
-                                            }
-                                        } else if ev.seq > last {
-                                            let frame = crate::ndjson::notification(
-                                                &target.channel,
-                                                ev_json.clone(),
-                                            );
-                                            match push_out.try_send(frame) {
-                                                Ok(()) => {
-                                                    guard.last_seq = ev.seq;
-                                                }
-                                                Err(TrySendError::Full(_)) => {
-                                                    guard.pending = Some(Vec::new());
-                                                    guard.needs_catchup = true;
-                                                    if !guard.catchup_running {
-                                                        guard.catchup_running = true;
-                                                        trigger_catchup = true;
-                                                    }
-                                                }
-                                                Err(TrySendError::Closed(_)) => {
-                                                    break 'fwd;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if trigger_catchup {
-                                        spawn_events_catchup(
-                                            state_c.clone(),
-                                            subs_c.clone(),
-                                            target,
-                                            push_out.clone(),
-                                            stop_c.clone(),
-                                        );
-                                    }
-                                }
-                            }
-                            Err(RecvError::Lagged(_)) => {
-                                let event_subs: Vec<EventSubTarget> = {
-                                    let map = subs_c.lock();
-                                    map.iter()
-                                        .filter(|(_, s)| s.kind == "events")
-                                        .map(|(k, s)| EventSubTarget {
-                                            sub_key: k.clone(),
-                                            channel: s.channel.clone(),
-                                            task_filter: s.task_id.clone(),
-                                            ev_state: s.ev_state.clone(),
-                                            include_gates: s.include_gates,
-                                            include_evidence: s.include_evidence,
-                                        })
-                                        .collect()
-                                };
-                                for target in event_subs {
-                                    let trigger_catchup = {
-                                        let mut guard = target.ev_state.lock();
-                                        if guard.pending.is_none() {
-                                            guard.pending = Some(Vec::new());
-                                        }
-                                        guard.needs_catchup = true;
-                                        if !guard.catchup_running {
-                                            guard.catchup_running = true;
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    };
-                                    if trigger_catchup {
-                                        spawn_events_catchup(
-                                            state_c.clone(),
-                                            subs_c.clone(),
-                                            target,
-                                            push_out.clone(),
-                                            stop_c.clone(),
-                                        );
-                                    }
-                                }
-                            }
-                            Err(RecvError::Closed) => break 'fwd,
-                        }
-                    }
-                    push_res = hub_push_rx.recv() => {
-                        match push_res {
-                            Ok(push_item) => {
-                                let (topic, raw_data) = push_item.as_ref();
-                                let channels: Vec<String> = {
-                                    let map = subs_c.lock();
-                                    map.values()
-                                        .filter(|s| {
-                                            s.kind == "topic"
-                                                && (s.topic == *topic || s.topic == "*")
-                                        })
-                                        .map(|s| s.channel.clone())
-                                        .collect()
-                                };
-                                if channels.is_empty() {
-                                    continue;
-                                }
-                                let mut data = raw_data.clone();
-                                if let Some(obj) = data.as_object_mut() {
-                                    obj.entry("_topic".to_string())
-                                        .or_insert_with(|| Value::String(topic.clone()));
-                                }
-                                for ch in channels {
-                                    if let Err(TrySendError::Closed(_)) =
-                                        push_out.try_send(crate::ndjson::notification(&ch, data.clone()))
-                                    {
-                                        break 'fwd;
-                                    }
-                                }
-                            }
-                            Err(RecvError::Lagged(_)) => continue,
-                            Err(RecvError::Closed) => break 'fwd,
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    let mut authed_ok = !require_auth_first;
-    if !require_auth_first {
-        authed_ok = true;
-    }
-
-    loop {
-        tokio::select! {
-            _ = stop_rx_changed_or_shutdown(&state) => {
-                break;
-            }
-            incoming = r.recv_value() => {
-                let Ok(Some(val)) = incoming else { break };
-                let id = val.get("id").cloned().unwrap_or(Value::Null);
-                let method = val.get("method").or_else(|| val.get("cmd")).and_then(Value::as_str).unwrap_or("").to_string();
-                let params = val.get("params").or_else(|| val.get("data")).cloned().unwrap_or_else(|| json!({}));
-
-                if method == "auth.login" || method == "auth.dpopLogin" {
-                    // Header-less first-message token login over WS: server-derived expected_htu and JWK-bound DPoP proof required
-                    match handle_ws_auth_login(&state, &peer, &params, expected_htu.as_deref()).await
-                    {
-                        Ok((sc, pid)) => {
-                            scopes = sc;
-                            full = false;
-                            principal = pid;
-                            authed_ok = true;
-                            let _ = rpc_tx
-                                .send(response_ok(
-                                    &id,
-                                    json!({ "ok": true, "principalId": principal, "scopes": scopes }),
-                                ))
-                                .await;
-                        }
-                        Err((code, msg, reason)) => {
-                            let _ = rpc_tx
-                                .send(response_err(&id, code, msg, Some(reason), false))
-                                .await;
-                        }
-                    }
-                    continue;
-                }
-
-                if require_auth_first && !authed_ok {
-                    let _ = rpc_tx.send(response_err(&id, "UNAUTHENTICATED", "authenticate via auth.login first", Some("login_required"), false)).await;
-                    continue;
-                }
-
-                // Bridge-local methods handled natively (always scoped by caller's real ConnAuth).
-                // Spawn bridge.subscribe onto a background task so snapshots and SQLite replay
-                // never block subsequent RPCs on this connection.
-                if method == "bridge.subscribe" {
-                    let st_c = state.clone();
-                    let subs_c = subs.clone();
-                    let rpc_c = rpc_tx.clone();
-                    let push_c = push_tx.clone();
-                    let mut stop_c = stop_rx.clone();
-                    let caller_auth = ConnAuth {
-                        scopes: scopes.clone(),
-                        full,
-                        principal: principal.clone(),
-                        peer: peer.clone(),
-                    };
-                    tokio::spawn(async move {
-                        let res = BridgeSubscriptionCoordinator::handle_bridge_local(
-                            &st_c,
-                            &subs_c,
-                            &push_c,
-                            &mut stop_c,
-                            &method,
-                            params,
-                            &caller_auth,
-                        )
-                        .await;
-                        let frame = match res {
-                            Ok(v) => response_ok(&id, v),
-                            Err(e) => response_err_rpc(&id, &e),
-                        };
-                        let _ = send_cancellable(&rpc_c, frame, &mut stop_c).await;
-                    });
-                    continue;
-                }
-
-                if method.starts_with("bridge.") || method == "subscription.unsubscribe" || method == "rpc.unsubscribe" || method == "unsubscribe" {
-                    let caller_auth = ConnAuth { scopes: scopes.clone(), full, principal: principal.clone(), peer: peer.clone() };
-                    let mut stop_c = stop_rx.clone();
-                    let res = BridgeSubscriptionCoordinator::handle_bridge_local(&state, &subs, &push_tx, &mut stop_c, &method, params, &caller_auth).await;
-                    match res {
-                        Ok(v) => { let _ = rpc_tx.send(response_ok(&id, v)).await; }
-                        Err(e) => { let _ = rpc_tx.send(response_err_rpc(&id, &e)).await; }
-                    }
-                    continue;
-                }
-
-                if method.ends_with(".subscribe") && method != "events.subscribe" {
-                    // Generic topic or RPC subscription handled natively in a background task
-                    // so initial snapshot / SQLite replay never stalls the receive loop.
-                    let st_c = state.clone();
-                    let subs_c = subs.clone();
-                    let rpc_c = rpc_tx.clone();
-                    let push_c = push_tx.clone();
-                    let mut stop_c = stop_rx.clone();
-                    let caller_auth = ConnAuth {
-                        scopes: scopes.clone(),
-                        full,
-                        principal: principal.clone(),
-                        peer: peer.clone(),
-                    };
-                    tokio::spawn(async move {
-                        let res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-                            &st_c,
-                            &subs_c,
-                            &id,
-                            method.as_str(),
-                            params,
-                            &push_c,
-                            &mut stop_c,
-                            &caller_auth,
-                        )
-                        .await;
-                        let frame = match res {
-                            Ok(v) => response_ok(&id, v),
-                            Err(e) => response_err_rpc(&id, &e),
-                        };
-                        let _ = send_cancellable(&rpc_c, frame, &mut stop_c).await;
-                    });
-                    continue;
-                }
-
-                let st_c = state.clone();
-                let rpc_c = rpc_tx.clone();
-                let scopes_c = scopes.clone();
-                let principal_c = principal.clone();
-                let peer_c = peer.clone();
-                tokio::spawn(async move {
-                    let auth = ConnAuth { scopes: scopes_c, full, principal: principal_c, peer: peer_c };
-                    match invoke_method(&st_c, &method, params, &auth).await {
-                        Ok(v) => { let _ = rpc_c.send(response_ok(&id, v)).await; }
-                        Err(e) => { let _ = rpc_c.send(response_err_rpc(&id, &e)).await; }
-                    }
-                });
-            }
-        }
-    }
-
-    let _ = stop_tx.send(true);
-    state.hub.unregister(client_id);
-    drop(rpc_tx);
-    drop(push_tx);
-    let _ = tokio::time::timeout(Duration::from_secs(2), &mut writer_task).await;
-    writer_task.abort();
-}
-
-async fn stop_rx_changed_or_shutdown(state: &Arc<AppState>) {
-    let mut rx = state.shutdown_tx.subscribe();
-    let _ = rx.wait_for(|&v| v).await;
-}
+use session::{run_session, run_session_with_mode};
+#[cfg(test)]
+use ws::{derive_expected_htu, split_origin_and_path};
+use ws::{handle_ws_auth_login, handle_ws_tcp};
 
 #[derive(Clone)]
 pub struct ConnAuth {
@@ -869,51 +306,32 @@ pub(super) fn actor_from_auth(auth: &ConnAuth) -> workstation_application::Actor
     )
 }
 
+/// 测试/兼容入口：从装配根派生 handles 后分发。
 pub async fn invoke_method(
     state: &Arc<AppState>,
     method: &str,
     params: Value,
     auth: &ConnAuth,
 ) -> RpcResult<Value> {
-    RpcRouter::default_router()
-        .dispatch(state, method, params, auth)
-        .await
-}
-struct EventSubTarget {
-    sub_key: String,
-    channel: String,
-    task_filter: Option<String>,
-    ev_state: Arc<StdMutex<EventSubState>>,
-    include_gates: bool,
-    include_evidence: bool,
+    invoke_with_handles(
+        &crate::app_runtime::AppHandles::from_state(state),
+        method,
+        params,
+        auth,
+    )
+    .await
 }
 
-fn spawn_events_catchup(
-    state: Arc<AppState>,
-    subs: Arc<StdMutex<HashMap<String, SubSpec>>>,
-    target: EventSubTarget,
-    push_tx: mpsc::Sender<Value>,
-    mut stop_rx: watch::Receiver<bool>,
-) {
-    tokio::spawn(async move {
-        let res = BridgeSubscriptionCoordinator::run_events_catchup_loop(
-            &state,
-            Some((&subs, &target.sub_key)),
-            &target.task_filter,
-            &target.ev_state,
-            &target.channel,
-            &push_tx,
-            &mut stop_rx,
-            target.include_gates,
-            target.include_evidence,
-        )
-        .await;
-        if res.is_err() {
-            let mut guard = target.ev_state.lock();
-            guard.catchup_running = false;
-            guard.needs_catchup = false;
-        }
-    });
+/// 会话/桥接热路径：直接吃 AppHandles，避免每请求克隆装配根。
+pub(crate) async fn invoke_with_handles(
+    handles: &crate::app_runtime::AppHandles,
+    method: &str,
+    params: Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
+    RpcRouter::default_router()
+        .dispatch(handles, method, params, auth)
+        .await
 }
 
 #[cfg(test)]
@@ -1119,20 +537,21 @@ mod tests {
             )
             .await
             .unwrap();
-        let token = issued["token"].as_str().unwrap().to_string();
+        let token = issued.token.clone();
 
         // Missing expected_htu records failures; 8 failures lock the IP (with ws: prefix stripped)
         let lock_peer = "ws:198.51.100.10";
         for _ in 0..8 {
-            let err = handle_ws_auth_login(&state, lock_peer, &json!({ "token": token }), None)
-                .await
-                .unwrap_err();
+            let err =
+                handle_ws_auth_login(&state.auth, lock_peer, &json!({ "token": token }), None)
+                    .await
+                    .unwrap_err();
             assert_eq!(err.0, "UNAUTHENTICATED");
             assert_eq!(err.2, "bad_credentials");
         }
         assert!(state.auth.is_ip_locked("198.51.100.10"));
         let locked_err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             lock_peer,
             &json!({
                 "token": token,
@@ -1147,14 +566,18 @@ mod tests {
 
         // Fresh IP: missing/invalid DPoP proof rejected
         let peer = "ws:198.51.100.20";
-        let err =
-            handle_ws_auth_login(&state, peer, &json!({ "token": token }), Some(expected_htu))
-                .await
-                .unwrap_err();
+        let err = handle_ws_auth_login(
+            &state.auth,
+            peer,
+            &json!({ "token": token }),
+            Some(expected_htu),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.0, "UNAUTHENTICATED");
 
         let err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": "not.a.valid.jwt" }),
             Some(expected_htu),
@@ -1166,7 +589,7 @@ mod tests {
         // Mismatched JWK thumbprint (valid DPoP signed by key B for token bound to key A) rejected
         let wrong_proof = sign_dpop_proof(&sk_b, &jwk_b, "WS", expected_htu, "jti-mismatch-0001");
         let err = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": wrong_proof }),
             Some(expected_htu),
@@ -1177,14 +600,14 @@ mod tests {
 
         // Accumulate 4 more failures (7 total, just under 8-failure lock threshold)
         for _ in 0..4 {
-            let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+            let _ = handle_ws_auth_login(&state.auth, peer, &json!({}), Some(expected_htu)).await;
         }
         assert!(!state.auth.is_ip_locked("198.51.100.20"));
 
         // Valid token + matching DPoP succeeds and clears failure counter
         let valid_proof = sign_dpop_proof(&sk_a, &jwk_a, "WS", expected_htu, "jti-valid-0001");
         let (scopes, pid) = handle_ws_auth_login(
-            &state,
+            &state.auth,
             peer,
             &json!({ "token": token, "dpop": valid_proof }),
             Some(expected_htu),
@@ -1198,7 +621,7 @@ mod tests {
         );
 
         // Confirm failure state was cleared: one subsequent failure does not trigger lockout
-        let _ = handle_ws_auth_login(&state, peer, &json!({}), Some(expected_htu)).await;
+        let _ = handle_ws_auth_login(&state.auth, peer, &json!({}), Some(expected_htu)).await;
         assert!(!state.auth.is_ip_locked("198.51.100.20"));
     }
 
@@ -1218,7 +641,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let token = issued["token"].as_str().unwrap().to_string();
+        let token = issued.token.clone();
 
         let (in_tx, in_rx) = mpsc::channel::<Value>(64);
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);
@@ -1375,7 +798,13 @@ mod tests {
             "cwd": dir.path().to_string_lossy().to_string(),
         }))
         .unwrap();
-        let (task, _) = state.store.create_task(&req, "autonomy").await.unwrap();
+        let (task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(req.clone(), "autonomy".into())
+            .await
+            .unwrap();
 
         // Seed 504 more events (task_created is seq 1 => total seqs 1..=505) to exercise multi-batch replay across the 500-event page boundary
         let seeded: Vec<_> = (2..=505i64)
@@ -1390,8 +819,9 @@ mod tests {
         let (_stop_tx, mut stop_rx) = watch::channel(false);
         // Start after seq 2 to verify dedup/skip of seqs <= last_seq, with include_gates = false
         let ev_state = EventSubState::new_buffering(2);
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         BridgeSubscriptionCoordinator::replay_events_catchup(
-            &state,
+            &handles,
             None,
             &Some(task.id.clone()),
             &ev_state,
@@ -1422,7 +852,7 @@ mod tests {
         drop(closed_rx);
         let ev_state_closed = EventSubState::new_buffering(0);
         let err = BridgeSubscriptionCoordinator::replay_events_catchup(
-            &state,
+            &handles,
             None,
             &Some(task.id),
             &ev_state_closed,
@@ -1517,6 +947,7 @@ mod tests {
     #[tokio::test]
     async fn handle_bridge_local_covers_control_auth_snapshot_and_rollback() {
         let (_dir, state) = AppState::for_test().await;
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
@@ -1525,7 +956,7 @@ mod tests {
 
         // bridge.ping, bridge.status, bridge.resync, unknown method
         let ping = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1539,7 +970,7 @@ mod tests {
         assert_eq!(ping["subscriptions"], 0);
 
         let status = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1552,7 +983,7 @@ mod tests {
         assert_eq!(status["connected"], true);
 
         let resync = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1565,7 +996,7 @@ mod tests {
         assert_eq!(resync["resynced"], 0);
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1579,7 +1010,7 @@ mod tests {
 
         // Rejection of nested bridge.* and other *.subscribe methods
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1592,7 +1023,7 @@ mod tests {
         assert_eq!(err.code, "INVALID_INPUT");
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1606,7 +1037,7 @@ mod tests {
 
         // Remote wildcard and custom topic denials (local_only)
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1620,7 +1051,7 @@ mod tests {
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
 
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1635,7 +1066,7 @@ mod tests {
 
         // snapshotMethod: bridge.* rejected
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1650,7 +1081,7 @@ mod tests {
         // snapshotMethod: fail-closed when caller lacks scope for snapshotMethod
         let minimal_auth = auth_with(&["task:read"], false);
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1671,7 +1102,7 @@ mod tests {
 
         // Authorized snapshotMethod + events.subscribe pushes snapshot and registers subscription
         let sub_res = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1695,7 +1126,7 @@ mod tests {
 
         // Unsubscribe by subscriptionId
         let unsub1 = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1710,7 +1141,7 @@ mod tests {
 
         // Subscribe again and unsubscribe by channel name
         BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1725,7 +1156,7 @@ mod tests {
         .await
         .unwrap();
         let unsub2 = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1740,7 +1171,7 @@ mod tests {
 
         // Unsubscribe missing returns unsubscribed: false
         let unsub_miss = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &out_tx,
             &mut stop_rx,
@@ -1761,7 +1192,7 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
         let err = BridgeSubscriptionCoordinator::handle_bridge_local(
-            &state,
+            &handles,
             &subs,
             &closed_tx,
             &mut stop_rx,
@@ -1782,6 +1213,7 @@ mod tests {
     #[tokio::test]
     async fn handle_generic_subscribe_handles_scopes_overview_snapshot_and_rollback() {
         let (_dir, state) = AppState::for_test().await;
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
         let subs: Arc<StdMutex<HashMap<String, SubSpec>>> = Arc::new(StdMutex::new(HashMap::new()));
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
         let (_stop_tx, mut stop_rx) = watch::channel(false);
@@ -1789,7 +1221,7 @@ mod tests {
         // Missing task:read rejected
         let no_scope_auth = auth_with(&[], false);
         let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(1),
             "overview.subscribe",
@@ -1806,7 +1238,7 @@ mod tests {
         // overview.subscribe registers topic sub and pushes initial overview snapshot
         let read_auth = auth_with(&["task:read"], false);
         let ov_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(2),
             "overview.subscribe",
@@ -1831,7 +1263,7 @@ mod tests {
 
         // Generic events subscribe activates live mode (pending == None)
         let ev_res = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(3),
             "tasks.subscribe",
@@ -1860,7 +1292,7 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::channel::<Value>(1);
         drop(closed_rx);
         let err = BridgeSubscriptionCoordinator::handle_generic_subscribe(
-            &state,
+            &handles,
             &subs,
             &json!(4),
             "tasks.subscribe",
@@ -1873,5 +1305,64 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, "INTERNAL_ERROR");
         assert!(!subs.lock().contains_key("ev-generic-rb"));
+    }
+
+    #[tokio::test]
+    async fn task_search_rpc_enforces_task_read_scope() {
+        // 原 store/events 门面 RPC 范围测试：经 repos.events 写入后仍走 task.search 鉴权。
+        use crate::server::registry::{RpcRouter, local_test_auth, remote_test_auth};
+
+        let (dir, state) = crate::AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(
+                crate::store::test_launch_req("Searchable task", dir.path()),
+                "autonomy".into(),
+            )
+            .await
+            .unwrap();
+        state
+            .store
+            .seed_events_for_test(vec![(
+                Some(task.id.clone()),
+                "agent_message".to_string(),
+                json!({ "text": "UniqueTranscriptNeedle42 in parser.rs" }),
+            )])
+            .await
+            .unwrap();
+
+        let router = RpcRouter::with_builtins();
+        let auth = local_test_auth();
+        let handles = crate::app_runtime::AppHandles::from_state(&state);
+        let found = router
+            .dispatch(
+                &handles,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42",
+                    "limit": 10
+                }),
+                &auth,
+            )
+            .await
+            .unwrap();
+        assert_eq!(found["events"].as_array().unwrap().len(), 1);
+        assert_eq!(found["events"][0]["taskId"], task.id);
+
+        let denied_auth = remote_test_auth(&[]);
+        let err = router
+            .dispatch(
+                &handles,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42"
+                }),
+                &denied_auth,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
     }
 }

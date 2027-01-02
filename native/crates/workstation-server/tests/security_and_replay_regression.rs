@@ -289,7 +289,12 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         plan_mode: false,
         attachments: vec![],
     };
-    let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
+    let (t, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "autonomy".into())
+        .await
+        .unwrap();
     let tid = t.id.clone();
 
     // Seed 1,250 historical events in a single DB transaction (does not depend on live broadcast)
@@ -298,10 +303,15 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
             task_id: Some(tid.clone()),
             run_id: None,
             kind: "seed".into(),
-            payload: json!({ "i": i }),
+            payload: json!({ "i": i }).into(),
         })
         .collect();
-    let seeded = store.append_events_batch(seed_batch, false).await.unwrap();
+    let seeded = store
+        .repos
+        .events
+        .append_events_batch(seed_batch, false)
+        .await
+        .unwrap();
 
     // Global seq starts at 1 (task_created), so seed events are seq 2..=1251; after_seq of 13th seed is seq 14
     let s13 = seeded[12].seq;
@@ -314,7 +324,8 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     let writer_task = tokio::spawn(async move {
         for i in 0..120 {
             concurrent_store
-                .append_event(
+                .repos
+                .emit_event(
                     Some(concurrent_tid.clone()),
                     None,
                     "during_sub",
@@ -340,7 +351,8 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     writer_task.await.unwrap();
 
     let live_ev = store
-        .append_event(
+        .repos
+        .emit_event(
             Some(tid.clone()),
             None,
             "live_marker",
@@ -2249,6 +2261,8 @@ async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_pat
     let task_after_remote = handle
         .state
         .store
+        .repos
+        .tasks
         .get_task(&gate_task_id)
         .await
         .unwrap()

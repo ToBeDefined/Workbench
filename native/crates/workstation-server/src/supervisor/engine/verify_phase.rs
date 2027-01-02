@@ -1,14 +1,15 @@
+mod mobile;
 use super::super::helpers::short6;
 use super::super::{Supervisor, TaskRuntime};
 use super::turn_phase::{CompletedTurn, TurnContext};
-use crate::AppState;
+use crate::supervisor::LoopCtx;
 use crate::types::*;
 use crate::verify;
 use crate::workspace::{self, PreparedWorkspace};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use workstation_application::supervisor_policy;
+use workstation_application::{ports::TaskPatch, supervisor_policy};
 use workstation_domain::TaskStatus;
 
 pub(super) enum VerifyStepOutcome {
@@ -23,7 +24,7 @@ pub(super) enum VerifyStepOutcome {
 impl Supervisor {
     pub(super) async fn execute_verify_step(
         &self,
-        state: &Arc<AppState>,
+        state: &LoopCtx,
         task: &TaskRecord,
         rt: &Arc<TaskRuntime>,
         ws_ref: &PreparedWorkspace,
@@ -42,8 +43,8 @@ impl Supervisor {
         } = turn;
 
         // Mark implementation WU done, verification WU running
-        state
-            .store
+        let tasks = state.store.repos.tasks.clone();
+        tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_1", short6(task_id)),
@@ -52,8 +53,7 @@ impl Supervisor {
             )
             .await
             .ok();
-        state
-            .store
+        tasks
             .upsert_work_unit(
                 task_id,
                 &format!("wu_{}_2", short6(task_id)),
@@ -74,8 +74,7 @@ impl Supervisor {
 
         // Hypothesis proposed before verification verdict
         let hyp_id = new_id("hyp");
-        state
-            .store
+        tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -103,8 +102,7 @@ impl Supervisor {
         )
         .await;
         if rt.flags.rewind_requested.load(Ordering::SeqCst) {
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "cancelled",
@@ -112,7 +110,7 @@ impl Supervisor {
                     "interrupted for workspace rewind",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -125,8 +123,7 @@ impl Supervisor {
             rt.flags.pause_requested.store(false, Ordering::SeqCst);
             rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
             rt.set_cancel(false);
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "interrupted",
@@ -134,7 +131,7 @@ impl Supervisor {
                     "paused during verification",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -146,7 +143,10 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     target_st,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
@@ -156,8 +156,7 @@ impl Supervisor {
         }
         if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
             handle.close();
-            state
-                .store
+            tasks
                 .finish_run(
                     &run_id,
                     "cancelled",
@@ -165,7 +164,7 @@ impl Supervisor {
                     "cancelled during verification",
                     &base_tree,
                     "",
-                    Some("cancelled"),
+                    Some("cancelled".into()),
                     pump_res.cost_usd,
                     pump_res.tokens,
                 )
@@ -176,7 +175,7 @@ impl Supervisor {
                 .transition_task_status(task_id, TaskStatus::Cancelled, Some("task_cancelled"))
                 .await
                 .ok();
-            self.cancel_task_open_gates(state, task_id).await;
+            self.cancel_task_open_gates(&state.store, task_id).await;
             workspace::release_workspace(&state.store, ws_ref, task_id, false).await;
             *rt.workspace.lock() = None;
             *rt.driver.lock().await = None;
@@ -192,89 +191,12 @@ impl Supervisor {
         )
         .await;
 
-        if (ver.status == "passed" || ver.status == "none_configured")
-            && task.mode != "session"
-            && let Some(m_spec) = state.store.get_task_mobile_spec(task_id).await
-        {
-            state
-                .store
-                .append_event(
-                    Some(task_id.clone()),
-                    None,
-                    "mobile_verify_started",
-                    json!({ "platform": m_spec.platform, "attempt": attempt }),
-                )
-                .await
-                .ok();
-            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
-            let m_res = crate::app_runtime::mobile_run_verify(
-                &state.store,
-                task_id,
-                std::path::Path::new(&eff_cwd),
-                &m_spec,
-                &tools,
-            )
-            .await;
-            if m_res.status == "infra_busy" {
-                state
-                    .store
-                    .create_gate(
-                        Some(task_id.clone()),
-                        "device_busy",
-                        "移动设备/模拟器正被占用",
-                        &m_res.summary,
-                        "medium",
-                        &json!({ "kind": "device_busy" }),
-                        vec![
-                            GateChoice {
-                                id: "retry_pool".into(),
-                                label: "重试验证".into(),
-                                rule_prefixes: Vec::new(),
-                            },
-                            GateChoice {
-                                id: "abort".into(),
-                                label: "终止任务".into(),
-                                rule_prefixes: Vec::new(),
-                            },
-                        ],
-                        Some("retry_pool".into()),
-                        json!({}),
-                        None,
-                    )
-                    .await
-                    .ok();
-                state
-                    .store
-                    .transition_task_status_with_patch(
-                        task_id,
-                        TaskStatus::Stagnated,
-                        json!({ "activeRunId": Value::Null }),
-                        None,
-                    )
-                    .await
-                    .ok();
-                state.hub.publish_push(
-                    "overview",
-                    json!({ "reason": "device_busy", "taskId": task_id }),
-                );
-                *rt.driver.lock().await = Some(handle);
-                return Ok(VerifyStepOutcome::ExitLoop);
-            }
-            ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
-            if let Some(obj) = ver.log_digest.as_object_mut() {
-                obj.insert("mobile".into(), crate::app_runtime::mobile_to_value(&m_res));
-                if !m_res.screenshots.is_empty() {
-                    obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
-                }
-            }
-            if m_res.passed {
-                ver.status = "passed".into();
-            } else {
-                ver.status = "failed".into();
-                ver.signature_hash =
-                    sha256_hex(format!("mobile:{}:{}", m_res.platform, m_res.summary).as_bytes());
-            }
-        }
+        let handle =
+            match mobile::run_if_needed(state, task, rt, &eff_cwd, attempt, &mut ver, handle).await
+            {
+                Ok(h) => h,
+                Err(outcome) => return Ok(outcome),
+            };
 
         let ver_rec = VerificationRecord {
             id: new_id("ver"),
@@ -294,14 +216,13 @@ impl Supervisor {
             log_artifact_id: log_path.clone(),
             created_at: now_ms(),
         };
-        state.store.save_verification(&ver_rec).await.ok();
+        tasks.save_verification(ver_rec.clone()).await.ok();
         let run_status = match ver.status.as_str() {
             "passed" => "passed",
             "none_configured" => "unverified",
             _ => "failed",
         };
-        state
-            .store
+        tasks
             .finish_run(
                 &run_id,
                 run_status,
@@ -309,7 +230,7 @@ impl Supervisor {
                 &ver.summary,
                 &ver.tree_hash,
                 &ver.signature_hash,
-                Some(&ver.status),
+                Some(ver.status.clone()),
                 pump_res.cost_usd,
                 pump_res.tokens,
             )
@@ -317,8 +238,7 @@ impl Supervisor {
             .ok();
 
         if ver.status == "none_configured" {
-            state
-                .store
+            tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -371,8 +291,7 @@ impl Supervisor {
         }
 
         if ver.status == "passed" {
-            state
-                .store
+            tasks
                 .upsert_hypothesis(
                     task_id,
                     &hyp_id,
@@ -382,8 +301,7 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            state
-                .store
+            tasks
                 .upsert_work_unit(
                     task_id,
                     &format!("wu_{}_2", short6(task_id)),
@@ -397,18 +315,26 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Done,
-                    json!({ "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        failure_sig: Some(String::new()),
+                        repeat_fail_count: Some(0),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
                 .ok();
             state
                 .store
-                .append_task_done(
-                    task_id,
+                .repos
+                .emit_event(
+                    Some(task_id.to_string()),
                     Some(run_id.clone()),
+                    workstation_protocol::event::TASK_DONE_KIND,
                     workstation_protocol::TaskDonePayload::new(ver.summary.clone())
-                        .with_tree_hash(ver.tree_hash.clone()),
+                        .with_tree_hash(ver.tree_hash.clone())
+                        .to_value(),
                 )
                 .await
                 .ok();
@@ -435,8 +361,7 @@ impl Supervisor {
             ctx.repeat_fail = 1;
             ctx.last_failed_sig = fail_sig.clone();
         }
-        state
-            .store
+        tasks
             .upsert_hypothesis(
                 task_id,
                 &hyp_id,
@@ -453,12 +378,15 @@ impl Supervisor {
             .store
             .patch_task(
                 task_id,
-                json!({ "failureSig": fail_sig, "repeatFailCount": ctx.repeat_fail }),
+                TaskPatch {
+                    failure_sig: Some(fail_sig.clone()),
+                    repeat_fail_count: Some(ctx.repeat_fail),
+                    ..Default::default()
+                },
             )
             .await
             .ok();
-        state
-            .store
+        tasks
             .add_decision(
                 task_id,
                 &format!("第 {} 轮验收未过，转向下一轮修复", attempt),
@@ -473,16 +401,15 @@ impl Supervisor {
                 .transition_task_status_with_patch(
                     task_id,
                     TaskStatus::Stagnated,
-                    json!({ "activeRunId": Value::Null }),
+                    TaskPatch {
+                        active_run_id: Some(None),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .await
                 .ok();
-            let rej = state
-                .store
-                .list_hypotheses(task_id)
-                .await
-                .unwrap_or_default();
+            let rej = tasks.list_hypotheses(task_id).await.unwrap_or_default();
             let dead_list: Vec<String> = rej
                 .iter()
                 .filter(|h| h.status == "rejected")
@@ -561,7 +488,9 @@ mod tests {
 
         let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
-        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        // 避免与下方 TurnContext 变量名冲突。
+        let loop_ctx = LoopCtx::from_state(&state);
+        let task = create_test_task(&loop_ctx, "task", &ws_dir, "omp-rpc").await;
         state
             .store
             .transition_task_status(&task.id, TaskStatus::Running, None)
@@ -616,14 +545,23 @@ mod tests {
         };
 
         let outcome = supervisor
-            .execute_verify_step(&state, &task, &rt, &ws, &mut ctx, turn)
+            .execute_verify_step(&loop_ctx, &task, &rt, &ws, &mut ctx, turn)
             .await
             .unwrap();
         assert!(matches!(outcome, VerifyStepOutcome::ExitLoop));
-        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        let updated = state
+            .store
+            .repos
+            .tasks
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.status, "waiting_gate");
         let gates = state
             .store
+            .repos
+            .gates
             .list_gates(Some("open".into()), Some(task.id.clone()), 10)
             .await
             .unwrap();

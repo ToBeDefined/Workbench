@@ -5,21 +5,25 @@ pub mod auth;
 pub mod bridge;
 pub mod capsule;
 pub mod cli_output;
+pub mod code_host;
 pub mod db;
 pub mod drivers;
 pub mod editor;
+pub mod gates_ops;
 pub mod gitlab;
 pub mod gitops;
 pub mod hub;
 pub mod mcp;
 pub mod ndjson;
 pub mod policy;
+pub mod pool_reset;
 pub mod read_model;
 pub mod rpc_pipe;
 pub mod server;
 pub mod store;
 pub mod supervisor;
 pub(crate) mod tail_buffer;
+pub mod task_status;
 pub mod types;
 pub mod verify;
 pub mod workflow;
@@ -75,6 +79,10 @@ impl Default for ServerConfig {
     }
 }
 
+/// 进程装配根：仅在 `start_server` / 测试夹具 / 会话入口边界持有。
+///
+/// 请求期与循环热路径应优先使用 [`app_runtime::AppHandles`] / [`supervisor::LoopCtx`]；
+/// 勿再往本结构上堆便利方法（acceptance_criteria / max_attempts / maintenance 已下沉）。
 pub struct AppState {
     pub config: ServerConfig,
     pub store: store::Store,
@@ -83,7 +91,7 @@ pub struct AppState {
     pub gitlab: gitlab::GitlabClient,
     pub auth: Arc<auth::AuthManager>,
     pub app_runtime: Arc<app_runtime::AppRuntime>,
-    pub workspace_roots_cache: workspace::WorkspaceRootsCache,
+    pub workspace_roots_cache: Arc<workspace::WorkspaceRootsCache>,
     pub started_at: i64,
     pub shutdown_tx: watch::Sender<bool>,
 }
@@ -92,47 +100,36 @@ pub(crate) async fn wait_for_true(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|&v| v).await;
 }
 
-impl AppState {
-    pub async fn acceptance_criteria(&self, task_id: &str) -> Vec<String> {
-        let wus = self
-            .store
-            .list_work_units(task_id)
-            .await
-            .unwrap_or_default();
-        wus.into_iter().map(|w| w.title).collect()
-    }
-
-    pub async fn max_attempts(&self, store: &store::Store, task_id: &str) -> Option<i64> {
-        store
-            .get_task(task_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|t| t.max_attempts)
-    }
-
-    pub fn spawn_maintenance(self: &Arc<Self>) {
-        let s = self.clone();
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tokio::select! {
-                    _ = tick.tick() => {
-                        s.store.reconcile_leases().await.ok();
-                        if s.store.sweep_storage(20_000).await.unwrap_or(0) > 0 {
-                            // compact/checkpoint handled in sqlite pragma settings
-                        }
-                    }
-                    _ = wait_for_true(&mut shutdown_rx) => {
-                        break;
+/// 周期性租约对账与存储清扫：装配边界启动，仅依赖 Store + shutdown watch。
+pub(crate) fn spawn_maintenance(store: store::Store, shutdown_tx: &watch::Sender<bool>) {
+    let mut shutdown_rx = shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    store.repos.leases.reconcile_leases().await.ok();
+                    if store
+                        .repos
+                        .sweep_storage_and_unlink(20_000)
+                        .await
+                        .unwrap_or(0)
+                        > 0
+                    {
+                        // compact/checkpoint handled in sqlite pragma settings
                     }
                 }
+                _ = wait_for_true(&mut shutdown_rx) => {
+                    break;
+                }
             }
-        });
-    }
+        }
+    });
+}
 
+impl AppState {
+    /// 进程级关闭：取消运行时并关闭 DB。生命周期仍挂在装配根上。
     pub async fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
         if let Ok(map) = self.supervisor.runtimes.try_lock() {
@@ -159,7 +156,9 @@ impl AppState {
             .await
             .expect("open test db");
         let hub = Arc::new(hub::Hub::new());
-        let store = store::Store::new(db, hub.clone());
+        let store =
+            store::Store::with_broadcaster(db, Arc::new(hub::HubEventBroadcaster(hub.clone())))
+                .with_pool_reset_runner(pool_reset::verify_pool_reset_runner());
         let auth = auth::AuthManager::load_or_init(store.clone(), dir.path());
         let supervisor = Arc::new(supervisor::Supervisor::new(dir.path().to_path_buf(), None));
         let config = ServerConfig {
@@ -176,11 +175,13 @@ impl AppState {
         );
         let (shutdown_tx, _) = watch::channel(false);
         let workspace_roots_cache = workspace::WorkspaceRootsCache::new(&config);
-        let state = Arc::new_cyclic(|weak| {
+        let workspace_roots_cache = Arc::new(workspace_roots_cache);
+        let state = Arc::new({
             let app_runtime = Arc::new(app_runtime::AppRuntime::new(
-                weak.clone(),
+                &config,
+                &gitlab,
+                workspace_roots_cache.clone(),
                 store.clone(),
-                hub.clone(),
             ));
             Self {
                 config,

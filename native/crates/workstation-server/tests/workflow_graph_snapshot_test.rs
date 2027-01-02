@@ -27,17 +27,20 @@ async fn make_test_state(dir: &std::path::Path) -> Arc<AppState> {
     };
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let gitlab = GitlabClient::from_env();
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store,
         hub,
         supervisor,
-        gitlab: GitlabClient::from_env(),
+        gitlab,
         auth,
         workspace_roots_cache,
         started_at: now_ms(),
@@ -59,10 +62,18 @@ fn local_auth() -> ConnAuth {
 async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Value> {
     let task = state
         .store
+        .repos
+        .tasks
         .get_task(tid)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
-    let gv = state.store.get_workflow_graph_version(tid).await;
+    let gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(tid)
+        .await
+        .unwrap_or(1);
     if task.mode != "workflow" {
         let resp = workstation_protocol::GetGraphResp {
             task_id: tid.to_string(),
@@ -84,23 +95,53 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
         return serde_json::to_value(resp)
             .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)));
     }
-    let spec_val = state.store.get_workflow_spec(tid).await.unwrap_or_else(|| {
-        serde_json::to_value(workstation_server::workflow::builtin_workflow_with_verify(
-            &task.objective,
-            None,
-            &task.verify_commands,
-        ))
-        .unwrap_or(Value::Null)
-    });
+    let spec_val = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_spec(tid)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| {
+            serde_json::to_value(workstation_server::workflow::builtin_workflow_with_verify(
+                &task.objective,
+                None,
+                &task.verify_commands,
+            ))
+            .unwrap_or(Value::Null)
+        });
     let mut spec: workstation_server::workflow::WorkflowSpec = serde_json::from_value(spec_val)
         .map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
     spec.graph_version = gv;
-    let runtime_rows = state.store.list_workflow_nodes(tid).await;
-    let child_map = state.store.child_runtime_map(tid).await;
+    let runtime_rows = state
+        .store
+        .repos
+        .workflows
+        .list_workflow_nodes(tid)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.to_value())
+        .collect::<Vec<serde_json::Value>>();
+    let child_map = state
+        .store
+        .repos
+        .workflows
+        .child_runtime_map(tid)
+        .await
+        .unwrap_or_default();
     let dto_nodes =
         workstation_server::workflow::merge_workflow_nodes_dtos(&spec, &runtime_rows, &child_map);
-    let (raw_layout, src_tpl_id, src_tpl_ver) =
-        state.store.get_workflow_layout_and_origin(tid).await;
+    let (raw_layout, src_tpl_id, src_tpl_ver) = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_layout_and_origin(tid)
+        .await
+        .map(|(layout, sid, sver)| (layout.into_value(), sid, sver))
+        .unwrap_or_else(|_| (serde_json::json!({}), None, None));
     let has_layout_nodes = raw_layout
         .get("nodes")
         .and_then(Value::as_object)
@@ -114,7 +155,15 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
     let layers = workstation_server::workflow::topo_layers(&spec);
     let max_parallel = spec.max_parallel.unwrap_or(3);
     let name = spec.name.clone().unwrap_or_default();
-    let has_mobile = state.store.get_task_mobile_spec(tid).await.is_some();
+    let has_mobile = state
+        .store
+        .repos
+        .workflows
+        .get_task_mobile_spec(tid)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
     let resp = workstation_protocol::GetGraphResp {
         task_id: tid.to_string(),
         mode: task.mode,
@@ -138,10 +187,16 @@ async fn legacy_workflow_get_graph(state: &AppState, tid: &str) -> RpcResult<Val
 
 /// Legacy pre-batching `workflow.nodes` implementation using 3 sequential standalone `Store` reads.
 async fn legacy_workflow_nodes(state: &AppState, tid: &str) -> Value {
-    let gv = state.store.get_workflow_graph_version(tid).await;
+    let gv = state
+        .store
+        .repos
+        .workflows
+        .get_workflow_graph_version(tid)
+        .await
+        .unwrap_or(1);
     json!({
-        "nodes": state.store.list_workflow_nodes(tid).await,
-        "spec": state.store.get_workflow_spec(tid).await,
+        "nodes": state.store.repos.workflows.list_workflow_nodes(tid).await.unwrap_or_default().into_iter().map(|row| row.to_value()).collect::<Vec<serde_json::Value>>(),
+        "spec": state.store.repos.workflows.get_workflow_spec(tid).await.ok().flatten().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
         "graphVersion": gv,
     })
 }
@@ -178,7 +233,13 @@ async fn seed_workflow_task(
         vec!["cargo test".into()],
         None,
     );
-    let (parent, _) = state.store.create_task(&req, "workflow").await.unwrap();
+    let (parent, _) = state
+        .store
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
+        .await
+        .unwrap();
     let tid = parent.id.clone();
 
     if graph_version > 1 {
@@ -229,6 +290,8 @@ async fn seed_workflow_task(
         .to_string();
         state
             .store
+            .repos
+            .workflows
             .set_task_workflow_spec(&tid, &spec_json)
             .await
             .unwrap();
@@ -240,12 +303,25 @@ async fn seed_workflow_task(
         };
         state
             .store
-            .set_task_workflow_origin_and_layout(&tid, Some("tpl_seed"), Some(3), layout.as_ref())
+            .repos
+            .workflows
+            .set_task_workflow_origin_and_layout(
+                &tid,
+                Some("tpl_seed".into()),
+                Some(3),
+                layout.map(workstation_protocol::WorkflowLayoutJson::from),
+            )
             .await
             .unwrap();
 
         if let Some(ms) = mobile_spec_json {
-            state.store.set_task_mobile_spec(&tid, ms).await.unwrap();
+            state
+                .store
+                .repos
+                .workflows
+                .set_task_mobile_spec(&tid, ms)
+                .await
+                .unwrap();
         }
     }
 
@@ -257,7 +333,13 @@ async fn seed_workflow_task(
             vec![],
             Some(tid.clone()),
         );
-        let (child, _) = state.store.create_task(&child_req, "single").await.unwrap();
+        let (child, _) = state
+            .store
+            .repos
+            .tasks
+            .create_task(child_req.clone(), "single".into())
+            .await
+            .unwrap();
         let status = match i % 3 {
             0 => {
                 state
@@ -340,13 +422,15 @@ async fn seed_workflow_task(
 
         state
             .store
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &tid,
                 &format!("node_{:02}", i),
                 &format!("Step {}", i),
                 if i % 4 == 3 { "verify" } else { "implement" },
                 status,
-                Some(&child.id),
+                Some(child.id.clone()),
                 &format!("Summary for node {}", i),
                 Some(1),
             )
@@ -373,7 +457,7 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let valid_mobile = json!({ "platform": "ios", "scheme": "App" }).to_string();
     let wf_full = seed_workflow_task(&state, 4, true, true, Some(&valid_mobile), 5).await;
     let legacy_full = legacy_workflow_get_graph(&state, &wf_full).await.unwrap();
-    let batched_full = build_workflow_graph(&state, &wf_full).await.unwrap();
+    let batched_full = build_workflow_graph(&state.store, &wf_full).await.unwrap();
     let rpc_full = invoke_method(
         &state,
         "workflow.getGraph",
@@ -408,7 +492,7 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let legacy_inv = legacy_workflow_get_graph(&state, &wf_invalid_mobile)
         .await
         .unwrap();
-    let batched_inv = build_workflow_graph(&state, &wf_invalid_mobile)
+    let batched_inv = build_workflow_graph(&state.store, &wf_invalid_mobile)
         .await
         .unwrap();
     assert_eq!(batched_inv, legacy_inv);
@@ -419,7 +503,9 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     let legacy_no_specs = legacy_workflow_get_graph(&state, &wf_no_specs)
         .await
         .unwrap();
-    let batched_no_specs = build_workflow_graph(&state, &wf_no_specs).await.unwrap();
+    let batched_no_specs = build_workflow_graph(&state.store, &wf_no_specs)
+        .await
+        .unwrap();
     assert_eq!(batched_no_specs, legacy_no_specs);
     assert_eq!(batched_no_specs["supported"], json!(true));
     assert_eq!(batched_no_specs["hasParentMobile"], json!(false));
@@ -435,13 +521,17 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     );
     let (single_task, _) = state
         .store
-        .create_task(&single_req, "single")
+        .repos
+        .tasks
+        .create_task(single_req.clone(), "single".into())
         .await
         .unwrap();
     let legacy_single = legacy_workflow_get_graph(&state, &single_task.id)
         .await
         .unwrap();
-    let batched_single = build_workflow_graph(&state, &single_task.id).await.unwrap();
+    let batched_single = build_workflow_graph(&state.store, &single_task.id)
+        .await
+        .unwrap();
     assert_eq!(batched_single, legacy_single);
     assert_eq!(batched_single["supported"], json!(false));
     assert_eq!(batched_single["mode"], json!("single"));
@@ -450,12 +540,14 @@ async fn workflow_graph_and_nodes_snapshots_match_legacy_field_by_field_output()
     assert!(
         state
             .store
+            .repos
+            .tasks
             .get_workflow_graph_snapshot("task_does_not_exist")
             .await
             .unwrap()
             .is_none()
     );
-    let err = build_workflow_graph(&state, "task_does_not_exist")
+    let err = build_workflow_graph(&state.store, "task_does_not_exist")
         .await
         .unwrap_err();
     assert_eq!(err.code, "NOT_FOUND");
@@ -540,7 +632,9 @@ async fn workflow_graph_and_nodes_reduce_db_read_calls_to_one() {
     );
     let (single, _) = state
         .store
-        .create_task(&single_req, "single")
+        .repos
+        .tasks
+        .create_task(single_req.clone(), "single".into())
         .await
         .unwrap();
     let before = state.store.db.read_count();
@@ -573,7 +667,7 @@ async fn workflow_graph_concurrent_load_benchmark_records_baseline_vs_batched_la
     const TOTAL_REQUESTS: usize = 200;
 
     // Warm up read pool connections
-    let expected = build_workflow_graph(&state, &wf_id).await.unwrap();
+    let expected = build_workflow_graph(&state.store, &wf_id).await.unwrap();
     assert_eq!(expected["nodes"].as_array().map(Vec::len), Some(20));
 
     async fn run_load(
@@ -593,7 +687,7 @@ async fn workflow_graph_concurrent_load_benchmark_records_baseline_vs_batched_la
                 let _permit = permit;
                 let t0 = Instant::now();
                 let val = if batched {
-                    build_workflow_graph(&st, &tid).await.unwrap()
+                    build_workflow_graph(&st.store, &tid).await.unwrap()
                 } else {
                     legacy_workflow_get_graph(&st, &tid).await.unwrap()
                 };

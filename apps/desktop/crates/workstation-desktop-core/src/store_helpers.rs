@@ -59,6 +59,22 @@ pub fn resolve_effective_tab(active_tab: &str, selected_id: &str) -> String {
     }
 }
 
+/// 解析本机 UDS 路径：环境覆盖 > 持久化配置 > 默认 socket。
+pub fn resolve_local_socket(
+    socket_override: Option<&str>,
+    persisted_socket: &str,
+    default_socket: &str,
+) -> String {
+    if let Some(ov) = socket_override.map(str::trim).filter(|v| !v.is_empty()) {
+        return ov.to_string();
+    }
+    let persisted = persisted_socket.trim();
+    if !persisted.is_empty() {
+        return persisted.to_string();
+    }
+    default_socket.to_string()
+}
+
 pub fn toast_ttl_ms(tone: &str) -> u64 {
     if tone == "bad" {
         TOAST_TTL_BAD_MS
@@ -72,6 +88,50 @@ pub fn should_flush_dirty_window(now_ms: u64, first_dirty_ms: u64, last_dirty_ms
     let max_window_elapsed =
         first_dirty_ms > 0 && now_ms.saturating_sub(first_dirty_ms) >= COALESCE_MAX_WINDOW_MS;
     debounce_elapsed || max_window_elapsed
+}
+
+/// Studio 服务端预检：距上次编辑至少间隔。
+pub const STUDIO_SERVER_VAL_EDIT_GAP_MS: u64 = 750;
+/// Studio 服务端预检：距上次请求至少间隔。
+pub const STUDIO_SERVER_VAL_REQ_GAP_MS: u64 = 1200;
+/// Studio instance runtime 覆盖层轮询间隔。
+pub const STUDIO_RUNTIME_POLL_INTERVAL_MS: u64 = 2500;
+
+/// 是否应发起 Studio 服务端权威预检（纯决策，无 IO）。
+pub fn should_request_studio_server_validation(
+    now_ms: u64,
+    val_dirty: bool,
+    last_val_edit_ms: u64,
+    last_val_req_ms: u64,
+) -> bool {
+    val_dirty
+        && now_ms.saturating_sub(last_val_edit_ms) >= STUDIO_SERVER_VAL_EDIT_GAP_MS
+        && now_ms.saturating_sub(last_val_req_ms) >= STUDIO_SERVER_VAL_REQ_GAP_MS
+}
+
+/// 是否应轮询 Studio instance runtime 覆盖层。
+pub fn should_poll_studio_runtime(now_ms: u64, last_poll_ms: u64) -> bool {
+    now_ms.saturating_sub(last_poll_ms) >= STUDIO_RUNTIME_POLL_INTERVAL_MS
+}
+
+/// 推送合并刷新的脏范围快照（overview / mission / timeline / resources）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirtyScope {
+    pub overview: bool,
+    pub mission: bool,
+    pub timeline: bool,
+    pub resources: bool,
+}
+
+impl DirtyScope {
+    pub fn any(self) -> bool {
+        self.overview || self.mission || self.timeline || self.resources
+    }
+
+    /// 回退轮询是否应跳过（resources 脏不阻塞 fallback）。
+    pub fn blocks_fallback_poll(self) -> bool {
+        self.overview || self.mission || self.timeline
+    }
 }
 
 pub fn poll_fallback_interval_ms(push_streams_healthy: bool) -> u64 {
@@ -247,6 +307,26 @@ mod tests {
     }
 
     #[test]
+    fn resolve_local_socket_prefers_override_then_persisted_then_default() {
+        assert_eq!(
+            resolve_local_socket(
+                Some(" /tmp/ov.sock "),
+                "/tmp/persisted.sock",
+                "/tmp/default.sock"
+            ),
+            "/tmp/ov.sock"
+        );
+        assert_eq!(
+            resolve_local_socket(Some("  "), "/tmp/persisted.sock", "/tmp/default.sock"),
+            "/tmp/persisted.sock"
+        );
+        assert_eq!(
+            resolve_local_socket(None, "  ", "/tmp/default.sock"),
+            "/tmp/default.sock"
+        );
+    }
+
+    #[test]
     fn toast_ttl_uses_longer_duration_for_bad_tone() {
         assert_eq!(toast_ttl_ms("bad"), TOAST_TTL_BAD_MS);
         assert_eq!(toast_ttl_ms("ok"), TOAST_TTL_DEFAULT_MS);
@@ -263,6 +343,48 @@ mod tests {
         assert!(should_flush_dirty_window(1600, 1000, 1590));
         // first_dirty_ms == 0 does not trigger max window
         assert!(!should_flush_dirty_window(2000, 0, 1950));
+    }
+
+    #[test]
+    fn studio_server_validation_respects_edit_and_request_gaps() {
+        assert!(!should_request_studio_server_validation(1_000, false, 0, 0));
+        assert!(!should_request_studio_server_validation(
+            1_000, true, 900, 0
+        ));
+        assert!(!should_request_studio_server_validation(
+            2_000, true, 1_000, 1_500
+        ));
+        assert!(should_request_studio_server_validation(
+            3_000, true, 2_000, 1_500
+        ));
+    }
+
+    #[test]
+    fn studio_runtime_poll_respects_interval() {
+        assert!(!should_poll_studio_runtime(2_000, 0));
+        assert!(!should_poll_studio_runtime(2_499, 0));
+        assert!(should_poll_studio_runtime(2_500, 0));
+    }
+
+    #[test]
+    fn dirty_scope_any_and_fallback_blocker() {
+        let empty = DirtyScope::default();
+        assert!(!empty.any());
+        assert!(!empty.blocks_fallback_poll());
+
+        let resources_only = DirtyScope {
+            resources: true,
+            ..DirtyScope::default()
+        };
+        assert!(resources_only.any());
+        assert!(!resources_only.blocks_fallback_poll());
+
+        let mission = DirtyScope {
+            mission: true,
+            ..DirtyScope::default()
+        };
+        assert!(mission.any());
+        assert!(mission.blocks_fallback_poll());
     }
 
     #[test]

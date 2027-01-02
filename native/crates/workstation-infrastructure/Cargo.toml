@@ -14,6 +14,8 @@ workstation-domain = { path = "../workstation-domain" }
 workstation-application = { path = "../workstation-application" }
 workstation-protocol = { path = "../workstation-protocol" }
 workstation-log-digest = { path = "../log-digest" }
+workstation-git-cmd = { path = "../git-cmd" }
+serde = { workspace = true, features = ["derive"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 tokio = { version = "1", features = ["rt", "sync", "process", "time", "io-util", "fs", "macros"] }
 parking_lot = "0.13"
@@ -21,8 +23,10 @@ anyhow = "1"
 libc = "0.2"
 uuid = { version = "1", features = ["v4"] }
 serde_json.workspace = true
+schemars = "1.2"
 sha2.workspace = true
 hex.workspace = true
+url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

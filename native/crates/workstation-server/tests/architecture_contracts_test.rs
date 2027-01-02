@@ -54,14 +54,23 @@ async fn setup_workflow_store() -> (
         plan_mode: false,
         attachments: vec![],
     };
-    let (task, _) = store.create_task(&req, "workflow").await.unwrap();
+    let (task, _) = store
+        .repos
+        .tasks
+        .create_task(req.clone(), "workflow".into())
+        .await
+        .unwrap();
     let spec = base_spec();
     store
+        .repos
+        .workflows
         .set_task_workflow_spec(&task.id, &serde_json::to_string(&spec).unwrap())
         .await
         .unwrap();
     for n in &spec.nodes {
         store
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &task.id,
                 &n.id,
@@ -261,7 +270,7 @@ async fn uow_outbox_broadcasts_after_commit_and_envelope_has_schema_version() {
         )
         .await
         .unwrap();
-    assert_eq!(ok_out.result["graphVersion"], json!(2));
+    assert_eq!(ok_out.result.graph_version, 2);
 
     // Outbox event is both persisted in DB and broadcast after commit with schemaVersion=1.
     let ev: std::sync::Arc<EventEnvelope> =
@@ -319,7 +328,7 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
         expected_graph_version: Some(1), idempotency_key: Some("durable-idem-1".into()),
         actor: Some("local-user".into()), reason: None,
     }, &actor).await.unwrap();
-    assert_eq!(first.result["graphVersion"], json!(2));
+    assert_eq!(first.result.graph_version, 2);
 
     // Perform 110 more distinct mutations to push v2 out of the 100-version retention window.
     for i in 0..110 {
@@ -329,33 +338,38 @@ async fn idempotency_table_survives_100_version_snapshot_pruning() {
             expected_graph_version: None, idempotency_key: None,
             actor: Some("local-user".into()), reason: None,
         }, &actor).await.unwrap();
-        assert!(!out.result["idempotentReplay"].as_bool().unwrap());
+        assert!(!out.result.idempotent_replay);
     }
 
     let versions = store.list_workflow_graph_history(&tid, 200).await.unwrap();
-    let v_arr = versions
-        .get("versions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or(versions.as_array().cloned().unwrap_or_default());
     assert!(
-        v_arr.len() <= 100,
+        versions.versions.len() <= 100,
         "history snapshot rows pruned to <=100, got {}",
-        v_arr.len()
+        versions.versions.len()
     );
 
     // Replaying the original idempotency key MUST still return idempotentReplay=true and NOT create a new version.
-    let before_gv = store.get_workflow_graph_version(&tid).await;
+    let before_gv = store
+        .repos
+        .workflows
+        .get_workflow_graph_version(&tid)
+        .await
+        .unwrap_or(1);
     let replay = svc.mutate(WorkflowMutateRequest {
         task_id: tid.clone(),
         ops: vec![serde_json::from_value(json!({ "op": "addNode", "node": { "id": "first_extra", "title": "first", "kind": "command", "command": "true" } })).unwrap()],
         expected_graph_version: Some(999), idempotency_key: Some("durable-idem-1".into()),
         actor: Some("local-user".into()), reason: None,
     }, &actor).await.unwrap();
-    assert_eq!(replay.result["idempotentReplay"], json!(true));
-    assert_eq!(replay.result["graphVersion"], json!(2));
+    assert!(replay.result.idempotent_replay);
+    assert_eq!(replay.result.graph_version, 2);
     assert_eq!(
-        store.get_workflow_graph_version(&tid).await,
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
         before_gv,
         "late replay after snapshot pruning must be a pure replay without new version"
     );
@@ -393,16 +407,25 @@ async fn app_service_agent_force_policy_and_task_done_payload_shape() {
     }
 
     store
-        .append_task_done(
-            &tid,
+        .repos
+        .emit_event(
+            Some(tid.clone()),
             None,
+            workstation_protocol::event::TASK_DONE_KIND,
             TaskDonePayload::new("已完成")
                 .with_graph_version(3)
-                .with_tree_hash("abc123"),
+                .with_tree_hash("abc123")
+                .to_value(),
         )
         .await
         .unwrap();
-    let evs = store.recent_events(&tid, 50).await;
+    let evs = store
+        .repos
+        .events
+        .recent_events_page(Some(tid.to_string()), None, 50)
+        .await
+        .unwrap_or_else(|_| (Vec::new(), false))
+        .0;
     let td = evs
         .iter()
         .find(|e| e.kind == "task_done")
@@ -611,13 +634,30 @@ fn server_rpc_adapters_are_thin_and_delegate_to_app_runtime() {
         );
     }
 
-    let bridge_path = server_dir.join("bridge_subscriptions.rs");
-    let bridge_src = std::fs::read_to_string(&bridge_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {}", bridge_path.display(), e));
-    let bridge_prod = bridge_src
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or(&bridge_src);
+    fn collect_rs_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect_rs_sources(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && path.file_name().and_then(|n| n.to_str()) != Some("tests.rs")
+                {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    let mut bridge_files = vec![server_dir.join("bridge_subscriptions.rs")];
+    collect_rs_sources(&server_dir.join("bridge_subscriptions"), &mut bridge_files);
+    bridge_files.sort();
+    let mut bridge_prod = String::new();
+    for path in &bridge_files {
+        let src = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
+        bridge_prod.push_str(src.split("#[cfg(test)]").next().unwrap_or(&src));
+        bridge_prod.push('\n');
+    }
     assert!(
         !bridge_prod.contains("state.store"),
         "bridge_subscriptions.rs non-test code must not access state.store directly"
@@ -671,7 +711,7 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
         )
         .await
         .unwrap();
-    assert_eq!(applied.result["graphVersion"], json!(2));
+    assert_eq!(applied.result.graph_version, 2);
 
     // Remote actor must NOT be able to roll back to v1 because v1 contains `command` nodes.
     let err = svc
@@ -691,7 +731,12 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
     assert_eq!(err.rpc_code(), "POLICY_DENIED");
     assert_eq!(err.reason_code(), Some("local_only"));
     assert_eq!(
-        store.get_workflow_graph_version(&tid).await,
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
         2,
         "denied remote rollback must not advance graphVersion"
     );
@@ -711,6 +756,14 @@ async fn workflow_rollback_rejects_unauthorized_remote_overrides_and_allows_loca
         )
         .await
         .unwrap();
-    assert_eq!(rolled.result["graphVersion"], json!(3));
-    assert_eq!(store.get_workflow_graph_version(&tid).await, 3);
+    assert_eq!(rolled.result.graph_version, 3);
+    assert_eq!(
+        store
+            .repos
+            .workflows
+            .get_workflow_graph_version(&tid)
+            .await
+            .unwrap_or(1),
+        3
+    );
 }

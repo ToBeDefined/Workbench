@@ -45,23 +45,7 @@ pub struct WorktreeEntry {
     pub detached: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoCommitRequest {
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub repo_path: Option<String>,
-    pub message: String,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub paths: Vec<String>,
-    #[serde(default)]
-    pub stage_all: Option<bool>,
-}
+pub use workstation_infrastructure::git::RepoCommitRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -75,24 +59,7 @@ pub struct RepoCommitResponse {
     pub committed_files: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoPushRequest {
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub repo_path: Option<String>,
-    #[serde(default)]
-    pub remote: Option<String>,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub force: Option<bool>,
-    #[serde(default)]
-    pub force_with_lease: Option<bool>,
-}
+pub use workstation_infrastructure::git::RepoPushRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -374,6 +341,20 @@ impl From<workstation_domain::DomainError> for RpcError {
     }
 }
 
+impl From<workstation_infrastructure::git::GitError> for RpcError {
+    fn from(e: workstation_infrastructure::git::GitError) -> Self {
+        Self {
+            code: e.code,
+            message: e.message,
+            domain_code: e.domain_code,
+            reason_code: e.reason_code,
+            retryable: e.retryable,
+            http_status: e.http_status,
+            details: e.details,
+        }
+    }
+}
+
 impl From<workstation_application::AppError> for RpcError {
     fn from(a: workstation_application::AppError) -> Self {
         match a {
@@ -429,190 +410,6 @@ pub(crate) fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
     RpcError::internal(e.to_string())
 }
 
-pub fn export_json_schemas() -> Value {
-    let mut map = serde_json::Map::new();
-    let mut add = |key: &str, schema: schemars::Schema| {
-        map.insert(
-            key.to_string(),
-            serde_json::to_value(schema).unwrap_or(Value::Null),
-        );
-    };
-    add("taskRecord", schemars::schema_for!(TaskRecord));
-    add("runRecord", schemars::schema_for!(RunRecord));
-    add("hypothesisRecord", schemars::schema_for!(HypothesisRecord));
-    add("decisionRecord", schemars::schema_for!(DecisionRecord));
-    add("workUnitRecord", schemars::schema_for!(WorkUnitRecord));
-    add(
-        "verificationRecord",
-        schemars::schema_for!(VerificationRecord),
-    );
-    add("gateRecord", schemars::schema_for!(GateRecord));
-    add("policyRuleRecord", schemars::schema_for!(PolicyRuleRecord));
-    add(
-        "mcpServerView",
-        schemars::schema_for!(crate::mcp::McpServerView),
-    );
-    add(
-        "mcpServerSummary",
-        schemars::schema_for!(crate::mcp::McpServerSummary),
-    );
-    add(
-        "instructionFileEntry",
-        schemars::schema_for!(crate::mcp::InstructionFileEntry),
-    );
-    add(
-        "slashCommandEntry",
-        schemars::schema_for!(crate::mcp::SlashCommandEntry),
-    );
-    add("poolSlot", schemars::schema_for!(PoolSlot));
-    add("deviceLease", schemars::schema_for!(DeviceLease));
-    add("worktreeEntry", schemars::schema_for!(WorktreeEntry));
-    add("eventEnvelope", schemars::schema_for!(EventEnvelope));
-    add("diffFileEntry", schemars::schema_for!(DiffFileEntry));
-    add("repoBranchInfo", schemars::schema_for!(RepoBranchInfo));
-    add(
-        "repoCommitRequest",
-        schemars::schema_for!(RepoCommitRequest),
-    );
-    add(
-        "repoCommitResponse",
-        schemars::schema_for!(RepoCommitResponse),
-    );
-    add("repoPushRequest", schemars::schema_for!(RepoPushRequest));
-    add("repoPushResponse", schemars::schema_for!(RepoPushResponse));
-    add(
-        "repoApplyToBaseRequest",
-        schemars::schema_for!(RepoApplyToBaseRequest),
-    );
-    add(
-        "repoApplyToBaseResponse",
-        schemars::schema_for!(RepoApplyToBaseResponse),
-    );
-    add(
-        "githubCreateDraftPrRequest",
-        schemars::schema_for!(GithubCreateDraftPrRequest),
-    );
-    add(
-        "githubCreateDraftPrResponse",
-        schemars::schema_for!(GithubCreateDraftPrResponse),
-    );
-    add("capsulePreview", schemars::schema_for!(CapsulePreview));
-    add("launchRequest", schemars::schema_for!(LaunchRequest));
-    add(
-        "promptSubmitRequest",
-        schemars::schema_for!(PromptSubmitRequest),
-    );
-    add(
-        "gateResolveRequest",
-        schemars::schema_for!(GateResolveRequest),
-    );
-    add(
-        "mobileStep",
-        schemars::schema_for!(workstation_domain::MobileStep),
-    );
-    add(
-        "mobileVerifySpec",
-        schemars::schema_for!(workstation_domain::MobileVerifySpec),
-    );
-    add(
-        "mobileRunResult",
-        schemars::schema_for!(workstation_protocol::MobileRunResult),
-    );
-    add(
-        "workflowNodeSpec",
-        schemars::schema_for!(crate::workflow::WorkflowNodeSpec),
-    );
-    add(
-        "workflowSpec",
-        schemars::schema_for!(crate::workflow::WorkflowSpec),
-    );
-    add(
-        "workflowGraphOp",
-        schemars::schema_for!(crate::workflow_edit::GraphOp),
-    );
-    add(
-        "workflowValidation",
-        schemars::schema_for!(crate::workflow_validate::WorkflowValidation),
-    );
-    add(
-        "validationIssue",
-        schemars::schema_for!(crate::workflow_validate::ValidationIssue),
-    );
-    add(
-        "workflowStats",
-        schemars::schema_for!(crate::workflow_validate::WorkflowStats),
-    );
-    add(
-        "domainError",
-        schemars::schema_for!(workstation_domain::DomainError),
-    );
-    add(
-        "wireErrorPayload",
-        schemars::schema_for!(workstation_protocol::WireErrorPayload),
-    );
-    add(
-        "taskDonePayload",
-        schemars::schema_for!(workstation_protocol::TaskDonePayload),
-    );
-    add(
-        "fieldPatchTimeoutSec",
-        schemars::schema_for!(workstation_protocol::FieldPatch<u64>),
-    );
-    add(
-        "templateInput",
-        schemars::schema_for!(workstation_protocol::TemplateInput),
-    );
-    add(
-        "nodeViewDto",
-        schemars::schema_for!(workstation_protocol::NodeViewDto),
-    );
-    add(
-        "getGraphResp",
-        schemars::schema_for!(workstation_protocol::GetGraphResp),
-    );
-    add(
-        "applyGraphRequest",
-        schemars::schema_for!(workstation_protocol::ApplyGraphRequest),
-    );
-    add(
-        "workflowMutateRequest",
-        schemars::schema_for!(workstation_protocol::WorkflowMutateRequest),
-    );
-    add(
-        "workflowValidateRequest",
-        schemars::schema_for!(workstation_protocol::WorkflowValidateRequest),
-    );
-    add(
-        "workflowDiffRequest",
-        schemars::schema_for!(workstation_protocol::WorkflowDiffRequest),
-    );
-    add(
-        "saveLayoutRequest",
-        schemars::schema_for!(workstation_protocol::SaveLayoutRequest),
-    );
-    add(
-        "saveLayoutResponse",
-        schemars::schema_for!(workstation_protocol::SaveLayoutResponse),
-    );
-    add(
-        "templateListQuery",
-        schemars::schema_for!(workstation_protocol::TemplateListQuery),
-    );
-    add(
-        "mergeConflict",
-        schemars::schema_for!(workstation_domain::MergeConflict),
-    );
-    add(
-        "capabilityManifest",
-        schemars::schema_for!(workstation_protocol::CapabilityManifest),
-    );
-    add(
-        "capabilityDescriptor",
-        schemars::schema_for!(workstation_protocol::CapabilityDescriptor),
-    );
-    add(
-        "driverDescriptor",
-        schemars::schema_for!(workstation_protocol::DriverDescriptor),
-    );
-    Value::Object(map)
-}
+mod schemas;
+
+pub use schemas::export_json_schemas;

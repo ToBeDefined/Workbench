@@ -737,7 +737,13 @@ async fn apply_spec_atomic_diff_history_rollback_layout_and_idempotency_no_meta(
         format!("wf_mut:{tid}:apply-1"),
     ] {
         assert!(
-            env.store().meta_get(&key).await.is_none(),
+            env.store()
+                .repos
+                .meta
+                .meta_get(&key)
+                .await
+                .unwrap()
+                .is_none(),
             "meta must not store workflow idempotency/budget key {}",
             key
         );
@@ -858,7 +864,13 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
         env.mutate_raw(&tid, json!([{ "op": "setMaxParallel", "maxParallel": mp }]))
             .await;
     }
-    let cur_gv = env.store().get_workflow_graph_version(&tid).await;
+    let cur_gv = env
+        .store()
+        .repos
+        .workflows
+        .get_workflow_graph_version(&tid)
+        .await
+        .unwrap_or(1);
     assert!(
         cur_gv > 105,
         "expected >105 graph versions after mutations, got {}",
@@ -884,6 +896,8 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
     // Tombstone pruning: seed 120 fake removed rows via Store, then trigger one mutation -> <=100 removed remain.
     for i in 0..120 {
         env.store()
+            .repos
+            .workflows
             .upsert_workflow_node(
                 &tid,
                 &format!("dead_{}", i),
@@ -901,10 +915,13 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
         .await;
     let rem_cnt = env
         .store()
+        .repos
+        .workflows
         .list_workflow_nodes(&tid)
         .await
+        .unwrap_or_default()
         .into_iter()
-        .filter(|n| n["status"] == "removed")
+        .filter(|n| n.status == "removed")
         .count();
     assert!(
         rem_cnt <= 100,
@@ -1232,7 +1249,14 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
 
     // Wait 1s across multiple workflow ticks while only command node is running; directive must remain queued in DB.
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    let still_queued = env.store().peek_queued_steer_items(&tid, 100).await.len();
+    let still_queued = env
+        .store()
+        .repos
+        .gates
+        .peek_queued_steer_items(&tid, 100)
+        .await
+        .unwrap_or_default()
+        .len();
     assert_eq!(
         still_queued, 1,
         "queued directive must NOT be drained/consumed while no agent node starts"
@@ -1258,7 +1282,14 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
         prompts.iter().map(|p| &p["msg"]).collect::<Vec<_>>()
     );
 
-    let queued_after = env.store().peek_queued_steer_items(&tid, 100).await.len();
+    let queued_after = env
+        .store()
+        .repos
+        .gates
+        .peek_queued_steer_items(&tid, 100)
+        .await
+        .unwrap_or_default()
+        .len();
     assert_eq!(
         queued_after, 0,
         "directive marked consumed only after actual agent delivery"

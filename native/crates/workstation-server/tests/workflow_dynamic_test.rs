@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use workstation_protocol::ArchiveFilter;
 use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::{ServerHandle, start_server};
@@ -783,7 +784,9 @@ async fn p0_3_workflow_integration_workspace_shares_artifacts_and_inherits_contr
     // Verify child contract inheritance via tasks in DB/store.
     let store = &env.handle.as_ref().unwrap().state.store;
     let kids = store
-        .list_tasks(None, 50, None, None)
+        .repos
+        .tasks
+        .list_tasks(None, ArchiveFilter::ActiveOnly, 50, None, None)
         .await
         .unwrap()
         .into_iter()
@@ -1569,6 +1572,8 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let g_orphan = handle2
         .state
         .store
+        .repos
+        .gates
         .get_gate(&orphan_gate_id)
         .await
         .unwrap()
@@ -1658,6 +1663,8 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let s = handle2
         .state
         .store
+        .repos
+        .leases
         .acquire_pool_slot("brand_new_task", None, 60_000)
         .await
         .unwrap();
@@ -1927,7 +1934,12 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
     let store = &env.handle.as_ref().unwrap().state.store;
     let dl = Instant::now() + Duration::from_secs(10);
     loop {
-        let s1_slots = store.list_pool_slots().await;
+        let s1_slots = store
+            .repos
+            .leases
+            .list_pool_slots()
+            .await
+            .unwrap_or_default();
         let s1_after = s1_slots
             .iter()
             .find(|s| s.root_path == s1.to_string_lossy())
@@ -1942,8 +1954,11 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let s1_after = store
+        .repos
+        .leases
         .list_pool_slots()
         .await
+        .unwrap()
         .into_iter()
         .find(|s| s.root_path == s1.to_string_lossy())
         .unwrap();
@@ -1971,24 +1986,28 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
         )
         .await
         .unwrap();
-    let all_slots = store.list_pool_slots().await;
+    let all_slots = store.repos.leases.list_pool_slots().await.unwrap();
     let s2_rec = all_slots
         .iter()
         .find(|s| s.root_path == s2.to_string_lossy())
         .unwrap()
         .clone();
     let leased = store
+        .repos
+        .leases
         .acquire_pool_slot("manual_task_x", Some(s2_rec.id.clone()), 60_000)
         .await
         .unwrap();
     std::fs::write(Path::new(&leased.root_path).join("dirty.txt"), "x").unwrap();
-    store
-        .release_pool_slot(&leased.id, "manual_task_x", false)
+    workstation_server::pool_reset::release_pool_slot(store, &leased.id, "manual_task_x", false)
         .await
         .unwrap();
     let after = store
+        .repos
+        .leases
         .list_pool_slots()
         .await
+        .unwrap()
         .into_iter()
         .find(|s| s.id == leased.id)
         .unwrap();

@@ -286,6 +286,7 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
 
     // Trigger refresh without switching tasks.
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_domain_events".to_string(),
@@ -352,6 +353,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
 
     // 1. Stream delta appears -> stream_end clears bubble automatically.
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_stream:task_r1".to_string(),
@@ -364,6 +366,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
     );
 
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_stream:task_r1".to_string(),
@@ -377,6 +380,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
 
     // 2. Stream delta appears -> refresh_ledger reports non-streaming terminal status ("done") -> clears bubble.
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_stream:task_r1".to_string(),
@@ -393,6 +397,7 @@ fn live_stream_bubble_clears_on_stream_end_and_non_streaming_ledger() {
         s.mission["steerQueue"]["turnInFlight"] = json!(false);
     }
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_domain_events".to_string(),
@@ -433,6 +438,7 @@ fn board_task_row_and_attention_row_update_live_without_remount() {
         s.overview["attention"]["items"][0]["revision"] = json!(7);
     }
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_hub_push".to_string(),
@@ -627,6 +633,7 @@ fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
 
     // Live thought_delta renders collapsed thinking drawer; toggling reveals reasoning; turn_settled clears it.
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_hub_push".to_string(),
@@ -661,6 +668,7 @@ fn completed_tool_output_thinking_drawer_and_copy_controls_work_end_to_end() {
     );
 
     st.infra
+        .transport
         .push_tx
         .send((
             "workstation_hub_push".to_string(),

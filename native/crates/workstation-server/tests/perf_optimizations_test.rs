@@ -475,13 +475,16 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
         ..Default::default()
     };
     let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    // AppState 仍用于初始化 runtime 依赖图；本基准仅直接使用 store/supervisor。
+    let _state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub,
         supervisor: supervisor.clone(),
@@ -592,7 +595,12 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
                 "cwd": &repo_str,
             }))
             .unwrap();
-            let (task, _) = store.create_task(&req, "in-place").await.unwrap();
+            let (task, _) = store
+                .repos
+                .tasks
+                .create_task(req.clone(), "in-place".into())
+                .await
+                .unwrap();
             let task_id = task.id;
             let ref_names: Vec<String> = (0..50)
                 .map(|i| gitops::checkpoint_ref_name(&task_id, &format!("run_{i:03}")))
@@ -610,7 +618,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
                     ref_name: ref_name.clone(),
                     created_at: now_ms(),
                 };
-                store.insert_checkpoint(&cp).await.unwrap();
+                store.repos.checkpoints.insert_checkpoint(cp).await.unwrap();
             }
             let cp_dir = home.join("checkpoints").join(&task_id);
             std::fs::create_dir_all(&cp_dir).unwrap();
@@ -619,7 +627,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
             let _ = std::fs::remove_file(&count_log);
             let t0 = Instant::now();
             supervisor
-                .cleanup_task_checkpoints(&state, &task_id, Some(&repo_str))
+                .cleanup_task_checkpoints(&store, &task_id, Some(&repo_str))
                 .await;
             batched_durations.push(t0.elapsed());
             if iter == 0 {
@@ -630,6 +638,8 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
             assert!(!cp_dir.exists(), "checkpoint dir should be removed");
             assert!(
                 store
+                    .repos
+                    .checkpoints
                     .list_checkpoints(&task_id, 100)
                     .await
                     .unwrap_or_default()
@@ -729,13 +739,15 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
     };
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub: hub.clone(),
         supervisor,
@@ -840,13 +852,43 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
         .expect("hub broadcast ok");
     assert_eq!(ev.kind, "task_created");
     assert_eq!(ev.task_id.as_deref(), Some(task_id.as_str()));
-    assert!(store.get_workflow_spec(&task_id).await.is_some());
-    assert_eq!(store.list_workflow_nodes(&task_id).await.len(), 64);
-    assert_eq!(store.list_work_units(&task_id).await.unwrap().len(), 10);
+    assert!(
+        store
+            .repos
+            .workflows
+            .get_workflow_spec(&task_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
     assert_eq!(
         store
+            .repos
+            .workflows
+            .list_workflow_nodes(&task_id)
+            .await
+            .unwrap_or_default()
+            .len(),
+        64
+    );
+    assert_eq!(
+        store
+            .repos
+            .tasks
+            .list_work_units(&task_id)
+            .await
+            .unwrap()
+            .len(),
+        10
+    );
+    assert_eq!(
+        store
+            .repos
+            .meta
             .meta_get(&format!("task_origin:{task_id}"))
             .await
+            .unwrap()
             .as_deref(),
         Some("local")
     );
@@ -854,7 +896,7 @@ async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publ
         .list_workflow_graph_history(&task_id, 10)
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(history.versions.len(), 1);
     let tpl_after = invoke_method(
         &state,
         "workflow.getTemplate",
@@ -922,13 +964,15 @@ async fn workflow_launch_64_nodes_10_criteria_latency_benchmark_20_iters() {
     };
     let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-    let state = Arc::new_cyclic(|weak| AppState {
-        config: cfg,
+    let workspace_roots_cache = Arc::new(workspace_roots_cache);
+    let state = Arc::new(AppState {
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
-            weak.clone(),
+            &cfg,
+            &gitlab,
+            workspace_roots_cache.clone(),
             store.clone(),
-            hub.clone(),
         )),
+        config: cfg,
         store: store.clone(),
         hub,
         supervisor,

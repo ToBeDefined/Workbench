@@ -1,15 +1,34 @@
 use super::{ConnAuth, gitops, mobile, system, task, workflow};
-use crate::AppState;
+use crate::app_runtime::AppHandles;
 use crate::types::{RpcError, RpcResult};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
+
+#[cfg(test)]
+use crate::AppState;
+#[cfg(test)]
+use std::sync::Arc;
 
 pub struct RpcContext<'a> {
-    pub state: &'a Arc<AppState>,
+    /// 请求期细粒度句柄：在 invoke/dispatch 边界一次性构造，能力模块勿再回退 AppState。
+    pub(crate) handles: AppHandles,
     pub auth: &'a ConnAuth,
+}
+
+impl<'a> RpcContext<'a> {
+    /// 生产分发边界：直接注入已构造的 AppHandles。
+    pub(crate) fn from_handles(handles: AppHandles, auth: &'a ConnAuth) -> Self {
+        Self { handles, auth }
+    }
+
+    /// 测试边界：从装配根派生 handles。
+    #[cfg(test)]
+    pub(crate) fn new(state: &Arc<AppState>, auth: &'a ConnAuth) -> Self {
+        Self::from_handles(AppHandles::from_state(state), auth)
+    }
 }
 
 #[cfg(test)]
@@ -40,7 +59,7 @@ pub(super) async fn dispatch_local(
     params: Value,
 ) -> RpcResult<Value> {
     let auth = local_test_auth();
-    let ctx = RpcContext { state, auth: &auth };
+    let ctx = RpcContext::new(state, &auth);
     module.dispatch(&ctx, method, params).await
 }
 
@@ -53,7 +72,7 @@ pub(super) async fn dispatch_remote(
     params: Value,
 ) -> RpcResult<Value> {
     let auth = remote_test_auth(scopes);
-    let ctx = RpcContext { state, auth: &auth };
+    let ctx = RpcContext::new(state, &auth);
     module.dispatch(&ctx, method, params).await
 }
 
@@ -200,15 +219,17 @@ impl RpcRouter {
         self.routes.contains_key(method)
     }
 
-    pub async fn dispatch(
+    /// 分发仅面向 crate 内会话/桥接；对外测试入口走 `invoke_method(&AppState, …)`。
+    pub(crate) async fn dispatch(
         &self,
-        state: &Arc<AppState>,
+        handles: &AppHandles,
         method: &str,
         params: Value,
         auth: &ConnAuth,
     ) -> RpcResult<Value> {
         if let Some(module) = self.routes.get(method) {
-            let ctx = RpcContext { state, auth };
+            // 分发边界只吃 AppHandles；能力模块勿再借用 AppState。
+            let ctx = RpcContext::from_handles(handles.clone(), auth);
             module.dispatch(&ctx, method, params).await
         } else {
             Err(

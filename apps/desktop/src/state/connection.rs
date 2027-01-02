@@ -52,12 +52,12 @@ impl DesktopPaths {
 
 impl Store {
     pub fn local_socket_path(&self) -> String {
-        self.infra.local_socket.lock().unwrap().clone()
+        self.infra.transport.local_socket.lock().unwrap().clone()
     }
 
     pub(super) fn close_active_transports(&self) {
-        let prev_transport = self.infra.transport.lock().unwrap().take();
-        let prev_local = self.infra.local_client.lock().unwrap().take();
+        let prev_transport = self.infra.transport.rpc.lock().unwrap().take();
+        let prev_local = self.infra.transport.local_client.lock().unwrap().take();
         if let Some(prev) = prev_transport {
             prev.close();
         }
@@ -67,7 +67,7 @@ impl Store {
     }
 
     pub fn persist_connection_config(&self, mode: &str) {
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.transport_mode = if mode == "wss" {
             "wss".to_string()
         } else {
@@ -81,7 +81,7 @@ impl Store {
         cfg.dev_diagnostics = self.settings.dev_diagnostics.get();
         cfg.default_models = self.settings.default_models.get();
         cfg.default_reasoning_efforts = self.settings.default_reasoning_efforts.get();
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn set_dev_diagnostics(&self, enabled: bool) {
@@ -89,9 +89,9 @@ impl Store {
         if !enabled {
             set_fps_enabled(false);
         }
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.dev_diagnostics = enabled;
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn most_recent_valid_repo(&self) -> Option<String> {
@@ -107,11 +107,11 @@ impl Store {
         if trimmed.is_empty() {
             return;
         }
-        let mut cfg = DesktopConfig::load_from_dir(&self.infra.config_dir);
+        let mut cfg = DesktopConfig::load_from_dir(&self.infra.host.config_dir);
         cfg.recent_repos = self.launch.recent_repos.get();
         cfg.record_recent_repo(trimmed);
         self.launch.recent_repos.set(cfg.recent_repos.clone());
-        let _ = cfg.save_to_dir(&self.infra.config_dir);
+        let _ = cfg.save_to_dir(&self.infra.host.config_dir);
     }
 
     pub fn select_recent_repo(&self, path: &str) {
@@ -147,12 +147,21 @@ impl Store {
         let infra_push = Arc::clone(&self.infra);
         let infra_lc = Arc::clone(&self.infra);
         let push_cb: PushCallback = Arc::new(move |channel, data| {
-            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_push.tagged_push_tx.send((tgen, channel, data));
+            if infra_push
+                .transport
+                .push
+                .transport_gen
+                .load(Ordering::SeqCst)
+                == tgen
+            {
+                let _ = infra_push
+                    .transport
+                    .tagged_push_tx
+                    .send((tgen, channel, data));
             }
         });
         let lifecycle_cb: LifecycleCallback = Arc::new(move |ev| {
-            if infra_lc.transport_gen.load(Ordering::SeqCst) != tgen {
+            if infra_lc.transport.push.transport_gen.load(Ordering::SeqCst) != tgen {
                 return;
             }
             let payload = match ev {
@@ -165,7 +174,7 @@ impl Store {
                     json!({"kind": "disconnected", "reason": reason})
                 }
             };
-            let _ = infra_lc.tagged_push_tx.send((
+            let _ = infra_lc.transport.tagged_push_tx.send((
                 tgen,
                 "workstation_nsh_lifecycle".to_string(),
                 payload,
@@ -180,19 +189,41 @@ impl Store {
 
     pub(super) fn connect_local_with_persist(&self, socket_path: &str, persist: bool) {
         let path = if socket_path.trim().is_empty() {
-            self.infra.default_socket.clone()
+            self.infra.host.default_socket.clone()
         } else {
             socket_path.trim().to_string()
         };
-        *self.infra.local_socket.lock().unwrap() = path.clone();
+        *self.infra.transport.local_socket.lock().unwrap() = path.clone();
         self.settings.local_socket_input.set(path.clone());
-        *self.infra.last_seen_seq.lock().unwrap() = 0;
-        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        *self.infra.transport.push.last_seen_seq.lock().unwrap() = 0;
+        self.infra
+            .transport
+            .push
+            .domain_sub_epoch
+            .store(0, Ordering::SeqCst);
         self.reset_push_health();
-        self.infra.stream_sub_keys.lock().unwrap().clear();
+        self.infra
+            .transport
+            .push
+            .stream_sub_keys
+            .lock()
+            .unwrap()
+            .clear();
 
-        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        let epoch = self
+            .infra
+            .transport
+            .push
+            .conn_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -204,14 +235,21 @@ impl Store {
         self.set_dock_badge(0);
         self.conn.last_conn_error.set(String::new());
         self.infra
-            .pending_connect_notice
+            .features
+            .notice
+            .pending_connect
             .store(persist, Ordering::SeqCst);
 
         let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
         let client = UdsClient::new_with_lifecycle(path.clone(), lifecycle_cb, push_cb);
         let tr: Arc<dyn RpcTransport> = client.clone();
-        self.infra.local_client.lock().unwrap().replace(client);
-        self.infra.transport.lock().unwrap().replace(tr);
+        self.infra
+            .transport
+            .local_client
+            .lock()
+            .unwrap()
+            .replace(client);
+        self.infra.transport.rpc.lock().unwrap().replace(tr);
         self.conn.conn_mode.set("uds".to_string());
         self.conn.conn_endpoint.set(path);
         self.conn
@@ -222,7 +260,9 @@ impl Store {
             self.set_notice("正在连接本地 UDS 服务…", "info");
         }
         self.infra
-            .last_dirty_ms
+            .features
+            .dirty
+            .last_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
         self.mark_dirty(true);
     }
@@ -256,8 +296,20 @@ impl Store {
                 }
             }
         };
-        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let tgen = self
+            .infra
+            .transport
+            .push
+            .transport_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        let epoch = self
+            .infra
+            .transport
+            .push
+            .conn_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         self.conn.capabilities.update(|cap| {
             workstation_desktop_core::reduce_capabilities(
                 cap,
@@ -271,19 +323,31 @@ impl Store {
         self.conn
             .active_scopes
             .set("正在完成 DPoP 鉴权…".to_string());
-        *self.infra.last_seen_seq.lock().unwrap() = 0;
-        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
-        self.reset_push_health();
-        self.infra.stream_sub_keys.lock().unwrap().clear();
+        *self.infra.transport.push.last_seen_seq.lock().unwrap() = 0;
         self.infra
-            .pending_connect_notice
+            .transport
+            .push
+            .domain_sub_epoch
+            .store(0, Ordering::SeqCst);
+        self.reset_push_health();
+        self.infra
+            .transport
+            .push
+            .stream_sub_keys
+            .lock()
+            .unwrap()
+            .clear();
+        self.infra
+            .features
+            .notice
+            .pending_connect
             .store(true, Ordering::SeqCst);
 
         let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
         match WsClient::new_with_lifecycle(
             &raw_url,
             &token,
-            self.infra.dpop.clone(),
+            self.infra.session.dpop.clone(),
             ca_pem,
             self.settings.remote_insecure.get(),
             lifecycle_cb,
@@ -291,7 +355,7 @@ impl Store {
         ) {
             Ok(ws) => {
                 let tr: Arc<dyn RpcTransport> = ws;
-                self.infra.transport.lock().unwrap().replace(tr);
+                self.infra.transport.rpc.lock().unwrap().replace(tr);
                 self.conn.conn_mode.set("wss".to_string());
                 self.conn.conn_endpoint.set(raw_url);
                 self.persist_connection_config("wss");

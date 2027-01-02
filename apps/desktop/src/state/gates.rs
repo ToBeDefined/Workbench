@@ -8,7 +8,7 @@ impl Store {
     fn snapshot_gate_state(&self) -> GateState {
         GateState {
             busy_gate: self.gates.busy_gate.get(),
-            pending_gate: self.infra.pending_gate.lock().unwrap().clone(),
+            pending_gate: self.infra.features.gates.pending.lock().unwrap().clone(),
             step_up_open: self.settings.step_up_open.get(),
             step_up_busy: self.settings.step_up_busy.get(),
             step_up_code: self.settings.step_up_code.get(),
@@ -20,7 +20,7 @@ impl Store {
 
     fn sync_gate_state(&self, next: GateState) {
         self.gates.busy_gate.set(next.busy_gate);
-        *self.infra.pending_gate.lock().unwrap() = next.pending_gate;
+        *self.infra.features.gates.pending.lock().unwrap() = next.pending_gate;
         self.settings.step_up_open.set(next.step_up_open);
         self.settings.step_up_busy.set(next.step_up_busy);
         self.settings.step_up_code.set(next.step_up_code);
@@ -77,7 +77,7 @@ impl Store {
         gate_id: &str,
         prefill: Option<&str>,
     ) -> Signal<String> {
-        let mut map = self.infra.gate_note_signals.lock().unwrap();
+        let mut map = self.infra.features.gates.notes.lock().unwrap();
         if let Some(s) = map.get(gate_id) {
             return *s;
         }
@@ -243,7 +243,7 @@ impl Store {
         let Some(tr) = transport else {
             return;
         };
-        let jwk = self.infra.dpop.public_jwk_value();
+        let jwk = self.infra.session.dpop.public_jwk_value();
         let st = self.clone();
         rpc_spawn(async move {
             let res = blocking(move || tr.step_up(&code, jwk)).await;
